@@ -10,6 +10,15 @@ from typing import Any
 
 Record = dict[str, Any]
 ALIASES = {
+    "nature_science_ai4s": (
+        "ai_for_science",
+        "nature",
+        "science",
+        "nature_science",
+        "ai4science",
+        "ai4s",
+        "自然科学",
+    ),
     "theory": (
         "math",
         "statistics",
@@ -54,6 +63,7 @@ SLOTS = {
     "inline_related_work": "相关工作",
 }
 CALIBRATION = {
+    "nature_science_ai4s": "先说明科学对象和判断标准。若方法后置，结果段仍应交代对照、样本和评价单位。区分模拟、观测与独立验证。",
     "overall": "按主要疑问选同类稿。先看读者在哪一步失去判断依据，再查对应分布。混合型稿件逐节选择最相关的检查。",
     "theory": "先给最小反例，指出哪个量词或假设挡住自然猜想。定理后说明移除该条件的后果。若一行反例更精确，可省图。",
     "architecture_mechanism": "画清基线与新机制共享的路径，只突出改变的操作。注明张量形状、复杂度和资源约束，用等预算消融隔离机制。",
@@ -135,6 +145,132 @@ def get_empirical_core_laws() -> list[Record]:
     return deepcopy(_data()["core_laws"])
 
 
+_CRAFT_RULES: list[dict[str, str]] = [
+    {
+        "id": "C01_title",
+        "name_zh": "1. 标题精准命名与承诺边界",
+        "rule_zh": "把核心机制/对象放进标题并准确限定适用场景。绝不用空泛大词透支正文无法证明的普适性（参考 ResNet / Attention / FlashAttention）。",
+    },
+    {
+        "id": "C02_abstract",
+        "name_zh": "2. 摘要四拍紧致结构",
+        "rule_zh": "摘要交代任务与代价、反差、机制与证据、适用条件。四拍可以合句，避免反复宣告同一结果。",
+    },
+    {
+        "id": "C03_intro_slots",
+        "name_zh": "3. 引言六槽位与黄金冲突落点",
+        "rule_zh": "用足以形成预期的背景引出反差，先定义再使用记号。",
+    },
+    {
+        "id": "C04_curiosity_restraint",
+        "name_zh": "4. 全文好奇心牵引与问句克制",
+        "rule_zh": "用意外观察或反例推动下一节。保留能改变读者判断的原有问题，勿按配额增删问句。",
+    },
+    {
+        "id": "C05_mental_anchors",
+        "name_zh": "5. 心智类比、最小反例与失效边界",
+        "rule_zh": "用 1 个可手算的最小反例（如 3 区间多数投票、9 点环编码）或精准类比（如 GAN 假钞与警察）让读者午饭时三句话能复述，并显式标明类比止步之处。",
+    },
+    {
+        "id": "C06_formula_hierarchy",
+        "name_zh": "6. 公式视觉主次与先动机后特例",
+        "rule_zh": "避免双层拥挤指数与过载变体（如用 K=⌈2^{cd}⌉, M=2^K 拆清层次）。关键定理/核心式前一句交代要控制的量，式后点明主导项或量词先后顺序（如明确集合在取并界前已预先固定）。简单一步算术绝不多余展开。",
+    },
+    {
+        "id": "C07_figure_visual",
+        "name_zh": "7. 配图必要性、落点尺幅与非重复自洽图注",
+        "rule_zh": "图注交代线型、比较对象和可见结论。把原因留给正文，复核连续重复的短语是否必要。",
+    },
+    {
+        "id": "C08_diction_rhythm",
+        "name_zh": "8. 动词精确与长短句交替呼吸",
+        "rule_zh": "长句锁定不可拆分的条件，短句落下关键转折。避免为了节奏拆散量词或否定范围。",
+    },
+    {
+        "id": "C09_anti_defense",
+        "name_zh": "9. 去防御与去 AI 腔的克制学术声线",
+        "rule_zh": "删去空泛自夸（novel/SOTA）与姿态免责套话（it is worth noting / we make no claim），用紧贴主张的硬条件替代。严禁引入助教说教腔与过度解释。",
+    },
+    {
+        "id": "C10_coherence_zero_seams",
+        "name_zh": "10. 全文上下文零接缝贯穿（合并后校验）",
+        "rule_zh": "任何局部改写必须检查整篇合并稿：1) 先行词与后句指代不断裂（如 such a concept）。2) 术语/符号严格先定义后使用。3) 跨节声线统一（不把引言改成问答腔却把相关工作留成专著腔）。4) 节首尾自然承接。",
+    },
+    {
+        "id": "C11_related_work_axis",
+        "name_zh": "11. 相关工作按分歧主轴归类",
+        "rule_zh": "拒绝逐篇报菜名流水账，按核心假设、比较轴和未解缺口分组对照，指出本研究精确切入的分歧点。",
+    },
+    {
+        "id": "C12_honest_limits",
+        "name_zh": "12. 诚实呈现负结果、边界与收束回望",
+        "rule_zh": "如 ResNet 呈现 1202 层过拟合退化、理论论文明示有限类 vs 可数类量词次序。主证明/实验结束后用 2–3 句精炼回望核心机制为何破解开篇难题，不拖泥带水。",
+    },
+]
+
+
+def get_structural_blueprint(group: str = "overall") -> Record:
+    """Per-track section budgets, placements and observed sequences."""
+    return deepcopy(_data()["structural_laws"][map_paper_type_to_group(group)])
+
+
+def get_360_craft_laws(group: str = "overall") -> Record:
+    """Event percentages are means. Distributions retain their effective n."""
+    return deepcopy(_data()["craft_laws"][map_paper_type_to_group(group)])
+
+
+def format_360_benchmark_prompt_block(group: str = "overall") -> str:
+    key = map_paper_type_to_group(group)
+    data = _data()
+    g = data["groups"][key]
+    s = data["structural_laws"][key]
+    c = data["craft_laws"][key]
+    rw = s["related_work_placement"]
+
+    def med(k):
+        return _number(g["metrics"][k]["median"])
+
+    return (
+        f"360° 写作参照｜{g['label_zh']} n={g['n']}。以下为篇级中位数或事件比例，不能当作达标线。\n"
+        f"正文 {med('main_body_pages')} 页，{med('section_count_main')} 节，首个核心节相对页次 {med('first_core_contribution_page_frac')}。"
+        f"引言、独立相关工作、方法与理论、实验与结果、讨论与结论各占 {' / '.join(_number(m['median']) + '%' for m in s['section_budget_pct'].values())}。"
+        f"相关工作第二节 {rw['early']:.1f}%，中置 {rw['mid']:.1f}%，后置 {rw['late']:.1f}%，引言内嵌线索 {rw['integrated_inline']:.1f}%。\n"
+        f"摘要 {med('abstract_words')} 词、{med('abstract_sentences')} 句，定量线索 {c['abstract_has_quant_result_pct']:.1f}%。"
+        f"显式问句 {med('explicit_questions_main')} 句。用证据推动转折。"
+        f"前两页首图 {c['intro_has_teaser_fig_pct']:.1f}%，图注五词重合 {med('caption_body_overlap_pct')}%。"
+        f"式前动机 {med('equation_pre_motivation_pct')}%，式后释义 {med('equation_post_unpacking_pct')}%。"
+        f"局限信号 {s['explicit_limitations_pct']:.1f}%。{CALIBRATION[key]}"
+    )
+
+
+def _enrich_codex(data: Record) -> list[Record]:
+    rules = deepcopy(_CRAFT_RULES)
+    m = data["metrics"]
+
+    def v(key, stat="median"):
+        return f"{m[key][stat]:.1f}".removesuffix(".0")
+
+    observed = {
+        2: f"摘要中位 {v('abstract_sentences')} 句、{v('abstract_words')} 词，定量信号 {v('abstract_has_quant_result_pct', 'mean')}%。",
+        3: f"引言中位 {v('intro_total_words')} 词，首次张力信号中位在引言的 {v('first_tension_intro_pct')}%。",
+        4: f"{data['corpus']['n']} 篇正文显式问句中位 {v('explicit_questions_main')} 句，中间一半 {v('explicit_questions_main', 'q25')}–{v('explicit_questions_main', 'q75')} 句。",
+        5: f"举例或类比词法信号覆盖 {v('concrete_example_or_analogy_rate_pct', 'mean')}%。",
+        6: f"编号式后释义信号率中位 {v('equation_post_unpacking_pct')}%。",
+        7: f"首图占页宽中位 {v('fig1_width_pct')}%，图注中位 {v('caption_words_median')} 词，五词重合率中位 {v('caption_body_overlap_pct')}%。",
+        8: f"短句、长句占比中位分别为 {v('short_punch_sentence_pct')}%、{v('long_sentence_pct')}%。",
+        9: f"防御套语中位每千词 {v('defensive_phrase_per_1k_words')} 次。",
+        10: f"节首衔接信号率中位 {v('section_bridge_rate_pct')}%。",
+        11: f"独立相关工作占正文的中位比例为 {v('related_work_share_pct')}%。",
+        12: f"局限信号覆盖 {v('explicit_limitations_pct', 'mean')}%。",
+    }
+    for j, sentence in observed.items():
+        rules[j - 1]["rule_zh"] = sentence + rules[j - 1]["rule_zh"]
+    return rules
+
+
+CRAFT_CODEX_12D = _enrich_codex(_data())
+
+
 def _standard(data: Record, paper_type: str) -> Record:
     key = map_paper_type_to_group(paper_type)
     groups = data["groups"]
@@ -151,7 +287,7 @@ def _standard(data: Record, paper_type: str) -> Record:
             "group": key,
             "label_zh": g["label_zh"],
             "n": g["n"],
-            "scope_zh": "双重核验的经典与获奖论文。区间为篇级第 25 至 75 百分位。仅用作复读线索，不能预测录用或替代科学论证。",
+            "scope_zh": "核验过来源与版本的精选论文。区间为篇级第 25 至 75 百分位。仅用作复读线索，不能预测录用或替代科学论证。",
         },
         "curiosity_pull_playbook": {
             **PLAYBOOK,
@@ -173,6 +309,14 @@ def _standard(data: Record, paper_type: str) -> Record:
             "action_zh": "编号公式前 250 个正文字符查动机。短句≤12词，长句≥35词。保留量词、否定与条件范围。",
         },
         "core_laws": data["core_laws"],
+        "craft_codex_12d": _enrich_codex(data),
+        "structural_laws": data["structural_laws"][key],
+        "craft_laws": data["craft_laws"][key],
+        "deep_craft_profiles": {
+            i: p
+            for i, p in data["deep_craft_profiles"].items()
+            if key == "overall" or p["group"] == key
+        },
         "discipline_calibration": {
             "group": key,
             "guidance_zh": CALIBRATION[key],
@@ -226,7 +370,7 @@ def _prompt(data: Record, paper_type: str) -> str:
         return _band(g, k)
 
     stages = "\n".join(f"{j}. {t}" for j, t in enumerate(PLAYBOOK.values(), 1))
-    return f"""论文审改标准｜{g["label_zh"]} n={g["n"]}，来自 {data["groups"]["overall"]["n"]} 篇双重核验的经典与获奖论文。区间为篇级中间 50%，缺测不补零。优先保证科学含义和证据可追溯。
+    return f"""论文审改标准｜{g["label_zh"]} n={g["n"]}，来自 {data["groups"]["overall"]["n"]} 篇核验过来源与版本的精选论文。区间为篇级中间 50%，缺测不补零。优先保证科学含义和证据可追溯。
 先沿着同一个可检验的问题通读全文，再逐句检查。
 {stages}
 按正文词数五等分，每千词问题或转折标记的组内中位数依次为 {_curve(g)}。全篇密度 {b("tension_per_1k_words")}，节首衔接率 {b("section_bridge_rate_pct")}。遇到低谷，检查读者能否说出下一步为何必要。禁止靠添加问号、however 或空泛预告凑数。
@@ -240,6 +384,233 @@ def _prompt(data: Record, paper_type: str) -> str:
 def format_reusable_standard_prompt(paper_type: str = "overall") -> str:
     """Prompt-sized constitution, without per-paper lookups or model calls."""
     return _prompt(_data(), paper_type)
+
+
+def _handbook_360(data: Record) -> list[str]:
+    groups = data["groups"]
+    structures = data["structural_laws"]
+    keys = [*ALIASES, "overall"]
+    overall = groups["overall"]
+    metrics = overall["metrics"]
+
+    def value(key, metric, stat="median"):
+        return _number(groups[key]["metrics"][metric][stat])
+
+    def table(title, columns):
+        rows = [
+            "",
+            f"### {title}",
+            "",
+            "| 分组 | " + " | ".join(label for label, *_ in columns) + " |",
+            "|---|" + "---:|" * len(columns),
+        ]
+        for key in keys:
+            cells = [value(key, *args) for _, *args in columns]
+            rows.append(f"| {groups[key]['label_zh']} | " + " | ".join(cells) + " |")
+        return rows
+
+    out = [
+        "",
+        "## 五组全文结构蓝图",
+        "",
+        "按研究问题找参照，再看该组如何把问题推进到证据。表内连续量为逐篇中位数，是否出现某特征按有效篇数计算比例。每篇权重相同。核心页位为核心章节在正文中的相对页次，0.25 表示约四分之一处。",
+        "",
+        "| 研究组 | 篇数 | 正文页 | 正文词 | 顶级节 | 核心页位 | 附录页 | 附录占全篇 % | 有附录 % |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for key in keys:
+        vals = [
+            value(key, k)
+            for k in (
+                "main_body_pages",
+                "main_body_words",
+                "section_count_main",
+                "first_core_contribution_page_frac",
+                "appendix_pages",
+                "appendix_ratio_pct",
+            )
+        ]
+        out.append(
+            f"| {groups[key]['label_zh']} `{key}` | {groups[key]['n']} | "
+            + " | ".join(vals)
+            + f" | {structures[key]['has_appendix_pct']:.2f} |"
+        )
+    out += table(
+        "正文字数预算（%）",
+        [
+            (label, k)
+            for label, k in zip(
+                ("引言", "独立相关工作", "方法与理论", "实验与结果", "讨论与结论"),
+                structures["overall"]["section_budget_pct"],
+                strict=True,
+            )
+        ],
+    )
+    out += [
+        "",
+        "同一节兼有多项功能时按主导功能归类。五列各自取中位数，不要求相加等于 100%。先检查差得最远的一列。若方法写得长，试着标出每个定义在后文第一次改变判断的位置。找不到用途的定义才是压缩候选。",
+        "",
+        "### Related Work 放在哪里",
+        "",
+        "| 研究组 | 第二节 % | 中置 % | 后置 % | 引言内嵌线索 % | 未检出或仅方法中 % |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for key in keys:
+        rw = structures[key]["related_work_placement"]
+        out.append(
+            "| "
+            + groups[key]["label_zh"]
+            + " | "
+            + " | ".join(
+                f"{rw[k]:.2f}"
+                for k in ("early", "mid", "late", "integrated_inline", "none_methods")
+            )
+            + " |"
+        )
+    out += [
+        "",
+        "前置适合先划清比较对象，如 ControlNet。后置适合先让读者看懂结果，再重新评价相邻方案，如 GPT-3。中置保留方法之后、实验之前等其他独立位置。无独立节时，按引言引文或前作词表区分内嵌线索与未检出。最后一列不证明没有引用。",
+        "",
+        "### 五条可复用路径",
+        "",
+        "- **理论**　用最小反例引出假设，定义评价量，陈述主定理，再解释条件为何必要，最后分解证明。C34 的有效秩只有联系到风险时才有意义。",
+        "- **架构与机制**　先在相同输入上标出旧路径的代价，画出只改变一处的机制，再用复杂度表和消融验证。M02 把串行步数和路径长度分列。",
+        "- **生成与视觉**　先展示要比较的失真或控制效果，再定义表示、监督和采样协议。C12 用一条光线贯穿表示与渲染。保留相同尺度下的失败例。",
+        "- **语言模型与强化学习**　先锁定样本、提示与评测协议，按能区分竞争解释的任务组织结果。C21 另设污染分析，解释哪些结果仍然可信。",
+        "- **自然科学与 AI4Science**　给出科学问题、观测尺度与评价单位，用总体和关键案例交叉验证。方法后置时，结果仍须就地给出分母、基线和误差定义。",
+        "",
+        "### Nature / Science 与机器学习会议的结构比较",
+        "",
+    ]
+    nature = structures["nature_science_ai4s"]
+    vision = structures["generative_vision"]
+    out += [
+        f"自然科学关联组中，N16 与 N23 采用引言 → 结果 → 讨论 → 方法，合计 {nature['structure_archetypes']['nature_narrative_results_discussion_methods']:.2f}%。同组 GraphCast 在结果前写验证方法。AlphaFold 2 的 Nature 原文先报 CASP14 和 PDB 表现，随后解释网络，文后 Methods 再给细节。生成与视觉组采用引言 → 相关工作 → 方法 → 实验 → 结论的占 {vision['structure_archetypes']['intro_related_method_exp_conc']:.2f}%。前者让科学读者先判断现象，后者让方法读者先核查差异。两组含不同版本和研究任务，不宜将差异归因于期刊或会议。",
+        "",
+        "### 各组常见顺序",
+        "",
+        "把预备、证明和理论结果合入方法，相邻同类节合并。下列为每组前三种及篇数，全部频数可由快照的 `structural_laws` 与逐篇 `section_sequence` 核查。",
+        "",
+    ]
+    names = dict(
+        intro="引言", related="相关", method="方法", exp="实验", conc="讨论或结论"
+    )
+
+    def seq(name):
+        if name.startswith("nature_"):
+            return "引言 → 结果 → 讨论 → 方法"
+        if name.startswith("theory_"):
+            return "引言 → 预备 → 主定理 → 证明等"
+        return " → ".join(
+            names[x] for x in name.removesuffix("_no_separate_rw").split("_")
+        )
+
+    for key in keys:
+        order = sorted(
+            structures[key]["structure_archetypes"].items(), key=lambda pair: -pair[1]
+        )
+        out.append(
+            f"- **{groups[key]['label_zh']}**　"
+            + "。".join(
+                f"{seq(k)}（{round(p * groups[key]['n'] / 100)} 篇，{p:.2f}%）"
+                for k, p in order[:3]
+            )
+            + "。"
+        )
+    out += [
+        "",
+        "## 从摘要到证据",
+        "",
+        "摘要可按四拍复读。第一拍给出任务与旧法代价，第二拍说清哪一观察改变了预期，第三拍把机制和最强证据连起来，第四拍限定适用条件。四拍可共用一句。若删掉转折词后反差仍成立，通常无须再加一句设问。",
+        "",
+        f"可划定摘要的共 {metrics['abstract_words']['n']} 篇。下表中的定量和转折是词法线索。四拍是编辑建议，本次没有把每个摘要判为四拍齐全。",
+    ]
+    out += table(
+        "摘要与引言",
+        [
+            ("摘要词", "abstract_words"),
+            ("句数", "abstract_sentences"),
+            ("定量 %", "abstract_has_quant_result_pct", "mean"),
+            ("转折 %", "abstract_has_contrast_turn_pct", "mean"),
+            ("前两页首图 %", "intro_has_teaser_fig_pct", "mean"),
+            ("贡献列表 %", "intro_has_contribution_bullets_pct", "mean"),
+            ("导览 %", "intro_has_roadmap_pct", "mean"),
+        ],
+    )
+    out += table(
+        "图表与图注",
+        [
+            ("图", "main_body_figures"),
+            ("表", "main_body_tables"),
+            ("图注词", "caption_words_median"),
+            ("多面板 %", "multipanel_figure_pct"),
+            ("解读信号 %", "caption_takeaway_rate_pct"),
+            ("五词重合 %", "caption_body_overlap_pct"),
+        ],
+    )
+    out += [
+        "",
+        f"图注先说明对象与读图方式，再指出有条件的差异。正文解释为什么以及还有什么替代解释。在有足够图注文本的 {metrics['caption_body_overlap_pct']['n']} 篇中，五词重合中位数为 {value('overall', 'caption_body_overlap_pct')}%。逐处复读长重复，保留不可替换的术语、单位和条件。",
+    ]
+    out += table(
+        "公式和算法",
+        [
+            ("定理类", "theorem_env_count_main"),
+            ("编号算法 %", "has_algorithm_box_pct", "mean"),
+            ("编号式 / 千词", "equations_per_1k_words"),
+            ("式前动机 %", "equation_pre_motivation_pct"),
+            ("式后释义 %", "equation_post_unpacking_pct"),
+        ],
+    )
+    out += [
+        "",
+        f"式前与式后比例来自有编号公式的 {metrics['equation_post_unpacking_pct']['n']} 篇。先说本式控制哪个量，式后用一个特例或量纲解释主导项。连续变形可以共享动机。出现 where 只能说明有释义线索，仍须检查符号和推论。",
+    ]
+    out += table(
+        "好奇心与判断边界",
+        [
+            ("问句", "explicit_questions_main"),
+            ("张力 / 千词", "tension_per_1k_words"),
+            ("节首衔接 %", "section_bridge_rate_pct"),
+            ("举例类比 %", "concrete_example_or_analogy_rate_pct", "mean"),
+            ("悖论谜题 %", "paradox_or_puzzle_rate_pct", "mean"),
+            ("局限 %", "explicit_limitations_pct", "mean"),
+        ],
+    )
+    out += [
+        "",
+        f"显式问句中间一半为 {_band(overall, 'explicit_questions_main')}。读者能否预判下一步要检验什么，比问号数量更有用。若两个段首都在提问，先尝试让前段末尾给出一个尚不能排除的解释。",
+    ]
+    out += table(
+        "段落与措辞（除段长外均为次 / 千词）",
+        [
+            ("段长词数", "para_words_median"),
+            ("审慎", "hedging_per_1k_words"),
+            ("防御", "defensive_phrase_per_1k_words"),
+            ("宣传", "hype_claim_per_1k_words"),
+            ("主动 we", "active_we_per_1k_words"),
+            ("被动", "passive_voice_per_1k_words"),
+        ],
+    )
+    out += [
+        "",
+        "**反防御写法**　把泛泛的免责句改成能检验的范围。例如只在固定时限比较过的模型，应把时限写到胜率旁。保留证据需要的可能性措辞，删去不改变命题的姿态词。",
+        "",
+        "## 逐篇精读",
+        "",
+        "页码指缓存 PDF 的物理页。锚点供回查，结构解释与改稿建议来自精读。",
+    ]
+    for i, p in data["deep_craft_profiles"].items():
+        ref = "、".join(f"第 {a['page']} 页" for a in p["anchors"])
+        label = i + " "
+        out += [
+            "",
+            f"**{label}[{p['name']}]({p['source_url']})**（{ref}）　{p['structure_zh']}{p['craft_zh']}",
+        ]
+    out += ["", "## 十二维审改准则", ""]
+    for rule in _enrich_codex(data):
+        out.append(f"- **{rule['name_zh']}**　{rule['rule_zh']}")
+    return out
 
 
 def render_handbook(data: Record) -> str:
@@ -256,9 +627,11 @@ def render_handbook(data: Record) -> str:
         "边界与收束",
     ]
     lines = [
-        "# 好论文写作与审改手册",
+        f"# {g['n']} 篇论文的 360° 结构与写作手册",
         "",
-        f"基于 {g['n']} 篇双重核验的经典与获奖论文。另有 {len(prov['excluded_non_curated_ids'])} 篇未通过同一策展标准，已排除。每篇只进入一个学科组。",
+        f"原库 53 篇，新增清单 57 条中有 56 篇独立论文，再补入本地馆藏的 AlphaFold 2 期刊原文 N24，共 {g['n']} 份 SHA-256 各异的 PDF。N21 与 E50 相同，只保留 E50。N01 首页为 AlphaFold-Multimer。每篇只进入一个组。",
+        "",
+        "这份标准比较写作选择。自然科学组包含预印本和技术报告，按实际文稿阅读。AlphaZero 只用于核查共享算法与分游戏实验的区别，不能将其标题承诺直接移植到其他研究。",
         "",
         "**先做一次盲读。** 遮住方法名，写下读者此刻相信什么、哪条观察动摇它、接下来哪项检验可以改变判断。回答不出来时，先修复这个断点。",
         "",
@@ -289,6 +662,7 @@ def render_handbook(data: Record) -> str:
     lines.append("")
     for key in ALIASES:
         lines.append(f"- **{groups[key]['label_zh']}**　{CALIBRATION[key]}")
+    lines += _handbook_360(data)
     lines += ["", "## 六条写作规律", ""]
     for j, law in enumerate(data["core_laws"], 1):
         example = "。".join(
@@ -327,6 +701,18 @@ def render_handbook(data: Record) -> str:
         "|---|---:|---:|---:|",
     ]
     for k, m in g["metrics"].items():
+        if (
+            k
+            in {
+                "has_appendix_pct",
+                "explicit_limitations_pct",
+                "has_algorithm_box_pct",
+                "concrete_example_or_analogy_rate_pct",
+                "paradox_or_puzzle_rate_pct",
+            }
+            or "_has_" in k
+        ):
+            continue
         lines.append(
             f"| {m['label_zh']} | {m['n']} | {_number(m['median'])} | {_band(g, k)} |"
         )

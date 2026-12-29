@@ -52,6 +52,8 @@ interface DualPdfCompareStudioProps {
   exemplars: Record<string, ExemplarRecord>;
   semanticAuditByPid: Record<string, { verdict: string; explanation: string; missing_condition: string }>;
   drawerOpen: boolean;
+  selectedRefineIds?: Set<string>;
+  onToggleRefineSelect?: (pid: string) => void;
   onToggleDrawer: () => void;
   onSelectProposal: (pid: string, openDrawer?: boolean) => void;
   onCopyProposalPrompt: (p: Proposal) => Promise<boolean>;
@@ -87,6 +89,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   exemplars,
   semanticAuditByPid,
   drawerOpen,
+  selectedRefineIds,
+  onToggleRefineSelect,
   onToggleDrawer,
   onSelectProposal,
   onCopyProposalPrompt,
@@ -886,10 +890,25 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 type="button"
                 className={`btn btn-ink btn-sm ${isCopied ? 'is-copied' : ''}`}
                 onClick={(e) => handleCopyClick(hoveredProposal, e)}
+                title="复制给 Agent 在当前已改稿基础上继续精修这一处"
               >
                 {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                <span>{isCopied ? '已复制，可交给 Agent 执行' : '复制给 Agent 改稿指令'}</span>
+                <span>{isCopied ? '已复制精修指令' : '基于已改稿继续精修'}</span>
               </button>
+              {onToggleRefineSelect && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${selectedRefineIds?.has(hoveredProposal.id) ? 'btn-ok' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleRefineSelect(hoveredProposal.id);
+                  }}
+                  title="勾选多处不满意的地方，在顶部一键合并复制给 Agent 联合精修"
+                >
+                  {selectedRefineIds?.has(hoveredProposal.id) ? <Check size={12} /> : '+'}
+                  <span>{selectedRefineIds?.has(hoveredProposal.id) ? '已选待精修' : '加入多选'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -899,7 +918,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                   setHoverPos(null);
                 }}
               >
-                查看完整对比
+                完整对比
               </button>
             </div>
           </div>

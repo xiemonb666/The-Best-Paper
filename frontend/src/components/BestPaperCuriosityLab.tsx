@@ -2,10 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { Check, Copy, Compass, Layers, Sparkles, TrendingUp, AlertTriangle, BookMarked } from 'lucide-react';
 import { MathText } from './MathText';
 import { copyTextToClipboard } from '../utils/agentPrompt';
-import type { AnalysisArtifact, BestPaperAuditReport, BestPaperMetricComparison } from '../types';
+import type { AnalysisArtifact, BestPaperAuditReport, BestPaperMetricComparison, CoherenceAuditReport } from '../types';
 
 interface Props {
   audit: BestPaperAuditReport;
+  coherence?: CoherenceAuditReport | null;
   analysis: AnalysisArtifact | null;
   projectName: string;
   onCopyStandardPrompt?: () => Promise<void>;
@@ -94,6 +95,7 @@ const CuriosityActChart: React.FC<{ acts: BestPaperAuditReport['act_tension_comp
 
   const allY = [
     ...acts.map((a) => a.tension_per_1k),
+    ...acts.map((a) => a.revised_tension_per_1k ?? 0),
     ...acts.map((a) => a.target_q75 ?? 0),
     ...acts.map((a) => a.target_median_tension_per_1k ?? 0),
   ];
@@ -102,6 +104,7 @@ const CuriosityActChart: React.FC<{ acts: BestPaperAuditReport['act_tension_comp
   const yOf = (v: number) => padT + innerH - (Math.max(0, v) / maxY) * innerH;
 
   const hasTarget = acts.some((a) => a.target_q25 !== null && a.target_q75 !== null);
+  const hasRevised = acts.some((a) => a.revised_tension_per_1k !== null && a.revised_tension_per_1k !== undefined);
   const bandPts = hasTarget
     ? [
         ...acts.map((a, i) => `${xOf(i).toFixed(1)},${yOf(a.target_q75 ?? a.target_median_tension_per_1k ?? 0).toFixed(1)}`),
@@ -124,6 +127,12 @@ const CuriosityActChart: React.FC<{ acts: BestPaperAuditReport['act_tension_comp
     .map((a, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i).toFixed(1)} ${yOf(a.tension_per_1k).toFixed(1)}`)
     .join(' ');
 
+  const revisedLine = hasRevised
+    ? acts
+        .map((a, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i).toFixed(1)} ${yOf(a.revised_tension_per_1k ?? a.tension_per_1k).toFixed(1)}`)
+        .join(' ')
+    : '';
+
   const shortLabels = ['1 · 开篇悬念', '2 · 抽象锚定', '3 · 核心机制', '4 · 证明检验', '5 · 边界收束'];
 
   return (
@@ -139,45 +148,58 @@ const CuriosityActChart: React.FC<{ acts: BestPaperAuditReport['act_tension_comp
         ))}
 
         {bandPts && <polygon points={bandPts} fill="rgba(4, 120, 87, 0.11)" />}
-        {medLine && <path d={medLine} fill="none" stroke="#047857" strokeWidth="1.6" strokeDasharray="4 3" />}
-        <path d={userLine} fill="none" stroke="#18181b" strokeWidth="2.2" />
+        {medLine && <path d={medLine} fill="none" stroke="#047857" strokeWidth="1.4" strokeDasharray="4 3" />}
+        <path
+          d={userLine}
+          fill="none"
+          stroke={hasRevised ? '#94a3b8' : '#18181b'}
+          strokeWidth={hasRevised ? '1.6' : '2.2'}
+          strokeDasharray={hasRevised ? '3 3' : undefined}
+        />
+        {revisedLine && <path d={revisedLine} fill="none" stroke="#18181b" strokeWidth="2.3" />}
 
-        {acts.map((a, i) => (
-          <g key={a.act}>
-            <circle
-              cx={xOf(i)}
-              cy={yOf(a.tension_per_1k)}
-              r={a.is_dropoff_risk ? 5.2 : 4}
-              fill={a.is_dropoff_risk ? '#be123c' : '#18181b'}
-              stroke="#ffffff"
-              strokeWidth="1.5"
-            />
-            <text
-              x={xOf(i)}
-              y={yOf(a.tension_per_1k) - 9}
-              textAnchor="middle"
-              fontSize="10"
-              fontWeight="600"
-              fill={a.is_dropoff_risk ? '#be123c' : '#18181b'}
-              fontFamily="monospace"
-            >
-              {a.tension_per_1k}
-            </text>
-            <text x={xOf(i)} y={H - 12} textAnchor="middle" fontSize="10.5" fill="#52525b">
-              {shortLabels[i] ?? `Act ${a.act}`}
-            </text>
-          </g>
-        ))}
+        {acts.map((a, i) => {
+          const activeVal = hasRevised ? (a.revised_tension_per_1k ?? a.tension_per_1k) : a.tension_per_1k;
+          return (
+            <g key={a.act}>
+              {hasRevised && (
+                <circle cx={xOf(i)} cy={yOf(a.tension_per_1k)} r={2.8} fill="#94a3b8" />
+              )}
+              <circle
+                cx={xOf(i)}
+                cy={yOf(activeVal)}
+                r={a.is_dropoff_risk ? 5.2 : 4}
+                fill={a.is_dropoff_risk ? '#be123c' : '#18181b'}
+                stroke="#ffffff"
+                strokeWidth="1.5"
+              />
+              <text
+                x={xOf(i)}
+                y={yOf(activeVal) - 9}
+                textAnchor="middle"
+                fontSize="10"
+                fontWeight="600"
+                fill={a.is_dropoff_risk ? '#be123c' : '#18181b'}
+                fontFamily="monospace"
+              >
+                {activeVal}
+              </text>
+              <text x={xOf(i)} y={H - 12} textAnchor="middle" fontSize="10.5" fill="#52525b">
+                {shortLabels[i] ?? `Act ${a.act}`}
+              </text>
+            </g>
+          );
+        })}
       </svg>
       <div className="bpl-svg-legend">
-        <span><i className="bpl-sw-user" /> 当前稿件（每千词悬念/冲突密度；红点 = 流失风险段）</span>
+        <span><i className="bpl-sw-user" /> {hasRevised ? '优化后成稿（灰虚线 = 原稿；红点 = 仍需关注）' : '当前稿件（红点 = 流失风险段）'}</span>
         <span><i className="bpl-sw-target" /> 同类型 Best Paper 中位数与 P25–P75 核心带</span>
       </div>
     </div>
   );
 };
 
-export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projectName, onCopyStandardPrompt }) => {
+export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, coherence, analysis, projectName, onCopyStandardPrompt }) => {
   const [catFilter, setCatFilter] = useState<'all' | 'intro' | 'curiosity' | 'visual' | 'rhythm'>('all');
   const [sentFilter, setSentFilter] = useState<'all' | 'abstract' | 'introduction' | 'drag' | 'pull' | 'ai'>('introduction');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -308,6 +330,112 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
       </section>
 
       {/* ===================================================================== */}
+      {/* 1.5 WHOLE-MANUSCRIPT CONTEXTUAL COHERENCE AUDIT (全文上下文贯穿审验)  */}
+      {/* ===================================================================== */}
+      {coherence && (
+        <section className="card bpl-section">
+          <div className="bpl-head-row">
+            <div>
+              <div className="bpl-kicker">
+                <Layers size={13} /> 阶段 5.5 合并全稿上下文连贯性审验 · 确保每处修改贯穿全文而非孤立修补
+              </div>
+              <h2 className="bpl-title">
+                合并全稿上下文连贯性：{coherence.coherence_score_pct}/100
+                <span
+                  className={`pill ${
+                    coherence.coherence_verdict === 'coherent'
+                      ? 'pill-ok'
+                      : coherence.coherence_verdict === 'minor_seams'
+                      ? 'pill-warn'
+                      : 'pill-red'
+                  }`}
+                  style={{ marginLeft: 8, verticalAlign: 'middle' }}
+                >
+                  {coherence.coherence_verdict === 'coherent'
+                    ? '全文浑然连贯'
+                    : coherence.coherence_verdict === 'minor_seams'
+                    ? '少量接缝已定位'
+                    : '存在跨节断层'}
+                </span>
+              </h2>
+            </div>
+            {typeof coherence.stitch_proposals_added === 'number' && coherence.stitch_proposals_added > 0 && (
+              <span className="pill pill-purple">已自动缝合 +{coherence.stitch_proposals_added} 处跨节上下文接缝</span>
+            )}
+          </div>
+
+          <p className="diag-body" style={{ marginBottom: 10 }}>
+            {coherence.ai_summary_zh || coherence.summary_zh}
+          </p>
+
+          <div className="grid-4" style={{ marginBottom: 12 }}>
+            <div className="metric-tile">
+              <small>引言词数（改前 → 改后）</small>
+              <strong>
+                {String(coherence.before_vs_after_continuity.intro_words_before ?? '—')} →{' '}
+                {String(coherence.before_vs_after_continuity.intro_words_after ?? '—')}
+              </strong>
+            </div>
+            <div className="metric-tile">
+              <small>防御套话（改前 → 改后）</small>
+              <strong>
+                {String(coherence.before_vs_after_continuity.hedges_before ?? 0)} →{' '}
+                {String(coherence.before_vs_after_continuity.hedges_after ?? 0)}
+              </strong>
+            </div>
+            <div className="metric-tile">
+              <small>跨段重复对（改前 → 改后）</small>
+              <strong>
+                {String(coherence.before_vs_after_continuity.repetition_pairs_before ?? 0)} →{' '}
+                {String(coherence.before_vs_after_continuity.repetition_pairs_after ?? 0)}
+              </strong>
+            </div>
+            <div className="metric-tile">
+              <small>跨节联动主线 / 显式依赖</small>
+              <strong>
+                {String(coherence.before_vs_after_continuity.multi_section_threads ?? 0)} 条 /{' '}
+                {String(coherence.before_vs_after_continuity.dependency_edges_count ?? 0)} 边
+              </strong>
+            </div>
+          </div>
+
+          {coherence.ai_thread_audits && coherence.ai_thread_audits.length > 0 && (
+            <div className="bpl-var-grid" style={{ marginBottom: 10 }}>
+              {coherence.ai_thread_audits.map((ta, i) => (
+                <div key={i} className="bpl-var-cell">
+                  <small style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span>{ta.thread_name}</span>
+                    <span className={`pill ${ta.status === 'continuous' ? 'pill-ok' : ta.status === 'minor_seam' ? 'pill-warn' : 'pill-red'}`}>
+                      {ta.status === 'continuous' ? '全程贯穿' : ta.status === 'minor_seam' ? '已缝合微瑕' : '待补强'}
+                    </span>
+                  </small>
+                  <div style={{ marginTop: 3 }}>{ta.diagnosis_zh}</div>
+                  {ta.fix_applied_zh && (
+                    <div style={{ marginTop: 3, color: '#047857' }}><b>贯穿动作：</b>{ta.fix_applied_zh}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {coherence.seams.length > 0 && (
+            <div className="bpl-dropoff-box" style={{ background: 'var(--warn-bg)', borderColor: 'var(--warn-border)' }}>
+              <div className="bpl-dropoff-head" style={{ color: '#92400e' }}>
+                <AlertTriangle size={13} /> 合并全稿仍需留意的跨节接缝（{coherence.seams.length} 处）
+              </div>
+              <ul>
+                {coherence.seams.map((sm, idx) => (
+                  <li key={idx}>
+                    <b>[{sm.section_title || sm.seam_type}]</b> {sm.description_zh}（建议：{sm.fix_hint_zh}）
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ===================================================================== */}
       {/* 2. BEST-PAPER QUANTITATIVE BENCHMARK + INTRO 6-SLOT + VISUAL LAYOUT   */}
       {/* ===================================================================== */}
       <section className="card bpl-section">
@@ -348,14 +476,14 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
             </div>
             <div className="bpl-slot-bars">
               <div className="bpl-slot-bar-row">
-                <span className="bpl-slot-row-lbl">当前稿件</span>
+                <span className="bpl-slot-row-lbl">原稿引言</span>
                 <div className="bpl-stacked-bar">
                   {audit.intro_slot_comparison.map((s) =>
                     s.user_pct > 0 ? (
                       <div
                         key={`u-${s.slot}`}
-                        style={{ width: `${s.user_pct}%`, background: SLOT_COLORS[s.slot] ?? '#94a3b8' }}
-                        title={`${s.label_zh}: ${s.user_pct}% (${s.user_words} 词)`}
+                        style={{ width: `${s.user_pct}%`, background: SLOT_COLORS[s.slot] ?? '#94a3b8', opacity: 0.72 }}
+                        title={`原稿 ${s.label_zh}: ${s.user_pct}% (${s.user_words} 词)`}
                       >
                         {s.user_pct >= 11 ? `${Math.round(s.user_pct)}%` : ''}
                       </div>
@@ -363,6 +491,24 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
                   )}
                 </div>
               </div>
+              {audit.intro_slot_comparison.some((s) => s.revised_pct !== null && s.revised_pct !== undefined) && (
+                <div className="bpl-slot-bar-row">
+                  <span className="bpl-slot-row-lbl" style={{ color: '#047857' }}>优化后成稿</span>
+                  <div className="bpl-stacked-bar">
+                    {audit.intro_slot_comparison.map((s) =>
+                      (s.revised_pct ?? 0) > 0 ? (
+                        <div
+                          key={`r-${s.slot}`}
+                          style={{ width: `${s.revised_pct}%`, background: SLOT_COLORS[s.slot] ?? '#94a3b8' }}
+                          title={`优化后 ${s.label_zh}: ${s.revised_pct}% (${s.revised_words ?? 0} 词)`}
+                        >
+                          {(s.revised_pct ?? 0) >= 11 ? `${Math.round(s.revised_pct ?? 0)}%` : ''}
+                        </div>
+                      ) : null,
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="bpl-slot-bar-row">
                 <span className="bpl-slot-row-lbl">Best Paper 标杆</span>
                 <div className="bpl-stacked-bar">
@@ -395,11 +541,11 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
         <table className="data-table bpl-bench-table">
           <thead>
             <tr>
-              <th style={{ width: '22%' }}>核心指标</th>
-              <th style={{ width: '11%' }}>本稿实测</th>
-              <th style={{ width: '17%' }}>同类型佳作 P25–P75 (中位)</th>
-              <th style={{ width: '16%' }}>区间标尺</th>
-              <th>差异诊断与重构方向</th>
+              <th style={{ width: '21%' }}>核心指标</th>
+              <th style={{ width: '15%' }}>原稿 → 优化后</th>
+              <th style={{ width: '16%' }}>同类佳作 P25–P75 (中位)</th>
+              <th style={{ width: '15%' }}>区间标尺</th>
+              <th>差异诊断与进一步精修建议</th>
             </tr>
           </thead>
           <tbody>
@@ -408,6 +554,13 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
                 <td><strong>{m.label_zh}</strong></td>
                 <td className="bpl-mono">
                   {m.user_value !== null ? `${fmtNum(m.user_value, 2)}${m.unit}` : '—'}
+                  {m.revised_value !== null && m.revised_value !== undefined && m.revised_value !== m.user_value && (
+                    <span style={{ color: '#047857', fontWeight: 650 }}>
+                      {' → '}
+                      {fmtNum(m.revised_value, 2)}
+                      {m.unit}
+                    </span>
+                  )}
                 </td>
                 <td className="bpl-mono bpl-muted">
                   {m.target_q25 !== null && m.target_q75 !== null
@@ -672,6 +825,82 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({ audit, analysis, projec
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 5. 360° FULL-PAPER STRUCTURAL ANATOMY ACROSS 110 ELITE PAPERS (5 TRACKS) */}
+      {/* ===================================================================== */}
+      {audit.all_groups_structural_summary && audit.all_groups_structural_summary.length > 0 && (
+        <section className="card bpl-section">
+          <div className="bpl-head-row">
+            <div>
+              <div className="bpl-kicker">
+                <Layers size={13} /> 360° 全文结构解剖 · 5 赛道对照（含 17 篇 Nature / Science / AI4Science 经典）
+              </div>
+              <h2 className="bpl-title">
+                {audit.overall_sample_n} 篇独立验证顶级论文的宏观结构与多维写作标准
+              </h2>
+            </div>
+            <span className="pill pill-ok">中位显式问句 0 句 · 图注五词重合 2.21%</span>
+          </div>
+
+          <div style={{ overflowX: 'auto', marginBottom: 14 }}>
+            <table className="data-table bpl-bench-table">
+              <thead>
+                <tr>
+                  <th>研究赛道</th>
+                  <th>篇数</th>
+                  <th>正文页 / 节</th>
+                  <th>引言 / 相关 / 方法 / 实验 / 讨论 (%)</th>
+                  <th>RW 位置（第2节 / 后置 / 引言内嵌）</th>
+                  <th>显式问句</th>
+                  <th>图注重合</th>
+                  <th>式后释义</th>
+                </tr>
+              </thead>
+              <tbody>
+                {audit.all_groups_structural_summary.map((g) => {
+                  const isActive = g.group_id === audit.matched_group;
+                  return (
+                    <tr key={g.group_id} style={isActive ? { background: '#f0fdf4' } : undefined}>
+                      <td>
+                        <strong>{g.label_zh}</strong>
+                        {isActive && <span className="pill pill-ok" style={{ marginLeft: 6 }}>当前匹配</span>}
+                      </td>
+                      <td className="bpl-mono">{g.n}</td>
+                      <td className="bpl-mono">
+                        {fmtNum(g.main_pages_med, 1)}页 / {fmtNum(g.sections_med, 0)}节
+                      </td>
+                      <td className="bpl-mono">
+                        {fmtNum(g.intro_pct, 1)} / {fmtNum(g.related_pct, 1)} / {fmtNum(g.method_pct, 1)} / {fmtNum(g.exp_pct, 1)} / {fmtNum(g.disc_pct, 1)}
+                      </td>
+                      <td className="bpl-mono">
+                        {fmtNum(g.rw_early_pct, 1)}% / {fmtNum(g.rw_late_pct, 1)}% / {fmtNum(g.rw_inline_pct, 1)}%
+                      </td>
+                      <td className="bpl-mono">{fmtNum(g.explicit_q_med, 0)} 句</td>
+                      <td className="bpl-mono">{fmtNum(g.caption_overlap_med, 2)}%</td>
+                      <td className="bpl-mono">{fmtNum(g.eq_unpack_med, 1)}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {audit.craft_codex_12d && audit.craft_codex_12d.length > 0 && (
+            <div>
+              <div className="bpl-subhead">十二维永久复用审改准则（CODEX 12D · 预提炼自 110 篇原论文）</div>
+              <div className="bpl-move-grid">
+                {audit.craft_codex_12d.map((c) => (
+                  <div key={c.id} className="bpl-move-card" style={{ padding: '10px 12px' }}>
+                    <div style={{ fontWeight: 650, fontSize: 12.5, marginBottom: 4 }}>{c.name_zh}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>{c.rule_zh}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>

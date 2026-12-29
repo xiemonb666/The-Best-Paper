@@ -141,7 +141,15 @@ def _load_benchmarks_safe() -> dict[str, Any] | None:
 
 
 def map_paper_type_to_group(paper_type: str) -> str:
+    try:
+        from paperstudio.corpus.benchmarks import map_paper_type_to_group as _bm_map
+
+        return _bm_map(paper_type)
+    except Exception:
+        pass
     pt = (paper_type or "").lower().strip()
+    if pt in ("ai_for_science", "nature", "science", "nature_science", "nature_science_ai4s", "ai4s"):
+        return "nature_science_ai4s"
     if pt in ("theory", "math", "statistics", "probability", "information_theory"):
         return "theory"
     if pt in ("architecture", "mechanism", "systems", "architecture_mechanism"):
@@ -833,11 +841,18 @@ def audit_against_best_paper_standard(
     paper_type: str = "overall",
     pdf_path: Path | None = None,
     benchmarks_data: dict[str, Any] | None = None,
+    revised_nodes: list[StructuralNode] | None = None,
+    revised_pdf_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Run complete deterministic Best-Paper Standard audit: IQR comparisons, Intro 6-slot diff,
-    5-Act curiosity curve, visual/layout reallocation blueprint, and sentence-by-sentence X-Ray."""
+    """Run complete deterministic Best-Paper Standard audit: IQR comparisons (Before & After Revised),
+    Intro 6-slot diff, 5-Act curiosity curve, visual/layout blueprint, and sentence-by-sentence X-Ray."""
     profile = measure_manuscript_full_profile(nodes, pdf_path=pdf_path)
-    xray = build_sentence_pull_xray(nodes)
+    revised_profile = (
+        measure_manuscript_full_profile(revised_nodes, pdf_path=revised_pdf_path)
+        if revised_nodes is not None
+        else None
+    )
+    xray = build_sentence_pull_xray(revised_nodes if revised_nodes is not None else nodes)
     bm = benchmarks_data or _load_benchmarks_safe()
 
     group_key = map_paper_type_to_group(paper_type)
@@ -850,6 +865,7 @@ def audit_against_best_paper_standard(
     target_curve = matched_group.get("act_tension_curve") or []
 
     um = profile["metrics"]
+    rm = revised_profile["metrics"] if revised_profile else None
 
     # Ordered high-impact metric specifications for the Benchmark Matrix
     metric_specs: list[tuple[str, str, str, str, str]] = [
@@ -915,6 +931,8 @@ def audit_against_best_paper_standard(
         else:
             diag = "当前文稿或参考样本中该指标未检出（例如未附 PDF 或正文无编号配图）。"
 
+        rval = rm.get(key) if rm else None
+        rstatus = _eval_band(rval, stat) if rm else None
         comparisons.append({
             "key": key,
             "label_zh": label_zh,
@@ -922,6 +940,8 @@ def audit_against_best_paper_standard(
             "unit": unit,
             "polarity": polarity,
             "user_value": _round_opt(uval, 2) if isinstance(uval, float) else uval,
+            "revised_value": _round_opt(rval, 2) if isinstance(rval, float) else rval,
+            "revised_status": rstatus,
             "target_q10": _round_opt(stat.get("q10"), 2) if stat else None,
             "target_q25": q25,
             "target_median": med,
@@ -932,13 +952,15 @@ def audit_against_best_paper_standard(
             "action_zh": action,
         })
 
-    # Intro 6-slot comparison with explicit word deltas
+    # Intro 6-slot comparison with explicit word deltas (Original + Revised vs Best-Paper Target)
     intro_slot_comparison = []
     intro_wc = max(0, int(um.get("intro_total_words") or 0))
     target_intro_med = (target_metrics.get("intro_total_words") or {}).get("median") or intro_wc
     for slot_key, slot_label in SLOT_LABELS_ZH.items():
         u_pct = profile["intro_slots_pct"].get(slot_key, 0.0)
         u_w = profile["intro_slots_words"].get(slot_key, 0)
+        r_pct = revised_profile["intro_slots_pct"].get(slot_key, 0.0) if revised_profile else None
+        r_w = revised_profile["intro_slots_words"].get(slot_key, 0) if revised_profile else None
         t_pct = float(target_slots.get(slot_key, 0.0)) if target_slots else 0.0
         target_w = round(float(target_intro_med) * t_pct / 100.0) if target_intro_med else 0
         intro_slot_comparison.append({
@@ -946,33 +968,38 @@ def audit_against_best_paper_standard(
             "label_zh": slot_label,
             "user_pct": u_pct,
             "user_words": u_w,
+            "revised_pct": r_pct,
+            "revised_words": r_w,
             "target_pct": round(t_pct, 1),
             "target_words_at_median": target_w,
             "delta_pct": round(u_pct - t_pct, 1),
         })
 
-    # 5-Act Curiosity Curve comparison + Drop-off Act Detection
+    # 5-Act Curiosity Curve comparison + Drop-off Act Detection (Original & Revised)
     act_comparison = []
     dropoff_acts = []
+    rev_acts = revised_profile["act_tension_curve"] if revised_profile else []
     for i, u_act in enumerate(profile["act_tension_curve"]):
         t_act = target_curve[i] if i < len(target_curve) else {}
         t_med = _round_opt(t_act.get("median_tension_per_1k"), 2)
         t_q25 = _round_opt(t_act.get("q25"), 2)
         t_q75 = _round_opt(t_act.get("q75"), 2)
         u_val = round(float(u_act["tension_per_1k"]), 2)
+        r_val = round(float(rev_acts[i]["tension_per_1k"]), 2) if i < len(rev_acts) else None
+        eval_val = r_val if r_val is not None else u_val
         if t_q25 is not None:
-            is_dropoff = (u_val < float(t_q25) * 0.85) or (u_val <= 0.1 and u_act["words"] > 200)
+            is_dropoff = (eval_val < float(t_q25) * 0.85) or (eval_val <= 0.1 and u_act["words"] > 200)
         else:
-            is_dropoff = u_val < 1.2 and u_act["words"] > 200
+            is_dropoff = eval_val < 1.2 and u_act["words"] > 200
         if is_dropoff:
             dropoff_acts.append({
                 "act": u_act["act"],
                 "label_zh": u_act["label_zh"],
                 "sections": u_act["sections"],
-                "user_tension_per_1k": u_val,
+                "user_tension_per_1k": eval_val,
                 "target_median": t_med,
                 "rescue_hint_zh": (
-                    f"{u_act['label_zh']}（涉及 {' / '.join(u_act['sections']) or '正文段'}）悬念与认知张力偏低（{_fmt(u_val, 2)} 次/千词"
+                    f"{u_act['label_zh']}（涉及 {' / '.join(u_act['sections']) or '正文段'}）悬念与认知张力偏低（{_fmt(eval_val, 2)} 次/千词"
                     + (f" vs 同类佳作中位 {_fmt(t_med, 2)}" if t_med is not None else "")
                     + "），读者极易在此段产生阅读疲劳。建议在节首植入一个未解疑问或反例检验，再展开正式推导。"
                 ),
@@ -980,6 +1007,7 @@ def audit_against_best_paper_standard(
         act_comparison.append({
             **u_act,
             "tension_per_1k": u_val,
+            "revised_tension_per_1k": r_val,
             "target_median_tension_per_1k": t_med,
             "target_q25": t_q25,
             "target_q75": t_q75,
@@ -1072,6 +1100,49 @@ def audit_against_best_paper_standard(
             "agent_action_zh": "逐条检查正文关键公式：在式前补充“此式要衡量/回答什么问题”的单句引导，在式后补充极限特例或主导项直觉，保持原数学符号与条件 100% 不变。",
         })
 
+    # 360-degree structural & deep craft laws from our 110-paper verified snapshot
+    structural_laws_group = ((bm or {}).get("structural_laws") or {}).get(group_key) or {}
+    craft_laws_group = ((bm or {}).get("craft_laws") or {}).get(group_key) or {}
+    all_groups_structural: list[dict[str, Any]] = []
+    if bm and isinstance(bm.get("groups"), dict) and isinstance(bm.get("structural_laws"), dict):
+        for g_id in ("overall", "nature_science_ai4s", "theory", "architecture_mechanism", "generative_vision", "llm_rl_empirical"):
+            g_obj = bm["groups"].get(g_id)
+            s_obj = bm["structural_laws"].get(g_id)
+            c_obj = (bm.get("craft_laws") or {}).get(g_id) or {}
+            if not g_obj or not s_obj:
+                continue
+            gm = g_obj.get("metrics") or {}
+            sb = s_obj.get("section_budget_pct") or {}
+            rw = s_obj.get("related_work_placement") or {}
+            all_groups_structural.append({
+                "group_id": g_id,
+                "label_zh": g_obj.get("label_zh", g_id),
+                "n": g_obj.get("n", 0),
+                "main_pages_med": (gm.get("main_body_pages") or {}).get("median"),
+                "sections_med": (gm.get("section_count_main") or {}).get("median"),
+                "intro_pct": (sb.get("intro_share_pct") or {}).get("median"),
+                "related_pct": (sb.get("related_work_share_pct") or {}).get("median"),
+                "method_pct": (sb.get("method_theory_share_pct") or {}).get("median"),
+                "exp_pct": (sb.get("experiments_results_share_pct") or {}).get("median"),
+                "disc_pct": (sb.get("discussion_conclusion_share_pct") or {}).get("median"),
+                "rw_early_pct": rw.get("early"),
+                "rw_late_pct": rw.get("late"),
+                "rw_inline_pct": rw.get("integrated_inline"),
+                "explicit_q_med": (gm.get("explicit_questions_main") or {}).get("median"),
+                "caption_overlap_med": (gm.get("caption_body_overlap_pct") or {}).get("median"),
+                "eq_unpack_med": (gm.get("equation_post_unpacking_pct") or {}).get("median"),
+                "limitations_pct": s_obj.get("explicit_limitations_pct"),
+                "abstract_words_med": (gm.get("abstract_words") or {}).get("median"),
+                "fig1_p12_pct": c_obj.get("intro_has_teaser_fig_pct"),
+            })
+    craft_codex_12d: list[dict[str, Any]] = []
+    try:
+        from paperstudio.corpus.benchmarks import CRAFT_CODEX_12D
+
+        craft_codex_12d = list(CRAFT_CODEX_12D)
+    except Exception:
+        craft_codex_12d = []
+
     return {
         "evidence_source": "computed",
         "matched_group": group_key,
@@ -1080,6 +1151,7 @@ def audit_against_best_paper_standard(
         "overall_sample_n": overall_group.get("n", 0),
         "benchmark_available": bool(bm),
         "profile": profile,
+        "revised_profile": revised_profile,
         "metric_comparisons": comparisons,
         "intro_slot_comparison": intro_slot_comparison,
         "act_tension_comparison": act_comparison,
@@ -1088,4 +1160,8 @@ def audit_against_best_paper_standard(
         "sentence_xray": xray,
         "core_laws": (bm or {}).get("core_laws", []),
         "benchmark_rates": target_rates,
+        "structural_laws": structural_laws_group,
+        "craft_laws": craft_laws_group,
+        "all_groups_structural_summary": all_groups_structural,
+        "craft_codex_12d": craft_codex_12d,
     }

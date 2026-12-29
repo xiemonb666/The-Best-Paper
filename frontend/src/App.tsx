@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
+import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
 import { LatexMacroContext, MathText } from './components/MathText';
@@ -40,6 +41,7 @@ import { PdfProofCanvas } from './components/PdfProofCanvas';
 import { SemanticFocusDiff } from './components/SemanticFocusDiff';
 import {
   buildCitationFixAgentPrompt,
+  buildMultiRefineAgentPrompt,
   buildSingleAgentPrompt,
   buildWholePaperAgentPrompt,
   copyTextToClipboard,
@@ -151,6 +153,8 @@ export default function App() {
   const [localToolsOpen, setLocalToolsOpen] = useState<boolean>(false);
   const [copiedWhole, setCopiedWhole] = useState<boolean>(false);
   const [copiedItemPid, setCopiedItemPid] = useState<string | null>(null);
+  const [selectedRefineIds, setSelectedRefineIds] = useState<Set<string>>(new Set());
+  const [copiedMulti, setCopiedMulti] = useState<boolean>(false);
 
   // Inline custom editing, regeneration, sign-off & PDF attach
   const [editingPid, setEditingPid] = useState<string | null>(null);
@@ -425,6 +429,38 @@ export default function App() {
     },
     [payload, proposalIndexMap, nodeMap, notify],
   );
+
+  const toggleRefineSelect = useCallback((pid: string) => {
+    setSelectedRefineIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  }, []);
+
+  const handleCopyMultiRefinePrompt = useCallback(async (): Promise<boolean> => {
+    if (!payload || selectedRefineIds.size === 0) return false;
+    const picked = proposals.filter((p) => selectedRefineIds.has(p.id));
+    if (picked.length === 0) return false;
+    const text = buildMultiRefineAgentPrompt({
+      selectedProposals: picked,
+      proposalIndexMap,
+      state: payload.state,
+      nodeMap,
+      exemplars: payload.exemplars,
+      analysis: payload.analysis,
+    });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedMulti(true);
+      window.setTimeout(() => setCopiedMulti(false), 2400);
+      notify(`已复制已选 ${picked.length} 处的联合继续精修指令（基于当前已改稿 + 贯穿全文上下文）`);
+    } else {
+      notify('复制失败，请检查浏览器剪贴板权限', true);
+    }
+    return ok;
+  }, [payload, proposals, selectedRefineIds, proposalIndexMap, nodeMap, notify]);
 
   const handleCopyWholePaperPrompt = useCallback(async (): Promise<boolean> => {
     if (!payload) return false;
@@ -1062,6 +1098,73 @@ export default function App() {
                 </div>
               )}
 
+              {/* Independent-Context Per-Edit Score Panel (1-Harness or 2-Harness per user config) */}
+              {(() => {
+                const editScore = payload?.per_edit_scores?.by_proposal_id?.[activeProposal.id];
+                const semAudit = ((payload?.analysis?.pipeline_trace as Record<string, unknown> | undefined)
+                  ?.semantic_audit_by_proposal as Record<string, Record<string, unknown>> | undefined)?.[activeProposal.id];
+                if (!editScore && !semAudit) return null;
+                const modeBadge = editScore
+                  ? payload?.per_edit_scores?.harness_count === 2
+                    ? '双 Harness 独立上下文评审'
+                    : '单 Harness 独立上下文评审'
+                  : '阶段 6 独立上下文复核';
+                const overall =
+                  editScore?.consensus_overall_score ??
+                  (typeof semAudit?.overall_edit_score === 'number' ? semAudit.overall_edit_score : null);
+                const dims = editScore?.consensus_dimensions;
+                return (
+                  <div
+                    style={{
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      marginBottom: 10,
+                      background: '#fafafa',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                      <span style={{ fontWeight: 650, color: 'var(--ink)' }}>{modeBadge}</span>
+                      {overall !== null && (
+                        <span
+                          className={`pill ${overall >= 8.2 ? 'pill-ok' : overall >= 7.0 ? 'pill-warn' : 'pill-red'}`}
+                          style={{ fontWeight: 700 }}
+                        >
+                          {overall.toFixed(1)} / 10
+                        </span>
+                      )}
+                    </div>
+                    {dims && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 5, fontSize: 11, color: 'var(--ink-soft)' }}>
+                        <span>保真 <b>{dims.scientific_fidelity.toFixed(1)}</b></span>
+                        <span>好奇心 <b>{dims.curiosity_and_pull.toFixed(1)}</b></span>
+                        <span>连贯 <b>{dims.coherence_fit.toFixed(1)}</b></span>
+                        <span>自然度 <b>{dims.voice_naturalness.toFixed(1)}</b></span>
+                        {editScore.harness_score_gap > 0 && (
+                          <span style={{ color: editScore.harness_score_gap >= 2 ? 'var(--crimson)' : 'var(--ink-soft)' }}>
+                            双端分差 {editScore.harness_score_gap.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {editScore ? (
+                      Object.entries(editScore.scores_by_harness).map(([hName, hRec]) => (
+                        <div key={hName} style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ink-mid)', marginTop: 3 }}>
+                          <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{hName}</span>（{hRec.overall_edit_score.toFixed(1)} · {hRec.verdict}）：{hRec.rationale_zh}
+                        </div>
+                      ))
+                    ) : (
+                      Boolean(semAudit?.explanation) && (
+                        <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ink-mid)' }}>
+                          {String(semAudit?.explanation ?? '')}
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Cross-Proposal Dependency Warning */}
               {missingPrereqs.length > 0 && (
                 <div className="dep-alert">
@@ -1539,17 +1642,48 @@ export default function App() {
           const meta = classifyProposal(p);
           const pg = p.source_anchors.find((a) => a.pdf_page)?.pdf_page;
           const isCopied = copiedItemPid === p.id;
+          const editScore = payload?.per_edit_scores?.by_proposal_id?.[p.id];
+          const semItem = ((payload?.analysis?.pipeline_trace as Record<string, unknown> | undefined)
+            ?.semantic_audit_by_proposal as Record<string, Record<string, unknown>> | undefined)?.[p.id];
+          const scoreVal =
+            editScore?.consensus_overall_score ??
+            (typeof semItem?.overall_edit_score === 'number' ? semItem.overall_edit_score : null);
+          const scoreModeLbl = editScore
+            ? `${payload?.per_edit_scores?.harness_count === 2 ? '双Harness' : '独立审'} ${scoreVal?.toFixed(1)}`
+            : scoreVal !== null
+              ? `复核 ${scoreVal.toFixed(1)}`
+              : null;
           return (
             <div
               key={`rat-${p.id}`}
               className={`rationale-card tone-${meta.tone} ${activeProposal?.id === p.id ? 'active' : ''}`}
             >
               <div className="rationale-card-head">
-                <span className={`dim-tag dim-tone-${meta.tone}`}>
-                  <i className={`mini-dot dot-tone-${meta.tone}`} />
-                  {String(idx).padStart(2, '0')} · {meta.shortLabel}
-                </span>
+                <label
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}
+                  title="勾选多处后可在顶部一键复制给 Agent 联合继续精修"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedRefineIds.has(p.id)}
+                    onChange={() => toggleRefineSelect(p.id)}
+                    style={{ margin: 0, accentColor: '#18181b', cursor: 'pointer' }}
+                  />
+                  <span className={`dim-tag dim-tone-${meta.tone}`}>
+                    <i className={`mini-dot dot-tone-${meta.tone}`} />
+                    {String(idx).padStart(2, '0')} · {meta.shortLabel}
+                  </span>
+                </label>
                 {pg && <span className="pill">P{pg}</span>}
+                {scoreModeLbl && (
+                  <span
+                    className={`pill ${(scoreVal ?? 0) >= 8.2 ? 'pill-ok' : (scoreVal ?? 0) >= 7 ? 'pill-warn' : 'pill-red'}`}
+                    title="独立上下文对话对本处改动的综合评分 (1–10)"
+                  >
+                    {scoreModeLbl}
+                  </span>
+                )}
                 <span className={`guard-dot dot-${p.guard_status}`} style={{ marginLeft: 'auto' }} title={`科学守卫: ${p.guard_status}`} />
               </div>
               <div
@@ -1711,8 +1845,19 @@ export default function App() {
                   <span>审阅包</span>
                 </button>
                 {exportMenuOpen && (
-                  <div className="more-dropdown" style={{ width: 256 }}>
-                    <div className="more-section-label">交给 ChatGPT / 同行讨论审阅</div>
+                  <div className="more-dropdown" style={{ width: 280 }}>
+                    <div className="more-section-label">Gate 1 · 修改前问题清单审批</div>
+                    <a
+                      href={`/api/projects/${activeId}/diagnosis-bundle.zip`}
+                      download
+                      className="more-item"
+                      style={{ textDecoration: 'none' }}
+                      onClick={() => setExportMenuOpen(false)}
+                    >
+                      <Download size={13} /> 问题审批包 (.zip · 先批再改)
+                    </a>
+                    <div className="more-divider" />
+                    <div className="more-section-label">Gate 2 · 改后对比包（给 ChatGPT / Codex / Gemini 讨论）</div>
                     <a
                       href={`/api/projects/${activeId}/review-bundle.zip`}
                       download
@@ -1720,7 +1865,7 @@ export default function App() {
                       style={{ textDecoration: 'none' }}
                       onClick={() => setExportMenuOpen(false)}
                     >
-                      <Download size={13} /> 完整审阅压缩包 (.zip)
+                      <Download size={13} /> 修改前后完整对比包 (.zip · 含逐条独立打分)
                     </a>
                     <a
                       href={`/api/projects/${activeId}/review-brief.md`}
@@ -1756,15 +1901,39 @@ export default function App() {
                 )}
               </div>
 
-              <button
-                type="button"
-                className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
-                onClick={handleCopyWholePaperPrompt}
-                title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
-              >
-                {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedWhole ? '已复制指令' : '复制 Agent 指令'}</span>
-              </button>
+              {selectedRefineIds.size > 0 ? (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${copiedMulti ? 'btn-ok' : 'btn-ink'}`}
+                    style={{ background: copiedMulti ? undefined : '#047857', borderColor: '#047857', color: '#fff' }}
+                    onClick={handleCopyMultiRefinePrompt}
+                    title="把已勾选的多处合并为一条连贯上下文指令，发给 Agent 在已改稿基础上继续精修"
+                  >
+                    {copiedMulti ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedMulti ? '已复制多选指令' : `复制已选 ${selectedRefineIds.size} 处精修`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '0 5px' }}
+                    title="清空多选"
+                    onClick={() => setSelectedRefineIds(new Set())}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
+                  onClick={handleCopyWholePaperPrompt}
+                  title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
+                >
+                  {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedWhole ? '已复制指令' : '复制 Agent 指令'}</span>
+                </button>
+              )}
             </>
           )}
 
@@ -1900,6 +2069,8 @@ export default function App() {
               exemplars={payload.exemplars}
               semanticAuditByPid={semanticAuditByPid}
               drawerOpen={drawerOpen}
+              selectedRefineIds={selectedRefineIds}
+              onToggleRefineSelect={toggleRefineSelect}
               onToggleDrawer={() => setDrawerOpen((v) => !v)}
               onSelectProposal={(pid, openDrw) => {
                 scrollToProposal(pid);
@@ -2361,6 +2532,7 @@ export default function App() {
             {payload.best_paper_audit && (
               <BestPaperCuriosityLab
                 audit={payload.best_paper_audit}
+                coherence={payload.coherence_audit}
                 analysis={analysis}
                 projectName={payload.state.project.name}
                 onCopyStandardPrompt={async () => {
@@ -2676,9 +2848,12 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 5: 11-Point Blind Reader Probe Lab */}
+        {/* TAB 5: Bidirectional Blind Review Report + 11-Point Blind Reader Probe Lab */}
         {activeId && payload && tab === 'blind' && (
           <div className="page-scroll">
+            {payload.blind_review_report && (
+              <BidirectionalBlindReportPanel report={payload.blind_review_report} />
+            )}
             <div className="card" style={{ marginBottom: 16 }}>
               <h3 style={{ marginTop: 0 }}>11 项盲读探针生成器（隔离遮式 / 遮段 / 午饭复述 / 48–72h 延迟记忆）</h3>
               <p className="diag-body">

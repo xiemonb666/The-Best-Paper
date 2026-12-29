@@ -296,6 +296,16 @@ def render_review_markdown(
                 lines.append(f"  - **{mv['title_zh']}**：{mv['target_zh']}")
         lines.append("")
 
+    coh_audit = (analysis or {}).get("coherence_audit") if isinstance(analysis, dict) else None
+    if isinstance(coh_audit, dict) and coh_audit.get("summary_zh"):
+        lines.append("## 零之二、合并全稿上下文连贯性审计（跨节贯穿核查）")
+        lines.append(f"- **连贯性结论**：{coh_audit['summary_zh']}")
+        for ta in coh_audit.get("ai_thread_audits", []):
+            lines.append(f"  - **{ta.get('thread_name', '')}** [`{ta.get('status', '')}`]：{ta.get('diagnosis_zh', '')} → {ta.get('fix_applied_zh', '')}")
+        for sm in coh_audit.get("seams", []):
+            lines.append(f"  - 接缝 [{sm.get('severity', '')}] `{sm.get('section_title', '')}`：{sm.get('description_zh', '')}")
+        lines.append("")
+
     if analysis and analysis.get("narrative"):
         nar = analysis["narrative"]
         lines.append("## 一、全文科学叙事、好奇心牵引力与审稿人视角总览")
@@ -418,7 +428,19 @@ def render_review_markdown(
             )
         sem = sem_map.get(p.get("id"))
         if sem:
-            lines.append(f"- **阶段 6 独立对抗语义复核 (`{sem.get('verdict')}`)**：{sem.get('explanation', '')}")
+            score_bits = []
+            if sem.get("overall_edit_score") is not None:
+                score_bits.append(f"综合 {sem['overall_edit_score']}/10")
+            if sem.get("scientific_fidelity_score") is not None:
+                score_bits.append(f"保真 {sem['scientific_fidelity_score']}")
+            if sem.get("curiosity_and_pull_score") is not None:
+                score_bits.append(f"好奇心 {sem['curiosity_and_pull_score']}")
+            if sem.get("coherence_fit_score") is not None:
+                score_bits.append(f"连贯 {sem['coherence_fit_score']}")
+            if sem.get("voice_naturalness_score") is not None:
+                score_bits.append(f"自然度 {sem['voice_naturalness_score']}")
+            score_str = f"（{' · '.join(score_bits)}）" if score_bits else ""
+            lines.append(f"- **独立上下文逐条评审 (`{sem.get('verdict')}`){score_str}**：{sem.get('explanation', '')}")
 
         if orig_text:
             lines.append("")
@@ -435,11 +457,92 @@ def render_review_markdown(
         lines.append("")
 
     lines.append("---")
-    lines.append("## 四、给 ChatGPT / 合作者审阅讨论的引导问题")
-    lines.append("请以严格的顶会审稿人与领域同行视角，帮我逐条把关上述修改方案：")
-    lines.append("1. 哪些修改真正提升了科学趣味、公式主次清晰度或配图说服力，值得直接采用？")
-    lines.append("2. 哪些修改可能无意间扩大/收窄了定理假设、改变了量词或引入了不必要的修辞？")
-    lines.append("3. 还有哪些隐藏的论证漏洞、图表数据问题或参考文献风险尚未被指出？")
+    lines.append("## 四、给 ChatGPT / Codex / Gemini 审阅讨论修改前后优势的引导指令")
+    lines.append("你可以将本压缩包（或本 Markdown + `original_manuscript/` + `revised_manuscript/` + `per_edit_independent_scores.json`）直接发给 ChatGPT、Codex、Gemini 或合作者，并附上以下问题：")
+    lines.append("1. **逐条对比改前 vs 改后优势**：哪些修改真正提升了科学好奇心、公式主次清晰度、配图可读性或跨节连贯性？")
+    lines.append("2. **独立打分与分歧核查**：对独立上下文评分低于 8 分或存在双 Harness 分歧的条目，应保留原稿、微调改写还是彻底回退？")
+    lines.append("3. **科学严谨一票否决**：是否有任何一处改写无意间扩大/收窄了定理假设、改变了量词顺序、破坏了指代（如 `such a concept`）或引入了 AI 助教腔？")
+    lines.append("4. **遗漏缺口**：原稿是否还存在尚未指出的论证漏洞、图表数据偏差或文献风险？")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_diagnosis_plan_markdown(
+    state_dict: dict[str, Any],
+    analysis: dict[str, Any] | None = None,
+    plan: dict[str, Any] | None = None,
+    citation_audit: dict[str, Any] | None = None,
+) -> str:
+    """Render Gate-1 pre-edit diagnosis & approval plan markdown (NO manuscript edits applied yet)."""
+    proj = state_dict["project"]
+    proposals = state_dict.get("proposals", [])
+    issues = (plan or {}).get("issues") or []
+    lines: list[str] = [
+        f"# Paper Studio · 修改前全量问题诊断与审批清单：{proj['name']}",
+        "",
+        "> **当前阶段：Gate 1（仅诊断与列问题，尚未修改论文正文）**。",
+        "> 请审阅下方全部问题与拟修改方向（可直接在对话中审批，或编辑 `01_APPROVAL_PLAN.json` 的 `approved` 字段后交回执行优化）。",
+        "",
+        f"- **项目名称**：`{proj['name']}` | **格式**：`{proj['format']}` | **入口文件**：`{proj['entrypoint']}`",
+        f"- **已检出问题 / 待审批项**：`{len(issues) or len(proposals)}` 项",
+        "",
+    ]
+    if plan and plan.get("executive_summary_zh"):
+        lines.append("## 一、全稿 360° 诊断总览（协作复核）")
+        if plan.get("collaboration_mode"):
+            mode_zh = "双 Harness 双模型协作" if plan["collaboration_mode"] == "dual_harness_two_model" else "单 Harness 双独立会话协作"
+            lines.append(
+                f"- **诊断协作模式**：`{mode_zh}`（初审 `{plan.get('diagnostician_harness', '')}` ↔ 复核 `{plan.get('peer_reviewer_harness', '')}`）"
+            )
+        lines.append(plan["executive_summary_zh"])
+        if plan.get("peer_review_summary_zh"):
+            lines.append(f"- **独立复核意见**：{plan['peer_review_summary_zh']}")
+        if plan.get("peer_disagreements_zh"):
+            lines.append("- **双方分歧（供您审批拍板）**：")
+            for dg in plan["peer_disagreements_zh"]:
+                lines.append(f"  - {dg}")
+        lines.append("")
+    bpa = (analysis or {}).get("best_paper_audit") or {}
+    if bpa.get("summary_zh"):
+        lines.append("## 二、对标顶级 Best Paper 标准的结构与好奇心体检")
+        lines.append(bpa["summary_zh"])
+        lines.append("")
+    if citation_audit:
+        lines.append("## 三、参考文献初步核查")
+        lines.append(
+            f"- BibTeX `{citation_audit.get('total_bib_entries', 0)}` 条 | 正文引用 `{citation_audit.get('total_cited_keys', 0)}` 条 | "
+            f"未定义键 `{len(citation_audit.get('undefined_keys', []))}` | 疑似问题 `{citation_audit.get('mismatch_count', 0) + citation_audit.get('suspect_hallucination_count', 0)}`"
+        )
+        lines.append("")
+
+    lines.append("## 四、逐项问题清单与拟修改方向（请逐条勾选同意 / 跳过）")
+    lines.append("")
+    if issues:
+        for idx, it in enumerate(issues, 1):
+            lines.append(f"### [{it.get('issue_id', f'ISS-{idx:02d}')}] ({it.get('severity', 'medium').upper()} · {it.get('issue_dimension', '')}) {it.get('title', '')}")
+            lines.append(f"- **所在章节**：{it.get('section_title') or '未标注'}")
+            lines.append(f"- **问题诊断**：{it.get('why_problem_zh', '')}")
+            lines.append(f"- **拟优化方向（待您同意后执行）**：{it.get('proposed_direction_zh', '')}")
+            if it.get("guard_conditions"):
+                lines.append(f"- **不可动科学边界**：{'；'.join(it['guard_conditions'])}")
+            if it.get("target_quote"):
+                lines.append(f"- **原稿定位摘录**：`{it['target_quote'][:240]}`")
+            lines.append("")
+    else:
+        for idx, p in enumerate(proposals, 1):
+            lines.append(f"### [ISS-{idx:02d}] ({p.get('severity', 'medium').upper()} · {p.get('issue_dimension', p.get('category', ''))}) {p.get('title', '')}")
+            lines.append(f"- **所在章节**：{p.get('section_title') or '未标注'}")
+            lines.append(f"- **问题诊断**：{p.get('why_hard_to_read', '')}")
+            lines.append(f"- **拟优化方向**：{p.get('how_revised', '')}")
+            if p.get("guard_conditions"):
+                lines.append(f"- **不可动科学边界**：{'；'.join(p['guard_conditions'])}")
+            lines.append("")
+
+    lines.append("---")
+    lines.append("## 五、审批回复方式")
+    lines.append("1. 回复 **“同意全部，开始优化”** —— 按上述全部问题执行全稿连贯优化；")
+    lines.append("2. 回复 **“同意优化，但跳过 ISS-04、ISS-09，并加强 Section 2 公式直觉”** —— 按定制清单执行；")
+    lines.append("3. 可先将本审批包发给 ChatGPT / Codex / Gemini 讨论优先级后再确认开工。")
     lines.append("")
     return "\n".join(lines)
 
@@ -829,6 +932,11 @@ def create_app(
             citation_audit_dict = None
 
         best_paper_audit_dict: dict[str, Any] | None = None
+        mv_prev_for_audit = None
+        try:
+            mv_prev_for_audit = svc.get_merged_view(project_id, mode="preview")
+        except Exception:
+            mv_prev_for_audit = None
         try:
             from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
 
@@ -838,19 +946,60 @@ def create_app(
             )
             pdf_dir = Path(st.project.project_dir) / "artifacts" / "pdf"
             before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
+            after_pdf = next((p for p in (pdf_dir / "after_preview.pdf", pdf_dir / "after_accepted.pdf") if p.is_file()), None)
+            revised_nodes = None
+            if mv_prev_for_audit and st.proposals:
+                by_id = {b.node_id: b.text for b in mv_prev_for_audit.blocks}
+                revised_nodes = [n.model_copy(update={"text": by_id.get(n.id, n.text)}) for n in st.nodes]
             best_paper_audit_dict = audit_against_best_paper_standard(
                 st.nodes,
                 paper_type=p_type,
                 pdf_path=before_pdf,
+                revised_nodes=revised_nodes,
+                revised_pdf_path=after_pdf,
             )
         except Exception:
             best_paper_audit_dict = (analysis or {}).get("best_paper_audit")
+
+        coherence_audit_dict: dict[str, Any] | None = None
+        try:
+            from paperstudio.editorial.coherence import audit_merged_manuscript_coherence, build_coherence_charter
+
+            mv_prev = mv_prev_for_audit or svc.get_merged_view(project_id, mode="preview")
+            charter = build_coherence_charter(st.nodes, (analysis or {}).get("narrative"), best_paper_audit_dict)
+            coherence_audit_dict = audit_merged_manuscript_coherence(
+                st.nodes, mv_prev, st.proposals, st.dependencies, charter=charter
+            )
+            saved_coh = (analysis or {}).get("coherence_audit")
+            if isinstance(saved_coh, dict):
+                if saved_coh.get("ai_thread_audits"):
+                    coherence_audit_dict["ai_thread_audits"] = saved_coh["ai_thread_audits"]
+                    coherence_audit_dict["evidence_source"] = "hybrid"
+                if saved_coh.get("stitch_proposals_added"):
+                    coherence_audit_dict["stitch_proposals_added"] = saved_coh["stitch_proposals_added"]
+        except Exception:
+            coherence_audit_dict = (analysis or {}).get("coherence_audit")
+
+        blind_report_dict: dict[str, Any] | None = None
+        try:
+            from paperstudio.eval.blind_lab import load_blind_review_report
+
+            blind_report_dict = load_blind_review_report(Path(st.project.project_dir))
+        except Exception:
+            blind_report_dict = None
+
+        diagnosis_plan_dict = PaperAnalysisPipeline.load_diagnosis_plan(st.project.project_dir)
+        per_edit_scores_dict = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
 
         return {
             "state": st.model_dump(mode="json"),
             "metrics": metrics,
             "analysis": analysis,
             "best_paper_audit": best_paper_audit_dict,
+            "coherence_audit": coherence_audit_dict,
+            "blind_review_report": blind_report_dict,
+            "diagnosis_plan": diagnosis_plan_dict,
+            "per_edit_scores": per_edit_scores_dict,
             "citation_audit": citation_audit_dict,
             "exemplars": exemplars_map,
             "pdf_renders": pdf_pages,
@@ -1237,13 +1386,23 @@ def create_app(
                     indent=2,
                 ).encode("utf-8"),
             )
+            for rel_path, old_text in sorted(orig_by_path.items()):
+                clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
+                if ".." not in Path(clean_rel).parts:
+                    zf.writestr(f"original_manuscript/{clean_rel}", old_text.encode("utf-8"))
             for rel_path, new_text in sorted(mv.files.items()):
                 clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
                 if ".." not in Path(clean_rel).parts:
                     zf.writestr(f"revised_manuscript/{clean_rel}", new_text.encode("utf-8"))
+            per_edit_p = pdir / "artifacts" / "analysis" / "per_edit_scores.json"
+            if per_edit_p.is_file():
+                zf.write(per_edit_p, "per_edit_independent_scores.json")
             std_md = Path(__file__).resolve().parent.parent.parent / "BEST_PAPER_WRITING_STANDARD.zh-CN.md"
             if std_md.is_file():
                 zf.write(std_md, "BEST_PAPER_WRITING_STANDARD.zh-CN.md")
+            blind_p = pdir / "artifacts" / "blind" / "bidirectional_report.json"
+            if blind_p.is_file():
+                zf.write(blind_p, "bidirectional_blind_review.json")
             for pdf_rel, arc_name in (
                 (pdir / "artifacts" / "pdf" / "before.pdf", "pdfs/original.pdf"),
                 (pdir / "artifacts" / "pdf" / "original.pdf", "pdfs/original.pdf"),
@@ -1252,6 +1411,64 @@ def create_app(
             ):
                 if pdf_rel.is_file() and arc_name not in zf.namelist():
                     zf.write(pdf_rel, arc_name)
+
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f"attachment; filename=\"{zip_name}\"; filename*=UTF-8''{quote(zip_name)}"},
+        )
+
+    @app.get("/api/projects/{project_id}/diagnosis-bundle.zip")
+    def download_diagnosis_plan_bundle_zip(project_id: str) -> Response:
+        """Export Gate-1 Pre-Edit Diagnosis & Approval Review Bundle (lists ALL issues for approval BEFORE editing)."""
+        st, _, st_dict, _, analysis, cit_dict, _, _ = _build_review_payload(project_id, mode="preview")
+        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
+        zip_name = f"{safe_stem}_diagnosis_approval_bundle.zip"
+        pdir = Path(st.project.project_dir)
+        plan = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
+        if not plan:
+            # Synthesize structured approval checklist from current proposals/findings
+            plan = {
+                "workflow_stage": "diagnose_only",
+                "approval_status": "pending_user_approval",
+                "executive_summary_zh": ((analysis or {}).get("narrative") or {}).get("reader_journey_summary", ""),
+                "issues": [
+                    {
+                        "issue_id": f"ISS-{idx:02d}",
+                        "proposal_id": p.get("id"),
+                        "section_title": p.get("section_title", ""),
+                        "issue_dimension": p.get("issue_dimension", p.get("category", "")),
+                        "severity": p.get("severity", "medium"),
+                        "title": p.get("title", ""),
+                        "why_problem_zh": p.get("why_hard_to_read", ""),
+                        "proposed_direction_zh": p.get("how_revised", ""),
+                        "guard_conditions": p.get("guard_conditions", []),
+                        "approved": True,
+                    }
+                    for idx, p in enumerate(st_dict.get("proposals", []), 1)
+                ],
+            }
+        plan_md = render_diagnosis_plan_markdown(st_dict, analysis, plan, cit_dict)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("00_DIAGNOSIS_PLAN_FOR_APPROVAL.md", plan_md.encode("utf-8"))
+            zf.writestr("01_APPROVAL_PLAN.json", json.dumps(plan, ensure_ascii=False, indent=2).encode("utf-8"))
+            zf.writestr(
+                "02_360_BENCHMARK_AUDIT.json",
+                json.dumps((analysis or {}).get("best_paper_audit") or {}, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+            zf.writestr("03_CITATION_AUDIT.json", json.dumps(cit_dict or {}, ensure_ascii=False, indent=2).encode("utf-8"))
+            for sf in st.files:
+                for obj_p in (pdir / "objects" / "sha256" / sf.sha256, pdir / "objects" / sf.sha256):
+                    if obj_p.is_file():
+                        clean_rel = sf.path.lstrip("/\\").replace("\\", "/")
+                        if ".." not in Path(clean_rel).parts:
+                            zf.writestr(f"original_manuscript/{clean_rel}", obj_p.read_bytes())
+                        break
+            for pdf_rel in (pdir / "artifacts" / "pdf" / "before.pdf", pdir / "artifacts" / "pdf" / "original.pdf"):
+                if pdf_rel.is_file():
+                    zf.write(pdf_rel, "pdfs/original.pdf")
+                    break
 
         return Response(
             content=buf.getvalue(),

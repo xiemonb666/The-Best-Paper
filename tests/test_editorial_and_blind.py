@@ -326,7 +326,7 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
                 next_day_lab_question="", checkpoints=[], narrative_routes=[], good_paragraphs_to_keep=[],
             )
         if task == "stage5_proposals":
-            assert prompt_version == "v5.0" and "figure_visual" in prompt
+            assert prompt_version == "v6.2" and "figure_visual" in prompt
             assert "8 to 16" in prompt and kwargs["images"] == []
             return schema(proposals=[item.model_dump(exclude={"exemplar_ids"})])
         assert task.startswith("regen_")
@@ -525,6 +525,8 @@ def test_exhaustive_pipeline_preserves_tail_and_resolves_wave_dependencies(tmp_p
         assert "data veracity" in prompt and "truncated zeros" in prompt
         if task == "stage5_wave_a":
             return schema(proposals=[a], audited_node_ids=[n.id for n in nodes if f"[{n.id}]" in digests[-1]])
+        if task == "stage5b_coherence_stitch":
+            return schema(coherence_summary_zh="全稿连贯一致。", thread_audits=[], stitch_proposals=[])
         assert task == "stage5_wave_b" and "W1-term" in prompt
         return schema(proposals=[duplicate, b])
 
@@ -533,7 +535,7 @@ def test_exhaustive_pipeline_preserves_tail_and_resolves_wave_dependencies(tmp_p
     assert cfg.analysis_depth == "exhaustive" and cfg.max_requests == 30
     with patch.object(ProviderGateway, "run", side_effect=respond):
         result = PaperAnalysisPipeline().run(svc, project.id, cfg)
-    assert len(calls) == 5 and calls[-1] == ("reviewer", "stage6_semantic_audit")
+    assert len(calls) == 6 and calls[-2] == ("primary", "stage5b_coherence_stitch") and calls[-1] == ("reviewer", "stage6_semantic_audit")
     assert len(digests) == 2 and "END-OF-LONG-PARAGRAPH" in digests[0]
     front, back = result.pipeline_trace["stage5_waves"]
     assert front["reported_audited_node_ids"] == front["node_ids"] and not front["unconfirmed_node_ids"]

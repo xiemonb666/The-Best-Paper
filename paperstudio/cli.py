@@ -98,6 +98,90 @@ def open_paper(
 
 
 @app.command()
+def diagnose(
+    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
+    model: str = typer.Option("offline", "--model", help="模型名称"),
+    harnesses: int = typer.Option(1, "--harnesses", help="诊断协作模式：1（单 Harness 两独立会话协作，默认）或 2（双 Harness 双模型协作）"),
+    peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二协作 Harness"),
+    peer_model: str = typer.Option("", "--peer-model", help="第二协作 Harness 模型名称"),
+    base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
+    paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems | nature_science_ai4s"),
+    domain: str = typer.Option("auto", "--domain", help="研究领域"),
+    venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
+    consent: bool = typer.Option(False, "--consent", help="显式同意发送稿件至所选模型"),
+    timeout: float = typer.Option(240.0, "--timeout", help="单阶段超时时间（秒）"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """Gate 1 · 仅诊断列全量问题与优化方向（支持单 Harness 双会话 / 双 Harness 协作复核，暂不改正文），待审批后再优化。"""
+    svc, pid = _load_service_and_project(project_dir)
+    use_dual = harnesses >= 2 and peer_provider != "none"
+    cfg = AnalysisConfig(
+        workflow_stage="diagnose_only",
+        provider=provider,  # type: ignore[arg-type]
+        model=model,
+        peer_provider=peer_provider if use_dual else "none",  # type: ignore[arg-type]
+        peer_model=peer_model if use_dual else "",
+        review_harness_mode="dual_harness" if use_dual else "single_harness",
+        base_url=base_url,
+        paper_type=paper_type,
+        domain=domain,
+        venue=venue,
+        consent_granted=consent,
+        run_semantic_audit=True,
+        timeout_seconds=timeout,
+    )
+    pipe = PaperAnalysisPipeline()
+    outcome = pipe.run(
+        svc,
+        pid,
+        cfg,
+        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
+    )
+    if json_out:
+        typer.echo(outcome.model_dump_json(indent=2))
+    else:
+        console.print(f"[green]✓ Gate 1 诊断清单已生成（正文未改动）[/green]：共 {outcome.proposals_count} 项待审批问题")
+        console.print(f"  审批清单路径: {project_dir / 'artifacts' / 'analysis' / 'diagnosis_plan.json'}")
+        console.print("  下一步：审阅并同意后，运行 `paperstudio analyze` 执行全稿连贯优化。")
+
+
+@app.command("score-edits")
+def score_edits_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    provider: str = typer.Option("codex_cli", "--provider", help="主独立复核 Harness"),
+    model: str = typer.Option("gpt-6.3-astra", "--model", help="主独立复核模型"),
+    harnesses: int = typer.Option(1, "--harnesses", help="独立上下文复核 Harness 数量：1（默认单 Harness 独立会话）或 2（仅用户明确要求双 Harness 时）"),
+    peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二独立 Harness"),
+    peer_model: str = typer.Option("", "--peer-model", help="第二独立 Harness 模型名称"),
+    consent: bool = typer.Option(False, "--consent", help="显式同意发送稿件至所选模型"),
+    timeout: float = typer.Option(240.0, "--timeout"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """使用全新独立上下文对话，对每一处修改进行独立逐条打分（按配置支持 1-Harness 或 2-Harness）。"""
+    svc, pid = _load_service_and_project(project_dir)
+    dual = harnesses >= 2 and peer_provider != "none"
+    cfg = AnalysisConfig(
+        provider=provider,  # type: ignore[arg-type]
+        model=model,
+        peer_provider=peer_provider if dual else "none",  # type: ignore[arg-type]
+        peer_model=peer_model if dual else "",
+        review_harness_mode="dual_harness" if dual else "single_harness",
+        consent_granted=consent,
+        timeout_seconds=timeout,
+    )
+    report = PaperAnalysisPipeline().score_edits_independently(svc, pid, cfg, dual_harness=dual)
+    if json_out:
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        console.print(
+            f"[green]✓ 独立上下文逐条打分完成[/green]：模式 `{report['review_harness_mode']}` "
+            f"({report['harness_count']} Harness) | 共评 {report['total_edits_scored']} 处 | "
+            f"均分 {report['overall_mean_score']}/10 | 科学保真失败 {report['factual_fail_count']}"
+        )
+
+
+@app.command()
 def analyze(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),

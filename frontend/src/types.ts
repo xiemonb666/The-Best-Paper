@@ -386,6 +386,8 @@ export interface BestPaperMetricComparison {
   unit: string;
   polarity: string;
   user_value: number | null;
+  revised_value?: number | null;
+  revised_status?: 'in_band' | 'above_band' | 'below_band' | 'missing' | null;
   target_q10: number | null;
   target_q25: number | null;
   target_median: number | null;
@@ -425,6 +427,8 @@ export interface BestPaperAuditReport {
     label_zh: string;
     user_pct: number;
     user_words: number;
+    revised_pct?: number | null;
+    revised_words?: number | null;
     target_pct: number;
     target_words_at_median: number;
     delta_pct: number;
@@ -434,6 +438,7 @@ export interface BestPaperAuditReport {
     label_zh: string;
     words: number;
     tension_per_1k: number;
+    revised_tension_per_1k?: number | null;
     question_count: number;
     sections: string[];
     target_median_tension_per_1k: number | null;
@@ -497,6 +502,156 @@ export interface BestPaperAuditReport {
     when_to_break_law_zh: string;
   }>;
   benchmark_rates?: Record<string, number | null>;
+  structural_laws?: Record<string, unknown>;
+  craft_laws?: Record<string, unknown>;
+  all_groups_structural_summary?: Array<{
+    group_id: string;
+    label_zh: string;
+    n: number;
+    main_pages_med: number | null;
+    sections_med: number | null;
+    intro_pct: number | null;
+    related_pct: number | null;
+    method_pct: number | null;
+    exp_pct: number | null;
+    disc_pct: number | null;
+    rw_early_pct: number | null;
+    rw_late_pct: number | null;
+    rw_inline_pct: number | null;
+    explicit_q_med: number | null;
+    caption_overlap_med: number | null;
+    eq_unpack_med: number | null;
+    limitations_pct: number | null;
+    abstract_words_med: number | null;
+    fig1_p12_pct: number | null;
+  }>;
+  craft_codex_12d?: Array<{
+    id: string;
+    name_zh: string;
+    rule_zh: string;
+  }>;
+}
+
+export interface CoherenceAuditReport {
+  evidence_source: string;
+  coherence_verdict: 'coherent' | 'minor_seams' | 'fragmented' | string;
+  coherence_score_pct: number;
+  summary_zh: string;
+  ai_summary_zh?: string;
+  stitch_proposals_added?: number;
+  before_vs_after_continuity: Record<string, number | number[] | null>;
+  threads: Array<{
+    thread_id: string;
+    label_zh: string;
+    proposal_count: number;
+    sections: string[];
+  }>;
+  seams: Array<{
+    seam_type: string;
+    severity: string;
+    section_title: string;
+    node_id: string;
+    description_zh: string;
+    fix_hint_zh: string;
+  }>;
+  ai_thread_audits?: Array<{
+    thread_name: string;
+    status: 'continuous' | 'minor_seam' | 'broken' | string;
+    diagnosis_zh: string;
+    fix_applied_zh: string;
+  }>;
+}
+
+export interface BidirectionalBlindReport {
+  evidence_channel: string;
+  evidence_disclosure_zh: string;
+  manuscript_label: string;
+  evaluated_at: string;
+  total_blind_judgments: number;
+  total_bidirectional_pairs: number;
+  bidirectional_counts: Record<string, number>;
+  by_model: Record<
+    string,
+    {
+      total_judgments: number;
+      revised_wins: number;
+      original_wins: number;
+      ties: number;
+      revised_factual_fails: number;
+      consistent_revised_pairs?: number;
+      position_flip_pairs?: number;
+    }
+  >;
+  dimension_summary: Array<{
+    dimension: string;
+    label_zh: string;
+    n: number;
+    original_mean: number;
+    revised_mean: number;
+    delta: number;
+  }>;
+  pair_verdicts: Array<{
+    model_family: string;
+    role_id: string;
+    role_name_zh: string;
+    forward_winner: string | null;
+    swapped_winner: string | null;
+    bidirectional_verdict: string;
+    revised_factual_pass_both: boolean;
+    summary_zh: string;
+    remaining_flaws_zh: string;
+  }>;
+  factual_vetoes: Array<Record<string, unknown>>;
+  leakage_warnings: Array<Record<string, unknown>>;
+}
+
+export interface PerEditScoreRecord {
+  proposal_id: string;
+  title: string;
+  kind: string;
+  section_title: string;
+  scientific_fidelity_pass_all: boolean;
+  consensus_overall_score: number;
+  consensus_dimensions: {
+    scientific_fidelity: number;
+    curiosity_and_pull: number;
+    coherence_fit: number;
+    voice_naturalness: number;
+  };
+  harness_score_gap: number;
+  verdicts: Record<string, string>;
+  scores_by_harness: Record<
+    string,
+    {
+      scientific_fidelity_pass: boolean;
+      scientific_fidelity_score: number;
+      curiosity_and_pull_score: number;
+      coherence_fit_score: number;
+      voice_naturalness_score: number;
+      overall_edit_score: number;
+      verdict: string;
+      rationale_zh: string;
+    }
+  >;
+}
+
+export interface PerEditScoreReport {
+  evidence_channel: string;
+  review_harness_mode: 'single_harness_isolated' | 'dual_harness_isolated' | string;
+  harness_count: number;
+  harnesses: Array<{
+    harness_label: string;
+    summary_zh: string;
+    scored_count: number;
+    mean_overall: number;
+    factual_fails: number;
+  }>;
+  total_edits_scored: number;
+  overall_mean_score: number;
+  factual_fail_count: number;
+  disagreements_or_flags: string[];
+  by_proposal_id: Record<string, PerEditScoreRecord>;
+  edits: PerEditScoreRecord[];
 }
 
 export interface FullProjectPayload {
@@ -504,6 +659,10 @@ export interface FullProjectPayload {
   metrics: Record<string, number | string>;
   analysis: AnalysisArtifact | null;
   best_paper_audit?: BestPaperAuditReport | null;
+  coherence_audit?: CoherenceAuditReport | null;
+  blind_review_report?: BidirectionalBlindReport | null;
+  diagnosis_plan?: Record<string, unknown> | null;
+  per_edit_scores?: PerEditScoreReport | null;
   citation_audit?: CitationAuditReport | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {

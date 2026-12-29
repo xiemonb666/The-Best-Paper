@@ -40,7 +40,14 @@ intro_avg_para_words first_tension_word_offset first_tension_intro_pct first_vis
 main_body_figures main_body_tables words_per_figure pages_per_figure fig1_page fig1_area_pct
 fig1_width_pct avg_fig_area_pct caption_words_median max_visual_drought_pages tension_per_1k_words
 explicit_questions_main section_bridge_rate_pct equation_count_main equation_pre_motivation_pct
-short_punch_sentence_pct long_sentence_pct sentence_length_cv""".split()
+short_punch_sentence_pct long_sentence_pct sentence_length_cv
+appendix_pages appendix_ratio_pct section_count_main first_core_contribution_page_frac theorem_env_count_main
+abstract_words abstract_sentences multipanel_figure_pct caption_takeaway_rate_pct caption_body_overlap_pct
+equations_per_1k_words equation_post_unpacking_pct para_words_median has_appendix_pct explicit_limitations_pct
+has_algorithm_box_pct abstract_has_quant_result_pct abstract_has_contrast_turn_pct intro_has_teaser_fig_pct
+intro_has_contribution_bullets_pct intro_has_roadmap_pct concrete_example_or_analogy_rate_pct paradox_or_puzzle_rate_pct
+hedging_per_1k_words defensive_phrase_per_1k_words hype_claim_per_1k_words active_we_per_1k_words passive_voice_per_1k_words
+related_work_share_pct method_theory_share_pct experiments_results_share_pct discussion_conclusion_share_pct""".split()
 )
 
 
@@ -62,9 +69,9 @@ def test_snapshot_is_finite_and_matches_pinned_catalogs():
                 rejected.add(rec["id"])
     assert len(rejected) == 19
     assert set(PROV["excluded_non_curated_ids"]) == rejected
-    assert len(PAPERS) == len(MANIFEST) == PROV["total_pdfs_measured"] == 53
+    assert len(PAPERS) == len(MANIFEST) == PROV["total_pdfs_measured"] == 110
     assert not PROV["unavailable_pdfs"]
-    assert len({m["sha256"] for m in MANIFEST}) == 53
+    assert len({m["sha256"] for m in MANIFEST}) == 110
     assert approved.keys() == PAPERS.keys() == {m["id"] for m in MANIFEST}
     assert rejected.isdisjoint(PAPERS)
     for m in MANIFEST:
@@ -106,6 +113,7 @@ def test_disjoint_groups():
         "architecture_mechanism",
         "generative_vision",
         "llm_rl_empirical",
+        "nature_science_ai4s",
     }
     assert set(GROUPS["overall"]["paper_ids"]) == PAPERS.keys()
     assigned = [i for k, g in GROUPS.items() if k != "overall" for i in g["paper_ids"]]
@@ -150,7 +158,7 @@ def test_paper_arithmetic_and_missingness(i):
         len(figures) == p["main_body_figures"]
         and len(p["tables"]) == p["main_body_tables"]
     )
-    first = figures.get("1", {})
+    first = figures.get("1", figures.get("1.1", {}))
     assert p["fig1_page"] == first.get("page")
     assert p["fig1_width_pct"] == first.get("width_pct")
     assert p["fig1_area_pct"] == first.get("area_pct")
@@ -276,6 +284,16 @@ def test_real_section_and_caption_boundaries():
         ("algorithm", "llm_rl_empirical"),
         ("LLM", "llm_rl_empirical"),
         ("rl", "llm_rl_empirical"),
+        *(
+            (alias, "nature_science_ai4s")
+            for alias in (
+                "nature",
+                "science",
+                "nature_science",
+                "ai_for_science",
+                "AI4Science",
+            )
+        ),
         ("auto", "overall"),
         ("unknown", "overall"),
         ("", "overall"),
@@ -371,7 +389,11 @@ def test_handbook_is_generated_from_snapshot():
     text = (ROOT / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf8")
     assert text == render_handbook(SNAP)
     assert all(law["headline_stat"] in text for law in get_empirical_core_laws())
-    assert all(k not in text for k in PROV["excluded_non_curated_ids"])
+    assert all(
+        k not in text
+        for k in PROV["excluded_non_curated_ids"]
+        if k not in PROV["duplicate_aliases"]
+    )
 
 
 def test_extractor_handles_split_roman_unnumbered_and_missing_intros():
@@ -396,14 +418,201 @@ def test_extractor_handles_split_roman_unnumbered_and_missing_intros():
 @pytest.mark.skipif(not CACHE.is_dir(), reason="External PDF cache required for replay")
 def test_replay_real_source_measurements():
     pytest.importorskip("fitz")
-    from scripts.measure_best_paper_laws import analyze, fitz
+    from scripts.measure_best_paper_laws import (
+        analyze,
+        fitz,
+        check_profile,
+        verify_identity,
+        catalogs,
+    )
 
     if fitz.VersionBind != PROV["pymupdf_version"]:
         pytest.skip("Exact geometry replay requires the recorded PyMuPDF version")
+    records = catalogs()
     for m in MANIFEST:
         b = (CACHE / m["cache_path"]).read_bytes()
         assert hashlib.sha256(b).hexdigest() == m["sha256"]
         with fitz.open(stream=b, filetype="pdf") as doc:
             assert len(doc) == m["pages_total"]
+            check_profile(doc, m["id"])
+            if "source_version" in m:
+                verify_identity(doc, records[m["id"]])
             replay = analyze(doc, m["id"])
         assert PAPERS[m["id"]] == {**m, **replay}, m["id"]
+
+
+TRACKS = {
+    "theory": 22,
+    "architecture_mechanism": 29,
+    "generative_vision": 23,
+    "llm_rl_empirical": 19,
+    "nature_science_ai4s": 17,
+}
+
+
+def test_catalog_identity_and_deduplication():
+    rows = json.loads((DATA / "exemplars_batch100_v6.json").read_bytes())
+    assert len(rows) == len({r["pdf_sha256"] for r in rows}) == 57
+    assert SNAP["corpus"]["track_counts"] == TRACKS
+    assert SNAP["metrics"] == GROUPS["overall"]["metrics"]
+    assert SNAP["intro_slots"] == GROUPS["overall"]["intro_slots_pct"]
+    assert SNAP["tracks"] == {k: GROUPS[k] for k in TRACKS}
+    assert PROV["duplicate_aliases"] == {"N21": "E50"}
+    for r in rows:
+        assert r["source_version"] and r["selection_rationale"]
+        assert r["status"] == "dual_verified" and r["id"] != "N21"
+        assert r["group"] == PAPERS[r["id"]]["group"]
+    assert PROV["duplicate_evidence"]["sha256"] == PAPERS["E50"]["sha256"]
+    assert PAPERS["N24"]["venue"] == "Nature" and PAPERS["N24"]["year"] == 2021
+    assert (
+        PAPERS["N24"]["sha256"]
+        == "6eae057a9faf4f671c3101e0745ed704460c6d3dec77243dfd3a9f2d2ab68970"
+    )
+    assert PAPERS["N24"]["main_body_figures"] == 5
+    assert PAPERS["N24"]["section_sequence"][-1]["page"] == 8
+    assert (
+        next(
+            sec["page"]
+            for sec in PAPERS["N24"]["section_sequence"]
+            if sec["heading"] == "Evoformer"
+        )
+        == 3
+    )
+    assert PAPERS["N01"]["title"].endswith("AlphaFold-Multimer")
+    assert PAPERS["N01"]["venue"] == "bioRxiv"
+    assert PAPERS["C34"]["group"] == "theory"
+    assert PAPERS["C11"]["group"] == "generative_vision"
+    assert PAPERS["C21"]["group"] == "llm_rl_empirical"
+    assert PAPERS["C01"]["group"] == "architecture_mechanism"
+
+
+def test_page_and_role_annotations():
+    assert PAPERS["C08"]["intro_pages"][0] == PAPERS["C21"]["intro_pages"][0] == 3
+    assert max(PAPERS["C21"]["body_page_numbers"]) == 42
+    assert (
+        PAPERS["C24"]["intro_pages"][0] == 2 and PAPERS["C24"]["main_body_pages"] == 19
+    )
+    assert PAPERS["N16"]["fig1_page"] == 5 and PAPERS["N16"]["main_body_figures"] == 6
+    assert PAPERS["N11"]["figures"]["2"]["caption_page"] == 17
+    assert PAPERS["N11"]["figures"]["2"]["page"] == 16
+    assert PAPERS["N20"]["main_body_tables"] == 6
+    for i in ("N16", "N23"):
+        assert (
+            PAPERS[i]["structure_archetype"]
+            == "nature_narrative_results_discussion_methods"
+        )
+    assert PAPERS["N16"]["section_sequence"][-1]["page"] == 24
+    assert PAPERS["C34"]["structure_archetype"] == "theory_intro_prelim_theorems_proofs"
+    assert PAPERS["M03"]["related_work_placement"] == "early"
+    assert PAPERS["C21"]["related_work_placement"] == "late"
+    assert PAPERS["C18"]["abstract_words"] is None
+    for p in PAPERS.values():
+        budget = p["section_budget_pct"]
+        assert len(budget) == 5 and 0 < sum(budget.values()) <= 100.001
+        assert budget.items() <= p.items()
+        assert p["section_count_main"] == sum(
+            not sec["inferred"] and sec["role"] != "other"
+            for sec in p["section_sequence"]
+        )
+        assert 0 < p["first_core_contribution_page_frac"] <= 1
+        assert len(set(p["appendix_page_numbers"])) == p["appendix_pages"]
+        assert p["appendix_ratio_pct"] == pytest.approx(
+            100 * p["appendix_pages"] / p["pages_total"]
+        )
+        assert p["equations_per_1k_words"] == pytest.approx(
+            1000 * p["equation_count_main"] / p["main_body_words"]
+        )
+        assert (p["equation_post_unpacking_pct"] is None) == (
+            p["equation_count_main"] == 0
+        )
+        d = p["caption_5gram_total"]
+        assert p["caption_body_overlap_pct"] == (
+            pytest.approx(100 * p["caption_5gram_matches"] / d) if d else None
+        )
+
+
+@pytest.mark.parametrize("key", GROUPS)
+def test_blueprints_and_craft_are_empirical_and_isolated(key):
+    from collections import Counter
+    from paperstudio.corpus.benchmarks import (
+        get_structural_blueprint,
+        get_360_craft_laws,
+        format_360_benchmark_prompt_block,
+        CRAFT_CODEX_12D,
+    )
+
+    group = GROUPS[key]
+    rows = [PAPERS[i] for i in group["paper_ids"]]
+    s = get_structural_blueprint(key)
+    c = get_360_craft_laws(key)
+    for dist, field in (
+        ("related_work_placement", "related_work_placement"),
+        ("structure_archetypes", "structure_archetype"),
+    ):
+        counts = Counter(r[field] for r in rows)
+        assert sum(s[dist].values()) == pytest.approx(100)
+        assert s[dist] == pytest.approx(
+            {k: 100 * counts[k] / len(rows) for k in s[dist]}
+        )
+    for k, v in s["section_budget_pct"].items():
+        assert v == group["metrics"][k]
+    assert s["has_appendix_pct"] == pytest.approx(
+        100 * sum(bool(r["appendix_pages"]) for r in rows) / len(rows)
+    )
+    for k in (
+        "intro_has_roadmap_pct",
+        "intro_has_teaser_fig_pct",
+        "abstract_has_quant_result_pct",
+        "abstract_has_contrast_turn_pct",
+        "paradox_or_puzzle_rate_pct",
+    ):
+        values = [r[k] for r in rows if r[k] is not None]
+        assert set(values) <= {0, 100} and c[k] == pytest.approx(st.mean(values))
+        assert c["valid_n"][k] == len(values)
+    assert (
+        len(CRAFT_CODEX_12D) == 12 and str(len(PAPERS)) in CRAFT_CODEX_12D[3]["rule_zh"]
+    )
+    prompt = format_360_benchmark_prompt_block(key)
+    assert group["label_zh"] in prompt and all(
+        t in prompt for t in ("相关工作", "式后", "图注", "摘要", "局限")
+    )
+    stnd = get_reusable_writing_standard(key)
+    assert (
+        stnd["structural_laws"] == s
+        and stnd["craft_laws"] == c
+        and stnd["deep_craft_profiles"]
+    )
+    s.clear()
+    c.clear()
+    assert get_structural_blueprint(key) and get_360_craft_laws(key)
+
+
+def test_profiles_and_overlap_denominators():
+    profiles = SNAP["deep_craft_profiles"]
+    assert profiles["N24"]["name"] == "AlphaFold 2" and profiles["N24"]["in_pdf_sample"]
+    assert {
+        p["group"] for p in profiles.values() if p["in_pdf_sample"]
+    } == TRACKS.keys()
+    for i, p in profiles.items():
+        if p["in_pdf_sample"]:
+            assert p["title"] == PAPERS[i]["title"]
+            assert all(0 < a["page"] <= PAPERS[i]["pages_total"] for a in p["anchors"])
+    pytest.importorskip("pymupdf")
+    from scripts.measure_best_paper_laws import caption_metrics
+
+    assert (
+        caption_metrics(["a b c d e f"], "A b c d e g")["caption_body_overlap_pct"]
+        == 50
+    )
+    assert (
+        caption_metrics(["a b c", "d e"], "a b c d e")["caption_body_overlap_pct"]
+        is None
+    )
+    assert caption_metrics(["(a) left (b) right"], "")["multipanel_figure_pct"] == 100
+
+
+def test_no_source_pdfs_in_project():
+    source_hashes = {m["sha256"] for m in MANIFEST}
+    for path in ROOT.rglob("*.pdf"):
+        assert hashlib.sha256(path.read_bytes()).hexdigest() not in source_hashes
+        assert ".pytest_cache" in path.parts or "tests" in path.parts

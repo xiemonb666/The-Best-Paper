@@ -76,7 +76,9 @@ export function buildSingleAgentPrompt(params: {
   const isLatex = state.project.format === 'latex';
 
   const lines: string[] = [];
-  lines.push(`# 论文精准改稿指令 #${String(index).padStart(2, '0')}（${meta.label}）`);
+  lines.push(`# 基于当前已改稿继续精修指令 #${String(index).padStart(2, '0')}（${meta.label}）`);
+  lines.push('');
+  lines.push('> **工作流前提**：本段已在当前优化版稿件中完成了初版全盘改写；作者审阅改后对照版后，希望在**当前已改稿基础上继续改良**，且必须保持与整篇论文的上下文、好奇心主线、去防御声线和术语体系完全贯通。');
   lines.push('');
   lines.push(`- **论文项目**：\`${state.project.name}\`（格式：${state.project.format}）`);
   lines.push(`- **目标位置**：\`${loc}\`${proposal.section_title ? `（章节：${proposal.section_title}）` : ''}`);
@@ -180,30 +182,104 @@ export function buildSingleAgentPrompt(params: {
 
   if (revised && revised !== original) {
     lines.push('');
-    lines.push('## 6. 参考改写稿（可直接应用，或在遵守红线前提下进一步打磨）');
+    lines.push('## 6. 当前已改稿片段（请直接在此版基础上继续精修改良，并同步核查前后文衔接）');
     lines.push(isLatex ? '```latex' : '```markdown');
     lines.push(revised);
     lines.push('```');
   }
 
   lines.push('');
-  lines.push('## 执行要求');
+  lines.push('## 执行要求（贯穿上下文精修）');
   if (meta.dimension === 'figure_visual') {
     lines.push(
-      '请定位上述图表或图注位置：首先审视该图表存在是否必要、出现位置是否合理；若问题在图注，请将其改写为“脱离正文也能在 10 秒内看懂核心论点、变量符号与对比基线”的自洽图注；若涉及 TikZ 源码或绘图脚本，请优化视觉层次、字体大小、图例与主次对比，并确保所有数值、误差棒与正文公式符号 100% 一致、可复现。',
+      '请在当前已改稿的基础上进一步精修上述图表或图注：核对图表存在必要性、落点页码、尺幅比例与自包含图注（10 秒看懂论点与对比基线），并确保图内符号、数值与正文公式、前文悬念 100% 贯通。',
     );
   } else if (meta.dimension === 'formula_clarity') {
     lines.push(
-      '请定位上述公式或符号段落：在 100% 保持数学等价的前提下，优化公式主次层次（例如提炼中间记号、用对齐或 \\underbrace 凸显核心项、消除无必要的多重上下标或同字母多变体冲突），并在式前补 1 句追问、式后补 1 句直觉或特例说明，保证精通数学的审稿人也能一眼看清主次。',
+      '请在当前已改稿的基础上进一步打磨上述公式或符号段落：100% 保持数学等价与全文符号统一，凸显主导项并在式前发问、式后给直觉/特例检验，同时检查与前后节符号及推导主线的连贯性。',
     );
   } else {
     lines.push(
       isLatex
-        ? '请定位上述原始片段，仅修改该处文字以达成改稿与科学趣味目标；保持其余段落与所有 LaTeX 命令/公式完整不变，改完后检查编译或括号引用平衡，并简要汇报修改要点。'
-        : '请定位上述原始片段并完成修改，保持其余段落与科学事实完整不变，改完后简要汇报修改要点。',
+        ? '请直接定位当前已改稿中的对应片段，在已有改写基础上进一步提升科学趣味、表达自然度与上下文流畅衔接（避免局部孤立修补导致前后声线或术语割裂）；保持所有数学条件、\\cite/\\ref/\\label 与 LaTeX 语法完整不变，完成后汇报改良要点。'
+        : '请直接定位当前已改稿中的对应片段继续精修，确保与全文上下文、好奇心主线和去防御声线完全一致，并保持科学事实不变。',
     );
   }
 
+  return lines.join('\n');
+}
+
+/** Build a unified WHOLE-PAPER-COHERENT Agent continuation prompt for MULTIPLE user-selected passages! */
+export function buildMultiRefineAgentPrompt(params: {
+  selectedProposals: Proposal[];
+  proposalIndexMap: Map<string, number>;
+  state: ProjectState;
+  nodeMap: Map<string, MergedBlock>;
+  exemplars: Record<string, ExemplarRecord>;
+  analysis?: AnalysisArtifact | null;
+}): string {
+  const { selectedProposals, proposalIndexMap, state, nodeMap, exemplars, analysis } = params;
+  const isLatex = state.project.format === 'latex';
+  const lines: string[] = [];
+
+  lines.push(`# 多点联动精修指令（共选中 ${selectedProposals.length} 处 · 基于当前已改稿继续改良）`);
+  lines.push('');
+  lines.push(
+    '> **核心指令**：Paper Studio 已按 Best-Paper 底层标准完成了整篇论文的首轮全盘优化。作者逐页审阅改后成稿后，勾选了下方 **' +
+      `${selectedProposals.length} 处**需要进一步精修的位置。请你在**当前已改稿的基础上**联合精修这 ${selectedProposals.length} 处，并确保每一处改动都**贯穿全文上下文**（好奇心主线前后呼应、术语/类比/去防御声线全篇一致、严禁孤立修补造成跨节割裂）。`,
+  );
+  lines.push('');
+  lines.push(`- **论文项目**：\`${state.project.name}\`（主入口：\`${state.project.entrypoint}\`，格式：${state.project.format}）`);
+  if (analysis?.narrative.core_scientific_question) {
+    lines.push(`- **全文核心科学问题主线**：${analysis.narrative.core_scientific_question}`);
+  }
+  if (analysis?.narrative.signature_analogy_or_paradox) {
+    lines.push(`- **全篇核心心智锚点（须前后统一）**：${analysis.narrative.signature_analogy_or_paradox}`);
+  }
+  lines.push('');
+  lines.push('## 全局不可破坏红线与全稿贯通要求');
+  lines.push('1. **基于已改稿增量精修**：直接修改当前优化版文稿中的对应片段，不要回退其他段落已完成的合理优化。');
+  lines.push('2. **全稿上下文贯穿**：若某处调整了悬念设问、核心称谓、去防御措辞或图表表述，请同步检查其余选中处及相邻章节衔接是否完全连贯。');
+  lines.push('3. **科学保真一票否决**：严禁改动任何数学条件、量词顺序、数值/单位/分母、负结果边界及 LaTeX `\\label`/`\\ref`/`\\cite`。');
+  lines.push('');
+
+  selectedProposals.forEach((p, order) => {
+    const idx = proposalIndexMap.get(p.id) ?? order + 1;
+    const meta = classifyProposal(p);
+    const loc = resolveFileLocation(p, state);
+    const { original, revised } = extractProposalSnippets(p, nodeMap);
+    lines.push(`---`);
+    lines.push(`## 待精修项 ${order + 1}/${selectedProposals.length} · #${String(idx).padStart(2, '0')} [${meta.label}] ${p.title || p.category}`);
+    lines.push(`- **位置**：\`${loc}\`${p.section_title ? `（${p.section_title}）` : ''}`);
+    lines.push(`- **原稿诊断**：${p.why_hard_to_read || '—'}`);
+    if (p.what_changed_summary) lines.push(`- **首轮已做优化**：${p.what_changed_summary}`);
+    if (p.scientific_charm_hook) lines.push(`- **好奇心/记忆点目标**：${p.scientific_charm_hook}`);
+    if (p.how_revised) lines.push(`- **首轮修改思路**：${p.how_revised}`);
+    if (p.guard_conditions.length > 0) lines.push(`- **不可动科学条件**：${p.guard_conditions.join('；')}`);
+    const linkedEx = p.exemplar_ids.map((id) => exemplars[id]).filter(Boolean);
+    if (linkedEx.length > 0) {
+      lines.push(`- **佳作参考**：${linkedEx.map((ex) => `${ex.id}《${ex.title}》(${ex.venue})`).join('；')}`);
+    }
+    if (original) {
+      lines.push('');
+      lines.push('**原稿对照：**');
+      lines.push(isLatex ? '```latex' : '```markdown');
+      lines.push(original);
+      lines.push('```');
+    }
+    if (revised && revised !== original) {
+      lines.push('');
+      lines.push('**当前已改稿（请在此基础上继续精修）：**');
+      lines.push(isLatex ? '```latex' : '```markdown');
+      lines.push(revised);
+      lines.push('```');
+    }
+    lines.push('');
+  });
+
+  lines.push('---');
+  lines.push('## 联合精修验收标准');
+  lines.push('完成全部精修后，请逐项汇报修改要点，并通读修改涉及的章节首尾，确认：1) 好奇心主线前后呼应；2) 术语与声线全篇一致；3) LaTeX 编译与数学条件 100% 无损。');
   return lines.join('\n');
 }
 

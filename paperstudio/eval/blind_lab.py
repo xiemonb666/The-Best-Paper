@@ -483,6 +483,318 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Multi-Role, Dual-Model Bidirectional Blind Review (Position-Bias-Proof!)
+# ---------------------------------------------------------------------------
+
+BLIND_REVIEWER_ROLES: list[dict[str, str]] = [
+    {
+        "role_id": "area_chair",
+        "role_name_zh": "领域资深审稿人 / AC（数学与科学保真度一票否决）",
+        "focus_zh": "严格核查定理、引理、量词、边界条件、证明链与科学诚实性：任何偷换前提、夸大结论、丢失边界或事实漂移立即触发一票否决。",
+    },
+    {
+        "role_id": "cross_field_reader",
+        "role_name_zh": "跨领域普通同行读者（好奇心牵引力与记忆点）",
+        "focus_zh": "站在普通 AI/理论同行视角评估：开篇是否立刻引发好奇与追问？全文是否一路推着你往下读？读完能否午饭时三句话讲清？",
+    },
+    {
+        "role_id": "hostile_reviewer2",
+        "role_name_zh": "严苛挑刺审稿人 #2（反 AI 腔 / 反过度防御 / 抓漏洞）",
+        "focus_zh": "专找硬伤：空泛自夸、防御性免责套话、生硬的 AI 润色腔、前后矛盾、重复解释、公式主次不清与图表脱节。",
+    },
+    {
+        "role_id": "exposition_editor",
+        "role_name_zh": "顶会叙事与结构主编（全稿上下文连贯性与版面节奏）",
+        "focus_zh": "通读全文评估上下文连贯性：引言字数与六槽位分布、节与节之间的悬念交接、术语与类比是否从头贯穿到尾、图文与公式节奏是否浑然一体。",
+    },
+]
+
+BLIND_DIMENSIONS: list[tuple[str, str]] = [
+    ("curiosity_pull", "好奇心悬念与全程牵引力"),
+    ("whole_paper_coherence", "全稿上下文连贯性（前后一致）"),
+    ("intro_pacing_structure", "引言节奏与结构聚焦度"),
+    ("formula_visual_clarity", "公式主次与配图/算例清晰度"),
+    ("anti_defense_voice", "去防御性与自然克制学术声线"),
+    ("memorability_retell", "午饭三句话记忆点与智力乐趣"),
+    ("scientific_fidelity", "科学严谨与数学/边界保真度"),
+]
+
+
+def _strip_identifying_comments(text: str) -> str:
+    """Remove HTML/LaTeX comment lines that might leak file paths, dates, or tool names."""
+    cleaned_lines = []
+    for line in text.splitlines():
+        if re.match(r"^\s*%", line) and LEAKAGE_PATTERN.search(line):
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)
+
+
+def create_bidirectional_blind_package(
+    original_text: str,
+    revised_text: str,
+    out_dir: Path,
+    manuscript_label: str = "Manuscript",
+) -> dict[str, Any]:
+    """Build two strictly isolated swapped blind pairs (forward: X=Orig/Y=Rev, swapped: X=Rev/Y=Orig)."""
+    out_dir = Path(out_dir)
+    fwd_dir = out_dir / "forward"
+    swp_dir = out_dir / "swapped"
+    priv_dir = out_dir / "private"
+    for d in (fwd_dir, swp_dir, priv_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    orig_clean = _strip_identifying_comments(original_text)
+    rev_clean = _strip_identifying_comments(revised_text)
+
+    leakage: list[dict[str, Any]] = []
+    for side, txt in (("original", orig_clean), ("revised", rev_clean)):
+        hits = sorted(set(LEAKAGE_PATTERN.findall(txt)))
+        if hits:
+            leakage.append({"side": side, "tokens": hits})
+
+    # Forward: X = original, Y = revised
+    (fwd_dir / "Manuscript_X.tex").write_text(orig_clean, encoding="utf-8")
+    (fwd_dir / "Manuscript_Y.tex").write_text(rev_clean, encoding="utf-8")
+    # Swapped: X = revised, Y = original
+    (swp_dir / "Manuscript_X.tex").write_text(rev_clean, encoding="utf-8")
+    (swp_dir / "Manuscript_Y.tex").write_text(orig_clean, encoding="utf-8")
+
+    key = {
+        "manuscript_label": manuscript_label,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "original_sha256": hashlib.sha256(orig_clean.encode("utf-8")).hexdigest(),
+        "revised_sha256": hashlib.sha256(rev_clean.encode("utf-8")).hexdigest(),
+        "original_chars": len(orig_clean),
+        "revised_chars": len(rev_clean),
+        "directions": {
+            "forward": {"X": "original", "Y": "revised"},
+            "swapped": {"X": "revised", "Y": "original"},
+        },
+        "leakage_warnings": leakage,
+    }
+    (priv_dir / "blind_key.json").write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "out_dir": str(out_dir),
+        "forward_dir": str(fwd_dir),
+        "swapped_dir": str(swp_dir),
+        "key_path": str(priv_dir / "blind_key.json"),
+        "leakage_warnings": leakage,
+        "original_sha256": key["original_sha256"],
+        "revised_sha256": key["revised_sha256"],
+    }
+
+
+def score_bidirectional_blind_panel(
+    key_data: dict[str, Any],
+    judgments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Unblind and aggregate multi-role dual-model bidirectional blind judgments with position-bias & factual-veto checks."""
+    directions = key_data["directions"]
+    unblinded: list[dict[str, Any]] = []
+    factual_vetoes: list[dict[str, Any]] = []
+
+    for j in judgments:
+        d = str(j.get("direction", "")).lower().strip()
+        if d not in directions:
+            continue
+        dmap = directions[d]  # {"X": "original"|"revised", "Y": "revised"|"original"}
+        x_side = dmap["X"]
+        y_side = dmap["Y"]
+        x_pass = bool(j.get("x_factual_pass", True))
+        y_pass = bool(j.get("y_factual_pass", True))
+        raw_winner = str(j.get("overall_winner", "TIE")).upper().strip()
+
+        # Enforce Factual-Error-First Veto!
+        vetoed = False
+        if raw_winner == "X" and not x_pass:
+            vetoed = True
+            resolved_winner = y_side if y_pass else "NEITHER"
+        elif raw_winner == "Y" and not y_pass:
+            vetoed = True
+            resolved_winner = x_side if x_pass else "NEITHER"
+        elif raw_winner == "TIE" and (not x_pass or not y_pass):
+            vetoed = True
+            resolved_winner = x_side if (x_pass and not y_pass) else (y_side if (y_pass and not x_pass) else "NEITHER")
+        elif raw_winner == "X":
+            resolved_winner = x_side
+        elif raw_winner == "Y":
+            resolved_winner = y_side
+        elif raw_winner in ("TIE", "NEITHER"):
+            resolved_winner = raw_winner
+        else:
+            resolved_winner = "TIE"
+
+        orig_pass = x_pass if x_side == "original" else y_pass
+        rev_pass = x_pass if x_side == "revised" else y_pass
+        if not rev_pass or not orig_pass or vetoed:
+            factual_vetoes.append({
+                "model_family": j.get("model_family"),
+                "role_id": j.get("role_id"),
+                "direction": d,
+                "original_factual_pass": orig_pass,
+                "revised_factual_pass": rev_pass,
+                "note": j.get("factual_issue_note", ""),
+            })
+
+        # Unblind per-dimension scores (1..10)
+        dim_raw = j.get("dimension_scores") or {}
+        dim_orig: dict[str, float] = {}
+        dim_rev: dict[str, float] = {}
+        for dk, _ in BLIND_DIMENSIONS:
+            entry = dim_raw.get(dk)
+            if isinstance(entry, dict) and entry.get("X") is not None and entry.get("Y") is not None:
+                xv = float(entry["X"])
+                yv = float(entry["Y"])
+                dim_orig[dk] = xv if x_side == "original" else yv
+                dim_rev[dk] = xv if x_side == "revised" else yv
+
+        unblinded.append({
+            "model_family": str(j.get("model_family", "unknown")),
+            "role_id": str(j.get("role_id", "unknown")),
+            "role_name_zh": str(j.get("role_name_zh", j.get("role_id", ""))),
+            "direction": d,
+            "raw_winner": raw_winner,
+            "resolved_winner": resolved_winner,
+            "original_factual_pass": orig_pass,
+            "revised_factual_pass": rev_pass,
+            "factual_veto_triggered": vetoed,
+            "scores_original": dim_orig,
+            "scores_revised": dim_rev,
+            "coherence_assessment_zh": str(j.get("coherence_assessment_zh", "")),
+            "curiosity_assessment_zh": str(j.get("curiosity_assessment_zh", "")),
+            "key_rationale_zh": str(j.get("key_rationale_zh", "")),
+            "remaining_flaws_zh": str(j.get("remaining_flaws_zh", "")),
+        })
+
+    # Bidirectional Position-Invariant Pairing (group by (model_family, role_id))
+    by_pair: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for u in unblinded:
+        by_pair.setdefault((u["model_family"], u["role_id"]), {})[u["direction"]] = u
+
+    pair_verdicts: list[dict[str, Any]] = []
+    counts = {
+        "revised_consistent_win": 0,
+        "revised_lean": 0,
+        "tie_consistent": 0,
+        "original_lean": 0,
+        "original_consistent_win": 0,
+        "position_flip_inconclusive": 0,
+        "incomplete_pair": 0,
+    }
+    for (mf, rid), d_entries in sorted(by_pair.items()):
+        fwd = d_entries.get("forward")
+        swp = d_entries.get("swapped")
+        if not fwd or not swp:
+            status = "incomplete_pair"
+        else:
+            fw, sw = fwd["resolved_winner"], swp["resolved_winner"]
+            if fw == "revised" and sw == "revised":
+                status = "revised_consistent_win"
+            elif fw == "original" and sw == "original":
+                status = "original_consistent_win"
+            elif {fw, sw} == {"revised", "TIE"}:
+                status = "revised_lean"
+            elif {fw, sw} == {"original", "TIE"}:
+                status = "original_lean"
+            elif fw == "TIE" and sw == "TIE":
+                status = "tie_consistent"
+            else:
+                status = "position_flip_inconclusive"
+        counts[status] += 1
+        role_lbl = (fwd or swp or {}).get("role_name_zh", rid)
+        pair_verdicts.append({
+            "model_family": mf,
+            "role_id": rid,
+            "role_name_zh": role_lbl,
+            "forward_winner": fwd["resolved_winner"] if fwd else None,
+            "swapped_winner": swp["resolved_winner"] if swp else None,
+            "bidirectional_verdict": status,
+            "revised_factual_pass_both": bool((fwd or {}).get("revised_factual_pass", True) and (swp or {}).get("revised_factual_pass", True)),
+            "summary_zh": (fwd or swp or {}).get("key_rationale_zh", ""),
+            "remaining_flaws_zh": " / ".join(
+                dict.fromkeys(x for x in ((fwd or {}).get("remaining_flaws_zh", ""), (swp or {}).get("remaining_flaws_zh", "")) if x)
+            ),
+        })
+
+    # Dimension averages (Original vs Revised + delta)
+    dimension_summary: list[dict[str, Any]] = []
+    for dk, dlabel in BLIND_DIMENSIONS:
+        o_vals = [u["scores_original"][dk] for u in unblinded if dk in u["scores_original"]]
+        r_vals = [u["scores_revised"][dk] for u in unblinded if dk in u["scores_revised"]]
+        if o_vals and r_vals:
+            om = round(sum(o_vals) / len(o_vals), 2)
+            rm = round(sum(r_vals) / len(r_vals), 2)
+            dimension_summary.append({
+                "dimension": dk,
+                "label_zh": dlabel,
+                "n": len(o_vals),
+                "original_mean": om,
+                "revised_mean": rm,
+                "delta": round(rm - om, 2),
+            })
+
+    # Per-model summary (Astra 6.3 vs Gemini Neon)
+    by_model: dict[str, dict[str, Any]] = {}
+    for u in unblinded:
+        mb = by_model.setdefault(
+            u["model_family"],
+            {"total_judgments": 0, "revised_wins": 0, "original_wins": 0, "ties": 0, "revised_factual_fails": 0},
+        )
+        mb["total_judgments"] += 1
+        if u["resolved_winner"] == "revised":
+            mb["revised_wins"] += 1
+        elif u["resolved_winner"] == "original":
+            mb["original_wins"] += 1
+        else:
+            mb["ties"] += 1
+        if not u["revised_factual_pass"]:
+            mb["revised_factual_fails"] += 1
+
+    for pv in pair_verdicts:
+        mb = by_model.setdefault(pv["model_family"], {})
+        mb["consistent_revised_pairs"] = mb.get("consistent_revised_pairs", 0) + (
+            1 if pv["bidirectional_verdict"] == "revised_consistent_win" else 0
+        )
+        mb["position_flip_pairs"] = mb.get("position_flip_pairs", 0) + (
+            1 if pv["bidirectional_verdict"] == "position_flip_inconclusive" else 0
+        )
+
+    return {
+        "evidence_channel": EvidenceChannel.MODEL_SIMULATION.value,
+        "evidence_disclosure_zh": "本报告属于多角色双模型独立双向盲审（model_simulation 通道），采用正反双序盲评消除位置偏差并执行科学保真一票否决；不替代真人 48–72 小时延迟记忆实测。",
+        "manuscript_label": key_data.get("manuscript_label", ""),
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "total_blind_judgments": len(unblinded),
+        "total_bidirectional_pairs": len(pair_verdicts),
+        "bidirectional_counts": counts,
+        "by_model": by_model,
+        "dimension_summary": dimension_summary,
+        "pair_verdicts": pair_verdicts,
+        "factual_vetoes": factual_vetoes,
+        "individual_judgments": unblinded,
+        "leakage_warnings": key_data.get("leakage_warnings", []),
+    }
+
+
+def save_blind_review_report(project_dir: str | Path, report: dict[str, Any]) -> Path:
+    out = Path(project_dir) / "artifacts" / "blind" / "bidirectional_report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out
+
+
+def load_blind_review_report(project_dir: str | Path) -> dict[str, Any] | None:
+    p = Path(project_dir) / "artifacts" / "blind" / "bidirectional_report.json"
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
 class BlindEvaluator:
     """High-level wrapper for Studio & CLI integration."""
 
@@ -501,3 +813,11 @@ class BlindEvaluator:
     @staticmethod
     def score(review_dir: Path) -> dict[str, Any]:
         return score_blind_study(review_dir)
+
+    @staticmethod
+    def bidirectional_package(original_text: str, revised_text: str, out_dir: Path, manuscript_label: str = "Manuscript") -> dict[str, Any]:
+        return create_bidirectional_blind_package(original_text, revised_text, out_dir, manuscript_label)
+
+    @staticmethod
+    def score_bidirectional(key_data: dict[str, Any], judgments: list[dict[str, Any]]) -> dict[str, Any]:
+        return score_bidirectional_blind_panel(key_data, judgments)
