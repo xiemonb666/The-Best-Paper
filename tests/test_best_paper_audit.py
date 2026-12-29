@@ -160,7 +160,12 @@ def test_audit_against_mock_benchmark_produces_comparisons_and_blueprint() -> No
 
 
 def test_real_pdf_measurement_if_available() -> None:
-    pdf_cand = Path(r"C:\Users\XieMo\Desktop\AI-Paper\_holdout_unseen_papers\H1_theory_2612.44200v1\2612.44200v1.pdf")
+    import os
+
+    raw = os.environ.get("PAPERSTUDIO_HOLDOUT_PDF", "").strip()
+    if not raw:
+        return
+    pdf_cand = Path(raw)
     if not pdf_cand.is_file():
         return
     prof = measure_manuscript_full_profile(_sample_nodes(), pdf_path=pdf_cand)

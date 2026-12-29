@@ -1,6 +1,7 @@
 ﻿__pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 .counterpoint/
 *.egg-info/
 dist/
@@ -8,6 +9,7 @@ build/
 .venv/
 venv/
 node_modules/
+frontend/tsconfig.tsbuildinfo
 *.paperproject/
 *.sqlite3
 *.sqlite3-wal
