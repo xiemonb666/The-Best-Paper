@@ -1,58 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   BookOpen,
-  CheckCircle2,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
+  EyeOff,
   FileUp,
-  ListChecks,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
   ScrollText,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { describeGuardCheck } from './GuardGlossary';
 import { MathText } from './MathText';
+import {
+  buildOuterPassageFrames,
+  classifyProposal,
+  type FrameTone,
+  type IssueMeta,
+} from '../utils/issueTaxonomy';
 import type { ExemplarRecord, PdfPageRender, Proposal } from '../types';
 
-export type BoxLevel = 'red' | 'blue' | 'green' | 'amber' | 'muted';
+export type BoxLevel = FrameTone;
 
-export function mergeLineRects(rects: number[][]): number[][] {
-  if (rects.length <= 1) return rects;
-  const sorted = [...rects].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-  const merged: number[][] = [];
-  for (const r of sorted) {
-    const prev = merged[merged.length - 1];
-    if (prev) {
-      const yOverlap = Math.min(prev[3], r[3]) - Math.max(prev[1], r[1]);
-      const minH = Math.max(0.001, Math.min(prev[3] - prev[1], r[3] - r[1]));
-      if (yOverlap / minH >= 0.45 && r[0] <= prev[2] + 0.04) {
-        prev[0] = Math.min(prev[0], r[0]);
-        prev[1] = Math.min(prev[1], r[1]);
-        prev[2] = Math.max(prev[2], r[2]);
-        prev[3] = Math.max(prev[3], r[3]);
-        continue;
-      }
-    }
-    merged.push([...r]);
-  }
-  return merged;
-}
+/** Backward-compatible export for any caller expecting `mergeLineRects` — now returns sleek outer frames. */
+export const mergeLineRects = buildOuterPassageFrames;
 
-export function getProposalBoxLevel(p: Proposal): { level: BoxLevel; label: string } {
-  if (p.status === 'reject') return { level: 'muted', label: '已保留原文' };
-  if (p.status === 'accept' || p.status === 'custom') return { level: 'green', label: '已采纳优化' };
-  if (p.kind === 'keep') return { level: 'green', label: '原文已佳' };
-  if (p.kind === 'scientific_gap') return { level: 'amber', label: '科学缺口' };
-  if (p.severity === 'high' || p.guard_status === 'BLOCK') return { level: 'red', label: '核心问题' };
-  return { level: 'blue', label: '表达优化' };
+export function getProposalBoxLevel(p: Proposal): { level: BoxLevel; label: string; meta: IssueMeta } {
+  const meta = classifyProposal(p);
+  return { level: meta.tone, label: meta.shortLabel, meta };
 }
 
 interface DualPdfCompareStudioProps {
@@ -66,6 +46,7 @@ interface DualPdfCompareStudioProps {
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onSelectProposal: (pid: string, openDrawer?: boolean) => void;
+  onCopyProposalPrompt: (p: Proposal) => Promise<boolean>;
   onAttachPdfFile: (file: File) => void;
   onCompilePdf: (mode: 'preview' | 'accepted') => void;
   compileMode: 'preview' | 'accepted';
@@ -81,7 +62,7 @@ interface PageBoxItem {
   index: number;
   rects: number[][];
   level: BoxLevel;
-  levelLabel: string;
+  meta: IssueMeta;
 }
 
 export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
@@ -95,6 +76,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   drawerOpen,
   onToggleDrawer,
   onSelectProposal,
+  onCopyProposalPrompt,
   onAttachPdfFile,
   onCompilePdf,
   compileMode,
@@ -111,6 +93,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const [hoveredPid, setHoveredPid] = useState<string | null>(null);
   const [hoverSide, setHoverSide] = useState<'before' | 'after'>('before');
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
+  const [copiedPid, setCopiedPid] = useState<string | null>(null);
 
   const leftScrollRef = useRef<HTMLDivElement>(null);
   const rightScrollRef = useRef<HTMLDivElement>(null);
@@ -121,34 +104,43 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const totalPages = Math.max(beforePages.length, afterPages.length, 1);
   const clampedPage = Math.max(1, Math.min(totalPages, pageNum));
 
-  // Build bilateral page -> box maps
+  // Build bilateral page -> sleek OUTER frame maps
   const { beforeByPage, afterByPage, pageSummary } = useMemo(() => {
     const bMap = new Map<number, PageBoxItem[]>();
     const aMap = new Map<number, PageBoxItem[]>();
-    const summary = new Map<number, { red: number; blue: number; green: number; amber: number }>();
+    const summary = new Map<number, { tones: Set<FrameTone>; count: number }>();
 
     for (const p of proposals) {
       const idx = proposalIndexMap.get(p.id) ?? 0;
-      const { level, label } = getProposalBoxLevel(p);
+      const meta = classifyProposal(p);
+      const level = meta.tone;
 
-      // Left (Original PDF) rects
       const srcAnc = p.source_anchors.find((a) => a.pdf_page && a.pdf_rects && a.pdf_rects.length > 0);
       if (srcAnc && srcAnc.pdf_page) {
         const list = bMap.get(srcAnc.pdf_page) ?? [];
-        list.push({ proposal: p, index: idx, rects: mergeLineRects(srcAnc.pdf_rects), level, levelLabel: label });
+        list.push({
+          proposal: p,
+          index: idx,
+          rects: buildOuterPassageFrames(srcAnc.pdf_rects),
+          level,
+          meta,
+        });
         bMap.set(srcAnc.pdf_page, list);
-        const s = summary.get(srcAnc.pdf_page) ?? { red: 0, blue: 0, green: 0, amber: 0 };
-        if (level === 'red') s.red++;
-        else if (level === 'blue') s.blue++;
-        else if (level === 'green') s.green++;
-        else if (level === 'amber') s.amber++;
+        const s = summary.get(srcAnc.pdf_page) ?? { tones: new Set<FrameTone>(), count: 0 };
+        s.tones.add(level);
+        s.count += 1;
         summary.set(srcAnc.pdf_page, s);
       }
 
-      // Right (Revised PDF) rects
       if (p.after_pdf_page && p.after_pdf_rects && p.after_pdf_rects.length > 0) {
         const list = aMap.get(p.after_pdf_page) ?? [];
-        list.push({ proposal: p, index: idx, rects: mergeLineRects(p.after_pdf_rects), level, levelLabel: label });
+        list.push({
+          proposal: p,
+          index: idx,
+          rects: buildOuterPassageFrames(p.after_pdf_rects),
+          level,
+          meta,
+        });
         aMap.set(p.after_pdf_page, list);
       }
     }
@@ -160,13 +152,35 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     [pageSummary],
   );
 
-  // Auto-clear floating hover popover on page flip or mode switch so it never sticks
+  // Close hover card cleanly on page flip, mode switch, or Esc
   useEffect(() => {
     setHoveredPid(null);
     setHoverPos(null);
   }, [clampedPage, readMode]);
 
-  // Flip / scroll to the active proposal's PDF page automatically when selected from drawer/list
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setHoveredPid(null);
+        setHoverPos(null);
+        return;
+      }
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (readMode !== 'flip') return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setPageNum((p) => Math.min(totalPages, p + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setPageNum((p) => Math.max(1, p - 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [readMode, totalPages]);
+
+  // Flip / scroll to active proposal's page when picked from drawer
   useEffect(() => {
     if (!activeProposalId) return;
     const prop = proposals.find((p) => p.id === activeProposalId);
@@ -184,25 +198,6 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     }
   }, [activeProposalId, proposals, readMode]);
 
-  // Keyboard arrow keys for effortless book page flipping!
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (readMode !== 'flip') return;
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        setPageNum((p) => Math.min(totalPages, p + 1));
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        setPageNum((p) => Math.max(1, p - 1));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [readMode, totalPages]);
-
-  // Synchronized smooth scrolling between Left Original PDF and Right Revised PDF in Continuous Scroll mode
   function syncScroll(from: 'left' | 'right') {
     if (syncingScroll.current) return;
     const src = from === 'left' ? leftScrollRef.current : rightScrollRef.current;
@@ -220,11 +215,14 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   function openHover(pid: string, side: 'before' | 'after', evt: React.MouseEvent) {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
     const rect = (evt.currentTarget as HTMLElement).getBoundingClientRect();
-    const cardW = 400;
-    const cardMaxH = Math.min(window.innerHeight * 0.66, 440);
-    const placeRight = rect.right + 16 + cardW < window.innerWidth;
-    const x = placeRight ? rect.right + 14 : Math.max(16, rect.left - cardW - 14);
-    const y = Math.min(window.innerHeight - cardMaxH - 18, Math.max(58, rect.top - 24));
+    const cardW = 412;
+    const cardMaxH = Math.min(window.innerHeight * 0.72, 480);
+    // Prefer opening toward the opposite half so the hovered passage remains unobstructed
+    const preferRight = side === 'before' ? rect.right + 12 + cardW < window.innerWidth : rect.left - 12 - cardW < 16;
+    const x = preferRight
+      ? Math.min(window.innerWidth - cardW - 14, rect.right + 12)
+      : Math.max(14, rect.left - cardW - 12);
+    const y = Math.min(window.innerHeight - cardMaxH - 16, Math.max(54, rect.top - 10));
     setHoveredPid(pid);
     setHoverSide(side);
     setHoverPos({ x, y });
@@ -235,17 +233,37 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     hoverTimer.current = window.setTimeout(() => {
       setHoveredPid(null);
       setHoverPos(null);
-    }, 180);
+    }, 260);
   }
 
   function keepHover() {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
   }
 
+  async function handleCopyClick(p: Proposal, e?: React.MouseEvent) {
+    if (e) e.stopPropagation();
+    const ok = await onCopyProposalPrompt(p);
+    if (ok) {
+      setCopiedPid(p.id);
+      window.setTimeout(() => setCopiedPid((cur) => (cur === p.id ? null : cur)), 2200);
+    }
+  }
+
   const hoveredProposal = useMemo(
     () => (hoveredPid ? proposals.find((p) => p.id === hoveredPid) ?? null : null),
     [hoveredPid, proposals],
   );
+
+  function jumpToPage(pg: number) {
+    const target = Math.max(1, Math.min(totalPages, pg));
+    setPageNum(target);
+    if (readMode === 'scroll') {
+      const lEl = leftScrollRef.current?.querySelector(`[data-pdf-page="${target}"]`) as HTMLElement | null;
+      const rEl = rightScrollRef.current?.querySelector(`[data-pdf-page="${target}"]`) as HTMLElement | null;
+      if (lEl) lEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
 
   function renderPdfSheet(pg: PdfPageRender | undefined, pageNumber: number, side: 'before' | 'after') {
     const items = (side === 'before' ? beforeByPage.get(pageNumber) : afterByPage.get(pageNumber)) ?? [];
@@ -254,27 +272,25 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         <div key={`${side}-empty-${pageNumber}`} className="dual-pdf-empty-page">
           {side === 'after' ? (
             <div className="dual-pdf-compile-cta">
-              <Sparkles size={26} style={{ color: 'var(--accent)' }} />
-              <h3>右侧 1:1 优化版交付 PDF 尚未编译</h3>
+              <h3>右侧 1:1 改后对照 PDF 尚未编译</h3>
               <p>
                 {hasCompiler
-                  ? '已检测到本机 LaTeX 编译引擎（Tectonic），点击下方按钮即可在几秒内实时编译出 1:1 真实交付版新版 PDF，并在原位置自动圈出全部改写对照！'
-                  : '当前环境未检测到本机 LaTeX 编译器（Tectonic / pdflatex / latexmk）。您可在左侧原版 PDF 上直接悬浮查看全部红/蓝/绿圈注与修改思路，或切换至「三栏精读对照」查看改写前后对比。'}
+                  ? '本机已就绪 LaTeX 编译引擎，点击下方即可在数秒内编译出右侧 1:1 对照版 PDF 并同步定位外框。'
+                  : '未检测到本地 LaTeX 编译器。您可以直接在左侧原稿 PDF 上悬浮查看诊断并一键复制 Agent 改稿指令。'}
               </p>
               {isLatex && hasCompiler && (
                 <button
-                  className="btn btn-primary"
+                  className="btn btn-ink"
                   disabled={compilingPdf}
                   onClick={() => onCompilePdf(compileMode)}
                 >
-                  <RefreshCw size={14} className={compilingPdf ? 'spin-icon' : ''} />
-                  {compilingPdf ? '正在实时编译 1:1 新版 PDF...' : '立即 1:1 编译右侧优化版 PDF'}
+                  <RefreshCw size={13} className={compilingPdf ? 'spin-icon' : ''} />
+                  {compilingPdf ? '正在编译右侧 PDF…' : '编译右侧 1:1 PDF'}
                 </button>
               )}
             </div>
           ) : (
             <div className="dual-pdf-compile-cta">
-              <FileUp size={24} style={{ color: 'var(--ink-muted)' }} />
               <p>第 {pageNumber} 页暂无对应页面</p>
             </div>
           )}
@@ -295,7 +311,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         >
           <img
             src={pg.url}
-            alt={`${side === 'before' ? '原版' : '优化版'}论文第 ${pg.page} 页`}
+            alt={`${side === 'before' ? '原稿' : '改后对照'}第 ${pg.page} 页`}
             className="pdf-page-img"
             loading="lazy"
             draggable={false}
@@ -308,30 +324,34 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 const isHovered = p.id === hoveredPid;
                 return (
                   <React.Fragment key={`${side}-${p.id}`}>
-                    {item.rects.map((r, ri) => (
-                      <button
-                        key={`${side}-${p.id}-${ri}`}
-                        type="button"
-                        className={`lvl-box lvl-${item.level} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
-                        style={{
-                          left: `${Math.max(0, r[0] * 100)}%`,
-                          top: `${Math.max(0, r[1] * 100)}%`,
-                          width: `${Math.max(0.8, (r[2] - r[0]) * 100)}%`,
-                          height: `${Math.max(0.8, (r[3] - r[1]) * 100)}%`,
-                        }}
-                        onMouseEnter={(e) => openHover(p.id, side, e)}
-                        onMouseLeave={scheduleCloseHover}
-                        onClick={() => onSelectProposal(p.id, true)}
-                        aria-label={`#${item.index} ${item.levelLabel}: ${p.title}`}
-                      >
-                        {ri === 0 && (
-                          <span className={`lvl-pin lvl-${item.level}`}>
-                            #{String(item.index).padStart(2, '0')}
-                            {side === 'after' && p.kind !== 'keep' && p.kind !== 'scientific_gap' ? ' 新' : ''}
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                    {item.rects.map((r, ri) => {
+                      const nearLeftEdge = r[0] < 0.055;
+                      return (
+                        <button
+                          key={`${side}-${p.id}-${ri}`}
+                          type="button"
+                          className={`outer-frame frame-${item.level} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
+                          style={{
+                            left: `${Math.max(0, r[0] * 100)}%`,
+                            top: `${Math.max(0, r[1] * 100)}%`,
+                            width: `${Math.max(1.2, (r[2] - r[0]) * 100)}%`,
+                            height: `${Math.max(1.2, (r[3] - r[1]) * 100)}%`,
+                          }}
+                          onMouseEnter={(e) => openHover(p.id, side, e)}
+                          onMouseLeave={scheduleCloseHover}
+                          onClick={() => onSelectProposal(p.id, true)}
+                          aria-label={`${String(item.index).padStart(2, '0')} ${item.meta.label}: ${p.title}`}
+                        >
+                          {ri === 0 && (
+                            <span
+                              className={`frame-tag frame-tag-${item.level} ${nearLeftEdge ? 'is-inside' : ''}`}
+                            >
+                              {String(item.index).padStart(2, '0')}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </React.Fragment>
                 );
               })}
@@ -339,8 +359,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           )}
         </div>
         <div className="dual-pdf-page-foot">
-          {side === 'before' ? '原版交付 PDF' : `优化新版 PDF (${compileMode === 'preview' ? '含全部建议' : '仅已采纳'})`} · 第 {pg.page} / {side === 'before' ? beforePages.length : afterPages.length} 页
-          {items.length > 0 ? ` · 本页 ${items.length} 处圈注` : ''}
+          第 {pg.page} 页{items.length > 0 ? ` · ${items.length} 处批注` : ''}
         </div>
       </div>
     );
@@ -353,176 +372,158 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
 
   return (
     <div className="dual-studio-root">
-      {/* Top Book/Compare Control Bar */}
-      <div className="dual-toolbar">
-        {/* Reading Mode Switch */}
-        <div className="mode-switch">
-          <button className={`mode-btn ${readMode === 'flip' ? 'active' : ''}`} onClick={() => setReadMode('flip')}>
-            <BookOpen size={13} /> 翻页对照
-          </button>
-          <button className={`mode-btn ${readMode === 'scroll' ? 'active' : ''}`} onClick={() => setReadMode('scroll')}>
-            <ScrollText size={13} /> 整篇连读
-          </button>
-        </div>
+      {/* TWO CRISP ALIGNED STRIPS (Controls Row + Compact Page-Index & Legend Row) */}
+      <div className="reading-bar">
+        <div className="reading-group">
+          <div className="seg-control">
+            <button className={readMode === 'flip' ? 'active' : ''} onClick={() => setReadMode('flip')}>
+              <BookOpen size={12} /> 翻页
+            </button>
+            <button className={readMode === 'scroll' ? 'active' : ''} onClick={() => setReadMode('scroll')}>
+              <ScrollText size={12} /> 连读
+            </button>
+          </div>
 
-        {/* Page Flip Controls */}
-        <div className="dual-toolbar-group">
+          <span className="hairline-sep" />
+
           <button
-            className="icon-btn"
+            className="quiet-icon-btn"
             disabled={clampedPage <= 1}
-            onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+            onClick={() => jumpToPage(clampedPage - 1)}
             title="上一页 (←)"
           >
-            <ChevronLeft size={15} />
+            <ChevronLeft size={14} />
           </button>
           <select
-            className="page-jump-select"
+            className="quiet-select"
             value={clampedPage}
-            onChange={(e) => {
-              const target = Number(e.target.value);
-              setPageNum(target);
-              if (readMode === 'scroll') {
-                const lEl = leftScrollRef.current?.querySelector(`[data-pdf-page="${target}"]`) as HTMLElement | null;
-                const rEl = rightScrollRef.current?.querySelector(`[data-pdf-page="${target}"]`) as HTMLElement | null;
-                if (lEl) lEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }}
+            onChange={(e) => jumpToPage(Number(e.target.value))}
+            aria-label="页码跳转"
           >
             {Array.from({ length: totalPages }, (_, i) => i + 1).map((pg) => {
               const cnt = beforeByPage.get(pg)?.length ?? 0;
               return (
                 <option key={pg} value={pg}>
-                  第 {pg} / {totalPages} 页{cnt > 0 ? ` (${cnt} 处圈注)` : ''}
+                  {pg} / {totalPages} 页{cnt > 0 ? ` · ${cnt}` : ''}
                 </option>
               );
             })}
           </select>
           <button
-            className="icon-btn"
+            className="quiet-icon-btn"
             disabled={clampedPage >= totalPages}
-            onClick={() => setPageNum((p) => Math.min(totalPages, p + 1))}
+            onClick={() => jumpToPage(clampedPage + 1)}
             title="下一页 (→)"
           >
-            <ChevronRight size={15} />
+            <ChevronRight size={14} />
+          </button>
+
+          <span className="hairline-sep" />
+
+          <button className="quiet-icon-btn" onClick={() => setZoom((z) => Math.max(70, z - 10))} title="缩小">
+            <ZoomOut size={13} />
+          </button>
+          <span className="zoom-num">{zoom}%</span>
+          <button className="quiet-icon-btn" onClick={() => setZoom((z) => Math.min(150, z + 10))} title="放大">
+            <ZoomIn size={13} />
           </button>
         </div>
 
-        <span className="toolbar-divider" />
-
-        {/* Zoom */}
-        <div className="dual-toolbar-group">
-          <button className="icon-btn" onClick={() => setZoom((z) => Math.max(70, z - 10))} title="缩小">
-            <ZoomOut size={14} />
+        <div className="reading-group">
+          <button
+            className={`quiet-btn ${showBoxes ? 'is-on' : ''}`}
+            onClick={() => setShowBoxes((v) => !v)}
+            title="显示或隐藏 PDF 外框标注"
+          >
+            {showBoxes ? <Eye size={13} /> : <EyeOff size={13} />}
+            <span>{showBoxes ? '外框' : '已隐藏'}</span>
           </button>
-          <span className="zoom-readout">{zoom}%</span>
-          <button className="icon-btn" onClick={() => setZoom((z) => Math.min(150, z + 10))} title="放大">
-            <ZoomIn size={14} />
-          </button>
-        </div>
 
-        <span className="toolbar-divider" />
-
-        {/* Color Level Legend */}
-        <div className="level-legend">
-          <span className="legend-item"><i className="legend-swatch sw-red" />红框·核心问题</span>
-          <span className="legend-item"><i className="legend-swatch sw-blue" />蓝框·表达优化</span>
-          <span className="legend-item"><i className="legend-swatch sw-green" />绿框·已采纳/佳段</span>
-          <span className="legend-item"><i className="legend-swatch sw-amber" />橙框·科学缺口</span>
-        </div>
-
-        <div className="spacer" />
-
-        {/* Compile / Refresh Right 1:1 Revised PDF */}
-        {isLatex && (
-          <div className="dual-toolbar-group">
-            <select
-              className="page-jump-select"
-              value={compileMode}
-              onChange={(e) => onChangeCompileMode(e.target.value as 'preview' | 'accepted')}
-              title="选择右侧 1:1 PDF 包含的修改范围"
-            >
-              <option value="preview">右侧预览：全部建议</option>
-              <option value="accepted">右侧预览：仅已采纳</option>
-            </select>
+          {isLatex && hasCompiler && (
             <button
-              className="btn btn-sm btn-primary"
-              disabled={compilingPdf || !hasCompiler}
+              className="quiet-btn"
+              disabled={compilingPdf}
               onClick={() => onCompilePdf(compileMode)}
-              title={hasCompiler ? '使用本机 LaTeX 引擎 1:1 编译右侧新版 PDF 并定位所有红/蓝/绿框' : '未检测到本地 TeX 编译器'}
+              title="使用本机 LaTeX 编译刷新右侧 1:1 对照 PDF"
             >
-              <RefreshCw size={13} className={compilingPdf ? 'spin-icon' : ''} />
-              {compilingPdf ? '编译中...' : afterPages.length > 0 ? '刷新右侧 1:1 PDF' : '编译右侧 1:1 PDF'}
+              <RefreshCw size={12} className={compilingPdf ? 'spin-icon' : ''} />
+              <span>{compilingPdf ? '编译中…' : '刷新右侧 PDF'}</span>
             </button>
-          </div>
-        )}
+          )}
 
-        <button className={`btn btn-sm ${showBoxes ? 'btn-soft-active' : ''}`} onClick={() => setShowBoxes((v) => !v)}>
-          <Eye size={13} /> {showBoxes ? '圈注: 开' : '圈注: 关'}
-        </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onAttachPdfFile(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            className="quiet-icon-btn"
+            disabled={attachingPdf}
+            onClick={() => fileInputRef.current?.click()}
+            title="更换原版 PDF"
+          >
+            <FileUp size={13} />
+          </button>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onAttachPdfFile(f);
-            e.target.value = '';
-          }}
-        />
-        <button className="btn btn-sm" disabled={attachingPdf} onClick={() => fileInputRef.current?.click()} title="更换原版 PDF">
-          <FileUp size={13} />
-        </button>
-
-        <button className={`btn btn-sm ${drawerOpen ? 'btn-soft-active' : ''}`} onClick={onToggleDrawer}>
-          {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-          <ListChecks size={13} /> 修改思路与精读
-        </button>
+          <button
+            className={`quiet-btn ${drawerOpen ? 'is-on' : ''}`}
+            onClick={onToggleDrawer}
+            title="展开或收起右侧修改思路面板"
+          >
+            {drawerOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+            <span>思路总览</span>
+          </button>
+        </div>
       </div>
 
-      {/* Issue-Page Quick Jump Strip */}
       {issuePages.length > 0 && (
-        <div className="pdf-issue-strip">
-          <span className="pdf-issue-strip-label">问题分布页：</span>
-          {issuePages.map((pg) => {
-            const s = pageSummary.get(pg)!;
-            return (
-              <button
-                key={pg}
-                className={`page-dot-btn ${clampedPage === pg ? 'active' : ''}`}
-                onClick={() => {
-                  setPageNum(pg);
-                  if (readMode === 'scroll') {
-                    const lEl = leftScrollRef.current?.querySelector(`[data-pdf-page="${pg}"]`) as HTMLElement | null;
-                    const rEl = rightScrollRef.current?.querySelector(`[data-pdf-page="${pg}"]`) as HTMLElement | null;
-                    if (lEl) lEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }
-                }}
-              >
-                <span>P.{pg}</span>
-                {s.red > 0 && <span className="dot-badge db-red">{s.red}</span>}
-                {s.blue > 0 && <span className="dot-badge db-blue">{s.blue}</span>}
-                {s.green > 0 && <span className="dot-badge db-green">{s.green}</span>}
-                {s.amber > 0 && <span className="dot-badge db-amber">{s.amber}</span>}
-              </button>
-            );
-          })}
-          <span className="pdf-hover-tip">
-            悬浮任意红/蓝/绿框立即查看问题所在与完整修改思路 · 点击框打开右侧审阅操作
-          </span>
+        <div className="reading-subbar">
+          <div className="page-jump-dots" title="快速跳转到有批注的页码">
+            {issuePages.map((pg) => {
+              const info = pageSummary.get(pg)!;
+              const leadTone: FrameTone = info.tones.has('red')
+                ? 'red'
+                : info.tones.has('amber')
+                  ? 'amber'
+                  : info.tones.has('blue')
+                    ? 'blue'
+                    : 'green';
+              return (
+                <button
+                  key={pg}
+                  type="button"
+                  className={`pg-index-btn ${clampedPage === pg ? 'active' : ''}`}
+                  onClick={() => jumpToPage(pg)}
+                >
+                  <i className={`mini-dot dot-tone-${leadTone}`} />
+                  P{pg}
+                </button>
+              );
+            })}
+          </div>
+          <div className="quiet-legend" title="外框色彩含义">
+            <span><i className="mini-dot dot-tone-red" />好奇心 / 公式</span>
+            <span><i className="mini-dot dot-tone-blue" />表达 / 记忆点</span>
+            <span><i className="mini-dot dot-tone-amber" />科学缺口</span>
+            <span><i className="mini-dot dot-tone-green" />原文已佳</span>
+          </div>
         </div>
       )}
 
-      {/* TRUE 1:1 SIDE-BY-SIDE DUAL PDF SPREAD */}
+      {/* TRUE 1:1 FULL-PAPER SIDE-BY-SIDE SPREAD */}
       <div className="dual-spread-grid">
-        {/* LEFT HALF: FULL 1:1 ORIGINAL PDF */}
         <section className="dual-half-col">
-          <div className="dual-half-header">
-            <span className="dual-half-badge badge-orig">原版 PDF</span>
-            <span className="dual-half-meta">{beforePages.length} 页 · 原稿不可变锁定</span>
+          <div className="sheet-caption-bar">
+            <span className="sheet-caption-title">原稿 PDF</span>
+            <span className="sheet-caption-meta">
+              {beforePages.length} 页 · 悬浮外框查看诊断并复制指令
+            </span>
           </div>
           <div
             className="dual-half-scroll"
@@ -535,15 +536,23 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           </div>
         </section>
 
-        {/* RIGHT HALF: FULL 1:1 REVISED PDF */}
         <section className="dual-half-col dual-half-right">
-          <div className="dual-half-header">
-            <span className="dual-half-badge badge-rev">优化新版 PDF</span>
-            <span className="dual-half-meta">
-              {afterPages.length > 0
-                ? `${afterPages.length} 页 · 1:1 实时排版（同步原位圈注）`
-                : '点击上方「编译右侧 1:1 PDF」生成新版对照'}
+          <div className="sheet-caption-bar">
+            <span className="sheet-caption-title">改后对照 PDF</span>
+            <span className="sheet-caption-meta">
+              {afterPages.length > 0 ? `${afterPages.length} 页 · 1:1 实时排版对照` : '尚未编译'}
             </span>
+            {isLatex && afterPages.length > 0 && (
+              <select
+                className="caption-inline-select"
+                value={compileMode}
+                onChange={(e) => onChangeCompileMode(e.target.value as 'preview' | 'accepted')}
+                title="右侧 PDF 预览范围"
+              >
+                <option value="preview">显示全部建议</option>
+                <option value="accepted">仅显示已采纳</option>
+              </select>
+            )}
           </div>
           <div
             className="dual-half-scroll"
@@ -559,108 +568,138 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </section>
       </div>
 
-      {/* FLOATING RICH HOVER CARD (shows full Problem + Modification Rationale + Guard + Exemplar on hover!) */}
+      {/* CLEAN INTERACTIVE HOVER POPOVER — Clear Taxonomy + Full Rationale + One-Click Copy Agent Prompt */}
       {hoveredProposal && hoverPos && (() => {
-        const { level, label } = getProposalBoxLevel(hoveredProposal);
+        const meta = classifyProposal(hoveredProposal);
+        const idx = proposalIndexMap.get(hoveredProposal.id) ?? 0;
         const sem = semanticAuditByPid[hoveredProposal.id];
+        const firstEx = hoveredProposal.exemplar_ids.map((id) => exemplars[id]).find(Boolean);
+        const isCopied = copiedPid === hoveredProposal.id;
+        const guardAlerts = hoveredProposal.guard_checks.filter(
+          (c) => c.status === 'BLOCK' || c.status === 'WARN',
+        );
+
         return (
           <div
-            className={`pdf-hover-popover popover-lvl-${level}`}
+            className={`hover-card hover-tone-${meta.tone}`}
             style={{ left: hoverPos.x, top: hoverPos.y }}
             onMouseEnter={keepHover}
             onMouseLeave={scheduleCloseHover}
           >
-            <div className="popover-header">
-              <span className={`lvl-pin-inline lvl-${level}`}>
-                #{String(proposalIndexMap.get(hoveredProposal.id)).padStart(2, '0')} · {label}
+            <div className="hover-card-top">
+              <span className={`dim-tag dim-tone-${meta.tone}`}>
+                <i className={`mini-dot dot-tone-${meta.tone}`} />
+                {String(idx).padStart(2, '0')} · {meta.label}
               </span>
-              <span className="popover-cat">{hoverSide === 'before' ? '原版位置' : '新版对应位置'}</span>
-              <span className={`pill-mini guard-pill-${hoveredProposal.guard_status}`}>
-                {hoveredProposal.guard_status === 'BLOCK' ? (
-                  <ShieldAlert size={11} />
-                ) : hoveredProposal.guard_status === 'PASS' ? (
-                  <CheckCircle2 size={11} />
-                ) : (
-                  <ShieldCheck size={11} />
+              <span className="hover-card-side">
+                {hoverSide === 'before' ? '原稿位置' : '改后对照'}
+              </span>
+              {hoveredProposal.guard_status === 'BLOCK' && (
+                <span className="hover-guard-flag is-block">红线需核实</span>
+              )}
+              {hoveredProposal.guard_status === 'PASS' && (
+                <span className="hover-guard-flag is-pass">科学等价</span>
+              )}
+            </div>
+
+            <div className="hover-card-title">
+              {hoveredProposal.title || hoveredProposal.category}
+            </div>
+
+            <div className="hover-card-body">
+              <div className="hover-block">
+                <div className="hover-kicker">问题所在</div>
+                <div className="hover-prose">
+                  <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
+                </div>
+                {hoveredProposal.reader_misconception && (
+                  <div className="hover-subnote">
+                    <span>读者误解：</span>
+                    <MathText text={hoveredProposal.reader_misconception} renderMath={true} />
+                  </div>
                 )}
-                {hoveredProposal.guard_status === 'PASS'
-                  ? '科学等价'
-                  : hoveredProposal.guard_status === 'WARN'
-                    ? '需核对'
-                    : hoveredProposal.guard_status === 'BLOCK'
-                      ? '科学拦截'
-                      : '待核验'}
-              </span>
-            </div>
-
-            <div className="popover-title">{hoveredProposal.title || hoveredProposal.category}</div>
-
-            <div className="popover-section">
-              <div className="popover-label">问题所在（为什么读者会卡住）</div>
-              <div className="popover-text">
-                <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
               </div>
-            </div>
 
-            {hoveredProposal.reader_misconception && (
-              <div className="popover-section">
-                <div className="popover-label">读者容易产生的误解</div>
-                <div className="popover-text">
-                  <MathText text={hoveredProposal.reader_misconception} renderMath={true} />
+              {hoveredProposal.scientific_charm_hook && (
+                <div className="hover-charm-line">
+                  <div className="hover-kicker">科学趣味与记忆点</div>
+                  <div className="hover-prose">
+                    <MathText text={hoveredProposal.scientific_charm_hook} renderMath={true} />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <div className="popover-section">
-              <div className="popover-label">完整修改思路与原因</div>
-              <div className="popover-text">
-                <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
-              </div>
-            </div>
-
-            {hoveredProposal.reader_takeaway_after && (
-              <div className="popover-section">
-                <div className="popover-label">改后读者收获</div>
-                <div className="popover-text" style={{ color: 'var(--ok)' }}>
-                  <MathText text={hoveredProposal.reader_takeaway_after} renderMath={true} />
+              <div className="hover-block">
+                <div className="hover-kicker">修改思路</div>
+                <div className="hover-prose">
+                  <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
                 </div>
+                {hoveredProposal.reader_takeaway_after && (
+                  <div className="hover-takeaway">
+                    <span>改后预期：</span>
+                    <MathText text={hoveredProposal.reader_takeaway_after} renderMath={true} />
+                  </div>
+                )}
               </div>
-            )}
 
-            {hoveredProposal.guard_checks.length > 0 && (
-              <div className="popover-guard">
-                {hoveredProposal.guard_checks.slice(0, 2).map((c, ci) => {
-                  const desc = describeGuardCheck(c.code, c.message, c.details);
-                  return (
-                    <div key={ci} className="popover-guard-row">
-                      <b>[{c.status === 'BLOCK' ? '拦截' : '提示'}] {desc.title}</b>：{desc.explain}
+              {firstEx && (
+                <div className="hover-ref-note">
+                  <b>顶会原论文借鉴 · {firstEx.id}</b>（{firstEx.venue}）：
+                  {firstEx.transferable_move.slice(0, 110)}
+                  {firstEx.transferable_move.length > 110 ? '…' : ''}
+                </div>
+              )}
+
+              {(guardAlerts.length > 0 || hoveredProposal.guard_conditions.length > 0) && (
+                <div className="hover-guard-note">
+                  {guardAlerts.length > 0 ? (
+                    guardAlerts.slice(0, 2).map((c, ci) => {
+                      const desc = describeGuardCheck(c.code, c.message, c.details);
+                      return (
+                        <div key={ci}>
+                          <b>科学红线 · {desc.title}：</b>
+                          {desc.explain}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div>
+                      <b>不可动条件：</b>
+                      {hoveredProposal.guard_conditions.slice(0, 2).join('；')}
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
 
-            {sem && (
-              <div className="popover-audit">
-                <Sparkles size={12} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>
-                  独立语义复核 <b>{sem.verdict}</b>：{sem.explanation.slice(0, 100)}
-                </span>
-              </div>
-            )}
+              {sem && sem.verdict !== 'EQUIVALENT' && (
+                <div className="hover-subnote" style={{ marginTop: 4 }}>
+                  <span>独立复核（{sem.verdict}）：</span>
+                  {sem.explanation.slice(0, 110)}
+                </div>
+              )}
+            </div>
 
-            {hoveredProposal.exemplar_ids[0] && exemplars[hoveredProposal.exemplar_ids[0]] && (
-              <div className="popover-exemplar">
-                <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>
-                  参考顶会原论文 <b>{exemplars[hoveredProposal.exemplar_ids[0]].id}</b>（
-                  {exemplars[hoveredProposal.exemplar_ids[0]].venue}）：
-                  {exemplars[hoveredProposal.exemplar_ids[0]].transferable_move.slice(0, 88)}…
-                </span>
-              </div>
-            )}
-
-            <div className="popover-footer">点击此框即可在右侧抽屉采纳、手改、签核或查看完整修改思路</div>
+            <div className="hover-card-actions">
+              <button
+                type="button"
+                className={`btn btn-ink btn-sm ${isCopied ? 'is-copied' : ''}`}
+                onClick={(e) => handleCopyClick(hoveredProposal, e)}
+              >
+                {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                <span>{isCopied ? '已复制，可交给 Agent 执行' : '复制给 Agent 改稿指令'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  onSelectProposal(hoveredProposal.id, true);
+                  setHoveredPid(null);
+                  setHoverPos(null);
+                }}
+              >
+                查看完整对比
+              </button>
+            </div>
           </div>
         );
       })()}

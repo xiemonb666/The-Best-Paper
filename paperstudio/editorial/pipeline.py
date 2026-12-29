@@ -103,7 +103,7 @@ class LLMNarrativeCheckpoint(_StrictModel):
 
 class LLMStage3Narrative(_StrictModel):
     reader_journey_summary: str
-    lunch_retell_three_sentences: list[str]
+    lunch_retell_three_sentences: list[str] = Field(min_length=3, max_length=3)
     next_day_lab_question: str
     bottleneck_tags: list[str]
     checkpoints: list[LLMNarrativeCheckpoint]
@@ -116,6 +116,11 @@ class LLMProposalItem(_StrictModel):
     node_id: str
     kind: Literal["replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap"]
     category: str
+    issue_dimension: Literal[
+        "curiosity_tension", "formula_intuition", "memory_anchor",
+        "prose_clarity", "scientific_rigor", "keep_strength",
+    ]
+    scientific_charm_hook: str
     severity: Literal["high", "medium", "low"]
     title: str
     target_quote: str
@@ -126,7 +131,7 @@ class LLMProposalItem(_StrictModel):
     how_revised: str
     tradeoff_cost: str
     guard_conditions: list[str]
-    exemplar_ids: list[str]
+    exemplar_ids: list[str] = Field(default_factory=list)
     reader_expectation_before: str
     reader_expectation_gap: str
     reader_takeaway_after: str
@@ -402,11 +407,38 @@ def _extract_offline_claims(nodes: list[StructuralNode]) -> list[Claim]:
     return claims
 
 
+_ISSUE_BOTTLENECK_TAGS = {
+    "curiosity_tension": ["missing_expectation_gap", "paradox_motivation", "flat_opening"],
+    "formula_intuition": ["unmotivated_equation", "unmotivated_definition", "proof_intuition_sketch"],
+    "memory_anchor": ["memorability_anchor", "counterexample_design", "concrete_example_opening"],
+    "prose_clarity": ["defensive_hedging", "jargon_pileup", "terminology_disambiguation"],
+    "scientific_rigor": ["honest_baseline_comparison", "honest_rate_and_scope", "honest_negative_result"],
+}
+
+
 class PaperAnalysisPipeline:
     """Orchestrates deterministic + real-AI manuscript diagnosis and rewriting."""
 
     def __init__(self, corpus: ExemplarCorpus | None = None) -> None:
         self.corpus = corpus or ExemplarCorpus()
+
+    def _resolve_proposal_exemplars(self, item: LLMProposalItem, ptype: str, domain: str) -> list[str]:
+        """Prefer valid model citations, then retrieve one verified editorial analogue."""
+        valid = [eid for eid in dict.fromkeys(item.exemplar_ids) if self.corpus.get(eid) is not None]
+        if valid or item.kind in ("keep", "scientific_gap"):
+            return valid[:2]
+
+        hits = self.corpus.retrieve(
+            RetrievalQuery(
+                bottleneck_tags=_ISSUE_BOTTLENECK_TAGS.get(item.issue_dimension, []),
+                query_text=" ".join((item.title, item.why_hard_to_read, item.how_revised)),
+                paper_type=ptype,
+                domain=domain,
+                verified_only=True,
+                limit=1,
+            )
+        ).hits
+        return [hits[0].exemplar.id] if hits and hits[0].score >= 1.8 else []
 
     def _save_analysis_artifact(self, project_dir: str | Path, outcome: AnalysisOutcome) -> None:
         art_dir = Path(project_dir) / "artifacts" / "analysis"
@@ -540,6 +572,8 @@ class PaperAnalysisPipeline:
                     Proposal(
                         kind="replace" if not node.read_only else "scientific_gap",
                         category=f["category"],
+                        issue_dimension=f["issue_dimension"],
+                        scientific_charm_hook=f["scientific_charm_hook"],
                         severity=f["severity"],
                         evidence_source="computed",
                         section_title=f["section_title"],
@@ -702,10 +736,17 @@ class PaperAnalysisPipeline:
             f"Core scientific question & gaps from Stage 2:\n{s2.model_dump_json()}\n\n"
             f"Computed readability flags:\n{computed_summary}\n\n"
             "TASK:\n"
-            "1. Trace how a typical domain researcher's expectation forms and shifts across the paper.\n"
-            "2. Produce a crisp 3-sentence 'lunch retell' (problem -> surprising finding/mechanism -> key condition/boundary) strictly faithful to the paper's real evidence.\n"
+            "1. Trace the genuine scientific puzzle through specific manuscript nodes. What would an ordinary domain researcher "
+            "expect, on what grounds, and what does the proof or observation actually show? Pinpoint the step that changes "
+            "that expectation. NEVER invent conflict, consensus, surprise or evidence. If no reversal is supported, "
+            "use the real unresolved question and the step that makes it tractable.\n"
+            "2. Write lunch_retell_three_sentences as exactly three vivid, conversational, jargon-light sentences, "
+            "one per list item, as you would tell a labmate over lunch. First, hook them with the real puzzle or twist. "
+            "Second, show the concrete mental image, counterexample or mechanism that cracks it. Third, give the takeaway "
+            "they will remember tomorrow and the honest boundary where the evidence stops. No dry abstract, notation dumps, "
+            "LaTeX or unexplained acronyms. Keep the scope and evidence level intact.\n"
             "3. Propose ONE concrete, falsifiable 'next-day lab question' that follows from altering one assumption/variable.\n"
-            "4. List bottleneck_tags from: [unmotivated_equation, missing_expectation_gap, defensive_hedging, jargon_pileup, proxy_vs_real_metric, honest_negative_result, flat_opening, unify_prior_methods, counterexample_design, diagnostic_synthetic_task, algebraic_cancellation_twist, quiet_theoretical_clarity, skeptical_objection_preemption, equation_diff_against_baseline, component_ablation_discipline, scale_trumps_bias_reversal, piecewise_objective_intuition, unmotivated_definition].\n"
+            "4. List bottleneck_tags from: [unmotivated_equation, missing_expectation_gap, defensive_hedging, jargon_pileup, proxy_vs_real_metric, honest_negative_result, flat_opening, unify_prior_methods, counterexample_design, diagnostic_synthetic_task, algebraic_cancellation_twist, quiet_theoretical_clarity, skeptical_objection_preemption, equation_diff_against_baseline, component_ablation_discipline, scale_trumps_bias_reversal, piecewise_objective_intuition, unmotivated_definition, paradox_motivation, memorability_anchor, concrete_example_opening, proof_intuition_sketch].\n"
             "5. Identify good_paragraphs_to_keep (node_ids whose original prose is already sharp and should NOT be over-edited!).\n"
             "6. Propose 1-2 genuinely distinct narrative_routes ONLY if the paper's evidence supports them (never invent fake drama!).\n\n"
             f"MANUSCRIPT NODES:\n{digest}"
@@ -715,7 +756,7 @@ class PaperAnalysisPipeline:
             task="stage3_narrative",
             prompt=stage3_prompt,
             schema=LLMStage3Narrative,
-            prompt_version="v4.1",
+            prompt_version="v4.2",
             timeout=config.timeout_seconds,
             retries=1,
         )
@@ -780,13 +821,30 @@ class PaperAnalysisPipeline:
             "For `target_quote`: copy an EXACT contiguous substring from the specified `node_id` (verbatim, exact whitespace/LaTeX!).\n"
             "Rules:\n"
             "- Generate 6 to 14 high-value, concrete proposals across the manuscript (title/abstract, intro expectation gap, key definitions/symbols, equation motivation, proof/method clarity, defensive hedging, limitations/honesty).\n"
-            "- Include at least 1 `keep` proposal explicitly praising an already-well-written node (set `revised_text` equal to `target_quote`) so the author knows what NOT to touch.\n"
-            "- If the manuscript has an unfixable scientific/evidence gap, emit a `scientific_gap` proposal (set `revised_text` equal to `target_quote`) stating honestly what experiment or proof is missing.\n"
+            "- Choose one primary `issue_dimension` per proposal. Cover each of the following moves with a concrete edit "
+            "where the manuscript supports it. Prioritize the reader's scientific questions over routine copy-editing.\n"
+            "- curiosity_tension: sharpen the opening by placing a justified expectation beside the actual result that challenges it. "
+            "If there is no paradox, pose the genuine question. NEVER manufacture drama or a straw-man baseline.\n"
+            "- formula_intuition: immediately before a dense equation or theorem, ask in one sentence the specific question "
+            "it answers. Immediately after it, explain the physical or geometric meaning of a key term or use a valid "
+            "special case to show what changes. Preserve the formal statement verbatim.\n"
+            "- memory_anchor: bring a manuscript example, counterexample or faithful analogy into focus so the reader "
+            "can picture the mechanism days later. State where the analogy stops. Never present illustration as evidence.\n"
+            "- prose_clarity: remove a specific obstacle to following the argument while retaining all scope conditions.\n"
+            "- keep_strength: include at least 1 `keep` proposal explaining exactly why an already strong node works "
+            "(set `revised_text` equal to `target_quote`).\n"
+            "- scientific_rigor: clarify real evidence boundaries. For a missing proof, experiment or comparison, emit a "
+            "`scientific_gap` naming what is missing (set `revised_text` equal to `target_quote`). Never write around the gap.\n"
+            f"- Write `scientific_charm_hook` in {expl_lang} as one concise sentence naming what the reader will wonder, "
+            "suddenly understand or remember here. Use an empty string when there is no genuine payoff, including pure rigor or keep.\n"
             "- Support `delete` (empty `revised_text`), `insert`, `split`, `move` (set `move_target_node_id`), and `replace`.\n"
             "- IMPORTANT for equations/wrapped context: If you add motivating prose BEFORE and/or AFTER an existing equation or sentence AND include the original equation inside `revised_text`, you MUST set `kind='replace'` (NOT `insert`), so the equation and its `\\label{...}` are never duplicated! Use `kind='insert'` ONLY for strictly new text appended after `target_quote` without repeating `target_quote`.\n"
             "- NEVER include ellipsis placeholders or `[TRUNCATED]` markers in `revised_text`.\n"
             "- CRITICAL: If Proposal B introduces or refers to a term/rule/definition newly coined in Proposal A, put A's `id_hint` in B's `depends_on_id_hints` and name the term in `dependency_term`!\n"
-            "- Only reference `exemplar_ids` from the retrieved exemplars below if that move genuinely applies AND does not violate its `when_it_fails` boundary.\n"
+            "- For each proposal examine RETRIEVED CURATED EXEMPLARS. Whenever a transferable move genuinely fits and "
+            "respects `when_it_fails`, APPLY it in the revision, explain its specific use in `how_revised`, and cite "
+            "1-2 exact IDs from that list in `exemplar_ids`. Otherwise return []. Never copy exemplar wording or borrow "
+            "its findings as evidence for this manuscript.\n"
             "- NEVER touch `[READ_ONLY]` nodes with destructive replacements.\n\n"
             f"CLAIMS LEDGER:\n{s2.model_dump_json()}\n\n"
             f"NARRATIVE DIAGNOSIS:\n{s3.model_dump_json()}\n\n"
@@ -799,7 +857,7 @@ class PaperAnalysisPipeline:
             task="stage5_proposals",
             prompt=stage5_prompt,
             schema=LLMStage5Proposals,
-            prompt_version="v4.1",
+            prompt_version="v4.2",
             timeout=config.timeout_seconds,
             retries=1,
         )
@@ -865,11 +923,12 @@ class PaperAnalysisPipeline:
                 elif effective_kind == "merge":
                     ops = [PatchOp(op="replace", anchor=anchor, new_text=item.revised_text)]
 
-            valid_ex_ids = [eid for eid in item.exemplar_ids if self.corpus.get(eid) is not None]
             linked_claim_ids = list(claims_by_node_ai.get(node.id, []))
             prop = Proposal(
                 kind=effective_kind,
                 category=item.category,
+                issue_dimension=item.issue_dimension,
+                scientific_charm_hook=item.scientific_charm_hook,
                 severity=item.severity,
                 evidence_source="model",
                 section_title=node.title or "",
@@ -879,7 +938,7 @@ class PaperAnalysisPipeline:
                 how_revised=item.how_revised,
                 tradeoff_cost=item.tradeoff_cost,
                 guard_conditions=item.guard_conditions,
-                exemplar_ids=valid_ex_ids,
+                exemplar_ids=self._resolve_proposal_exemplars(item, ptype, domain),
                 claim_ids=linked_claim_ids,
                 source_anchors=[anchor],
                 suggested_ops=ops,
@@ -1060,10 +1119,12 @@ class PaperAnalysisPipeline:
 
         prompt = (
             "You are revising a single targeted span of a scientific paper according to the author's instruction.\n"
-            "STRICT RULE: Preserve all mathematical symbols, quantifiers, numbers, units, \\cite, \\ref, \\label, and scope boundaries.\n\n"
+            "STRICT RULE: Preserve all mathematical symbols, conditions, quantifiers, numbers, units, denominators, "
+            "\\cite, \\ref, \\eqref, \\label, negative results and scope boundaries. Never invent tension or evidence.\n\n"
             f"ORIGINAL SPAN:\n{orig_text}\n\n"
             f"SURROUNDING NODE CONTEXT:\n{surrounding}\n\n"
             f"PREVIOUS DIAGNOSIS:\nWhy: {target.why_hard_to_read}\nMisconception: {target.reader_misconception}\n"
+            f"Preserve the editorial purpose: {target.issue_dimension}\nReader payoff: {target.scientific_charm_hook}\n"
             f"Previous suggestion: {target.suggested_ops[0].new_text if target.suggested_ops else ''}\n"
             f"Must-preserve conditions: {json.dumps(target.guard_conditions, ensure_ascii=False)}\n\n"
             f"AUTHOR INSTRUCTION:\n{instruction or '请提供一个更克制、更贴近原稿学术声音且更易懂的替代改写方案。'}\n"

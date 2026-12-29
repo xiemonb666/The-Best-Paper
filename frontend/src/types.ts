@@ -85,6 +85,8 @@ export interface AuthorSignOff {
 export interface Proposal {
   id: string;
   kind: ProposalKind;
+  issue_dimension?: string;
+  scientific_charm_hook?: string;
   category: string;
   severity: string;
   evidence_source: 'computed' | 'model' | 'author' | 'human';

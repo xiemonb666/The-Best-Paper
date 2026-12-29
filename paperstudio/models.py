@@ -220,6 +220,8 @@ class Proposal(Entity):
     author_signoff: AuthorSignOff | None = None
     kind: ProposalKind = "replace"
     category: str = ""
+    issue_dimension: str = ""
+    scientific_charm_hook: str = ""
     severity: str = "medium"
     evidence_source: EvidenceSource = "computed"
     section_title: str = ""

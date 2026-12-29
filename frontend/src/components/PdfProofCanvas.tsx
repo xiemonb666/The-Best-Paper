@@ -1,20 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
+  Check,
   ChevronLeft,
   ChevronRight,
-  Eye,
+  Copy,
   FileUp,
   Layers,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { describeGuardCheck } from './GuardGlossary';
-import { mergeLineRects } from './DualPdfCompareStudio';
+import { buildOuterPassageFrames, classifyProposal } from '../utils/issueTaxonomy';
 import { MathText } from './MathText';
 import type { ExemplarRecord, PdfPageRender, Proposal } from '../types';
 
@@ -26,6 +23,7 @@ interface PdfProofCanvasProps {
   exemplars: Record<string, ExemplarRecord>;
   semanticAuditByPid: Record<string, { verdict: string; explanation: string; missing_condition: string }>;
   onSelectProposal: (pid: string) => void;
+  onCopyProposalPrompt?: (p: Proposal) => Promise<boolean>;
   onAttachPdfFile: (file: File) => void;
   attachingPdf?: boolean;
 }
@@ -89,6 +87,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
   exemplars,
   semanticAuditByPid,
   onSelectProposal,
+  onCopyProposalPrompt,
   onAttachPdfFile,
   attachingPdf = false,
 }) => {
@@ -96,6 +95,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
   const [showMargin, setShowMargin] = useState<boolean>(true);
   const [hoveredPid, setHoveredPid] = useState<string | null>(null);
   const [hoverAnchor, setHoverAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [copiedPid, setCopiedPid] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -113,7 +113,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
         continue;
       }
       const pg = anchorWithPdf.pdf_page;
-      const rects = mergeLineRects(anchorWithPdf.pdf_rects);
+      const rects = buildOuterPassageFrames(anchorWithPdf.pdf_rects);
       const first = rects[0];
       const anchorX = Math.max(...rects.map((r) => r[2]));
       const anchorY = (first[1] + first[3]) / 2;
@@ -319,13 +319,13 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
                     draggable={false}
                   />
 
-                  {/* Multi-Line Sentence Red Boxes Overlay */}
+                  {/* Sleek Outer Passage Frame Overlay */}
                   <div className="pdf-boxes-layer">
                     {items.map((item) => {
                       const p = item.proposal;
                       const isActive = p.id === activeProposalId;
                       const isHovered = p.id === hoveredPid;
-                      const tone = boxToneClass(p);
+                      const meta = classifyProposal(p);
                       return (
                         <React.Fragment key={p.id}>
                           {item.rects.map((r, ri) => (
@@ -333,21 +333,21 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
                               key={`${p.id}-r-${ri}`}
                               type="button"
                               data-pdf-pid={ri === 0 ? p.id : undefined}
-                              className={`pdf-sentence-box ${tone} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
+                              className={`outer-frame frame-${meta.tone} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
                               style={{
                                 left: `${Math.max(0, r[0] * 100)}%`,
                                 top: `${Math.max(0, r[1] * 100)}%`,
-                                width: `${Math.max(0.8, (r[2] - r[0]) * 100)}%`,
-                                height: `${Math.max(0.8, (r[3] - r[1]) * 100)}%`,
+                                width: `${Math.max(1.2, (r[2] - r[0]) * 100)}%`,
+                                height: `${Math.max(1.2, (r[3] - r[1]) * 100)}%`,
                               }}
                               onMouseEnter={(e) => openHover(p.id, e)}
                               onMouseLeave={scheduleClearHover}
                               onClick={() => onSelectProposal(p.id)}
-                              aria-label={`批注 #${item.index} ${p.title}`}
+                              aria-label={`${String(item.index).padStart(2, '0')} ${meta.label}: ${p.title}`}
                             >
                               {ri === 0 && (
-                                <span className={`pdf-box-pin ${tone}`}>
-                                  #{String(item.index).padStart(2, '0')}
+                                <span className={`frame-tag frame-tag-${meta.tone} ${r[0] < 0.055 ? 'is-inside' : ''}`}>
+                                  {String(item.index).padStart(2, '0')}
                                 </span>
                               )}
                             </button>
@@ -450,97 +450,96 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
         )}
       </div>
 
-      {/* RICH HOVER POPOVER CARD (instant full diagnostic preview on mouseover!) */}
-      {hoveredProposal && hoverAnchor && (
-        <div
-          className="pdf-hover-popover"
-          style={{ left: hoverAnchor.x, top: hoverAnchor.y }}
-          onMouseEnter={keepHoverOpen}
-          onMouseLeave={scheduleClearHover}
-        >
-          <div className="popover-header">
-            <span className="popover-idx">#{String(proposalIndexMap.get(hoveredProposal.id)).padStart(2, '0')}</span>
-            <span className="popover-cat">{hoveredProposal.category || KIND_ZH[hoveredProposal.kind]}</span>
-            <span className={`pill-mini guard-pill-${hoveredProposal.guard_status}`}>
-              {hoveredProposal.guard_status === 'BLOCK' ? (
-                <ShieldAlert size={11} />
-              ) : hoveredProposal.guard_status === 'PASS' ? (
-                <CheckCircle2 size={11} />
-              ) : (
-                <ShieldCheck size={11} />
-              )}
-              {hoveredProposal.guard_status === 'PASS'
-                ? '科学等价'
-                : hoveredProposal.guard_status === 'WARN'
-                  ? '需核对提示'
-                  : hoveredProposal.guard_status === 'BLOCK'
-                    ? '高风险告警'
-                    : '待核验'}
-            </span>
-          </div>
-
-          <div className="popover-title">{hoveredProposal.title || hoveredProposal.category}</div>
-
-          <div className="popover-section">
-            <div className="popover-label">为什么这里难读</div>
-            <div className="popover-text">
-              <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
+      {/* CLEAN INTERACTIVE HOVER CARD */}
+      {hoveredProposal && hoverAnchor && (() => {
+        const meta = classifyProposal(hoveredProposal);
+        const firstEx = hoveredProposal.exemplar_ids.map((id) => exemplars[id]).find(Boolean);
+        const isCopied = copiedPid === hoveredProposal.id;
+        return (
+          <div
+            className={`hover-card hover-tone-${meta.tone}`}
+            style={{ left: hoverAnchor.x, top: hoverAnchor.y }}
+            onMouseEnter={keepHoverOpen}
+            onMouseLeave={scheduleClearHover}
+          >
+            <div className="hover-card-top">
+              <span className={`dim-tag dim-tone-${meta.tone}`}>
+                <i className={`mini-dot dot-tone-${meta.tone}`} />
+                {String(proposalIndexMap.get(hoveredProposal.id)).padStart(2, '0')} · {meta.label}
+              </span>
             </div>
-          </div>
-
-          {hoveredProposal.reader_misconception && (
-            <div className="popover-section">
-              <div className="popover-label">读者容易误解</div>
-              <div className="popover-text">
-                <MathText text={hoveredProposal.reader_misconception} renderMath={true} />
+            <div className="hover-card-title">{hoveredProposal.title || hoveredProposal.category}</div>
+            <div className="hover-card-body">
+              <div className="hover-block">
+                <div className="hover-kicker">问题所在</div>
+                <div className="hover-prose">
+                  <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
+                </div>
               </div>
+              <div className="hover-block">
+                <div className="hover-kicker">修改思路</div>
+                <div className="hover-prose">
+                  <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
+                </div>
+              </div>
+              {firstEx && (
+                <div className="hover-ref-note">
+                  <b>顶会原论文借鉴 · {firstEx.id}</b>（{firstEx.venue}）：{firstEx.transferable_move.slice(0, 100)}…
+                </div>
+              )}
+              {hoveredProposal.guard_checks.length > 0 && (
+                <div className="hover-guard-note">
+                  {hoveredProposal.guard_checks.slice(0, 2).map((c, ci) => {
+                    const desc = describeGuardCheck(c.code, c.message, c.details);
+                    return (
+                      <div key={ci}>
+                        <b>科学红线 · {desc.title}：</b>
+                        {desc.explain}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {semanticAuditByPid[hoveredProposal.id] && (
+                <div className="hover-subnote">
+                  <span>独立复核（{semanticAuditByPid[hoveredProposal.id].verdict}）：</span>
+                  {semanticAuditByPid[hoveredProposal.id].explanation.slice(0, 100)}
+                </div>
+              )}
             </div>
-          )}
-
-          <div className="popover-section">
-            <div className="popover-label">建议如何优化</div>
-            <div className="popover-text">
-              <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
+            <div className="hover-card-actions">
+              {onCopyProposalPrompt && (
+                <button
+                  type="button"
+                  className={`btn btn-ink btn-sm ${isCopied ? 'is-copied' : ''}`}
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    const ok = await onCopyProposalPrompt(hoveredProposal);
+                    if (ok) {
+                      setCopiedPid(hoveredProposal.id);
+                      window.setTimeout(() => setCopiedPid((cur) => (cur === hoveredProposal.id ? null : cur)), 2200);
+                    }
+                  }}
+                >
+                  {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{isCopied ? '已复制指令 ✓' : '复制给 Agent 改稿指令'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  onSelectProposal(hoveredProposal.id);
+                  setHoveredPid(null);
+                  setHoverAnchor(null);
+                }}
+              >
+                展开详情
+              </button>
             </div>
           </div>
-
-          {hoveredProposal.guard_checks.length > 0 && (
-            <div className="popover-guard">
-              {hoveredProposal.guard_checks.slice(0, 2).map((c, ci) => {
-                const desc = describeGuardCheck(c.code, c.message, c.details);
-                return (
-                  <div key={ci} className="popover-guard-row">
-                    <b>[{c.status === 'BLOCK' ? '拦截' : '提示'}] {desc.title}</b>：{desc.explain}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {semanticAuditByPid[hoveredProposal.id] && (
-            <div className="popover-audit">
-              <Sparkles size={12} />
-              <span>
-                独立语义复核：<b>{semanticAuditByPid[hoveredProposal.id].verdict}</b> —{' '}
-                {semanticAuditByPid[hoveredProposal.id].explanation.slice(0, 90)}
-              </span>
-            </div>
-          )}
-
-          {hoveredProposal.exemplar_ids[0] && exemplars[hoveredProposal.exemplar_ids[0]] && (
-            <div className="popover-exemplar">
-              <Eye size={12} />
-              <span>
-                参考原论文 <b>{exemplars[hoveredProposal.exemplar_ids[0]].id}</b>（
-                {exemplars[hoveredProposal.exemplar_ids[0]].venue}）：
-                {exemplars[hoveredProposal.exemplar_ids[0]].transferable_move.slice(0, 82)}…
-              </span>
-            </div>
-          )}
-
-          <div className="popover-footer">点击红框或页边卡片，即可在右侧面板采纳、手改或签核</div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

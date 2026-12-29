@@ -9,16 +9,16 @@ import {
   ChevronRight,
   ChevronUp,
   Columns,
+  Copy,
   Cpu,
   Download,
   Edit3,
-  Eye,
   FileCode2,
   FileText,
   FileUp,
   FlaskConical,
   FolderOpen,
-  Layers,
+  MoreHorizontal,
   Play,
   Redo2,
   RefreshCw,
@@ -33,10 +33,12 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { DiffText } from './components/DiffText';
-import { DualPdfCompareStudio, getProposalBoxLevel } from './components/DualPdfCompareStudio';
+import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
 import { LatexMacroContext, MathText } from './components/MathText';
 import { PdfProofCanvas } from './components/PdfProofCanvas';
+import { buildSingleAgentPrompt, buildWholePaperAgentPrompt, copyTextToClipboard } from './utils/agentPrompt';
+import { classifyProposal } from './utils/issueTaxonomy';
 import type {
   ExemplarRecord,
   FullProjectPayload,
@@ -122,8 +124,12 @@ export default function App() {
   const [showDiff, setShowDiff] = useState<boolean>(true);
   const [renderMath, setRenderMath] = useState<boolean>(true);
   const [showPreamble, setShowPreamble] = useState<boolean>(false);
-  const [showInnerLogic, setShowInnerLogic] = useState<boolean>(true);
-  const [showIssueList, setShowIssueList] = useState<boolean>(true);
+  const [showInnerLogic, setShowInnerLogic] = useState<boolean>(false);
+  const [showIssueList, setShowIssueList] = useState<boolean>(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+  const [localToolsOpen, setLocalToolsOpen] = useState<boolean>(false);
+  const [copiedWhole, setCopiedWhole] = useState<boolean>(false);
+  const [copiedItemPid, setCopiedItemPid] = useState<string | null>(null);
 
   // Inline custom editing, regeneration, sign-off & PDF attach
   const [editingPid, setEditingPid] = useState<string | null>(null);
@@ -330,6 +336,52 @@ export default function App() {
     const activeNodeIds = new Set(activeProposal.source_anchors.map((a) => a.node_id).filter(Boolean));
     return claims.filter((c) => byId.has(c.id) || c.anchors.some((a) => a.node_id && activeNodeIds.has(a.node_id)));
   }, [activeProposal, claims]);
+
+  const handleCopyProposalPrompt = useCallback(
+    async (prop: Proposal): Promise<boolean> => {
+      if (!payload) return false;
+      const idx = proposalIndexMap.get(prop.id) ?? 0;
+      const text = buildSingleAgentPrompt({
+        proposal: prop,
+        index: idx,
+        state: payload.state,
+        nodeMap,
+        exemplars: payload.exemplars,
+        analysis: payload.analysis,
+      });
+      const ok = await copyTextToClipboard(text);
+      if (ok) {
+        setCopiedItemPid(prop.id);
+        window.setTimeout(() => setCopiedItemPid((cur) => (cur === prop.id ? null : cur)), 2200);
+        notify(`已复制 #${String(idx).padStart(2, '0')} Agent 改稿指令，可直接粘贴给 AI Agent 执行`);
+      } else {
+        notify('复制失败，请检查浏览器剪贴板权限', true);
+      }
+      return ok;
+    },
+    [payload, proposalIndexMap, nodeMap, notify],
+  );
+
+  const handleCopyWholePaperPrompt = useCallback(async (): Promise<boolean> => {
+    if (!payload) return false;
+    const text = buildWholePaperAgentPrompt({
+      proposals,
+      proposalIndexMap,
+      state: payload.state,
+      nodeMap,
+      exemplars: payload.exemplars,
+      analysis: payload.analysis,
+    });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedWhole(true);
+      window.setTimeout(() => setCopiedWhole(false), 2400);
+      notify(`已复制整篇论文 Agent 改稿任务包（含全部问题定位、科学趣味思路与红线约束）`);
+    } else {
+      notify('复制失败，请检查浏览器剪贴板权限', true);
+    }
+    return ok;
+  }, [payload, proposals, proposalIndexMap, nodeMap, notify]);
 
   // Synchronized scroll in split mode
   const scrollToProposal = useCallback(
@@ -875,14 +927,20 @@ export default function App() {
                 当前论文尚未运行诊断。请点击顶部 <b>「运行分析」</b> 启动 6 阶段科学诊断，系统将自动把问题圈注到原版 PDF 上。
               </p>
             </div>
-          ) : (
+          ) : (() => {
+            const activeMeta = classifyProposal(activeProposal);
+            const isCopiedHere = copiedItemPid === activeProposal.id;
+            return (
             <div className="card">
-              {/* Top Badges & Clear Title */}
+              {/* Calm Issue Taxonomy Header */}
               <div className="card-header">
-                <span className="pill pill-blue">{activeProposal.category || '阅读诊断'}</span>
-                <span className={`pill ${activeProposal.kind === 'keep' ? 'pill-keep' : activeProposal.kind === 'scientific_gap' ? 'pill-warn' : ''}`}>
-                  {KIND_LABELS[activeProposal.kind] || activeProposal.kind}
+                <span className={`dim-tag dim-tone-${activeMeta.tone}`} style={{ fontSize: 12 }}>
+                  <i className={`mini-dot dot-tone-${activeMeta.tone}`} />
+                  {activeMeta.label}
                 </span>
+                {activeProposal.source_anchors[0]?.pdf_page && (
+                  <span className="pill">第 {activeProposal.source_anchors[0].pdf_page} 页</span>
+                )}
                 <span
                   className={`pill ${
                     activeProposal.guard_status === 'BLOCK'
@@ -893,26 +951,43 @@ export default function App() {
                           ? 'pill-ok'
                           : ''
                   }`}
+                  style={{ marginLeft: 'auto' }}
                 >
                   {activeProposal.guard_status === 'PASS'
-                    ? '✓ 科学等价'
+                    ? '科学等价'
                     : activeProposal.guard_status === 'WARN'
-                      ? '⚠ 需核对'
+                      ? '需核对'
                       : activeProposal.guard_status === 'BLOCK'
-                        ? '✕ 科学拦截'
+                        ? '红线告警'
                         : '待核验'}
-                </span>
-                {activeProposal.source_anchors[0]?.pdf_page && (
-                  <span className="pill">第 {activeProposal.source_anchors[0].pdf_page} 页</span>
-                )}
-                <span className="pill" style={{ marginLeft: 'auto' }}>
-                  {STATUS_LABELS[activeProposal.status] || activeProposal.status}
                 </span>
               </div>
 
-              <div style={{ fontWeight: 700, fontSize: 15.5, lineHeight: 1.45, marginBottom: 8 }}>
+              <div style={{ fontWeight: 650, fontSize: 15, lineHeight: 1.45, marginBottom: 10 }}>
                 {activeProposal.title || activeProposal.category}
               </div>
+
+              {/* PRIMARY ACTION: One-Click Copy Agent Revision Prompt */}
+              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={`btn btn-ink btn-sm ${isCopiedHere ? 'is-copied' : ''}`}
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => handleCopyProposalPrompt(activeProposal)}
+                >
+                  {isCopiedHere ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{isCopiedHere ? '已复制，可直接交给 Agent 执行' : '复制给 Agent 改稿指令'}</span>
+                </button>
+              </div>
+
+              {activeProposal.scientific_charm_hook && (
+                <div className="hover-charm-line" style={{ marginBottom: 10 }}>
+                  <div className="hover-kicker">科学趣味与记忆点目标</div>
+                  <div className="hover-prose">
+                    <MathText text={activeProposal.scientific_charm_hook} renderMath={true} />
+                  </div>
+                </div>
+              )}
 
               {/* Cross-Proposal Dependency Warning */}
               {missingPrereqs.length > 0 && (
@@ -1238,47 +1313,57 @@ export default function App() {
                   </div>
                 </div>
               )}
+              {/* Optional Demoted Local Accept/Reject/Custom-Edit Tools */}
+              <div className="optional-local-box">
+                <button
+                  type="button"
+                  className="optional-local-toggle"
+                  onClick={() => setLocalToolsOpen((v) => !v)}
+                >
+                  <span>本地直接改稿与标记（可选 · 当前：{STATUS_LABELS[activeProposal.status] || activeProposal.status}）</span>
+                  {localToolsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                {localToolsOpen && (
+                  <div className="optional-local-body">
+                    {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && (
+                      <button
+                        className={`btn btn-sm ${activeProposal.status === 'accept' || activeProposal.status === 'custom' ? 'btn-ok' : ''}`}
+                        onClick={() => handleDecide(activeProposal, 'accept')}
+                      >
+                        <Check size={12} /> {activeProposal.status === 'accept' ? '撤销采纳' : '本地采纳'}
+                      </button>
+                    )}
+                    <button
+                      className={`btn btn-sm ${activeProposal.status === 'reject' ? 'btn-danger' : ''}`}
+                      onClick={() => handleDecide(activeProposal, 'reject')}
+                    >
+                      <X size={12} /> {activeProposal.status === 'reject' ? '撤销保留' : '标记保留原文'}
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const ops = activeProposal.custom_ops.length ? activeProposal.custom_ops : activeProposal.suggested_ops;
+                        setEditDraft(ops[0]?.new_text ?? activeSpanTexts.original);
+                        setEditingPid(activeProposal.id);
+                      }}
+                    >
+                      <Edit3 size={12} /> 手改
+                    </button>
+                    {activeProposal.custom_ops.length > 0 && (
+                      <button className="btn btn-sm" onClick={() => handleResetSuggestion(activeProposal)}>
+                        <RotateCcw size={12} /> 恢复建议
+                      </button>
+                    )}
+                    <button className="btn btn-sm" onClick={() => setRegenOpen((v) => !v)}>
+                      <RefreshCw size={12} /> 重写建议
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+            );
+          })()}
         </div>
-
-        {/* Sticky Decision Action Bar */}
-        {activeProposal && (
-          <div className="inspector-sticky-actions">
-            {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && (
-              <button
-                className={`btn btn-sm ${activeProposal.status === 'accept' || activeProposal.status === 'custom' ? 'btn-ok' : 'btn-primary'}`}
-                onClick={() => handleDecide(activeProposal, 'accept')}
-              >
-                <Check size={12} /> {activeProposal.status === 'accept' ? '撤销采纳' : '采纳 (A)'}
-              </button>
-            )}
-            <button
-              className={`btn btn-sm ${activeProposal.status === 'reject' ? 'btn-danger' : ''}`}
-              onClick={() => handleDecide(activeProposal, 'reject')}
-            >
-              <X size={12} /> {activeProposal.status === 'reject' ? '撤销保留' : '保留 (R)'}
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => {
-                const ops = activeProposal.custom_ops.length ? activeProposal.custom_ops : activeProposal.suggested_ops;
-                setEditDraft(ops[0]?.new_text ?? activeSpanTexts.original);
-                setEditingPid(activeProposal.id);
-              }}
-            >
-              <Edit3 size={12} /> 手改
-            </button>
-            {activeProposal.custom_ops.length > 0 && (
-              <button className="btn btn-sm" onClick={() => handleResetSuggestion(activeProposal)}>
-                <RotateCcw size={12} /> 恢复
-              </button>
-            )}
-            <button className="btn btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setRegenOpen((v) => !v)}>
-              <RefreshCw size={12} /> 重写
-            </button>
-          </div>
-        )}
       </>
     );
   }
@@ -1288,17 +1373,17 @@ export default function App() {
     return (
       <div className="inspector-scroll">
         {analysis && (
-          <div className="card" style={{ background: '#faf9f5' }}>
-            <div className="diag-label">整篇论文总体修改思路与核心问题</div>
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.5, marginBottom: 6 }}>
+          <div className="card" style={{ background: 'var(--surface-subtle)' }}>
+            <div className="diag-label">整篇科学魅力与叙事锚点</div>
+            <div style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ink)', lineHeight: 1.5, marginBottom: 8 }}>
               <MathText text={analysis.narrative.core_scientific_question || '—'} renderMath={true} />
             </div>
             {analysis.narrative.lunch_retell_three_sentences.length > 0 && (
-              <div style={{ fontSize: 12.2, color: 'var(--ink-secondary)', lineHeight: 1.55, marginTop: 6 }}>
-                <b>改稿目标 · 午饭三句话复述：</b>
-                <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.58, marginTop: 6 }}>
+                <div className="diag-label" style={{ marginBottom: 3 }}>午饭时用三句话讲给同行听</div>
+                <ol style={{ margin: '2px 0 0', paddingLeft: 17 }}>
                   {analysis.narrative.lunch_retell_three_sentences.map((s, i) => (
-                    <li key={i} style={{ marginBottom: 3 }}>
+                    <li key={i} style={{ marginBottom: 4 }}>
                       <MathText text={s} renderMath={true} />
                     </li>
                   ))}
@@ -1306,51 +1391,85 @@ export default function App() {
               </div>
             )}
             {analysis.narrative.next_day_lab_question && (
-              <div style={{ fontSize: 12.2, color: 'var(--accent)', marginTop: 6 }}>
-                <b>激发后续研究的问题：</b>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 8, paddingTop: 7, borderTop: '1px solid var(--border)' }}>
+                <span style={{ fontWeight: 600, color: 'var(--ink)' }}>回实验室值得继续追问：</span>
                 <MathText text={analysis.narrative.next_day_lab_question} renderMath={true} />
               </div>
             )}
+            <div style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={handleCopyWholePaperPrompt}
+              >
+                {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedWhole ? '已复制整篇改稿任务包' : '复制整篇给 Agent 的改稿任务包'}</span>
+              </button>
+            </div>
           </div>
         )}
 
-        <div className="diag-label" style={{ marginTop: 4 }}>
-          全部 {proposals.length} 处圈注的修改思路（点击立即翻到对应页并高亮左右红/蓝/绿框）
+        <div className="diag-label" style={{ marginTop: 2 }}>
+          全部 {proposals.length} 处修改思路（悬浮 PDF 外框或点下方按钮复制给 Agent）
         </div>
         {proposals.map((p) => {
           const idx = proposalIndexMap.get(p.id) ?? 0;
-          const { level, label } = getProposalBoxLevel(p);
+          const meta = classifyProposal(p);
           const pg = p.source_anchors.find((a) => a.pdf_page)?.pdf_page;
-          const pgAfter = p.after_pdf_page;
+          const isCopied = copiedItemPid === p.id;
           return (
-            <button
+            <div
               key={`rat-${p.id}`}
-              type="button"
-              className={`rationale-card lvl-${level} ${activeProposal?.id === p.id ? 'active' : ''}`}
-              onClick={() => {
-                scrollToProposal(p.id);
-                setDrawerTab('detail');
-              }}
+              className={`rationale-card tone-${meta.tone} ${activeProposal?.id === p.id ? 'active' : ''}`}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span className={`lvl-pin-inline lvl-${level}`}>
-                  #{String(idx).padStart(2, '0')} · {label}
+              <div className="rationale-card-head">
+                <span className={`dim-tag dim-tone-${meta.tone}`}>
+                  <i className={`mini-dot dot-tone-${meta.tone}`} />
+                  {String(idx).padStart(2, '0')} · {meta.shortLabel}
                 </span>
-                {pg && <span className="pill">原 P.{pg}</span>}
-                {pgAfter && pgAfter !== pg && <span className="pill">新 P.{pgAfter}</span>}
-                <span className={`guard-dot dot-${p.guard_status}`} style={{ marginLeft: 'auto' }} />
-                <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{STATUS_LABELS[p.status]}</span>
+                {pg && <span className="pill">P{pg}</span>}
+                <span className={`guard-dot dot-${p.guard_status}`} style={{ marginLeft: 'auto' }} title={`科学守卫: ${p.guard_status}`} />
               </div>
-              <div className="rationale-card-title">{p.title || p.category}</div>
+              <div
+                className="rationale-card-title"
+                onClick={() => {
+                  scrollToProposal(p.id);
+                  setDrawerTab('detail');
+                }}
+              >
+                {p.title || p.category}
+              </div>
               <div className="rationale-card-row">
-                <b>问题：</b>
-                <MathText text={p.why_hard_to_read.slice(0, 110) + (p.why_hard_to_read.length > 110 ? '…' : '')} renderMath={true} />
+                <span style={{ color: 'var(--ink-soft)' }}>问题：</span>
+                <MathText text={p.why_hard_to_read.slice(0, 105) + (p.why_hard_to_read.length > 105 ? '…' : '')} renderMath={true} />
               </div>
-              <div className="rationale-card-row" style={{ color: 'var(--ink)' }}>
-                <b>修改思路：</b>
-                <MathText text={p.how_revised.slice(0, 125) + (p.how_revised.length > 125 ? '…' : '')} renderMath={true} />
+              <div className="rationale-card-row">
+                <span style={{ color: 'var(--ink-soft)' }}>思路：</span>
+                <MathText text={p.how_revised.slice(0, 115) + (p.how_revised.length > 115 ? '…' : '')} renderMath={true} />
               </div>
-            </button>
+              <div className="rationale-card-foot">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isCopied ? 'btn-ok' : ''}`}
+                  onClick={() => handleCopyProposalPrompt(p)}
+                >
+                  {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{isCopied ? '已复制指令' : '复制 Agent 指令'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => {
+                    scrollToProposal(p.id);
+                    setDrawerTab('detail');
+                  }}
+                >
+                  定位并细读
+                </button>
+              </div>
+            </div>
           );
         })}
       </div>
@@ -1367,15 +1486,11 @@ export default function App() {
 
   return (
     <LatexMacroContext.Provider value={payload?.latex_macros ?? {}}>
-      <div className="app-shell">
-        {/* Top Editorial Toolbar */}
+      <div className="app-shell" onClick={() => moreMenuOpen && setMoreMenuOpen(false)}>
+        {/* SINGLE 46px CALM EDITORIAL TOP BAR */}
         <header className="topbar">
           <div className="brand">
-            <span className="brand-mark">
-              <BookOpen size={15} />
-            </span>
             <span>Paper Studio</span>
-            <span className="brand-badge">v4 精读工作台</span>
           </div>
 
           <select
@@ -1384,17 +1499,33 @@ export default function App() {
             onChange={(e) => setActiveId(e.target.value || null)}
             aria-label="切换论文项目"
           >
-            {projects.length === 0 && <option value="">尚未打开论文</option>}
+            {projects.length === 0 && <option value="">选择论文</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.format} · v{p.version})
+                {p.name}
               </option>
             ))}
           </select>
 
-          <button className="btn" onClick={() => setShowImport(true)}>
-            <FolderOpen size={14} /> 导入论文
-          </button>
+          <nav className="nav-inline" aria-label="主导航">
+            <button className={`nav-link ${tab === 'workbench' ? 'active' : ''}`} onClick={() => setTab('workbench')}>
+              精读对照 <span className="nav-count">{proposals.length}</span>
+            </button>
+            <button className={`nav-link ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
+              科学魅力
+            </button>
+            <button className={`nav-link ${tab === 'claims' ? 'active' : ''}`} onClick={() => setTab('claims')}>
+              主张守卫 <span className="nav-count">{claims.length}</span>
+            </button>
+            <button className={`nav-link ${tab === 'corpus' ? 'active' : ''}`} onClick={() => setTab('corpus')}>
+              顶会范例库
+            </button>
+            <button className={`nav-link ${tab === 'blind' ? 'active' : ''}`} onClick={() => setTab('blind')}>
+              盲读检验
+            </button>
+          </nav>
+
+          <div className="spacer" />
 
           <input
             ref={quickPdfInputRef}
@@ -1407,126 +1538,127 @@ export default function App() {
               e.target.value = '';
             }}
           />
+
+          <button className="btn btn-ghost btn-sm" onClick={() => setShowImport(true)}>
+            <FolderOpen size={13} /> 导入
+          </button>
+
           {activeId && !hasPdfPages && (
             <button
-              className="btn"
+              className="btn btn-ghost btn-sm"
               disabled={attachingPdf}
               onClick={() => quickPdfInputRef.current?.click()}
-              title="上传本论文编译后的原版 PDF，开启原版页面句级红框圈注"
             >
-              <FileUp size={14} /> {attachingPdf ? '绑定中...' : '绑定原版 PDF'}
+              <FileUp size={13} /> {attachingPdf ? '绑定中…' : '绑定 PDF'}
             </button>
           )}
 
-          <button className="btn btn-primary" disabled={!activeId || analyzing} onClick={() => setShowAnalyze(true)}>
-            <Sparkles size={14} /> {analyzing ? '分析中...' : '运行分析'}
+          <button className="btn btn-ghost btn-sm" disabled={!activeId || analyzing} onClick={() => setShowAnalyze(true)}>
+            <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? '分析中…' : '重新分析'}
           </button>
 
-          <div className="spacer" />
-
-          <button
-            className="btn btn-sm"
-            disabled={!payload?.state.can_undo}
-            title="撤销 (Ctrl+Z)"
-            onClick={async () => {
-              if (!activeId) return;
-              await api.undo(activeId);
-              await refreshActive(activeId);
-              notify('已撤销上一步');
-            }}
-          >
-            <Undo2 size={14} /> 撤销
-          </button>
-          <button
-            className="btn btn-sm"
-            disabled={!payload?.state.can_redo}
-            title="重做 (Ctrl+Y)"
-            onClick={async () => {
-              if (!activeId) return;
-              await api.redo(activeId);
-              await refreshActive(activeId);
-              notify('已重做');
-            }}
-          >
-            <Redo2 size={14} /> 重做
-          </button>
-          <button
-            className="btn btn-sm"
-            disabled={!activeId}
-            onClick={async () => {
-              if (!activeId) return;
-              if (!window.confirm('确认重置当前全部审阅决定并回到原稿吗？（可通过撤销恢复）')) return;
-              await api.restore(activeId);
-              await refreshActive(activeId);
-              notify('已恢复至原稿状态');
-            }}
-          >
-            <RotateCcw size={14} /> 恢复原稿
-          </button>
-          <button
-            className="btn btn-sm btn-ok"
-            disabled={!activeId}
-            onClick={() => {
-              setExportResult(null);
-              setShowExport(true);
-            }}
-          >
-            <Download size={14} /> 核验并导出
-          </button>
-        </header>
-
-        {/* Clean Navigation & Layout Mode Bar */}
-        <nav className="tabbar">
-          <button className={`tab ${tab === 'workbench' ? 'active' : ''}`} onClick={() => setTab('workbench')}>
-            <Layers size={14} /> 红框精读台 <span className="tab-count">{proposals.length}</span>
-          </button>
-          <button className={`tab ${tab === 'claims' ? 'active' : ''}`} onClick={() => setTab('claims')}>
-            <ShieldCheck size={14} /> 科学主张与守卫 <span className="tab-count">{claims.length}</span>
-          </button>
-          <button className={`tab ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
-            <Eye size={14} /> 叙事轨迹与内核透视
-          </button>
-          <button className={`tab ${tab === 'corpus' ? 'active' : ''}`} onClick={() => setTab('corpus')}>
-            <BookOpen size={14} /> 顶级原论文精选库
-          </button>
-          <button className={`tab ${tab === 'blind' ? 'active' : ''}`} onClick={() => setTab('blind')}>
-            <FlaskConical size={14} /> 11项盲读实验台
-          </button>
-
-          <div className="spacer" />
-
-          {tab === 'workbench' && activeId && (
-            <div className="mode-switch" style={{ margin: '5px 0' }}>
-              <button
-                className={`mode-btn ${layoutMode === 'dual_pdf' ? 'active' : ''}`}
-                disabled={!hasPdfPages}
-                title={hasPdfPages ? '左边原版 1:1 整篇 PDF ↔ 右边改后 1:1 整篇 PDF 翻页对照' : '请先点击「编译 1:1 PDF」或「绑定原版 PDF」'}
-                onClick={() => setLayoutMode('dual_pdf')}
-              >
-                <BookOpen size={13} /> 1:1 双 PDF 对照
-              </button>
-              <button
-                className={`mode-btn ${layoutMode === 'pdf' ? 'active' : ''}`}
-                disabled={!hasPdfPages}
-                title={hasPdfPages ? '单页原版 PDF 红框 + 页边连线批注' : '请先绑定原版 PDF'}
-                onClick={() => setLayoutMode('pdf')}
-              >
-                <FileText size={13} /> 页边批注视图
-              </button>
-              <button
-                className={`mode-btn ${layoutMode === 'split' ? 'active' : ''}`}
-                onClick={() => setLayoutMode('split')}
-              >
-                <Columns size={13} /> 源码排版对照
-              </button>
-            </div>
+          {activeId && proposals.length > 0 && (
+            <button
+              type="button"
+              className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
+              onClick={handleCopyWholePaperPrompt}
+              title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
+            >
+              {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedWhole ? '已复制整篇指令' : '复制整篇 Agent 指令'}</span>
+            </button>
           )}
-        </nav>
+
+          <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="quiet-icon-btn"
+              title="更多视图、本地历史与导出选项"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            {moreMenuOpen && (
+              <div className="more-dropdown">
+                <div className="more-section-label">阅读视图</div>
+                <button
+                  className={`more-item ${layoutMode === 'dual_pdf' ? 'is-active' : ''}`}
+                  disabled={!hasPdfPages}
+                  onClick={() => { setTab('workbench'); setLayoutMode('dual_pdf'); setMoreMenuOpen(false); }}
+                >
+                  <BookOpen size={13} /> 1:1 双 PDF 对照
+                </button>
+                <button
+                  className={`more-item ${layoutMode === 'pdf' ? 'is-active' : ''}`}
+                  disabled={!hasPdfPages}
+                  onClick={() => { setTab('workbench'); setLayoutMode('pdf'); setMoreMenuOpen(false); }}
+                >
+                  <FileText size={13} /> 单页页边批注
+                </button>
+                <button
+                  className={`more-item ${layoutMode === 'split' ? 'is-active' : ''}`}
+                  onClick={() => { setTab('workbench'); setLayoutMode('split'); setMoreMenuOpen(false); }}
+                >
+                  <Columns size={13} /> 源码排版对照
+                </button>
+                <div className="more-divider" />
+                <div className="more-section-label">本地直接改稿与导出</div>
+                <button
+                  className="more-item"
+                  disabled={!activeId}
+                  onClick={() => { setExportResult(null); setShowExport(true); setMoreMenuOpen(false); }}
+                >
+                  <Download size={13} /> 核验并导出无损源码
+                </button>
+                <button
+                  className="more-item"
+                  disabled={!payload?.state.can_undo}
+                  onClick={async () => {
+                    if (!activeId) return;
+                    setMoreMenuOpen(false);
+                    await api.undo(activeId);
+                    await refreshActive(activeId);
+                    notify('已撤销上一步');
+                  }}
+                >
+                  <Undo2 size={13} /> 撤销本地更改
+                </button>
+                <button
+                  className="more-item"
+                  disabled={!payload?.state.can_redo}
+                  onClick={async () => {
+                    if (!activeId) return;
+                    setMoreMenuOpen(false);
+                    await api.redo(activeId);
+                    await refreshActive(activeId);
+                    notify('已重做');
+                  }}
+                >
+                  <Redo2 size={13} /> 重做
+                </button>
+                <button
+                  className="more-item"
+                  disabled={!activeId}
+                  onClick={async () => {
+                    if (!activeId) return;
+                    setMoreMenuOpen(false);
+                    if (!window.confirm('确认重置本地全部标记并回到原稿吗？（可通过撤销恢复）')) return;
+                    await api.restore(activeId);
+                    await refreshActive(activeId);
+                    notify('已恢复至原稿状态');
+                  }}
+                >
+                  <RotateCcw size={13} /> 恢复原稿状态
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
 
         {/* Live SSE Progress Strip */}
         {analyzeProgress && (
           <div className="progress-strip">
-            <RefreshCw size={14} />
+            <RefreshCw size={13} className="spin-icon" />
             <span>{analyzeProgress.msg}</span>
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${analyzeProgress.pct}%` }} />
@@ -1539,18 +1671,17 @@ export default function App() {
         {(!activeId || !payload) && tab !== 'corpus' && (
           <div className="empty-hero">
             <div className="empty-hero-card">
-              <h1>Paper Studio · 科研论文精读与阅读体验工作台</h1>
+              <h1>Paper Studio</h1>
               <p>
-                导入您的论文源码（支持多文件 LaTeX / Markdown）或原版编译 PDF。系统将在原版高清 PDF
-                页面上用红框圈出每一处难读段落、公式动机缺口与科学风险，页边给出清晰批注与悬浮详解，
-                并让您在透明科学守卫的护航下逐项采纳、手改、签核与无损回写导出。
+                导入论文源码（LaTeX / Markdown）或编译版 PDF，在 1:1 真实页面上用细外框标注出影响好奇心、
+                公式直觉与可读性的位置。悬浮即可看清问题诊断与科学趣味改稿思路，并一键复制给 AI Agent 执行。
               </p>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                <button className="btn btn-primary" onClick={() => setShowImport(true)}>
-                  <Upload size={15} /> 导入第一篇论文
+                <button className="btn btn-ink" onClick={() => setShowImport(true)}>
+                  <Upload size={14} /> 导入论文
                 </button>
                 <button className="btn" onClick={() => setTab('corpus')}>
-                  <BookOpen size={15} /> 浏览 105 篇顶级原论文精选库
+                  <BookOpen size={14} /> 浏览 105 篇顶会范例库
                 </button>
               </div>
             </div>
@@ -1577,6 +1708,7 @@ export default function App() {
                   setDrawerTab('detail');
                 }
               }}
+              onCopyProposalPrompt={handleCopyProposalPrompt}
               onAttachPdfFile={handleAttachPdfFile}
               onCompilePdf={handleCompilePdf}
               compileMode={compileMode}
@@ -1619,6 +1751,7 @@ export default function App() {
               exemplars={payload.exemplars}
               semanticAuditByPid={semanticAuditByPid}
               onSelectProposal={(pid) => scrollToProposal(pid)}
+              onCopyProposalPrompt={handleCopyProposalPrompt}
               onAttachPdfFile={handleAttachPdfFile}
               attachingPdf={attachingPdf}
             />
@@ -2146,15 +2279,15 @@ export default function App() {
           </div>
         )}
 
-        {/* Footer */}
+        {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v4 · 本地优先科研精读工作台</span>
+          <span>Paper Studio</span>
           {payload && (
             <>
-              <span>项目: <b>{payload.state.project.name}</b> (v{payload.state.project.version})</span>
-              <span>已完成 {acceptedCount + rejectedCount} / {proposals.length}</span>
-              <span>科学守卫: <b>{validation?.status ?? '—'}</b></span>
-              <span>{hasPdfPages ? `原版 PDF 已绑定 (${payload.pdf_renders.before.length} 页)` : '源码模式 (SQLite WAL)'}</span>
+              <span>{payload.state.project.name}</span>
+              <span>{proposals.length} 处外框诊断</span>
+              <span>科学守卫 {validation?.status ?? '—'}</span>
+              <span>{hasPdfPages ? `1:1 双 PDF (${payload.pdf_renders.before.length} 页)` : '源码模式'}</span>
             </>
           )}
           <div className="spacer" />
@@ -2162,9 +2295,9 @@ export default function App() {
             href={activeId ? `/api/projects/${activeId}/report.html` : '#'}
             target="_blank"
             rel="noreferrer"
-            style={{ color: 'var(--accent)', textDecoration: 'none', pointerEvents: activeId ? 'auto' : 'none', opacity: activeId ? 1 : 0.4 }}
+            style={{ pointerEvents: activeId ? 'auto' : 'none', opacity: activeId ? 1 : 0.4 }}
           >
-            打开离线 HTML 审阅报告 ↗
+            离线 HTML 审阅报告 ↗
           </a>
         </footer>
 
