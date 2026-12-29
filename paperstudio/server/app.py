@@ -215,8 +215,13 @@ def _find_tex_entrypoint(extract_dir: Path) -> Path:
     return tex_files[0]
 
 
-def _render_standalone_html_report(state_dict: dict[str, Any], merged_dict: dict[str, Any], analysis: dict[str, Any] | None) -> str:
+def render_standalone_html_report(
+    state_dict: dict[str, Any],
+    merged_dict: dict[str, Any] | None = None,
+    analysis: dict[str, Any] | None = None,
+) -> str:
     """Generate a self-contained, zero-network HTML audit report for archival/sharing."""
+    _ = merged_dict
     proj = state_dict["project"]
     proposals = state_dict.get("proposals", [])
     val = state_dict.get("validation") or {}
@@ -856,7 +861,7 @@ def create_app(
                 analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
                 report_path = Path(res.output_dir) / "paperstudio_report.html"
                 report_path.write_text(
-                    _render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
+                    render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
                     encoding="utf-8",
                 )
             data = res.model_dump(mode="json")
@@ -871,7 +876,7 @@ def create_app(
         st = svc.get_state(project_id)
         mv = svc.get_merged_view(project_id, mode="accepted")
         analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
-        content = _render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis)
+        content = render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis)
         return HTMLResponse(content=content)
 
     # ------------------------------------------------------------------

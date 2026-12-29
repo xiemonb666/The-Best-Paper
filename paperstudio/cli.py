@@ -329,12 +329,13 @@ def export(
     svc, pid = _load_service_and_project(project_dir)
     res = svc.export_project(pid, out_dir, compile_tex=compile_tex, shared_policy=shared_policy)  # type: ignore[arg-type]
     report_path: Path | None = None
-    if res.success:
+    if res.success and Path(res.output_dir).is_dir():
         st = svc.get_state(pid)
+        mv = svc.get_merged_view(pid, mode="accepted", shared_policy=shared_policy)  # type: ignore[arg-type]
         analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
         report_path = Path(res.output_dir) / "paperstudio_report.html"
         report_path.write_text(
-            render_standalone_html_report(st.model_dump(mode="json"), analysis),
+            render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
             encoding="utf-8",
         )
     if json_out:
