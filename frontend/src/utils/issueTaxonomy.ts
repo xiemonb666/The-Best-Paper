@@ -1,11 +1,12 @@
 import type { Proposal } from '../types';
 
-export type FrameTone = 'red' | 'blue' | 'green' | 'amber' | 'muted';
+export type FrameTone = 'red' | 'blue' | 'violet' | 'green' | 'amber' | 'muted';
 
 export type CanonicalDimension =
   | 'curiosity_tension'
   | 'formula_intuition'
   | 'memory_anchor'
+  | 'figure_visual'
   | 'prose_clarity'
   | 'scientific_rigor'
   | 'keep_strength';
@@ -36,9 +37,16 @@ const DIMENSION_META: Record<CanonicalDimension, IssueMeta> = {
   memory_anchor: {
     dimension: 'memory_anchor',
     label: '科学记忆点与类比',
-    shortLabel: '科学记忆点',
-    subtitle: '提炼具体画面、反例或核心直觉，让读者几天后忘掉编号仍记得论文的灵魂',
+    shortLabel: '类比与记忆点',
+    subtitle: '提炼类似 GAN 假钞团伙与警察的精准心智画面或反例，并标明类比边界',
     tone: 'blue',
+  },
+  figure_visual: {
+    dimension: 'figure_visual',
+    label: '配图与视觉叙事',
+    shortLabel: '配图与图注',
+    subtitle: '检查配图/表格的视觉主次、脱离正文图注自洽性、符号一致与数据可追溯',
+    tone: 'violet',
   },
   prose_clarity: {
     dimension: 'prose_clarity',
@@ -80,6 +88,10 @@ export function classifyProposal(p: Proposal): IssueMeta {
     dim = 'keep_strength';
   } else if (p.kind === 'scientific_gap') {
     dim = 'scientific_rigor';
+  } else if (
+    /(配图|图注|图表|视觉|示意|tikz|figure|caption|table|diagram|plot|legend|visual|chart)/.test(hay)
+  ) {
+    dim = 'figure_visual';
   } else if (
     /(公式|方程|定理|引理|定义|符号|不变量|equation|formula|symbol|notation|theorem|lemma|definition|matrix)/.test(hay)
   ) {

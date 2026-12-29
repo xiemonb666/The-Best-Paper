@@ -185,11 +185,17 @@ export function buildSingleAgentPrompt(params: {
 
   lines.push('');
   lines.push('## 执行要求');
-  lines.push(
-    isLatex
-      ? '请定位上述原始片段，仅修改该处文字以达成改稿与科学趣味目标；保持其余段落与所有 LaTeX 命令/公式完整不变，改完后检查编译或括号引用平衡，并简要汇报修改要点。'
-      : '请定位上述原始片段并完成修改，保持其余段落与科学事实完整不变，改完后简要汇报修改要点。',
-  );
+  if (meta.dimension === 'figure_visual') {
+    lines.push(
+      '请定位上述图表或图注位置：若问题在图注，请将其改写为“脱离正文也能在 10 秒内看懂核心论点、变量符号与对比基线”的自洽图注；若涉及 TikZ 源码或绘图脚本，请优化视觉层次、字体大小、图例与主次对比，并确保所有数值、误差棒与正文公式符号 100% 一致、可复现。',
+    );
+  } else {
+    lines.push(
+      isLatex
+        ? '请定位上述原始片段，仅修改该处文字以达成改稿与科学趣味目标；保持其余段落与所有 LaTeX 命令/公式完整不变，改完后检查编译或括号引用平衡，并简要汇报修改要点。'
+        : '请定位上述原始片段并完成修改，保持其余段落与科学事实完整不变，改完后简要汇报修改要点。',
+    );
+  }
 
   return lines.join('\n');
 }
@@ -220,6 +226,15 @@ export function buildWholePaperAgentPrompt(params: {
     lines.push('## 全文科学叙事锚点');
     if (nar.core_scientific_question) {
       lines.push(`- **核心科学问题**：${nar.core_scientific_question}`);
+    }
+    if (nar.signature_analogy_or_paradox) {
+      lines.push(`- **核心心智类比 / 反直觉张力（含适用边界）**：${nar.signature_analogy_or_paradox}`);
+    }
+    if (nar.intro_pacing_diagnosis) {
+      lines.push(`- **引言节奏与过度防御体检**：${nar.intro_pacing_diagnosis}`);
+    }
+    if (nar.figure_audit_summary) {
+      lines.push(`- **全篇配图与视觉体检**：${nar.figure_audit_summary}`);
     }
     if (nar.lunch_retell_three_sentences.length > 0) {
       lines.push('- **期望读者读完后能在午饭时讲给朋友听的三句话**：');

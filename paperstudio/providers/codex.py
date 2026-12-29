@@ -10,7 +10,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .base import ModelProvider, ProviderError, Reply
+from .base import IMAGE_MIME, ModelProvider, ProviderError, Reply
 
 
 def _environment() -> dict[str, str]:
@@ -75,7 +75,7 @@ class CodexCLIProvider(ModelProvider):
     _command: tuple[str, ...] = field(init=False, repr=False)
     name = "codex_cli"
     tier = "EXTERNAL_CLI"
-    disclosure = ("Runs an external Codex agent and sends text and schema to its model. "
+    disclosure = ("Runs an external Codex agent and sends text, optional images and schema to its model. "
                   "Consumes account quota. Read-only execution does not prevent file reads.")
 
     def __post_init__(self):
@@ -86,16 +86,25 @@ class CodexCLIProvider(ModelProvider):
     def endpoint(self) -> str:
         return self._command[-1] if self._command else self.executable
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
         if not self._command:
             raise ProviderError("codex_unavailable")
         with tempfile.TemporaryDirectory(prefix="paperstudio-") as directory:
             path = Path(directory) / "schema.json"
             path.write_text(json.dumps(schema), encoding="utf-8")
+            image_args = []
+            for index, image in enumerate(images):
+                suffix = image.suffix.lower()
+                if suffix not in IMAGE_MIME or not image.is_file():
+                    continue
+                target = Path(directory) / f"img_{index}{suffix}"
+                shutil.copyfile(image, target)
+                image_args.extend(("--image", target.name))
             proc = await asyncio.create_subprocess_exec(
                 *self._command, "exec", "--sandbox", "read-only", "--ephemeral",
                 "--skip-git-repo-check", "--ignore-user-config", "--model", self.model,
-                "--output-schema", path.name, "-", cwd=directory, stdin=asyncio.subprocess.PIPE,
+                *image_args, "--output-schema", path.name, "-", cwd=directory, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=_environment(),
             )
             try:

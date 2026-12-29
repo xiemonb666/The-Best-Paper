@@ -1,6 +1,7 @@
 """Synthetic data only. No network access, CLI agents or account credentials."""
 
 import asyncio
+import base64
 import json
 import sqlite3
 import threading
@@ -195,6 +196,91 @@ def test_http_wiring_and_retries(tmp_path, monkeypatch, provider, suffix, key_he
     if request.url.host == "api.deepseek.com":
         assert json.loads(request.content)["response_format"] == {"type": "json_object"}
     assert gateway.runs()[-1].usage["total_tokens"] == 5
+    payload = json.loads(request.content)
+    if provider.name == "gemini":
+        assert payload["contents"][0]["parts"] == [{"text": REQUEST["prompt"]}]
+    else:
+        assert isinstance(payload["messages"][0]["content"], str)
+
+    image = tmp_path / "private.jpg"
+    image.write_bytes(b"\xff\xd8\xffprivate-figure")
+    encoded = base64.b64encode(image.read_bytes()).decode()
+    assert gateway.run(provider, images=[image], **REQUEST) == Result(count=2)
+    payload = json.loads(requests[-1].content)
+    if provider.name == "gemini":
+        assert payload["contents"][0]["parts"][1] == {"inlineData": {"mimeType": "image/jpeg", "data": encoded}}
+    else:
+        text, block = payload["messages"][0]["content"]
+        assert REQUEST["prompt"] in text["text"]
+        if provider.name == "anthropic":
+            assert block == {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": encoded}}
+        else:
+            assert block == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}}
+
+
+def test_ollama_images_only_after_preflight(tmp_path, monkeypatch):
+    image = tmp_path / "plot.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nplot")
+    calls = []
+
+    async def send(client, request, **kwargs):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"model_info": {"local": True}} if len(calls) == 1 else {"response": ANSWER})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    monkeypatch.setenv("OLLAMA_NO_CLOUD", "1")
+    provider = OllamaProvider("local")
+    gateway = ProviderGateway(tmp_path)
+    gateway.set_consent(provider, True)
+    assert gateway.run(provider, images=[str(image)], **REQUEST) == Result(count=2)
+    assert calls[0] == {"model": "local"}
+    assert calls[1]["images"] == [base64.b64encode(image.read_bytes()).decode()]
+
+
+def test_codex_images_private_content_cache_and_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr(codex.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    provider = CodexCLIProvider("test")
+    gateway = ProviderGateway(tmp_path)
+    image = tmp_path / "sensitive & %NAME%.PNG"
+    other = tmp_path / "other.jpeg"
+    ignored = tmp_path / "unrelated.txt"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nprivate-figure-A")
+    other.write_bytes(b"\xff\xd8\xffsecond-image")
+    ignored.write_bytes(b"not for upload")
+    inputs = [str(image), ignored, tmp_path / "missing.jpg", other]
+    with pytest.raises(ConsentRequired):
+        gateway.run(provider, images=inputs, **REQUEST)
+    gateway.set_consent(provider, True)
+    directories = []
+
+    class Process:
+        returncode = 0
+
+        async def communicate(self, data):
+            return ANSWER.encode(), b""
+
+    async def fake_exec(*args, **kwargs):
+        directory = Path(kwargs["cwd"])
+        directories.append(directory)
+        assert "shell" not in kwargs and image.name not in str(args)
+        files = [args[i + 1] for i, arg in enumerate(args) if arg == "--image"]
+        assert files == ["img_0.png", "img_1.jpeg"]
+        assert [(directory / name).read_bytes() for name in files] == [image.read_bytes(), other.read_bytes()]
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    gateway.run(provider, images=inputs, **REQUEST)
+    asyncio.run(gateway.run_async(provider, images=inputs, **REQUEST))
+    image.write_bytes(b"\x89PNG\r\n\x1a\nprivate-figure-B")
+    gateway.run(provider, images=inputs, **REQUEST)
+    assert len(directories) == 2 and not any(path.exists() for path in directories)
+    first, cached, changed = gateway.runs()
+    assert cached.status == "cached"
+    assert first.input_sha256 == cached.input_sha256 != changed.input_sha256
+    with sqlite3.connect(gateway.path) as db:
+        logs = "".join(row[0] for row in db.execute("SELECT data FROM runs"))
+    assert "private-figure" not in logs and image.name not in logs
+    assert base64.b64encode(image.read_bytes()).decode() not in logs
 
 
 def test_no_key_or_error_leaks(tmp_path, monkeypatch):

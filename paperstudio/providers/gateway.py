@@ -8,7 +8,9 @@ import inspect
 import json
 import math
 import sqlite3
+import tempfile
 import threading
+from collections.abc import Sequence
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import TypeVar
@@ -19,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from paperstudio.models import ModelRun, ProviderConsent
 from paperstudio.storage._sqlite import configure_checkpoints
 
-from .base import (Budget, BudgetExceeded, ConsentRequired, ModelProvider, ProviderError,
+from .base import (IMAGE_MIME, Budget, BudgetExceeded, ConsentRequired, ModelProvider, ProviderError,
                    Reply, RetryableError, RunCancelled, UsageEstimate)
 
 T = TypeVar("T", bound=BaseModel)
@@ -83,10 +85,46 @@ def _check_cancel(cancel: threading.Event | asyncio.Event | None):
         raise RunCancelled("cancelled")
 
 
-async def _dispatch(provider, prompt, layout, timeout, cancel) -> Reply:
+@contextmanager
+def _snapshot_images(images: Sequence[str | Path] | None):
+    """Hash and dispatch the same private copies, including across retries."""
+    if not images:
+        yield (), []
+        return
+    paths, fingerprints = [], []
+    with tempfile.TemporaryDirectory(prefix="paperstudio-images-") as directory:
+        for source in images:
+            path = Path(source)
+            suffix = path.suffix.lower()
+            if not path.is_file() or (suffix and suffix not in IMAGE_MIME):
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                raise ProviderError("image_unavailable") from None
+            digest = hashlib.sha256(data).hexdigest()
+            # Source objects are named by digest, without their original extension.
+            if not suffix:
+                if path.name != digest:
+                    continue
+                if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    suffix = ".png"
+                elif data.startswith(b"\xff\xd8\xff"):
+                    suffix = ".jpg"
+                else:
+                    continue
+            target = Path(directory) / f"image_{len(paths)}{suffix}"
+            target.write_bytes(data)
+            paths.append(target)
+            fingerprints.append((IMAGE_MIME[suffix], digest))
+        yield tuple(paths), fingerprints
+
+
+async def _dispatch(provider, prompt, layout, timeout, cancel, images) -> Reply:
     """Stop pending HTTP work or terminate the CLI on timeout or cancellation."""
     _check_cancel(cancel)
-    pending = asyncio.create_task(provider._generate(prompt, layout, timeout))
+    kwargs = {"images": images} if images else {}
+    pending = asyncio.create_task(provider._generate(prompt, layout, timeout, **kwargs))
     try:
         async with asyncio.timeout(timeout):
             while cancel is not None and not pending.done():
@@ -218,22 +256,38 @@ class ProviderGateway:
 
     def run(self, provider: ModelProvider, *, task: str, prompt: str, schema: type[T],
             prompt_version: str = "1", timeout: float = 60, retries: int = 0,
-            cancel: threading.Event | None = None) -> T:
+            cancel: threading.Event | None = None, images: Sequence[str | Path] | None = None) -> T:
         """Synchronous entry point. Inside an event loop use await run_async(...)."""
         return asyncio.run(self.run_async(provider, task=task, prompt=prompt, schema=schema,
                                           prompt_version=prompt_version, timeout=timeout,
-                                          retries=retries, cancel=cancel))
+                                          retries=retries, cancel=cancel, images=images))
 
     async def run_async(self, provider: ModelProvider, *, task: str, prompt: str, schema: type[T],
                         prompt_version: str = "1", timeout: float = 60, retries: int = 0,
-                        cancel: threading.Event | asyncio.Event | None = None) -> T:
+                        cancel: threading.Event | asyncio.Event | None = None,
+                        images: Sequence[str | Path] | None = None) -> T:
         if not math.isfinite(timeout) or timeout <= 0 or type(retries) is not int or retries < 0:
             raise ValueError("invalid timeout or retries")
+        _check_cancel(cancel)
+        with _snapshot_images(images) as (paths, fingerprints):
+            digest = _sha(prompt)
+            if fingerprints:
+                # Separate multimodal fingerprints from every possible UTF-8 text prompt.
+                payload = json.dumps([digest, fingerprints]).encode("ascii")
+                digest = hashlib.sha256(b"\xff" + payload).hexdigest()
+            return await self._run_attempts(provider, task, prompt, schema, prompt_version, timeout,
+                                            retries, cancel, paths, digest)
+
+    async def _run_attempts(self, provider, task, prompt, schema: type[T], prompt_version, timeout,
+                            retries, cancel, images, digest) -> T:
         layout = _schema(schema)
-        digest = _sha(prompt)
         key = _sha(json.dumps([_scope(provider), digest, task, provider.model, prompt_version, layout],
                               sort_keys=True))
         estimate = self.estimate(provider, prompt, schema)
+        if images and provider.tier != "LOCAL_OFFLINE":
+            # Use the same conservative byte reservation until transport metering arrives.
+            estimate = provider.usage(estimate.input_tokens + sum(p.stat().st_size for p in images),
+                                      estimate.output_tokens)
         for attempt in range(retries + 1):
             _check_cancel(cancel)
             run = ModelRun(provider=provider.name, tier=provider.tier, model=provider.model,
@@ -243,7 +297,7 @@ class ProviderGateway:
                 return cached
             retry = False
             try:
-                reply = await _dispatch(provider, prompt, layout, timeout, cancel)
+                reply = await _dispatch(provider, prompt, layout, timeout, cancel, images)
                 if all(type(n) is int and 0 <= n < 2**62 for n in (reply.input_tokens, reply.output_tokens)):
                     run.usage = provider.usage(reply.input_tokens, reply.output_tokens).metadata(estimated=False)
                 result = _parse(schema, reply.text)

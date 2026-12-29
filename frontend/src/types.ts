@@ -254,6 +254,9 @@ export interface AnalysisArtifact {
     detected_domain: string;
     target_venue: string;
     core_scientific_question: string;
+    signature_analogy_or_paradox?: string;
+    figure_audit_summary?: string;
+    intro_pacing_diagnosis?: string;
     reader_journey_summary: string;
     lunch_retell_three_sentences: string[];
     next_day_lab_question: string;
@@ -285,6 +288,7 @@ export interface AnalysisArtifact {
     total_duration_sec?: number;
     stages?: PipelineStageTrace[];
     retrieval_bottlenecks?: string[];
+    figure_images_inspected?: number;
     semantic_audit_by_proposal?: Record<
       string,
       { proposal_id: string; verdict: string; explanation: string; missing_condition: string }

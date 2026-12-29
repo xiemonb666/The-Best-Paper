@@ -122,13 +122,60 @@ def count_words(text: str) -> int:
     return en + cjk
 
 
+_PROSE = {"paragraph", "abstract", "theorem", "lemma", "proposition", "corollary",
+          "definition", "assumption", "proof"}
+_INTRO = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
+_METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
+_TENSION = re.compile(
+    r"[?？]|\b(?:however|yet|surprisingly|paradox\w*|why|despite|contrary|challenge\w*|gaps?|fail\w*|degrad\w*)\b"
+    r"|然而|为何|为什么|尽管|反而|矛盾|悖论|挑战|失效|退化", re.I,
+)
+
+
+def _heading(node: StructuralNode) -> str:
+    title = node.title or node.text
+    return re.sub(r"^(?:#+\s*|\\(?:sub)*section\*?\s*\{|(?:\d+(?:\.\d+)*|[IVX]+)[.)、]?\s+)",
+                  "", title.strip()).strip()
+
+
+def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, list[StructuralNode]]:
+    heading = None
+    prose = []
+    for node in nodes:
+        if node.type in ("heading", "section"):
+            if heading is None:
+                if _INTRO.match(_heading(node)):
+                    heading = node
+            elif node.metadata.get("level", 1) <= heading.metadata.get("level", 1):
+                break
+        elif heading is not None and node.type in _PROSE and node.type != "abstract":
+            prose.append(node)
+    return heading, prose
+
+
+def _references(nodes: list[StructuralNode]) -> set[str]:
+    refs = set()
+    for node in nodes:
+        if node.type in ("comment", "code"):
+            continue
+        text = re.sub(r"(?<!\\)%[^\n]*", "", node.text)
+        for group in re.findall(r"\\(?:[cC]|auto)?ref\*?\s*\{([^{}]+)\}", text):
+            refs.update(key.strip() for key in group.split(",") if key.strip())
+    return refs
+
+
+def _orphan(node: StructuralNode, refs: set[str]) -> bool:
+    labels = node.metadata.get("labels") or ([node.label] if node.label else [])
+    return not any(label in refs for label in labels)
+
+
 def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     """Compute transparent, reproducible structural and prose metrics."""
     first_body = _first_body_index(nodes)
     prose_nodes = [
         n for i, n in enumerate(nodes)
         if not _is_preamble_node(n, i, first_body)
-        and n.type in ("paragraph", "abstract", "theorem", "lemma", "proposition", "corollary", "definition", "assumption", "proof")
+        and n.type in _PROSE
     ]
     sentence_lengths: list[int] = []
     paragraph_lengths: list[int] = []
@@ -168,11 +215,20 @@ def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     equation_nodes = [n for n in nodes if n.type == "equation"]
     figure_nodes = [n for n in nodes if n.type == "figure"]
     table_nodes = [n for n in nodes if n.type == "table"]
+    _, intro = _introduction(nodes)
+    intro_words = sum(count_words(n.text) for n in intro)
+    refs = _references(nodes)
     theorem_nodes = [n for n in nodes if n.type in ("theorem", "lemma", "proposition", "corollary")]
 
     return {
         "evidence_source": "computed",
         "word_count": total_words,
+        "intro_word_count": intro_words,
+        "intro_share_pct": round(100 * intro_words / max(1, total_words), 2),
+        "intro_paragraph_count": sum(n.type == "paragraph" for n in intro),
+        "intro_hedge_or_filler_count": sum(len(HEDGE_RE.findall(n.text)) for n in intro),
+        "figures_without_caption": sum(not (n.metadata.get("caption") or "").strip() for n in figure_nodes),
+        "unreferenced_figures_or_tables": sum(_orphan(n, refs) for n in figure_nodes + table_nodes),
         "sentence_count": len(sentence_lengths),
         "paragraph_count": len(paragraph_lengths),
         "avg_sentence_words": avg_sent,
@@ -192,7 +248,75 @@ def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     }
 
 
-def detect_computed_findings(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
+def _structural_findings(nodes: list[StructuralNode], metrics: dict[str, Any]) -> list[dict[str, Any]]:
+    findings = []
+    refs = _references(nodes)
+    heading, intro = _introduction(nodes)
+    section = ""
+
+    def flag(node, dimension, tag, category, why, risk, hint, *, severity="medium", quote=""):
+        start = node.text.find(quote) if quote else -1
+        if start >= 0:
+            end = start + len(quote)
+        else:
+            start, end = 0, _snap_span_end(node.text, 180)
+        findings.append({
+            "node_id": node.id, "section_title": section, "category": category,
+            "bottleneck_tag": tag, "issue_dimension": dimension, "scientific_charm_hook": "",
+            "severity": severity, "char_start": start, "char_end": end, "matched_text": node.text[start:end],
+            "why": why, "misconception": risk, "suggestion_hint": hint,
+            "guard_hint": "保留标签、交叉引用、证据边界和必要假设，不补造数据或冲突。",
+        })
+
+    if heading and intro:
+        section = _heading(heading)
+        words, share = metrics["intro_word_count"], metrics["intro_share_pct"]
+        if words >= 1200 or (metrics["word_count"] >= 2500 and 100 * words >= 26 * metrics["word_count"]):
+            flag(heading, "curiosity_tension", "missing_expectation_gap", "引言篇幅偏长",
+                 f"引言共 {words} 词，占全文 {share}%，核心贡献可能出现过晚。",
+                 "读者可能在背景和防御性限定中错过研究问题。",
+                 "把问题和关键发现前移，合并重复铺垫，把必要限定贴近对应主张。")
+        opening = " ".join(n.text for n in intro if n.type == "paragraph")
+        opening = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", opening)
+        tokens = re.finditer(f"{EN_WORD_RE.pattern}|{CJK_CHAR_RE.pattern}", opening)
+        stop = next((m.start() for i, m in enumerate(tokens) if i == 250), len(opening))
+        if opening.strip() and not _TENSION.search(opening[:stop]):
+            first = next(n for n in intro if n.type == "paragraph")
+            flag(first, "curiosity_tension", "flat_opening", "引言开篇问题感偏弱",
+                 "引言开头约 250 词内未检出问号或常见转折信号。", "读者可能还不知道为何值得继续读。",
+                 "若问题尚不明确，可用一个真实的预期落差或具体例子引出研究问题，无需刻意设问。", severity="low")
+
+    if metrics["word_count"] >= 2500 and not metrics["figure_count"]:
+        target = next((n for n in nodes if n.type in ("section", "heading")
+                       and (_INTRO.match(_heading(n)) or _METHOD.match(_heading(n)))), None)
+        target = target or next((n for n in nodes if n.type in _PROSE), None)
+        if target:
+            section = _heading(target) if target.type in ("section", "heading") else ""
+            flag(target, "figure_visual", "visual_hierarchy", "长文缺少直觉示意图",
+                 f"全文 {metrics['word_count']} 词，未识别到插图。", "读者需要在脑中拼接多个步骤才能理解机制。",
+                 "考虑在首次提出核心困难处并排展示基线的失败情形和方法的关键变化，注明示意图的适用边界。")
+
+    section = ""
+    for node in nodes:
+        if node.type in ("heading", "section"):
+            section = _heading(node)
+        if node.type not in ("figure", "table"):
+            continue
+        caption = (node.metadata.get("caption") or "").strip()
+        caption_words = count_words(caption)
+        if caption_words < 14:
+            flag(node, "figure_visual", "figure_caption_self_contained", "图表说明过短" if caption else "缺少图表说明",
+                 f"图表说明仅 {caption_words} 词。只读图表和说明的同行可能看不出要比较什么、得到什么结论。",
+                 "读者可能把示意关系当成实测结果，或混淆符号和比较条件。",
+                 "点明图表要回答的问题、坐标与符号含义、对照条件和有证据支持的主要观察。", quote=caption)
+        if _orphan(node, refs):
+            flag(node, "figure_visual", "visual_hierarchy", "图表缺少正文引用",
+                 "未找到图表标签或对应的正文交叉引用。", "读者难以判断图表支撑哪一步论证。",
+                 r"核对唯一的 \label，在相关主张首次出现处用 \ref 指向图表并解释应观察的差异。")
+    return findings
+
+
+def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Produce deterministic, span-anchored reading-friction candidates.
 
     These feed BOTH offline mode (immediately usable with zero LLM) AND Stage 1
@@ -403,4 +527,5 @@ def detect_computed_findings(nodes: list[StructuralNode]) -> list[dict[str, Any]
                         break
                 prev_ngrams.append((node.id, ngrams))
 
+    findings.extend(_structural_findings(nodes, metrics or compute_document_metrics(nodes)))
     return findings

@@ -489,11 +489,13 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               const info = pageSummary.get(pg)!;
               const leadTone: FrameTone = info.tones.has('red')
                 ? 'red'
-                : info.tones.has('amber')
-                  ? 'amber'
-                  : info.tones.has('blue')
-                    ? 'blue'
-                    : 'green';
+                : info.tones.has('violet')
+                  ? 'violet'
+                  : info.tones.has('amber')
+                    ? 'amber'
+                    : info.tones.has('blue')
+                      ? 'blue'
+                      : 'green';
               return (
                 <button
                   key={pg}
@@ -509,7 +511,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           </div>
           <div className="quiet-legend" title="外框色彩含义">
             <span><i className="mini-dot dot-tone-red" />好奇心 / 公式</span>
-            <span><i className="mini-dot dot-tone-blue" />表达 / 记忆点</span>
+            <span><i className="mini-dot dot-tone-violet" />配图 / 视觉</span>
+            <span><i className="mini-dot dot-tone-blue" />类比 / 表达</span>
             <span><i className="mini-dot dot-tone-amber" />科学缺口</span>
             <span><i className="mini-dot dot-tone-green" />原文已佳</span>
           </div>

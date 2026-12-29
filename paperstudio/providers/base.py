@@ -6,9 +6,13 @@ import math
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import ClassVar
 
 from paperstudio.models import ProviderTier
+
+
+IMAGE_MIME = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
 
 class ProviderError(RuntimeError):
@@ -113,7 +117,8 @@ class ModelProvider(ABC):
         return UsageEstimate(inputs, outputs, price)
 
     @abstractmethod
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
         """Return raw JSON plus optional metering. Never implement a provider fallback."""
 
 
@@ -126,5 +131,6 @@ class OfflineProvider(ModelProvider):
     tier = "LOCAL_OFFLINE"
     disclosure = "No network or model execution. Accepts locally computed JSON."
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
         return Reply(prompt, 0, 0)

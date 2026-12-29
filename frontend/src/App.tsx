@@ -1378,6 +1378,26 @@ export default function App() {
             <div style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ink)', lineHeight: 1.5, marginBottom: 8 }}>
               <MathText text={analysis.narrative.core_scientific_question || '—'} renderMath={true} />
             </div>
+            {analysis.narrative.signature_analogy_or_paradox && (
+              <div className="hover-charm-line" style={{ marginBottom: 8 }}>
+                <div className="hover-kicker">核心心智类比 / 反直觉张力（含适用边界）</div>
+                <div className="hover-prose">
+                  <MathText text={analysis.narrative.signature_analogy_or_paradox} renderMath={true} />
+                </div>
+              </div>
+            )}
+            {analysis.narrative.intro_pacing_diagnosis && (
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginBottom: 6 }}>
+                <span style={{ fontWeight: 600, color: 'var(--ink)' }}>引言节奏体检：</span>
+                <MathText text={analysis.narrative.intro_pacing_diagnosis} renderMath={true} />
+              </div>
+            )}
+            {analysis.narrative.figure_audit_summary && (
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginBottom: 6 }}>
+                <span style={{ fontWeight: 600, color: 'var(--violet)' }}>配图与视觉体检：</span>
+                <MathText text={analysis.narrative.figure_audit_summary} renderMath={true} />
+              </div>
+            )}
             {analysis.narrative.lunch_retell_three_sentences.length > 0 && (
               <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.58, marginTop: 6 }}>
                 <div className="diag-label" style={{ marginBottom: 3 }}>午饭时用三句话讲给同行听</div>
@@ -1981,6 +2001,8 @@ export default function App() {
                 ['≥30词长句数', metrics.long_sentences_30plus],
                 ['≥180词密集段', metrics.dense_paragraphs_180plus],
                 ['公式 / 定理数', `${metrics.equation_count ?? 0} / ${metrics.theorem_count ?? 0}`],
+                ['配图 / 表格数', `${metrics.figure_count ?? 0} / ${metrics.table_count ?? 0}`],
+                ['引言词数 / 占比', metrics.intro_word_count ? `${metrics.intro_word_count} (${metrics.intro_share_pct ?? 0}%)` : '—'],
                 ['过度防御/空转词', metrics.hedge_or_filler_count],
                 ['无对照空泛评价', metrics.vague_superlative_count],
               ].map(([label, val]) => (
@@ -2010,6 +2032,38 @@ export default function App() {
                         <MathText text={analysis.narrative.core_scientific_question} renderMath={true} />
                       </p>
                     </div>
+                    {analysis.narrative.signature_analogy_or_paradox && (
+                      <div className="diag-section">
+                        <div className="diag-label">GAN / ResNet 式核心心智类比与反直觉张力（含边界）</div>
+                        <p className="diag-body">
+                          <MathText text={analysis.narrative.signature_analogy_or_paradox} renderMath={true} />
+                        </p>
+                      </div>
+                    )}
+                    {analysis.narrative.intro_pacing_diagnosis && (
+                      <div className="diag-section">
+                        <div className="diag-label">引言长度、推进节奏与过度防御体检</div>
+                        <p className="diag-body">
+                          <MathText text={analysis.narrative.intro_pacing_diagnosis} renderMath={true} />
+                        </p>
+                      </div>
+                    )}
+                    {analysis.narrative.figure_audit_summary && (
+                      <div className="diag-section">
+                        <div className="diag-label">
+                          全篇配图、表格与视觉叙事审计
+                          {typeof analysis.pipeline_trace?.figure_images_inspected === 'number' &&
+                            analysis.pipeline_trace.figure_images_inspected > 0 && (
+                              <span className="pill" style={{ marginLeft: 6 }}>
+                                已多模态实看 {analysis.pipeline_trace.figure_images_inspected} 张含图页面
+                              </span>
+                            )}
+                        </div>
+                        <p className="diag-body">
+                          <MathText text={analysis.narrative.figure_audit_summary} renderMath={true} />
+                        </p>
+                      </div>
+                    )}
                     {analysis.narrative.lunch_retell_three_sentences.length > 0 && (
                       <div className="diag-section">
                         <div className="diag-label">午饭三句话复述（模型拟稿，需真人盲读验证）</div>

@@ -29,6 +29,9 @@
   --cobalt: #1d4ed8;
   --cobalt-bg: #eff6ff;
   --cobalt-border: #bfdbfe;
+  --violet: #7c3aed;
+  --violet-bg: #f5f3ff;
+  --violet-border: #ddd6fe;
   --warn: #b45309;
   --warn-bg: #fffbeb;
   --warn-border: #fde68a;
@@ -233,6 +236,7 @@ html, body, #root {
 
 .mini-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .dot-tone-red { background: var(--crimson); }
+.dot-tone-violet { background: var(--violet); }
 .dot-tone-blue { background: var(--cobalt); }
 .dot-tone-amber { background: var(--warn); }
 .dot-tone-green { background: var(--ok); }
@@ -304,6 +308,10 @@ html, body, #root {
   border: 1.25px solid rgba(29, 78, 216, 0.52);
   background: rgba(29, 78, 216, 0.022);
 }
+.outer-frame.frame-violet {
+  border: 1.25px solid rgba(124, 58, 237, 0.58);
+  background: rgba(124, 58, 237, 0.026);
+}
 .outer-frame.frame-amber {
   border: 1.25px solid rgba(180, 83, 9, 0.58);
   background: rgba(180, 83, 9, 0.028);
@@ -326,6 +334,10 @@ html, body, #root {
   border-color: var(--cobalt); background: rgba(29, 78, 216, 0.055);
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.09);
 }
+.outer-frame.frame-violet.is-hovered, .outer-frame.frame-violet.is-active {
+  border-color: var(--violet); background: rgba(124, 58, 237, 0.06);
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.1);
+}
 .outer-frame.frame-amber.is-hovered, .outer-frame.frame-amber.is-active {
   border-color: var(--warn); background: rgba(180, 83, 9, 0.06);
   box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.09);
@@ -346,6 +358,7 @@ html, body, #root {
 .frame-tag.is-inside { left: 2px; top: -18px; }
 .frame-tag-red { color: var(--crimson); border-color: rgba(190, 18, 60, 0.45); }
 .frame-tag-blue { color: var(--cobalt); border-color: rgba(29, 78, 216, 0.42); }
+.frame-tag-violet { color: var(--violet); border-color: rgba(124, 58, 237, 0.45); }
 .frame-tag-amber { color: var(--warn); border-color: rgba(180, 83, 9, 0.45); }
 .frame-tag-green { color: var(--ok); border-color: rgba(21, 128, 61, 0.42); }
 .frame-tag-muted { color: var(--ink-muted); }
@@ -355,6 +368,9 @@ html, body, #root {
 }
 .outer-frame.is-hovered .frame-tag-blue, .outer-frame.is-active .frame-tag-blue {
   background: var(--cobalt); color: #fff; border-color: var(--cobalt);
+}
+.outer-frame.is-hovered .frame-tag-violet, .outer-frame.is-active .frame-tag-violet {
+  background: var(--violet); color: #fff; border-color: var(--violet);
 }
 .outer-frame.is-hovered .frame-tag-amber, .outer-frame.is-active .frame-tag-amber {
   background: var(--warn); color: #fff; border-color: var(--warn);
@@ -373,6 +389,7 @@ html, body, #root {
 }
 .hover-card.hover-tone-red { border-top-color: var(--crimson); }
 .hover-card.hover-tone-blue { border-top-color: var(--cobalt); }
+.hover-card.hover-tone-violet { border-top-color: var(--violet); }
 .hover-card.hover-tone-amber { border-top-color: var(--warn); }
 .hover-card.hover-tone-green { border-top-color: var(--ok); }
 @keyframes fadeSlideIn {
@@ -388,6 +405,7 @@ html, body, #root {
 }
 .dim-tone-red { color: var(--crimson); }
 .dim-tone-blue { color: var(--cobalt); }
+.dim-tone-violet { color: var(--violet); }
 .dim-tone-amber { color: var(--warn); }
 .dim-tone-green { color: var(--ok); }
 .dim-tone-muted { color: var(--ink-muted); }
@@ -465,6 +483,7 @@ html, body, #root {
 }
 .rationale-card.tone-red { border-left-color: var(--crimson); }
 .rationale-card.tone-blue { border-left-color: var(--cobalt); }
+.rationale-card.tone-violet { border-left-color: var(--violet); }
 .rationale-card.tone-amber { border-left-color: var(--warn); }
 .rationale-card.tone-green { border-left-color: var(--ok); }
 .rationale-card:hover { background: var(--surface-subtle); }

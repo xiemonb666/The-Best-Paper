@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import ClassVar, Literal
 from urllib.parse import quote
 
 import httpx
 
-from .base import ModelProvider, ProviderError, Reply, RetryableError
+from .base import IMAGE_MIME, ModelProvider, ProviderError, Reply, RetryableError
+
+
+def _encoded(images: tuple[Path, ...]):
+    for image in images:
+        mime = IMAGE_MIME.get(image.suffix.lower())
+        if mime and image.is_file():
+            yield mime, base64.b64encode(image.read_bytes()).decode("ascii")
 
 
 def _destination(url: str, *, local: bool) -> str:
@@ -54,7 +63,7 @@ class OllamaProvider(ModelProvider):
     base_url: str = "http://127.0.0.1:11434"
     tier = "LOCAL_MODEL"
     name = "ollama"
-    disclosure = "Sends text to local Ollama. Start the daemon with OLLAMA_NO_CLOUD=1."
+    disclosure = "Sends text and optional images to local Ollama. Start the daemon with OLLAMA_NO_CLOUD=1."
 
     def __post_init__(self):
         super().__post_init__()
@@ -66,7 +75,8 @@ class OllamaProvider(ModelProvider):
     def endpoint(self) -> str:
         return self.base_url
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
         if os.getenv("OLLAMA_NO_CLOUD") != "1":
             raise ProviderError("ollama_cloud_not_disabled")
         async with _client(self.base_url, timeout) as client:
@@ -76,6 +86,7 @@ class OllamaProvider(ModelProvider):
                 raise ProviderError("local_model_unverified")
             data = await _post(client, "/api/generate", {
                 "model": self.model, "prompt": prompt, "stream": False, "format": schema,
+                **({"images": [data for _, data in _encoded(images)]} if images else {}),
                 "options": {"num_predict": self.max_output_tokens},
             })
             return Reply(data["response"], data.get("prompt_eval_count"), data.get("eval_count"))
@@ -88,7 +99,7 @@ class _APIProvider(ModelProvider):
     key_env: str | None = None
     default_keys: ClassVar[dict[str, str]]
     tier = "EXTERNAL_API"
-    disclosure = "Sends text and output schema to an external API. Token charges may apply."
+    disclosure = "Sends text, optional images and output schema to an external API. Token charges may apply."
 
     def __post_init__(self):
         super().__post_init__()
@@ -118,7 +129,8 @@ class OpenAICompatProvider(_APIProvider):
     default_keys = {"api.openai.com": "OPENAI_API_KEY", "api.deepseek.com": "DEEPSEEK_API_KEY",
                     "openrouter.ai": "OPENROUTER_API_KEY"}
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
         key = self._key()
         host = httpx.URL(self.base_url).host
         mode = self.response_format or ("json_object" if host == "api.deepseek.com" else "json_schema")
@@ -129,10 +141,14 @@ class OpenAICompatProvider(_APIProvider):
             fmt = {"type": mode, "json_schema": {"name": "result", "schema": schema, "strict": True}}
         else:
             raise ProviderError("invalid_configuration")
+        blocks = [
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+            for mime, data in _encoded(images)
+        ]
         limit = "max_completion_tokens" if host == "api.openai.com" else "max_tokens"
         async with _client(self.base_url, timeout) as client:
             data = await _post(client, "/chat/completions", {
-                "model": self.model, "messages": [{"role": "user", "content": prompt}],
+                "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "response_format": fmt, limit: self.max_output_tokens,
             }, {"Authorization": "Bearer " + key} if key else {})
         usage = data.get("usage") or {}
@@ -146,10 +162,15 @@ class AnthropicProvider(_APIProvider):
     name = "anthropic"
     default_keys = {"api.anthropic.com": "ANTHROPIC_API_KEY"}
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
+        blocks = [
+            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+            for mime, data in _encoded(images)
+        ]
         async with _client(self.base_url, timeout) as client:
             data = await _post(client, "/messages", {
-                "model": self.model, "messages": [{"role": "user", "content": prompt}],
+                "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
                 "max_tokens": self.max_output_tokens,
             }, {"x-api-key": self._key(), "anthropic-version": "2023-06-01"})
@@ -164,11 +185,13 @@ class GeminiProvider(_APIProvider):
     name = "gemini"
     default_keys = {"generativelanguage.googleapis.com": "GEMINI_API_KEY"}
 
-    async def _generate(self, prompt: str, schema: dict, timeout: float) -> Reply:
+    async def _generate(self, prompt: str, schema: dict, timeout: float, *,
+                        images: tuple[Path, ...] = ()) -> Reply:
+        blocks = [{"inlineData": {"mimeType": mime, "data": data}} for mime, data in _encoded(images)]
         path = "/models/" + quote(self.model, safe="") + ":generateContent"
         async with _client(self.base_url, timeout) as client:
             data = await _post(client, path, {
-                "contents": [{"parts": [{"text": prompt}]}],
+                "contents": [{"parts": [{"text": prompt}, *blocks]}],
                 "generationConfig": {"responseMimeType": "application/json",
                                      "responseJsonSchema": schema,
                                      "maxOutputTokens": self.max_output_tokens},
