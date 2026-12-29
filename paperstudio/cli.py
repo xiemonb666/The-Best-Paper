@@ -20,7 +20,7 @@ from paperstudio.editorial.diagnostics import compute_document_metrics
 from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
 from paperstudio.eval.blind_lab import BlindEvaluator
 from paperstudio.providers import ConsentRequired, ProviderError
-from paperstudio.server.app import _detect_environment, create_app
+from paperstudio.server.app import _detect_environment, create_app, render_standalone_html_report
 from paperstudio.service import PaperStudioService
 
 app = typer.Typer(
@@ -254,7 +254,11 @@ def edit(
     svc, pid = _load_service_and_project(project_dir)
     st = svc.edit_proposal(pid, proposal_id, new_text=text)
     prop = next((p for p in st.proposals if p.id == proposal_id), None)
-    console.print(f"[green]✓[/green] 已保存手改 (v{st.project.version}) | 守卫状态: {prop.guard_status if prop else 'N/A'}")
+    whole = st.validation.status if st.validation else "N/A"
+    console.print(
+        f"[green]✓[/green] 已保存手改 (v{st.project.version}) | "
+        f"单条守卫: {prop.guard_status if prop else 'N/A'} | 整稿守卫: {whole}"
+    )
 
 
 @app.command()
@@ -321,18 +325,39 @@ def export(
     shared_policy: str = typer.Option("reject", "--shared-policy", help="reject | all_occurrences"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """无损导出已采纳修改的论文工程、统一 diff 补丁与可恢复逆补丁。"""
+    """无损导出已采纳修改的论文工程、统一 diff 补丁、可恢复逆补丁与离线 HTML 审阅报告。"""
     svc, pid = _load_service_and_project(project_dir)
     res = svc.export_project(pid, out_dir, compile_tex=compile_tex, shared_policy=shared_policy)  # type: ignore[arg-type]
+    report_path: Path | None = None
+    if res.success:
+        st = svc.get_state(pid)
+        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+        report_path = Path(res.output_dir) / "paperstudio_report.html"
+        report_path.write_text(
+            render_standalone_html_report(st.model_dump(mode="json"), analysis),
+            encoding="utf-8",
+        )
     if json_out:
-        typer.echo(res.model_dump_json(indent=2))
+        payload = res.model_dump(mode="json")
+        if report_path is not None:
+            payload["html_report"] = str(report_path)
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        if not res.success:
+            raise typer.Exit(code=1)
         return
-    console.print(f"[green]✓ 导出{'成功' if res.success else '受阻'}：[/green]{res.output_dir}")
+    if res.success:
+        console.print(f"[green]✓ 导出成功：[/green]{res.output_dir}")
+    else:
+        console.print(f"[red]✕ 导出受阻（科学守卫拦截）：[/red]{res.output_dir}")
     console.print(f"  文件数: {len(res.files)} | 守卫状态: {res.validation.status} | 编译状态: {res.compiler_status}")
     if res.diff_path:
         console.print(f"  差异补丁: {res.diff_path}")
     if res.reverse_path:
         console.print(f"  逆向恢复补丁: {res.reverse_path}")
+    if report_path is not None:
+        console.print(f"  离线审阅报告: {report_path}")
+    if not res.success:
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -356,6 +381,7 @@ def brief(
 @corpus_app.command("search")
 def corpus_search_cmd(
     query: str = typer.Argument("", help="关键词或阅读难点"),
+    query_opt: Optional[str] = typer.Option(None, "--query", "-q", help="关键词或阅读难点（可选命名参数形式）"),
     tag: Optional[str] = typer.Option(None, "--tag", help="逗号分隔的难点标签"),
     paper_type: Optional[str] = typer.Option(None, "--type"),
     domain: Optional[str] = typer.Option(None, "--domain"),
@@ -366,15 +392,16 @@ def corpus_search_cmd(
     """按阅读难点检索经原文核验的顶级论文精选库。"""
     corp = ExemplarCorpus()
     tags = [t.strip() for t in (tag or "").split(",") if t.strip()]
+    effective_query = (query_opt if query_opt is not None else query).strip()
     res = corp.retrieve(
         RetrievalQuery(
             bottleneck_tags=tags,
-            query_text=query,
+            query_text=effective_query,
             paper_type=paper_type,
             domain=domain,
             venue=venue,
             limit=limit,
-            min_score=0.0 if (not query and not tags) else 0.5,
+            min_score=0.0 if (not effective_query and not tags) else 0.5,
         )
     )
     if json_out:

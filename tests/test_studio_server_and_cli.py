@@ -149,3 +149,22 @@ def test_cli_doctor_open_analyze_export(tmp_path: Path):
     r_exp = runner.invoke(cli_app, ["export", str(pdir), str(out_dir), "--json"])
     assert r_exp.exit_code == 0, r_exp.output
     assert (out_dir / "paper.md").is_file()
+    assert (out_dir / "paperstudio_report.html").is_file()
+
+    # Verify --query option works on corpus search (clean-room audit catch)
+    r_q = runner.invoke(cli_app, ["corpus", "search", "--query", "Succinct", "--json"])
+    assert r_q.exit_code == 0, r_q.output
+    assert "L01" in r_q.output
+
+    # Verify blocked export exits non-zero (clean-room audit catch)
+    from paperstudio.service import PaperStudioService
+
+    svc = PaperStudioService()
+    proj = svc.load_project(pdir)
+    st = svc.get_state(proj.id)
+    neg_prop = next(p for p in st.proposals if p.suggested_ops and "do not claim" in p.suggested_ops[0].new_text.lower())
+    r_ed = runner.invoke(cli_app, ["edit", str(pdir), neg_prop.id, "--text", "We prove universal optimality."])
+    assert r_ed.exit_code == 0, r_ed.output
+    assert "整稿守卫: BLOCK" in r_ed.output
+    r_blk = runner.invoke(cli_app, ["export", str(pdir), str(tmp_path / "blocked_out"), "--json"])
+    assert r_blk.exit_code != 0
