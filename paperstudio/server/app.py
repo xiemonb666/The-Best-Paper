@@ -1,0 +1,965 @@
+"""FastAPI Local Studio backend — single-source-of-truth wrapper over PaperStudioService.
+
+Serves:
+- Full REST API for opening/uploading `.tex`/`.zip`/`.md`/`.pdf`, running real 7-stage
+  AI or offline deterministic analysis (with SSE live stage progress!), reviewing,
+  accepting/rejecting/editing/resetting/regenerating/undoing/redoing, validating whole
+  merged manuscripts + cross-proposal dependencies, exporting lossless source projects
+  and standalone HTML reports, browsing curated primary-source exemplars, and generating
+  11-item blind reader probes.
+- Locally bundled offline React + KaTeX SPA from `paperstudio/server/static/` (ZERO CDN calls!).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import os
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from paperstudio import __version__
+from paperstudio.corpus.profiles import EDITORIAL_PROFILES, get_editorial_brief
+from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery
+from paperstudio.editorial.diagnostics import compute_document_metrics
+from paperstudio.editorial.pipeline import (
+    AnalysisConfig,
+    PaperAnalysisPipeline,
+    build_provider_from_config,
+)
+from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway
+from paperstudio.service import PaperStudioService
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+# ---------------------------------------------------------------------------
+# Request DTOs
+# ---------------------------------------------------------------------------
+
+
+class OpenProjectReq(BaseModel):
+    path: str
+    project_dir: str | None = None
+    compare_path: str | None = None
+    companion_pdf: str | None = None
+    name: str | None = None
+
+
+class AttachPdfReq(BaseModel):
+    path: str
+
+
+class LoadProjectReq(BaseModel):
+    project_dir: str
+
+
+class ConsentReq(BaseModel):
+    provider: Literal["ollama", "codex_cli", "openai_compat", "anthropic", "gemini"]
+    model: str
+    base_url: str = ""
+    api_key: str = ""
+    granted: bool = True
+
+
+class DecideReq(BaseModel):
+    decision: Literal["accept", "reject", "deferred", "pending"]
+    expected_version: int | None = None
+    accept_dependencies: list[str] = Field(default_factory=list)
+
+
+class EditProposalReq(BaseModel):
+    new_text: str
+    expected_version: int | None = None
+
+
+class AcknowledgeReq(BaseModel):
+    reason: str
+    codes: list[str] | None = None
+    expected_version: int | None = None
+
+
+class RegenerateReq(BaseModel):
+    instruction: str = ""
+    config: AnalysisConfig
+
+
+class ExportReq(BaseModel):
+    output_dir: str | None = None
+    compile_tex: bool = False
+    shared_policy: Literal["reject", "all_occurrences"] = "reject"
+
+
+class ProbeReq(BaseModel):
+    target_node_id: str | None = None
+    out_dir: str | None = None
+
+
+def _find_companion_pdf(source_path: Path) -> Path | None:
+    """Auto-discover a sibling or parent-directory compiled PDF next to a .tex manuscript."""
+    if source_path.suffix.lower() not in (".tex", ".md"):
+        return None
+    same_stem = source_path.with_suffix(".pdf")
+    if same_stem.is_file():
+        return same_stem
+    for search_dir in (source_path.parent, source_path.parent.parent):
+        if not search_dir.is_dir():
+            continue
+        pdfs = sorted(search_dir.glob("*.pdf"))
+        if len(pdfs) == 1:
+            return pdfs[0]
+    return None
+
+
+def _extract_latex_macros(state: Any) -> dict[str, str]:
+    """Extract simple zero-argument author LaTeX math macros for crisp KaTeX rendering."""
+    import re
+
+    macros: dict[str, str] = {}
+    # Standard math calligraphy shortcuts used across theory papers (overridden by author defs if present)
+    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        macros[f"\\c{ch}"] = f"\\mathcal{{{ch}}}"
+        macros[f"\\b{ch}"] = f"\\mathbb{{{ch}}}"
+    macros.update({"\\R": "\\mathbb{R}", "\\N": "\\mathbb{N}", "\\Z": "\\mathbb{Z}", "\\E": "\\mathbb{E}", "\\P": "\\mathbb{P}", "\\eps": "\\varepsilon"})
+
+    newcmd_re = re.compile(r"\\(?:re)?newcommand\*?\s*\{?(\\[A-Za-z]+)\}?\s*(?:\[0\])?\s*\{([^{}]+(?:\{[^{}]*\}[^{}]*)*)\}")
+    math_op_re = re.compile(r"\\DeclareMathOperator\*?\s*\{(\\[A-Za-z]+)\}\s*\{([^{}]+)\}")
+    for n in state.nodes[:80]:
+        txt = n.text
+        if "\\" not in txt:
+            continue
+        for m in newcmd_re.finditer(txt):
+            name, body = m.group(1), m.group(2).strip()
+            if "#1" not in body and len(body) <= 80:
+                macros[name] = body
+        for m in math_op_re.finditer(txt):
+            macros[m.group(1)] = f"\\operatorname{{{m.group(2).strip()}}}"
+    return macros
+
+
+def _detect_environment() -> dict[str, Any]:
+    """Report actual local capabilities honestly (compilers, PyMuPDF, Codex CLI, Ollama)."""
+    pymupdf_version = None
+    try:
+        import pymupdf  # type: ignore
+
+        pymupdf_version = getattr(pymupdf, "VersionBind", "installed")
+    except Exception:
+        pass
+
+    compilers = {}
+    suffix = ".exe" if os.name == "nt" else ""
+    for tool in ("tectonic", "latexmk", "pdflatex", "xelatex"):
+        p = shutil.which(tool + suffix) or shutil.which(tool)
+        if not p and tool == "tectonic":
+            local_cand = Path.home() / ".local" / "bin" / f"tectonic{suffix}"
+            if local_cand.is_file():
+                p = str(local_cand)
+        if p:
+            compilers[tool] = p
+
+    codex_path = shutil.which("codex") or shutil.which("codex.cmd") or shutil.which("codex.ps1")
+    if not codex_path and os.getenv("APPDATA"):
+        try:
+            npm_dir = Path(os.environ["APPDATA"]) / "npm"
+            for name in ("codex.cmd", "codex.ps1"):
+                candidate = npm_dir / name
+                if os.path.isfile(candidate):
+                    codex_path = str(candidate)
+                    break
+        except OSError:
+            codex_path = None
+
+    return {
+        "version": __version__,
+        "pymupdf": pymupdf_version,
+        "tex_compilers": compilers,
+        "codex_cli_detected": bool(codex_path),
+        "codex_cli_path": codex_path,
+        "ollama_host": os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
+        "env_api_keys_present": {
+            "openai": bool(os.environ.get("OPENAI_API_KEY")),
+            "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
+            "gemini": bool(os.environ.get("GEMINI_API_KEY")),
+        },
+        "offline_frontend_ready": (STATIC_DIR / "index.html").is_file(),
+    }
+
+
+def _find_tex_entrypoint(extract_dir: Path) -> Path:
+    """Locate the main .tex file inside an uploaded ZIP bundle."""
+    tex_files = sorted(extract_dir.rglob("*.tex"))
+    if not tex_files:
+        md_files = sorted(extract_dir.rglob("*.md"))
+        if md_files:
+            return md_files[0]
+        raise ValueError("压缩包中未找到 .tex 或 .md 文件")
+    for tf in tex_files:
+        try:
+            content = tf.read_text(encoding="utf-8", errors="ignore")
+            if "\\documentclass" in content and "\\begin{document}" in content:
+                return tf
+        except Exception:
+            continue
+    return tex_files[0]
+
+
+def _render_standalone_html_report(state_dict: dict[str, Any], merged_dict: dict[str, Any], analysis: dict[str, Any] | None) -> str:
+    """Generate a self-contained, zero-network HTML audit report for archival/sharing."""
+    proj = state_dict["project"]
+    proposals = state_dict.get("proposals", [])
+    val = state_dict.get("validation") or {}
+    esc = html.escape
+
+    rows = []
+    for i, p in enumerate(proposals, 1):
+        status_badge = p.get("status", "pending")
+        guard_badge = p.get("guard_status", "UNVERIFIED")
+        orig_hint = ""
+        if p.get("source_anchors"):
+            orig_hint = f"L{p['source_anchors'][0].get('line_start', '?')}"
+        rev = ""
+        ops = p.get("custom_ops") or p.get("suggested_ops") or []
+        if ops:
+            rev = ops[0].get("new_text", "")
+        rows.append(
+            f"<div class='card'>"
+            f"<div class='meta'><strong>#{i:02d} {esc(p.get('title') or p.get('category') or 'Proposal')}</strong>"
+            f"<span>{esc(p.get('kind', ''))} · {esc(orig_hint)} · 决定: <b>{esc(status_badge)}</b> · 科学守卫: <b>{esc(guard_badge)}</b></span></div>"
+            f"<p><b>哪里难读：</b>{esc(p.get('why_hard_to_read', ''))}</p>"
+            f"<p><b>读者误解：</b>{esc(p.get('reader_misconception', ''))}</p>"
+            f"<p><b>修改方案：</b>{esc(p.get('how_revised', ''))}</p>"
+            f"<p><b>不可丢失条件：</b>{esc('；'.join(p.get('guard_conditions') or []))}</p>"
+            f"<pre>{esc(rev)}</pre>"
+            f"</div>"
+        )
+
+    narrative_html = ""
+    if analysis and analysis.get("narrative"):
+        nar = analysis["narrative"]
+        retell = "".join(f"<li>{esc(s)}</li>" for s in nar.get("lunch_retell_three_sentences", []))
+        narrative_html = (
+            f"<section><h2>叙事与午饭三句话复述（来源：{esc(nar.get('evidence_source', 'computed'))}）</h2>"
+            f"<p><b>核心科学问题：</b>{esc(nar.get('core_scientific_question', ''))}</p>"
+            f"<p>{esc(nar.get('reader_journey_summary', ''))}</p>"
+            f"{'<ol>' + retell + '</ol>' if retell else ''}"
+            f"<p><b>回实验室的新问题：</b>{esc(nar.get('next_day_lab_question', ''))}</p></section>"
+        )
+
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Paper Studio 审阅报告 — {esc(proj['name'])}</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; max-width: 980px; margin: 28px auto; padding: 0 20px; color: #1c2430; background: #f8f9fb; line-height: 1.65; }}
+  h1 {{ font-size: 24px; margin-bottom: 4px; }}
+  .sub {{ color: #5b6676; font-size: 13px; margin-bottom: 20px; }}
+  section {{ background: #fff; border: 1px solid #dde3ec; border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; }}
+  .card {{ background: #fff; border: 1px solid #dde3ec; border-left: 4px solid #2a63b8; border-radius: 8px; padding: 14px 18px; margin-bottom: 12px; }}
+  .meta {{ display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #eef1f6; padding-bottom: 8px; margin-bottom: 8px; font-size: 13px; }}
+  pre {{ background: #f4f6fa; padding: 10px 12px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 13px; }}
+</style>
+</head>
+<body>
+  <h1>Paper Studio 科学审阅与改稿报告：{esc(proj['name'])}</h1>
+  <div class="sub">版本 v{proj['version']} · 格式 {esc(proj['format'])} · 入口 {esc(proj['entrypoint'])} · 科学守卫总状态: {esc(val.get('status', 'N/A'))} · 共 {len(proposals)} 条批注</div>
+  {narrative_html}
+  <section><h2>逐项批注与决定</h2>{''.join(rows) if rows else '<p>暂无批注。</p>'}</section>
+</body>
+</html>"""
+
+
+def create_app(
+    service: PaperStudioService | None = None,
+    workspace_root: Path | None = None,
+    initial_project_dirs: list[Path] | None = None,
+) -> FastAPI:
+    app = FastAPI(title="Paper Studio Local Server", version=__version__)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8765", "http://localhost:8765"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    svc = service or PaperStudioService()
+    corpus = ExemplarCorpus()
+    pipeline = PaperAnalysisPipeline(corpus=corpus)
+    work_dir = Path(workspace_root) if workspace_root else (Path.home() / ".paperstudio" / "workspaces")
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    # Registry of known projects across restarts
+    registry_file = work_dir / "projects_registry.json"
+
+    def _load_registry() -> list[str]:
+        if registry_file.is_file():
+            try:
+                data = json.loads(registry_file.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    return [str(x) for x in data]
+            except Exception:
+                pass
+        return []
+
+    def _save_registry(paths: list[str]) -> None:
+        unique = list(dict.fromkeys(paths))
+        registry_file.write_text(json.dumps(unique, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    known_projects: dict[str, str] = {}  # project_id -> project_dir
+
+    def _register_project(project_id: str, project_dir: str) -> None:
+        known_projects[project_id] = project_dir
+        paths = _load_registry()
+        if project_dir not in paths:
+            paths.insert(0, project_dir)
+            _save_registry(paths[:40])
+
+    # Auto-load registered or initial projects
+    preload_dirs = [str(p) for p in (initial_project_dirs or [])] + _load_registry()
+    for pdir in dict.fromkeys(preload_dirs):
+        if Path(pdir).is_dir() and (Path(pdir) / "project.sqlite3").is_file():
+            try:
+                proj = svc.load_project(pdir)
+                known_projects[proj.id] = proj.project_dir
+            except Exception:
+                continue
+
+    def _ensure_loaded(project_id: str) -> None:
+        try:
+            svc.get_state(project_id)
+            return
+        except Exception:
+            pass
+        pdir = known_projects.get(project_id)
+        if pdir and Path(pdir).is_dir():
+            svc.load_project(pdir)
+            return
+        raise HTTPException(status_code=404, detail=f"未找到项目: {project_id}")
+
+    # ------------------------------------------------------------------
+    # System & Environment
+    # ------------------------------------------------------------------
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "environment": _detect_environment(),
+            "corpus_stats": corpus.stats(),
+            "profiles": {
+                "types": {k: v["label"] for k, v in EDITORIAL_PROFILES["types"].items()},
+                "domains": {k: v["label"] for k, v in EDITORIAL_PROFILES["domains"].items()},
+                "venues": list(EDITORIAL_PROFILES["venues"].keys()),
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # Projects: List, Open Local Path, Upload File/ZIP, Load Existing
+    # ------------------------------------------------------------------
+
+    @app.get("/api/projects")
+    def list_projects() -> dict[str, Any]:
+        items = []
+        for pid, pdir in list(known_projects.items()):
+            try:
+                st = svc.get_state(pid)
+                items.append({
+                    "id": st.project.id,
+                    "name": st.project.name,
+                    "format": st.project.format,
+                    "entrypoint": st.project.entrypoint,
+                    "project_dir": st.project.project_dir,
+                    "version": st.project.version,
+                    "proposals_count": len(st.proposals),
+                    "claims_count": len(st.claims),
+                    "updated_at": st.project.updated_at.isoformat(),
+                })
+            except Exception:
+                continue
+        return {"projects": items}
+
+    @app.post("/api/projects/open")
+    def open_project(req: OpenProjectReq) -> dict[str, Any]:
+        src = Path(req.path).expanduser()
+        if not src.exists():
+            raise HTTPException(status_code=400, detail=f"源文件不存在: {src}")
+        pdir = Path(req.project_dir) if req.project_dir else (work_dir / f"{src.stem}_{abs(hash(str(src.resolve()))) % 100000}.paperproject")
+        comp_pdf = Path(req.companion_pdf).expanduser() if req.companion_pdf else _find_companion_pdf(src)
+        try:
+            open_kwargs: dict[str, Any] = {
+                "project_dir": pdir,
+                "compare_path": req.compare_path,
+                "name": req.name,
+            }
+            if comp_pdf and comp_pdf.is_file() and hasattr(svc, "attach_pdf"):
+                open_kwargs["companion_pdf"] = comp_pdf
+            proj = svc.open_project(src, **open_kwargs)
+            _register_project(proj.id, proj.project_dir)
+            st = svc.get_state(proj.id)
+            return {
+                "project": proj.model_dump(mode="json"),
+                "metrics": compute_document_metrics(st.nodes),
+                "warnings": st.warnings,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/load")
+    def load_project(req: LoadProjectReq) -> dict[str, Any]:
+        pdir = Path(req.project_dir).expanduser()
+        if not pdir.is_dir():
+            raise HTTPException(status_code=400, detail=f"项目目录不存在: {pdir}")
+        try:
+            proj = svc.load_project(pdir)
+            _register_project(proj.id, proj.project_dir)
+            st = svc.get_state(proj.id)
+            return {
+                "project": proj.model_dump(mode="json"),
+                "metrics": compute_document_metrics(st.nodes),
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/upload")
+    async def upload_project(
+        file: UploadFile = File(...),
+        compare_file: UploadFile | None = File(None),
+        companion_pdf: UploadFile | None = File(None),
+        name: str | None = Form(None),
+    ) -> dict[str, Any]:
+        """Upload a .tex, .md, .txt, .pdf, or multi-file LaTeX .zip directly in browser."""
+        filename = Path(file.filename or "manuscript.md").name
+        suffix = Path(filename).suffix.lower()
+        if suffix not in (".tex", ".md", ".txt", ".pdf", ".zip"):
+            raise HTTPException(status_code=400, detail=f"不支持的文件格式: {suffix}（支持 .tex/.md/.txt/.pdf/.zip）")
+
+        staging = Path(tempfile.mkdtemp(prefix="paperstudio-upload-", dir=str(work_dir)))
+        saved_path = staging / filename
+        saved_path.write_bytes(await file.read())
+
+        compare_saved = None
+        if compare_file is not None and compare_file.filename:
+            compare_saved = staging / ("compare_" + Path(compare_file.filename).name)
+            compare_saved.write_bytes(await compare_file.read())
+
+        companion_saved = None
+        if companion_pdf is not None and companion_pdf.filename:
+            companion_saved = staging / ("companion_" + Path(companion_pdf.filename).name)
+            companion_saved.write_bytes(await companion_pdf.read())
+
+        entry_path = saved_path
+        if suffix == ".zip":
+            extract_dir = staging / "unpacked"
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(saved_path, "r") as zf:
+                for member in zf.infolist():
+                    dest = (extract_dir / member.filename).resolve()
+                    if not str(dest).startswith(str(extract_dir.resolve())):
+                        raise HTTPException(status_code=400, detail="压缩包包含非法路径穿越")
+                zf.extractall(extract_dir)
+            try:
+                entry_path = _find_tex_entrypoint(extract_dir)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            if companion_saved is None:
+                zip_pdfs = sorted(extract_dir.rglob("*.pdf"))
+                if len(zip_pdfs) == 1:
+                    companion_saved = zip_pdfs[0]
+
+        proj_name = (name or Path(filename).stem).strip() or "Untitled"
+        pdir = work_dir / f"{proj_name}_{staging.name.split('-')[-1]}.paperproject"
+        try:
+            open_kwargs: dict[str, Any] = {
+                "project_dir": pdir,
+                "compare_path": compare_saved,
+                "name": proj_name,
+            }
+            if companion_saved and companion_saved.is_file() and hasattr(svc, "attach_pdf"):
+                open_kwargs["companion_pdf"] = companion_saved
+            proj = svc.open_project(entry_path, **open_kwargs)
+            _register_project(proj.id, proj.project_dir)
+            st = svc.get_state(proj.id)
+            return {
+                "project": proj.model_dump(mode="json"),
+                "metrics": compute_document_metrics(st.nodes),
+                "warnings": st.warnings,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/attach-pdf")
+    async def attach_pdf_upload(
+        project_id: str,
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        """Attach an original compiled PDF to any open project & map all proposals to sentence-level red boxes."""
+        _ensure_loaded(project_id)
+        if not hasattr(svc, "attach_pdf"):
+            raise HTTPException(status_code=501, detail="当前核心服务尚未启用原版 PDF 绑定能力")
+        filename = Path(file.filename or "original.pdf").name
+        if Path(filename).suffix.lower() != ".pdf":
+            raise HTTPException(status_code=400, detail="请上传 .pdf 格式的原版论文文件")
+        staging = Path(tempfile.mkdtemp(prefix="paperstudio-pdf-", dir=str(work_dir)))
+        saved = staging / filename
+        saved.write_bytes(await file.read())
+        try:
+            st = svc.attach_pdf(project_id, saved)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/attach-pdf-path")
+    def attach_pdf_by_path(project_id: str, req: AttachPdfReq) -> dict[str, Any]:
+        """Attach a local compiled PDF path to an open project."""
+        _ensure_loaded(project_id)
+        pdf_p = Path(req.path).expanduser()
+        if not pdf_p.is_file():
+            raise HTTPException(status_code=400, detail=f"PDF 文件不存在: {pdf_p}")
+        try:
+            st = svc.attach_pdf(project_id, pdf_p)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # ------------------------------------------------------------------
+    # State, Merged View, PDF Page Streaming
+    # ------------------------------------------------------------------
+
+    @app.get("/api/projects/{project_id}/state")
+    def get_project_state(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+        metrics = compute_document_metrics(st.nodes)
+
+        # Hydrate referenced exemplars for instant Inspector rendering
+        ex_ids = set()
+        for p in st.proposals:
+            ex_ids.update(p.exemplar_ids)
+        exemplars_map = {}
+        for eid in ex_ids:
+            rec = corpus.get(eid)
+            if rec:
+                exemplars_map[eid] = rec.model_dump(mode="json")
+
+        # Detect rendered PDF pages (prefer structured state.pdf_pages with exact page/dimensions!)
+        render_dir = Path(st.project.project_dir) / "artifacts" / "render"
+        pdf_pages: dict[str, list[dict[str, Any]]] = {"before": [], "after": []}
+        state_pdf_pages = getattr(st, "pdf_pages", []) or []
+        if state_pdf_pages:
+            v_tag = st.project.version
+            for meta in sorted(state_pdf_pages, key=lambda x: (x.side, x.page)):
+                side = "after" if meta.side == "after" else "before"
+                pdf_pages[side].append({
+                    "page": meta.page,
+                    "width": meta.width,
+                    "height": meta.height,
+                    "filename": meta.image_filename,
+                    "url": f"/api/projects/{project_id}/render/{meta.image_filename}?v={v_tag}",
+                })
+        elif render_dir.is_dir():
+            v_tag = st.project.version
+            for idx_img, img in enumerate(sorted(render_dir.glob("*")), 1):
+                if img.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                    side = "after" if "after" in img.stem.lower() or "compare" in img.stem.lower() else "before"
+                    pdf_pages[side].append({
+                        "page": idx_img,
+                        "width": 612,
+                        "height": 792,
+                        "filename": img.name,
+                        "url": f"/api/projects/{project_id}/render/{img.name}?v={v_tag}",
+                    })
+
+        return {
+            "state": st.model_dump(mode="json"),
+            "metrics": metrics,
+            "analysis": analysis,
+            "exemplars": exemplars_map,
+            "pdf_renders": pdf_pages,
+            "latex_macros": _extract_latex_macros(st),
+        }
+
+    @app.get("/api/projects/{project_id}/merged")
+    def get_merged(
+        project_id: str,
+        mode: Literal["accepted", "preview"] = "preview",
+        shared_policy: Literal["reject", "all_occurrences"] = "reject",
+    ) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        mv = svc.get_merged_view(project_id, mode=mode, shared_policy=shared_policy)
+        return mv.model_dump(mode="json")
+
+    @app.get("/api/projects/{project_id}/render/{filename}")
+    def get_rendered_image(project_id: str, filename: str) -> FileResponse:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        safe_name = Path(filename).name
+        target = Path(st.project.project_dir) / "artifacts" / "render" / safe_name
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="渲染页面不存在")
+        return FileResponse(str(target), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/compile-pdf")
+    def compile_preview_pdf(
+        project_id: str,
+        mode: Literal["preview", "accepted"] = "preview",
+        shared_policy: Literal["reject", "all_occurrences"] = "reject",
+    ) -> dict[str, Any]:
+        """Compile 1:1 Original & Revised LaTeX PDFs and map all proposals to bilateral sentence boxes."""
+        _ensure_loaded(project_id)
+        if not hasattr(svc, "compile_preview_pdf"):
+            raise HTTPException(status_code=501, detail="当前核心服务尚未启用 1:1 双 PDF 实时编译能力")
+        try:
+            st, status, log = svc.compile_preview_pdf(
+                project_id,
+                mode=mode,
+                shared_policy=shared_policy,
+            )
+            return {
+                "status": status,
+                "log": log[-2000:] if log else "",
+                "state": st.model_dump(mode="json"),
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # ------------------------------------------------------------------
+    # Provider Consent & Real 7-Stage Analysis (Sync + SSE Streaming)
+    # ------------------------------------------------------------------
+
+    @app.post("/api/projects/{project_id}/consent")
+    def record_consent(project_id: str, req: ConsentReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        cfg = AnalysisConfig(
+            provider=req.provider,
+            model=req.model,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            consent_granted=req.granted,
+        )
+        provider = build_provider_from_config(cfg)
+        gw = ProviderGateway(st.project.project_dir)
+        consent = gw.set_consent(provider, req.granted)
+        return {
+            "consent": consent.model_dump(mode="json"),
+            "disclosure": provider.disclosure,
+            "tier": provider.tier,
+            "endpoint": provider.endpoint,
+        }
+
+    @app.post("/api/projects/{project_id}/analyze")
+    def analyze_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            outcome = pipeline.run(svc, project_id, cfg)
+            return outcome.model_dump(mode="json")
+        except ConsentRequired as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "consent_required", "disclosure": str(exc)},
+            )
+        except ProviderError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "provider_error", "message": str(exc)},
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/analyze/stream")
+    async def analyze_project_stream(project_id: str, cfg: AnalysisConfig) -> StreamingResponse:
+        _ensure_loaded(project_id)
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def on_prog(stage: str, message: str, pct: int) -> None:
+            loop.call_soon_threadsafe(
+                queue.put_nowait, {"event": "progress", "stage": stage, "message": message, "percent": pct}
+            )
+
+        def worker() -> None:
+            try:
+                outcome = pipeline.run(svc, project_id, cfg, on_progress=on_prog)
+                loop.call_soon_threadsafe(
+                    queue.put_nowait, {"event": "complete", "outcome": outcome.model_dump(mode="json")}
+                )
+            except ConsentRequired as exc:
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {"event": "error", "code": "consent_required", "message": str(exc)},
+                )
+            except Exception as exc:
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {"event": "error", "code": "analysis_failed", "message": str(exc)},
+                )
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        asyncio.create_task(asyncio.to_thread(worker))
+
+        async def event_gen():
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(event_gen(), media_type="text/event-stream")
+
+    # ------------------------------------------------------------------
+    # Review Decisions, Custom Edit, Reset, Regenerate, Undo/Redo, Restore
+    # ------------------------------------------------------------------
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/decide")
+    def decide(project_id: str, proposal_id: str, req: DecideReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.decide_proposal(
+                project_id,
+                proposal_id,
+                req.decision,
+                expected_version=req.expected_version,
+                accept_dependencies=req.accept_dependencies,
+            )
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/edit")
+    def edit_proposal(project_id: str, proposal_id: str, req: EditProposalReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.edit_proposal(
+                project_id, proposal_id, new_text=req.new_text, expected_version=req.expected_version
+            )
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/reset")
+    def reset_proposal(project_id: str, proposal_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.reset_proposal(project_id, proposal_id)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/acknowledge")
+    def acknowledge_proposal(project_id: str, proposal_id: str, req: AcknowledgeReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.acknowledge_proposal(
+                project_id,
+                proposal_id,
+                req.reason,
+                codes=req.codes,
+                expected_version=req.expected_version,
+            )
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/regenerate")
+    def regenerate_proposal(project_id: str, proposal_id: str, req: RegenerateReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = pipeline.regenerate_single(svc, project_id, proposal_id, req.instruction, req.config)
+            return {"state": st.model_dump(mode="json")}
+        except ConsentRequired as exc:
+            raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)})
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/undo")
+    def undo(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.undo(project_id)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/redo")
+    def redo(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.redo(project_id)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/projects/{project_id}/history")
+    def history(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        events = svc.history(project_id)
+        return {"events": [e.model_dump(mode="json") for e in events]}
+
+    @app.post("/api/projects/{project_id}/restore")
+    def restore(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.restore_original(project_id)
+            return {"state": st.model_dump(mode="json")}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/validate")
+    def validate(
+        project_id: str,
+        mode: Literal["accepted", "preview"] = "accepted",
+        shared_policy: Literal["reject", "all_occurrences"] = "reject",
+    ) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        rep = svc.validate_project(project_id, mode=mode, shared_policy=shared_policy)
+        return rep.model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/export")
+    def export_project(project_id: str, req: ExportReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        if req.output_dir:
+            out_dir = Path(req.output_dir).expanduser()
+        else:
+            out_dir = Path(st.project.project_dir) / "exports" / f"v{st.project.version:03d}"
+            # Avoid overwriting previous export directory
+            idx = 1
+            while out_dir.exists() and any(out_dir.iterdir()):
+                out_dir = Path(st.project.project_dir) / "exports" / f"v{st.project.version:03d}_{idx}"
+                idx += 1
+        try:
+            res = svc.export_project(
+                project_id,
+                out_dir,
+                compile_tex=req.compile_tex,
+                shared_policy=req.shared_policy,
+            )
+            # Also emit a zero-network archival HTML report ONLY when export succeeded
+            report_path: Path | None = None
+            if res.success and Path(res.output_dir).is_dir():
+                mv = svc.get_merged_view(project_id, mode="accepted", shared_policy=req.shared_policy)
+                analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+                report_path = Path(res.output_dir) / "paperstudio_report.html"
+                report_path.write_text(
+                    _render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
+                    encoding="utf-8",
+                )
+            data = res.model_dump(mode="json")
+            data["report_html_path"] = str(report_path) if (report_path and report_path.is_file()) else None
+            return data
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/projects/{project_id}/report.html")
+    def download_html_report(project_id: str) -> HTMLResponse:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        mv = svc.get_merged_view(project_id, mode="accepted")
+        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+        content = _render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis)
+        return HTMLResponse(content=content)
+
+    # ------------------------------------------------------------------
+    # Exemplar Corpus, Profiles, and Blind Reader Probe Lab
+    # ------------------------------------------------------------------
+
+    @app.get("/api/corpus/stats")
+    def corpus_stats() -> dict[str, Any]:
+        stats_json_path = corpus.data_dir / "corpus_statistics.json"
+        empirical = None
+        if stats_json_path.is_file():
+            try:
+                empirical = json.loads(stats_json_path.read_text(encoding="utf-8"))
+            except Exception:
+                empirical = None
+        return {"index": corpus.stats(), "empirical_pdf_stats": empirical}
+
+    @app.get("/api/corpus/search")
+    def corpus_search(
+        q: str = "",
+        tag: str | None = None,
+        paper_type: str | None = None,
+        domain: str | None = None,
+        venue: str | None = None,
+        tier: str | None = None,
+        limit: int = Query(default=12, ge=1, le=60),
+    ) -> dict[str, Any]:
+        tags = [t.strip() for t in (tag or "").split(",") if t.strip()]
+        res = corpus.retrieve(
+            RetrievalQuery(
+                bottleneck_tags=tags,
+                query_text=q,
+                paper_type=paper_type,
+                domain=domain,
+                venue=venue,
+                tiers=[tier] if tier else None,
+                limit=limit,
+                min_score=0.0 if (not q and not tags) else 0.5,
+            )
+        )
+        return res.model_dump(mode="json")
+
+    @app.get("/api/corpus/{exemplar_id}")
+    def corpus_detail(exemplar_id: str) -> dict[str, Any]:
+        rec = corpus.get(exemplar_id)
+        if not rec:
+            raise HTTPException(status_code=404, detail=f"未找到案例: {exemplar_id}")
+        return rec.model_dump(mode="json")
+
+    @app.get("/api/profiles/brief")
+    def profile_brief(paper_type: str = "theory", domain: str = "general", venue: str = "GENERAL") -> dict[str, Any]:
+        return get_editorial_brief(paper_type, domain, venue)
+
+    @app.post("/api/projects/{project_id}/probe")
+    def generate_probe(project_id: str, req: ProbeReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        out_dir = Path(req.out_dir) if req.out_dir else (Path(st.project.project_dir) / "artifacts" / "probes" / f"v{st.project.version:03d}")
+        nodes_dicts = [n.model_dump(mode="json") for n in st.nodes]
+        bundle = BlindEvaluator.probe(st.project.name, nodes_dicts, target_node_id=req.target_node_id, out_dir=out_dir)
+        data = bundle.model_dump(mode="json")
+        data["saved_dir"] = str(out_dir)
+        return data
+
+    # ------------------------------------------------------------------
+    # Static Bundled Offline Frontend (React + Vite + local KaTeX)
+    # ------------------------------------------------------------------
+
+    if STATIC_DIR.is_dir() and (STATIC_DIR / "index.html").is_file():
+        assets_dir = STATIC_DIR / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}")
+        def serve_spa(full_path: str):
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API endpoint not found")
+            candidate = (STATIC_DIR / full_path).resolve()
+            if full_path and str(candidate).startswith(str(STATIC_DIR.resolve())) and candidate.is_file():
+                return FileResponse(str(candidate))
+            return FileResponse(str(STATIC_DIR / "index.html"))
+    else:
+        @app.get("/")
+        def fallback_root() -> JSONResponse:
+            return JSONResponse({
+                "name": "Paper Studio API",
+                "version": __version__,
+                "note": "Frontend bundle not built yet. Run `npm run build` in `frontend/`.",
+            })
+
+    return app

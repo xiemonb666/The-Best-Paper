@@ -1,0 +1,134 @@
+[
+  {
+    "id": "E19",
+    "code": "E19_DonohoCompressedSensing",
+    "title": "Near Optimal Signal Recovery From Random Projections And Universal Encoding Strategies",
+    "source_url": "https://arxiv.org/pdf/math/0410542v1.pdf",
+    "pdf_sha256": "d89bf232ee64f3d8527e5be266ea97af42c2469f51adcb05f3052c1c41da4184",
+    "pdf_pages": 36,
+    "decision": "reject",
+    "reason": "The cached paper is by Emmanuel Candès and Terence Tao. Its file code identifies a different author and paper.",
+    "evidence": "Page 1 asks how many projections suffice for approximate recovery of compressible signals. Pages 2–3 spend the opening derivation revisiting exact sparse Fourier recovery, delaying the distinction between the two error criteria. Page 30 explicitly presents the optimality argument as evidence for a conjecture. This manuscript cannot document the writing or results of Donoho’s Compressed Sensing."
+  },
+  {
+    "id": "E21",
+    "code": "E21_VershyninNonAsymptotic",
+    "title": "Introduction to the non-asymptotic analysis of random matrices",
+    "source_url": "https://arxiv.org/pdf/1011.3027v7.pdf",
+    "pdf_sha256": "4e8c5b3684f9d0ae41f749ec773166624ed1c847e8c1a74d6959f423e584d8ca",
+    "pdf_pages": 61,
+    "decision": "reject",
+    "reason": "The PDF identifies itself as chapter 5 of an edited book and as a tutorial for graduate students and beginning researchers.",
+    "evidence": "Page 3 makes an excellent comparison between a limiting law and a finite-dimensional tail guarantee. Page 4 then lays out four families of results by row, column and tail assumptions. The historical notes on page 52 trace several arguments to prior authors. This teaching sequence surveys a toolkit and offers no single research-paper contribution arc to emulate."
+  },
+  {
+    "id": "E24",
+    "code": "E24_CandesKnockoffs",
+    "title": "Panning for Gold: Model-free Knockoffs for High-dimensional Controlled Variable Selection",
+    "source_url": "https://arxiv.org/pdf/1610.02351v3.pdf",
+    "pdf_sha256": "f45eea318f64a7637511c442fe5750cbe525eac35d744d273b1a0f6a6ced265a",
+    "pdf_pages": 34,
+    "decision": "downgrade",
+    "reason": "The explanation of the design assumption is unusually strong, but the empirical interpretation overstates what the reported discovery counts establish.",
+    "evidence": "Page 3 explains the shift to a known covariate law. Page 11 carefully separates modified FDR from ordinary FDR for the two thresholds. Yet page 27 describes 18 discoveries on average versus 9 in the original study as doubled power, although the true signals are unknown and the comparison uses a marginal analysis. Page 28 leaves robustness to estimating the covariate law open. The application loses the precision of the theorem."
+  },
+  {
+    "id": "E29",
+    "code": "E29_BartlettSpectralMargin",
+    "title": "Spectrally-normalized margin bounds for neural networks",
+    "source_url": "https://arxiv.org/pdf/1706.08498v2.pdf",
+    "pdf_sha256": "5674595cb6e6b13c43add644ca5f189f5c42ac38c877016f65358c20878812b6",
+    "pdf_pages": 24,
+    "decision": "downgrade",
+    "reason": "A strong example of motivating a normalization, with empirical interpretations that are too broad for a primary writing exemplar.",
+    "evidence": "Page 3, Eq. (1.2) and Theorem 1.1 give a substantive multiclass bound. Figure 2 shows why raw margins alone are a weak diagnostic. Page 4 explains that the plotted densities omit log terms. Page 5 assumes that collapsing CIFAR-100 labels yields CIFAR-10 without establishing a matched set of images. Page 9 also equates a score gap with input distance to a label change. Even multiplying all scores by two changes the gap while preserving the decision boundary. These shortcuts weaken the otherwise lucid opening."
+  },
+  {
+    "id": "E32",
+    "code": "E32_ShalevShwartzPegasos",
+    "title": "Pegasos: Primal Estimated sub-GrAdient SOlver for SVM",
+    "source_url": "https://www.cs.huji.ac.il/~shais/papers/ShalevSiSrCo10.pdf",
+    "pdf_sha256": "e3e7f7dc98c9242cc0671ac83388e96701628c4c5f816ae91cd358e012496bfe",
+    "pdf_pages": 27,
+    "decision": "downgrade",
+    "reason": "A useful derivation of a sparse primal SVM update, but the algorithm and the high-probability guarantee refer to different output rules.",
+    "evidence": "Page 1 identifies a four-author Mathematical Programming manuscript. Page 2 defines objective accuracy, and p. 5 turns the hinge subgradient into the compact update in Eq. (5). Figure 1 returns the last iterate at a predetermined time. Only on p. 11 does the prose distinguish the average-iterate corollaries and a random stopping rule in Lemma 3. The summary on p. 26 leaves that distinction implicit, making the headline rate easy to attach to the wrong output."
+  },
+  {
+    "id": "E33",
+    "code": "E33_BubeckConvexOpt",
+    "title": "Convex Optimization: Algorithms and Complexity",
+    "source_url": "https://arxiv.org/pdf/1405.4980v2.pdf",
+    "pdf_sha256": "f6ce8bec9af0b47e098469cbe27b4820614fed0904d58028c9e05cc2e8e4ece3",
+    "pdf_pages": 130,
+    "decision": "reject",
+    "reason": "A graduate monograph whose chapter-by-chapter teaching structure falls outside the primary research article collection.",
+    "evidence": "Page 4 explicitly introduces a monograph surveying complexity theorems. Page 5 starts from definitions of convexity, and Figure 3.1 on p. 36 gives a clear geometric reading of the projection inequality in Lemma 3.1. The same page attributes most chapter proofs to Nesterov. Page 122 closes with a random-walk complexity calculation and p. 123 traces the text to Princeton lectures. This sequence builds a course across methods, with no single research claim organizing the opening and close."
+  },
+  {
+    "id": "E35",
+    "code": "E35_SongDDIM",
+    "title": "Denoising Diffusion Implicit Models",
+    "source_url": "https://arxiv.org/pdf/2010.02502v4.pdf",
+    "pdf_sha256": "07cb8796d7c100bf7c02bc575f16aab72c32630a8f85abd54ad45dc4f63e80fb",
+    "pdf_pages": 22,
+    "decision": "downgrade",
+    "reason": "The shared denoising objective provides a powerful way to rethink sampling. The exposition blurs the scope of the equivalence at precisely the deterministic case that gives DDIM its name.",
+    "evidence": "Page 3 separates one-time marginals from the joint process, and page 5, Eq. (12) labels the three parts of a sampling step unusually well. But page 2, Eq. (2) prints the variational lower bound with the inequality reversed. Page 4, Theorem 1 requires positive noise, and the argument for weight-independent optima assumes separate parameters across times. Page 5 relegates the exclusion of zero noise to footnote 5. Page 7, Table 1 also shows that the short-trajectory FID advantage changes at 1,000 steps against the reported DDPM variance baseline."
+  },
+  {
+    "id": "E37",
+    "code": "E37_SutskeverSeq2Seq",
+    "title": "Sequence to Sequence Learning with Neural Networks",
+    "source_url": "https://arxiv.org/pdf/1409.3215v3.pdf",
+    "pdf_sha256": "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f",
+    "pdf_pages": 9,
+    "decision": "downgrade",
+    "reason": "The source-reversal experiment is an excellent teaching example, but the opening overstates what training guarantees and the central diagram obscures the very intervention readers should be able to reproduce.",
+    "evidence": "Page 1 claims supervised backpropagation will find a good parameter setting whenever one exists under the stated data premise. Page 2, Figure 1 draws A, B, C in that order while the caption says the input is read in reverse. Page 3 finally spells out c, b, a. Page 4 labels the reduced minimum lag explanation incomplete, a caution missing from the abstract. Page 6, Table 1 gives 30.59 BLEU for a single reversed LSTM at beam 12 and 34.81 for five, a material qualification absent from the headline score on page 1."
+  },
+  {
+    "id": "E43",
+    "code": "E43_SrivastavaDropout",
+    "title": "Dropout: A Simple Way to Prevent Neural Networks from Overfitting",
+    "source_url": "https://www.jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf",
+    "pdf_sha256": "9c196ccbe6c6a595a1adba6cd030d35f7c2e548bbf5e7f1278b0109d8dd9ebaa",
+    "pdf_pages": 30,
+    "decision": "downgrade",
+    "reason": "The diagrams teach masking well, but the transition from an exact local expectation to an approximate ensemble prediction is too easy to misread. The headline also overstates prevention.",
+    "evidence": "Page 3, Figure 2 matches the expected contribution of one fixed activation through a masked weight. The following prose extends the equality to any hidden unit, although nonlinearities generally prevent exchanging an expectation with a network evaluation. Pages 18-19, Figure 11 compares classification errors on MNIST, which cannot establish equality of predictive distributions. Page 18, Figure 10 explicitly reports no gain at 100 or 500 examples despite the promise on page 1."
+  },
+  {
+    "id": "E45",
+    "code": "E45_AuerUCB",
+    "title": "Finite-time Analysis of the Multiarmed Bandit Problem",
+    "source_url": "https://homes.di.unimi.it/~cesabian/Pubblicazioni/ml-02.pdf",
+    "pdf_sha256": "0f5dd08e52165b5c9b17246ec7ecb9e71d6d2a9384dc167670bfedcfa29468f0",
+    "pdf_pages": 22,
+    "decision": "downgrade",
+    "reason": "The bounded-reward UCB1 argument is valuable. The formal presentation of the separate Gaussian guarantee leaves a reader who extracts the theorem without its essential qualification.",
+    "evidence": "Page 3 pairs the UCB1 rule with Theorem 1, and pages 8-9 turn a suboptimal pull into three checkable events. Page 6 candidly flags two numerically checked tail bounds for UCB1-NORMAL. Theorem 4 on page 7 states its Gaussian guarantee without those conditions, while Appendix B on page 20 explicitly invokes the conjectures. The distinction matters for anyone reusing a theorem statement on its own."
+  },
+  {
+    "id": "E46",
+    "code": "E46_KingmaWellingSemiSup",
+    "title": "Semi-supervised Learning with Deep Generative Models",
+    "source_url": "https://arxiv.org/pdf/1406.5298v2.pdf",
+    "pdf_sha256": "8bbb47c7249ed3cc5bb824083043557c0b09c233e70d36540f87199fd81ca117",
+    "pdf_pages": 9,
+    "decision": "downgrade",
+    "reason": "The supervised repair in Eq. (9) is a useful local lesson, but the preceding factorization changes without warning. A reader implementing the prose and a reader implementing the display could train different encoders.",
+    "evidence": "Page 3 describes q(z|x)q(y|x) for M2, then Eq. (4) conditions z on y as well. Page 4, Eq. (7) uses the latter via the labeled bound. The fixed-style intervention in Fig. 1 on p. 7 illustrates a learned representation without resolving the mismatch."
+  },
+  {
+    "id": "E49",
+    "code": "E49_SilverAlphaZero",
+    "title": "Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm",
+    "source_url": "https://arxiv.org/pdf/1712.01815v1.pdf",
+    "pdf_sha256": "26c43408551c22f4fdc98e47f9b4592ab2161fac1ba5df27c897f46d8b6cec7f",
+    "pdf_pages": 19,
+    "decision": "downgrade",
+    "reason": "The opening claim about domain knowledge is too broad to transfer without reconstructing the experimental protocol. The qualification that matters most is separated from the headline by eleven pages.",
+    "evidence": "The common loss on p. 3 and the three curves in Fig. 1 on p. 4 support reuse of a procedure. Each game has its own training run. Page 12 lists board-plane structure, exploration noise scaled to typical legal move counts and game-length cutoffs. Fig. 1 uses one second per move, Table 1 on p. 5 uses one minute."
+  }
+]

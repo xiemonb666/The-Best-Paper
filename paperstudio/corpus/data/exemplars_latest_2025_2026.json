@@ -1,0 +1,761 @@
+[
+  {
+    "id": "L01",
+    "code": "L01_ICLR2026_Succinct",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Transformers are Inherently Succinct",
+    "authors": "Pascal Bergsträßer, Ryan Cotterell, Anthony W. Lin",
+    "venue": "ICLR 2026",
+    "year": 2026,
+    "award_status": "ICLR 2026 Outstanding Paper (official announcement at https://blog.iclr.cc/2026/04/23/announcing-the-iclr-2026-outstanding-papers/)",
+    "paper_types": [
+      "theory",
+      "architecture"
+    ],
+    "domains": [
+      "language",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2510.19315v3.pdf",
+    "pdf_sha256": "f4731fe6aef2926e8dcc30955ba77252201fed32a3d52389379255206b1d051b",
+    "pdf_pages": 21,
+    "version_note": "Page 1 carries arXiv:2510.19315v3 (15 May 2026). The formal comparison concerns unique-hard attention transformers (UHATs). The award identifies the work, while the locators follow this revision.",
+    "bottleneck_tags": [
+      "missing_expectation_gap",
+      "lower_bound_quantifiers",
+      "proof_intuition_sketch",
+      "unmotivated_definition"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Transformers",
+        "Inherently Succinct"
+      ],
+      "promise_and_scope": "The predicate forces a comparison. How large must a rival recognizer be to describe the same language?",
+      "qualifier_check": "Read “succinct” as a separation on witness families. The title leaves both the attention rule and the comparator implicit."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentences 1–2 introduce the measure and define it in ordinary language before naming a bound.",
+      "first_answer_position": "Sentence 3 gives two rates. Sentence 4 translates both into the size of the smallest competing description of a language family.",
+      "non_droppable_boundary": "The family witnesses a lower bound. The subsequent translation gives an upper bound for every model in the specified class. Reversing the translation changes the claim."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 gives a star-free language and a regular language outside that class, then concedes the fixed-precision RNN’s wider recognition range.",
+      "reader_prior_expectation": "If the only score is the set of languages recognized, the comparison appears settled.",
+      "turning_point": "Pages 1–2 hold the language fixed and minimize description size within each formalism. Even expressively equivalent formalisms can now separate.",
+      "verified_quote": "succinctness asks how compactly each such language can be described within it.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 5 Definitions 2–3, p. 8 Proposition 13, p. 9 Theorems 15 and 17",
+      "pre_formula_question": "What could force every rival description to be large? The proof constructs a small UHAT whose shortest accepted word has length at least 2^(2^n).",
+      "post_formula_insight": "Reuse the constraint on the shortest accepted word. Its length is at most exponential in LTL formula size and at most linear in automaton size. The same family thus forces exponential and double-exponential size lower bounds respectively. Proposition 13 translates UHAT to LTL."
+    },
+    "figure_craft": {
+      "key_location": "Page 6 Example 2, displayed word and Eqs. (7)–(8)",
+      "first_focal_point": "The line of four-bit addresses, payload symbols and # delimiters serves as a diagram. Check the increment between neighbors first, then the allowed pair of payload symbols.",
+      "if_removed": "The reader would meet the tiling reduction on p. 7 without seeing how a local comparison can enforce the structure of an entire row."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "We reuse the witness family from Thm. 15",
+      "phrase_page": 9,
+      "why_it_works": "The verb tells readers exactly which part of a long construction survives the change of comparator.",
+      "rhythm_note": "Theorem 15 needs three construction steps. Theorem 17 opens by referring back and spends its short proof on the changed size bound."
+    },
+    "limitations_and_honesty": "Page 2 distinguishes rational UHAT weights from fixed-precision RNNs. Page 10 leaves succinctness for fixed-precision softmax and average-hard attention open, along with the learnability of succinct representations.",
+    "transferable_move": "Concede the ordering under the familiar measure. Define the new measure on a shared object, then reuse one witness against two rivals so readers can see which property of each rival sets the rate.",
+    "when_it_fails": "If only one recognizer accepts a language, its competitor has no finite description to compare. A separation in recognition power alone cannot show a size saving on the shared languages.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L03",
+    "code": "L03_ICLR2025_FewTokensDeep",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Safety Alignment Should Be Made More Than Just a Few Tokens Deep",
+    "authors": "Xiangyu Qi, Ashwinee Panda, Kaifeng Lyu, Xiao Ma, Subhrajit Roy, Ahmad Beirami, Prateek Mittal, Peter Henderson",
+    "venue": "ICLR 2025",
+    "year": 2025,
+    "award_status": "ICLR 2025 Outstanding Paper (official announcement at https://blog.iclr.cc/2025/04/22/announcing-the-outstanding-paper-awards-at-iclr-2025/)",
+    "paper_types": [
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2406.05946v1.pdf",
+    "pdf_sha256": "f5f7db841a3a2ea14c27b4c95417c840739dfaf61cc5177ce44a25adf1d00863",
+    "pdf_pages": 25,
+    "version_note": "Page 1 carries arXiv:2406.05946v1 (10 Jun 2024). The footer says “Preprint. Under review.” The conference distinction comes from the subsequent ICLR announcement.",
+    "bottleneck_tags": [
+      "falsifiable_hypothesis",
+      "intervention_experiment",
+      "counterexample_design",
+      "converging_evidence_lines"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Safety Alignment",
+        "Should Be Made",
+        "a Few Tokens Deep"
+      ],
+      "promise_and_scope": "The recommendation puts a unit on depth. A reader can look for the exact positions at which the intervention changes behavior.",
+      "qualifier_check": "“Should” signals a design goal. The number of tokens needed for recovery can vary with the model and task."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentences 1–2 put superficially different failures together, including failures after benign adaptation.",
+      "first_answer_position": "Sentences 3–4 propose one shortcut and give it a name. The later remedies act at different stages, during initial alignment and during further training.",
+      "non_droppable_boundary": "The authors say the shortcut can occur. Their case studies establish neither its prevalence across all models nor a universally safe depth."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 move from the intended refusal behavior to failures under several changes in how a model is used.",
+      "reader_prior_expectation": "A low probability of producing a harmful answer from the start might be taken as evidence of safety throughout the answer.",
+      "turning_point": "Page 2 defines the counterfactual behavior. Can the model recover once a sequence has already left its usual safe opening?",
+      "verified_quote": "recover from such harmful starting conditions",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 6 §3.1, unnumbered product, and p. 7 Eq. (2)",
+      "pre_formula_question": "How little does a small joint probability tell us about recovery? Factor the probability of a sequence into the first-token probability and a continuation probability given that token.",
+      "post_formula_insight": "A tiny first factor can hide a continuation probability near one. Equation (2) trains recovery at varied prefix lengths and keeps a separate term for utility on benign inputs."
+    },
+    "figure_craft": {
+      "key_location": "Page 4 Figures 1–2, p. 7 Figure 4, p. 8 Table 2",
+      "first_focal_point": "Read the early peak in conditional KL divergence in Figure 1. Figure 4 repeats the position axis after augmentation so the change at later positions is visible. Table 2 separately tests behavior.",
+      "if_removed": "A lower aggregate failure rate alone would leave open whether the intervention changed the later positions singled out by the diagnosis."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "We call the counterfactual",
+      "phrase_page": 2,
+      "why_it_works": "The phrase gives a name to a behavior a second experiment can measure.",
+      "rhythm_note": "Page 2 first names the observed shortcut, then gives the contrasting recovery behavior its own sentence. The paired names make the two later diagnostics easy to follow."
+    },
+    "limitations_and_honesty": "Pages 4 and 7 condition on selected sequences. Recovery training uses Llama-2-7B-Chat. The utility win rates of 51.8% before and 49.5% after on p. 7 alone cannot establish equivalence. Page 17 §A.4 specifies that the GCG column in p. 8 Table 2 uses the three highest attack success rates out of ten runs. Page 11 leaves adaptive failures open.",
+    "transferable_move": "Factor an aggregate success criterion at a suspected shortcut. Name the behavior after that point, plot a position-wise diagnostic before and after intervention, then check an independent behavioral outcome.",
+    "when_it_fails": "Two generators can differ greatly in the wording of safe continuations, producing high conditional KL with identical behavior. A divergence curve alone cannot certify recovery. For the product example use a rare prefix with positive probability or explicitly define a forced input.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L07",
+    "code": "L07_ICML2026_FlexibilityTrap",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The Flexibility Trap: Rethinking the Value of Arbitrary Order in Diffusion Language Models",
+    "authors": "Zanlin Ni, Shenzhi Wang, Yang Yue, Tianyu Yu, Weilin Zhao, Yeguo Hua, Tianyi Chen, Jun Song, Cheng Yu, Bo Zheng, Gao Huang",
+    "venue": "ICML 2026",
+    "year": 2026,
+    "award_status": "ICML 2026 Outstanding Paper (official announcement at https://blog.icml.cc/2026/07/05/announcing-the-icml-2026-awards/)",
+    "paper_types": [
+      "empirical",
+      "mechanism",
+      "algorithm"
+    ],
+    "domains": [
+      "language",
+      "generative",
+      "rl"
+    ],
+    "source_url": "https://arxiv.org/pdf/2601.15165v4.pdf",
+    "pdf_sha256": "9f64ebe1e0a353acf81bf0236ef6bc891b28f7365fed88745fd8936a6fb41cbe",
+    "pdf_pages": 19,
+    "version_note": "Page 1 carries arXiv:2601.15165v4 (8 Jun 2026). The manuscript heading is dated June 9, 2026. Page references and benchmark descriptions follow the cached v4.",
+    "bottleneck_tags": [
+      "competing_explanations",
+      "proxy_vs_real_metric",
+      "isolating_missing_variable",
+      "simplification_over_heavy_machinery"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "The Flexibility Trap",
+        "Arbitrary Order",
+        "Diffusion Language Models"
+      ],
+      "promise_and_scope": "The opening phrase predicts a reversal. The subtitle specifies the freedom being questioned so that the prediction can be tested.",
+      "qualifier_check": "Order choice and parallel execution are separable. The title challenges the value of the former for a particular set of tasks."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentences 1–2 make the strongest intuitive argument for flexibility. More possible orders include the familiar left-to-right trajectory.",
+      "first_answer_position": "Sentence 3 narrows the reversal to mathematics and coding. Sentence 4 proposes a mechanism at uncertain tokens before the abstract introduces JustGRPO.",
+      "non_droppable_boundary": "The claim concerns coverage under particular sampling policies and budgets. A policy can concentrate mass even when it has more allowable trajectories."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 separates two attractions of diffusion language models and acknowledges successes of nonsequential generation on constraint puzzles.",
+      "reader_prior_expectation": "A decoder permitted to visit more orders should be able to explore at least as many useful solutions.",
+      "turning_point": "Page 2 reports higher pass@k under a fixed order in the comparison, then asks where each policy spends its uncertainty.",
+      "verified_quote": "This counter-intuitive observation is closely related to how different orders handle uncertainty.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 4 Eq. (4) and p. 7 Eqs. (5)–(7)",
+      "pre_formula_question": "If the training order is fixed, which likelihood remains computable on a denoiser that predicts many positions at once?",
+      "post_formula_insight": "Show a visible prefix and a masked suffix, read only the next position, then multiply these conditionals. The exact likelihood belongs to this autoregressive policy. Figure 8 on p. 9 separately tests parallel decoding after training."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 2 and p. 6 Figures 6–7",
+      "first_focal_point": "Figure 2 sketches a deferred branching decision. In Figure 7 the dashed global means lie close together, while the paired bars at individual connectives separate on MATH-500 with LLaDA-Instruct.",
+      "if_removed": "A single mean entropy would conceal the local difference the proposed explanation predicts. The token plot also puts that explanation at risk if the bars coincide."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "the model is no longer navigating a branching point",
+      "phrase_page": 2,
+      "why_it_works": "The phrasing shifts attention from the number of allowable orders to the moment when a decision remains open.",
+      "rhythm_note": "A concrete fork in Figure 2 precedes the list of example connectives. Figure 7 returns to those words as horizontal-axis labels."
+    },
+    "limitations_and_honesty": "Page 1 explicitly mentions Sudoku and zebra puzzles. Pages 4 and 11 frame the reasoning experiments around finite sampling on math and code. Page 9 Figure 8 uses the EB sampler and length 256. The entropy comparison does not isolate a causal mediator.",
+    "transferable_move": "Separate two advertised benefits. Restrict one during training, locate a predicted difference that an average could hide, and test the retained benefit separately at inference.",
+    "when_it_fails": "If a puzzle has a forced move near the end, filling it first can eliminate invalid branches. Lower local entropy can then improve success. Check the solved set at a fixed budget before treating reduced entropy as lost exploration.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L08",
+    "code": "L08_NeurIPS2025_GatedAttention",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Gated Attention for Large Language Models: Non-linearity, Sparsity, and Attention-Sink-Free",
+    "authors": "Zihan Qiu, Zekun Wang, Bo Zheng, Zeyu Huang, Kaiyue Wen, Songlin Yang, Rui Men, Le Yu, Fei Huang, Suozhi Huang, Dayiheng Liu, Jingren Zhou, Junyang Lin",
+    "venue": "NeurIPS 2025",
+    "year": 2025,
+    "award_status": "NeurIPS 2025 Best Paper (official announcement at https://blog.neurips.cc/2025/11/26/announcing-the-neurips-2025-best-paper-awards/)",
+    "paper_types": [
+      "architecture",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2505.06708v1.pdf",
+    "pdf_sha256": "e3f048a4e9640406a795e4068ac7382c3fa2b4a0e4edb395574ea559723ba7c4",
+    "pdf_pages": 17,
+    "version_note": "Page 1 carries arXiv:2505.06708v1 (10 May 2025). The visible header reads 2025-09-19. The arXiv stamp above and the SHA-256 identify the actual revision reviewed.",
+    "bottleneck_tags": [
+      "competing_explanations",
+      "component_ablation_discipline",
+      "equation_diff_against_baseline",
+      "table_exposes_blind_spot"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Gated Attention",
+        "Non-linearity",
+        "Sparsity",
+        "Attention-Sink-Free"
+      ],
+      "promise_and_scope": "The title lists two candidate mechanisms and a visible outcome. Reading them as separate claims suggests three different checks.",
+      "qualifier_check": "Treat the final adjective cautiously. First-token attention falls sharply in one configuration and remains measurable on p. 7."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The first sentence ranges across architectures. The second isolates a question left open by that history, the effect of the gate itself.",
+      "first_answer_position": "After specifying the sweep, sentence 5 gives the winning location, a head-specific sigmoid gate after scaled dot-product attention. The mechanism claims come later.",
+      "non_droppable_boundary": "The ablations compare positions, activations and sharing patterns in specified model families. Changes in those designs can alter several quantities at once."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 starts with a gate used to choose among attention experts.",
+      "reader_prior_expectation": "A gain from this architecture might be credited to routing examples to different experts.",
+      "turning_point": "Keep a single value expert so that the gate has no choice among experts. Page 13 Table 6 reports perplexity 5.808 for that setting versus 6.026 for the baseline. The gate still modulates values.",
+      "verified_quote": "substantial performance gains persist even when reduced to a single expert",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 6 Eqs. (6)–(8) and Table 3, p. 7 Table 4",
+      "pre_formula_question": "Where can a nonlinearity interrupt the low-rank product of the value and output projections within a head?",
+      "post_formula_insight": "Move the nonlinear map from the values to the aggregated attention output. Both placements interrupt the product. Their unequal gains motivate the next comparisons of gate sparsity and dependence on the query."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1, p. 7 Figure 3 and Table 4",
+      "first_focal_point": "Locate G2 on the value branch and G1 after attention. Then compare the first two gate histograms with Table 4. Maximum activations fall to 125 and 94 respectively, yet first-token attention differs substantially at 0.297 and 0.048.",
+      "if_removed": "One could easily read lower activation peaks and weaker attention sinks as interchangeable evidence. The two locations make the distinction testable."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "these applications yield differing performance gains.",
+      "phrase_page": 6,
+      "why_it_works": "“Differing” keeps a successful first explanation from prematurely closing the analysis.",
+      "rhythm_note": "The end of §4.1 gives the shared property, names the remaining discrepancy, then uses one sentence to motivate §4.2."
+    },
+    "limitations_and_honesty": "The one-expert variant adds 3M parameters (p. 13 Table 6). Page 7 Table 4 changes gate magnitude and distribution together. Page 10 acknowledges that a theoretical account of how attention sinks affect length generalization remains open.",
+    "transferable_move": "Collapse a proposed mechanism to a case where it cannot operate. If a gain remains, derive two placements that share a plausible explanation and use their residual difference to choose the next measurement.",
+    "when_it_fails": "A one-expert comparison that also changes width or active parameters leaves capacity as an explanation. Hold the computation being compared fixed and include a matched ungated control before assigning the gain to modulation.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L10",
+    "code": "L10_NeurIPS2025_DiffusionMemorize",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Why Diffusion Models Don’t Memorize: The Role of Implicit Dynamical Regularization in Training",
+    "authors": "Tony Bonnaire, Raphaël Urfin, Giulio Biroli, Marc Mézard",
+    "venue": "NeurIPS 2025",
+    "year": 2025,
+    "award_status": "NeurIPS 2025 Best Paper (official announcement at https://blog.neurips.cc/2025/11/26/announcing-the-neurips-2025-best-paper-awards/)",
+    "paper_types": [
+      "mechanism",
+      "empirical",
+      "theory"
+    ],
+    "domains": [
+      "generative",
+      "vision",
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/2505.17638v2.pdf",
+    "pdf_sha256": "86767a6fa0129b383638a3eb82e1c97e707118290f36ff195b1cdbd69e2b776f",
+    "pdf_pages": 40,
+    "version_note": "Page 1 carries arXiv:2505.17638v2 (28 Oct 2025). Page 1 also carries the NeurIPS 2025 conference footer. The selected example is the scaling test, independent of the disputed endpoint on pp. 16–17.",
+    "bottleneck_tags": [
+      "explicit_regime_enumeration",
+      "figure_before_formalism",
+      "competing_explanations",
+      "falsifiable_hypothesis"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Why Diffusion Models Don’t Memorize",
+        "Implicit Dynamical Regularization",
+        "Training"
+      ],
+      "promise_and_scope": "The subtitle places the proposed explanation in training dynamics. It invites the reader to ask when the apparent absence of memorization was measured.",
+      "qualifier_check": "The headline loses a time condition. Below the architecture-dependent threshold the very same model can reproduce training images later."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentences 1–3 turn a familiar generative success into a question about the transition between generalization and memorization.",
+      "first_answer_position": "Sentences 4–5 name the two times and state how each moves with training set size. Sentence 6 immediately describes what happens if training continues.",
+      "non_droppable_boundary": "Keep the finite stopping window separate from the large-data regime in which model capacity limits fitting even at long times."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 trace generation back to the score and explain why a model that learns the empirical score can reproduce training data.",
+      "reader_prior_expectation": "Once capacity suffices to memorize, a model that makes good samples might already be copying its training set.",
+      "turning_point": "Page 2 separates the time at which quality improves from the time at which copying appears. Page 3 predicts that varying n moves the second time much more than the first.",
+      "verified_quote": "the model is expressive enough to memorize, and two timescales emerge",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 7 Eqs. (10)–(11), p. 8 Figure 4, p. 9 informal Theorem 3.2",
+      "pre_formula_question": "What in a single training equation could support two relaxation times? Write the random-feature readout dynamics in terms of the feature correlation matrix U.",
+      "post_formula_insight": "The separated spectral bands in the strongly overparameterized regime assign different rates to different directions. The authors associate the faster band with early generalization and the slower one with later memorization."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1, p. 5 Figure 2 and p. 17 Figure 7",
+      "first_focal_point": "Start with the early drop in FID and the later rise in memorization. Figure 2 keeps raw training steps in the main plot and rescales the horizontal axis by n in the inset, normalizing each memorization curve by its terminal value.",
+      "if_removed": "Only the raw plot shows the delay. Only the inset tests the proposed proportional shift directly. The full-batch panel of Figure 7 tests the simpler account based on how often examples recur."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "grows approximately linearly with n",
+      "phrase_page": 3,
+      "why_it_works": "“Approximately” gives a concrete scaling prediction room for finite-sample variation.",
+      "rhythm_note": "The sentence names the first timescale and its independence from n, then uses “whereas” to place the second on the same axis. The next clause interprets the gap."
+    },
+    "limitations_and_honesty": "Pages 7–10 analyze a high-dimensional random-feature model at fixed diffusion time. The U-Net evidence is empirical. Page 16 reports 47.2% memorization at 1.62M steps, while p. 17 Figure 6 labels 34.1%. Leave that endpoint unresolved when teaching the scaling argument.",
+    "transferable_move": "Define separate onset criteria for a desired behavior and a failure. Predict how each changes with sample size, show both on the original time axis, and test the predicted rescaling in an inset.",
+    "when_it_fails": "If the terminal memorization fraction is zero, the normalized curve is undefined. Even a clean collapse among nonzero curves says nothing about their absolute heights. Keep the raw fractions and identify runs with no observed onset.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L13",
+    "code": "L13_NeurIPS2025_OptimalMistake",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Optimal Mistake Bounds for Transductive Online Learning",
+    "authors": "Zachary Chase, Steve Hanneke, Shay Moran, Jonathan Shafer",
+    "venue": "NeurIPS 2025",
+    "year": 2025,
+    "award_status": "NeurIPS 2025 Best Paper Runner-Up (official announcement at https://blog.neurips.cc/2025/11/26/announcing-the-neurips-2025-best-paper-awards/)",
+    "paper_types": [
+      "theory"
+    ],
+    "domains": [
+      "statistics",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2512.12567v1.pdf",
+    "pdf_sha256": "6f6a1067e1e38fc4b2d21996e60b119b27b3113ba7cda47fb0258a44e1293d15",
+    "pdf_pages": 51,
+    "version_note": "Page 1 carries arXiv:2512.12567v1 (14 Dec 2025). The introduction begins on physical p. 4, printed p. 1. All locators count the title and contents pages.",
+    "bottleneck_tags": [
+      "lower_bound_quantifiers",
+      "proof_intuition_sketch",
+      "counterexample_design",
+      "unmotivated_definition"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Optimal Mistake Bounds",
+        "Transductive Online Learning"
+      ],
+      "promise_and_scope": "“Mistake” fixes the currency of the comparison. “Transductive” names the information the learner receives before prediction starts.",
+      "qualifier_check": "Optimality describes the largest possible advantage over standard online learning. Individual classes need not realize that advantage."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The opening recasts the value of unlabeled data as a gap between two prediction games. The second sentence supplies the standard benchmark d.",
+      "first_answer_position": "Sentence 3 states the universal lower bound. After comparing previous rates, sentence 5 gives the matching construction with a fresh quantifier for each d.",
+      "non_droppable_boundary": "For every class the transductive bound is Ω(√d). For each d some class attains O(√d). The second assertion does not cover every class."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 4 recalls hard PAC instances where the marginal distribution may already be known, making further unlabeled draws unhelpful.",
+      "reader_prior_expectation": "Knowing the inputs in advance might confer equally little advantage when labels arrive online.",
+      "turning_point": "Questions 1 and 2 on pp. 4–5 refine the value of unlabeled data into a difference in optimal mistake counts. Games 1–2 then move the disclosure of the input sequence outside the loop.",
+      "verified_quote": "Quantitatively, how much (if at all) is access to unlabeled data beneficial for learning",
+      "quote_page": 4
+    },
+    "formula_craft": {
+      "key_location": "Pages 5–6 Games 1–2, p. 7 Theorem 1.1 and pp. 10–11 §2.3.1",
+      "pre_formula_question": "How can the same amount of information cost fewer prediction errors? Before constructing a class, encode 53 twice and let the reader predict the bits.",
+      "post_formula_insight": "Against an adaptive adversary, every bit of an unknown six-bit integer can cost a mistake. Always guessing zero on its one-hot encoding costs at most one. This motivates sparsity while the two bullets in Theorem 1.1 specify exactly what must be proved."
+    },
+    "figure_craft": {
+      "key_location": "Page 8 Figure 1(a)–(d) and p. 10 paired encodings",
+      "first_focal_point": "Hold the geometry of the tree fixed as arrowheads assign labels, red marks trace a path, and bit strings name the nodes. The later two-line display holds the integer fixed while the code changes.",
+      "if_removed": "The reader could confuse the domain labels on nodes with the binary decisions that choose a path, obscuring how the construction can change off-path labels."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Both of these strings encode the number 53.",
+      "phrase_page": 10,
+      "why_it_works": "The short sentence makes the invariant explicit after two visually unequal strings.",
+      "rhythm_note": "The authors give the reader the strings before interpreting them. The guessing game comes next, and only then does §2.3.2 introduce the hypothesis class."
+    },
+    "limitations_and_honesty": "Page 6 distinguishes advance disclosure from private commitment by the adversary. Figure 1(c) on p. 8 ends its written path at u_(d−1), while Definition 5.5 on p. 18 includes the leaf u_d. Use the formal convention for indexing. Page 15 leaves efficient attainment of the upper bound open.",
+    "transferable_move": "State a universal obstruction and an attaining example in separate sentences. Before the construction, encode the same small object twice and let the reader play the game whose cost the proof will bound.",
+    "when_it_fails": "For all binary functions on d points, announcing those d distinct inputs still lets the adversary contradict each prediction while remaining realizable (p. 10, footnote 10). Replacing “some class” by “every class” would predict a false saving.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L14",
+    "code": "L14_NeurIPS2026_ScaleShattering",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Scale-Sensitive Shattering: Learnability and Evaluability at Optimal Scale",
+    "authors": "Shashaank Aiyer, Yishay Mansour, Shay Moran, Han Shao, Tom Waknine",
+    "venue": "NeurIPS 2026",
+    "year": 2026,
+    "award_status": "NeurIPS 2026 Best Paper (official announcement at https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/)",
+    "paper_types": [
+      "theory"
+    ],
+    "domains": [
+      "statistics",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2605.13684v2.pdf",
+    "pdf_sha256": "b7952bf768d4e442beebe1d39951aea3510b932cfe09b2d356e644354afc88e0",
+    "pdf_pages": 32,
+    "version_note": "Page 1 carries arXiv:2605.13684v2 (29 Sep 2026). The theorem boxes, endpoint convention and appendix illustration below refer to this arXiv version.",
+    "bottleneck_tags": [
+      "honest_prior_history",
+      "honest_rate_and_scope",
+      "explicit_regime_enumeration",
+      "proof_intuition_sketch"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Scale-Sensitive Shattering",
+        "Learnability and Evaluability",
+        "Optimal Scale"
+      ],
+      "promise_and_scope": "The modifier makes the numerical scale part of the result. It prepares the reader to ask where a constant is lost in an otherwise standard proof.",
+      "qualifier_check": "Optimality of a scale leaves room for logarithmic losses in sample complexity and uncertainty at specific endpoints."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentence 1 names the two properties to be calibrated. Sentence 2 gives the equivalence before any technical history.",
+      "first_answer_position": "Sentence 3 identifies what Long already proved. Sentences 4–5 distinguish the improved dependence on excess error from the proof device that enables it.",
+      "non_droppable_boundary": "For bounded real-valued classes and γ > 0, match learnability at γ/2 to uniform convergence at γ and finite fat-shattering dimension at every γ′ > γ. Preserve the strict inequality."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 start with the binary PAC equivalence, then trace which real-valued implications were known at progressively smaller scales.",
+      "reader_prior_expectation": "A reader may think that the optimal learnability result already settles the scale for uniform convergence.",
+      "turning_point": "Page 3 labels the missing direction (3) ⇒ (2). Page 4 identifies the proof step that spends the needed constant and announces its replacement.",
+      "verified_quote": "by bounding covering numbers directly, without passing through packing arguments.",
+      "quote_page": 4
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Theorem 1 and p. 9 proof overview",
+      "pre_formula_question": "Why does the usual packing argument fall short? The target is sublinear log covering number at radius γ/2 + ε, while the packing route controls radius γ.",
+      "post_formula_insight": "The overview thresholds a function into a partial binary labeling, leaving the central interval undecided. Completing these labels narrows the coordinate ranges recursively and allows cover centers outside the class."
+    },
+    "figure_craft": {
+      "key_location": "Page 4 Theorem 2 display, p. 21 Proposition 4 and p. 25 Figure 1",
+      "first_focal_point": "Read the intervals beside the three entropy rates. The first two rows both leave γ⋆/2 out. Proposition 4 explains the gap. Figure 1 separately shows the distribution construction with k = 5 and N = 3 for the evaluation argument.",
+      "if_removed": "In continuous prose it is easy to assign equality to the adjacent regime. The aligned rows expose the missing endpoint, while the later diagram identifies which distributions are being compared."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Removing these logarithmic factors remains open.",
+      "phrase_page": 3,
+      "why_it_works": "“These” points straight back to the residual loss in the sample bound, preserving the narrower meaning of optimal scale.",
+      "rhythm_note": "After enumerating the equivalence, the paragraph credits the old arrows, singles out one new arrow, and closes with a six-word open problem."
+    },
+    "limitations_and_honesty": "Page 4 leaves the precise entropy behavior for γ⋆ < γ ≤ 2γ⋆ open. Page 21 Proposition 4 gives different behavior at γ⋆/2 even for classes with the same critical scale. Keep the scale result separate from fine asymptotics.",
+    "transferable_move": "Number the equivalent statements and credit each known direction. Locate the exact loss in the usual proof, state the radius actually needed, and show the replacement construction only after the reader can see why it matters.",
+    "when_it_fails": "Closing the interval at γ⋆/2 by continuity would put two classes in the same regime. Proposition 4 gives zero entropy for one and at least order n/log n for the other at that very point.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L17",
+    "code": "L17_CVPR2025_VGGT",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "VGGT: Visual Geometry Grounded Transformer",
+    "authors": "Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea Vedaldi, Christian Rupprecht, David Novotny",
+    "venue": "CVPR 2025",
+    "year": 2025,
+    "award_status": "CVPR 2025 Best Paper (official announcement at https://cvpr.thecvf.com/Conferences/2025/News/Awards_Press)",
+    "paper_types": [
+      "architecture",
+      "empirical"
+    ],
+    "domains": [
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/2503.11651v1.pdf",
+    "pdf_sha256": "5d7ab44d129172f39ef5918feb0014c4d041fd0e92f995d4dbbd7327a6e91d52",
+    "pdf_pages": 20,
+    "version_note": "Page 1 carries arXiv:2503.11651v1 (14 Mar 2025). The selected comparison is the two ways to recover points on ETH3D. The timing qualifications refer to the same v1 PDF.",
+    "bottleneck_tags": [
+      "component_ablation_discipline",
+      "table_exposes_blind_spot",
+      "competing_explanations",
+      "notation_alignment"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "VGGT",
+        "Visual Geometry",
+        "Grounded Transformer"
+      ],
+      "promise_and_scope": "The acronym expands into the geometric domain and the model family. The output inventory is left for the opening figure.",
+      "qualifier_check": "“Grounded” can be read too strongly. Page 2 emphasizes 3D supervision and a mostly standard transformer with alternating frame and global attention."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The first sentence lists the outputs and the range of input counts. The second sets this joint prediction against the familiar specialization by task.",
+      "first_answer_position": "Sentence 1 already gives the architectural answer. Sentences 4–5 distinguish performance on the trained tasks from reuse of pretrained features downstream.",
+      "non_droppable_boundary": "Read the task list with p. 3 Eq. (1). The tracking output there is a feature grid, and the tracking module still has to turn it into tracks. Runtime depends on the view count."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 contrast pairwise reconstruction followed by fusion with joint scene prediction, then raise the apparent redundancy among outputs.",
+      "reader_prior_expectation": "If camera and depth determine the points, an extra point predictor looks wasteful. Conversely, the dedicated head looks like the obvious source of points at inference.",
+      "turning_point": "Page 2 separates what to supervise during training from which estimate to return at test time. Keeping related tasks in training and deriving points at inference can both be useful.",
+      "verified_quote": "enhances overall accuracy despite potential redundancies.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eq. (1) and “Over-complete Predictions” on pp. 3–4",
+      "pre_formula_question": "Which predicted quantities are geometrically linked? Write the per-view outputs as a tuple containing camera, depth, points and tracking features.",
+      "post_formula_insight": "Once the camera and depth sit beside the point map, the reader can derive a second estimator by back-projection. The common output space makes the two estimates directly comparable."
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 2, p. 7 Table 3 and p. 9 Table 6",
+      "first_focal_point": "Trace cameras and depth to separate outputs, then compare the two ETH3D tables through their shared 0.709 point-head error. Table 6 removes auxiliary losses one at a time. Table 3 changes the readout to depth plus camera and reaches 0.677, lower being better.",
+      "if_removed": "Without the common row, readers might mistake a change in the estimator for the effect of changing supervision. The two tables answer different questions."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "during inference",
+      "phrase_page": 2,
+      "why_it_works": "This time marker changes the decision under discussion while keeping the geometry fixed.",
+      "rhythm_note": "One sentence concedes redundancy and reports a training benefit. The next pauses on the stage of use before comparing the two readouts."
+    },
+    "limitations_and_honesty": "Table 6 keeps point supervision throughout. It cannot establish what removing that loss would do. Also qualify the subsecond language in p. 1 Figure 1. Page 10 Table 9 reports 3.12 s for 100 frames and 8.75 s for 200 on one H100 for the backbone alone at 336 × 518.",
+    "transferable_move": "When two outputs encode related facts, give training and inference separate comparisons. Anchor both to the same dataset, metric and model row, then vary one loss or one readout at a time.",
+    "when_it_fails": "If a camera and depth are known only up to inconsistent scales, back-projection may be worse than direct points. And if no run omits point supervision, a better derived estimate cannot justify deleting that loss.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L18",
+    "code": "L18_CVPR2026_D4RT",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Efficiently Reconstructing Dynamic Scenes One D4RT at a Time",
+    "authors": "Chuhan Zhang, Guillaume Le Moing, Skanda Koppula, Ignacio Rocco, Liliane Momeni, Junyu Xie, Shuyang Sun, Rahul Sukthankar, Joëlle K. Barral, Raia Hadsell, Zoubin Ghahramani, Andrew Zisserman, Junlin Zhang, Mehdi S. M. Sajjadi",
+    "venue": "CVPR 2026",
+    "year": 2026,
+    "award_status": "CVPR 2026 Best Paper (official announcement at https://cvpr.thecvf.com/Conferences/2026/News/Best_Papers)",
+    "paper_types": [
+      "architecture",
+      "algorithm"
+    ],
+    "domains": [
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/2512.08924v2.pdf",
+    "pdf_sha256": "b8bb0a667a7c4e6d4206585adaca6711e1d900678e8fa0a80061e4c2535bc452",
+    "pdf_pages": 17,
+    "version_note": "Page 1 carries arXiv:2512.08924v2 (10 Dec 2025). The arXiv manuscript predates the award. All task definitions and figure references follow its physical page order.",
+    "bottleneck_tags": [
+      "unifying_lens",
+      "figure_before_formalism",
+      "notation_alignment",
+      "equation_as_section_roadmap"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Dynamic Scenes",
+        "One D4RT at a Time"
+      ],
+      "promise_and_scope": "The last five words give reconstruction a unit. The introduction must now explain what one query returns and how many queries a task needs.",
+      "qualifier_check": "The unit is a point query given a video representation. Independent queries can be batched, so the phrase need not imply sequential processing."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The first three sentences name the dynamic setting, the feedforward model, and three ordinarily separate predictions.",
+      "first_answer_position": "Sentences 4–5 explain how one decoder can handle the list. It returns the position of a point for a chosen time and reference camera.",
+      "non_droppable_boundary": "The reusable interface begins after video encoding. Some outputs require a collection of queries and an additional geometric computation."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 opens with a deliberately exhaustive geometry question and inventories the distinct prediction stages of existing systems.",
+      "reader_prior_expectation": "Adding motion to a static scene appears to require more task-specific decoders and more reconciliation of their outputs.",
+      "turning_point": "The last introductory paragraph on p. 1 changes the unit of work. Once the video has been encoded, choose which point to locate, at what time and in which coordinate system.",
+      "verified_quote": "frame-level decoding to efficient, on-demand querying.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2 §2.1 unnumbered query and decoder displays, p. 3 camera derivation",
+      "pre_formula_question": "Why does a point need three time indices? In q = (u, v, t_src, t_tgt, t_cam), identity comes from the source, motion from the target, and coordinates from the reference camera.",
+      "post_formula_insight": "P = D(q, F) returns one 3D point. Keep source and target fixed at i and switch only the camera from i to j. Two point sets describing the same instant now admit rigid registration."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 2 and p. 3 Table 1",
+      "first_focal_point": "Follow one location on the butterfly through the color-coded words, frame markers and query slots. The table reuses the slots. A track fixes the source and sweeps target and camera together, while depth ties all three times and reads the Z coordinate.",
+      "if_removed": "The formula alone permits a reader to collapse target time and camera time. The extrinsics row makes their independence necessary."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "everything, everywhere, all at once?",
+      "phrase_page": 1,
+      "why_it_works": "The three expressions compress the cost of requesting all outputs before the user has specified a task.",
+      "rhythm_note": "The opening question accumulates three demands. Figure 2 answers with a single instruction whose point, time and camera can each be indicated on the image."
+    },
+    "limitations_and_honesty": "Page 3 uses an Umeyama fit for extrinsics and assumes a centered pinhole model for intrinsics. Linear scaling on p. 8 concerns query count. Naive all-pixel tracking needs O(T²HW) queries on p. 4. Page 5 Table 3 measures tracks at fixed FPS. At 1 FPS, 40,180 versus 5,770 for DELTA gives about 7×, outside the caption’s 18–300× range.",
+    "transferable_move": "Give one concrete request in ordinary language. Map its words to slots in a single formula, then build a task table by fixing, sweeping or tying those slots. Include one row that would fail if two apparently similar variables were merged.",
+    "when_it_fails": "For a stationary point seen by a moving camera, changing the camera alone changes its coordinates. If target and camera time share one index, the interface cannot request the same instant from two cameras to estimate relative pose.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  },
+  {
+    "id": "L19",
+    "code": "L19_ACL2025_NativeSparseAttention",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention",
+    "authors": "Jingyang Yuan, Huazuo Gao, Damai Dai, Junyu Luo, Liang Zhao, Zhengyan Zhang, Zhenda Xie, Y. X. Wei, Lean Wang, Zhiping Xiao, Yuqing Wang, Chong Ruan, Ming Zhang, Wenfeng Liang, Wangding Zeng",
+    "venue": "ACL 2025",
+    "year": 2025,
+    "award_status": "ACL 2025 Best Paper (official announcement at https://2025.aclweb.org/program/awards/)",
+    "paper_types": [
+      "systems",
+      "architecture",
+      "algorithm"
+    ],
+    "domains": [
+      "systems",
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2502.11089v2.pdf",
+    "pdf_sha256": "2314e53e3c122a839b14724e4a5096a208f0317d02cca21cc6962e52e070c74e",
+    "pdf_pages": 25,
+    "version_note": "Page 1 carries arXiv:2502.11089v2 (27 Feb 2025). This is the February arXiv version. Use its Table 4 to identify which performance figure is an estimate.",
+    "bottleneck_tags": [
+      "systems_hardware_grounding",
+      "proxy_vs_real_metric",
+      "bottleneck_to_substitution",
+      "clear_pipeline_diagram"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Native Sparse Attention",
+        "Hardware-Aligned",
+        "Natively Trainable"
+      ],
+      "promise_and_scope": "The subtitle turns efficiency into two design tests. What must the hardware read, and can the selection mechanism be used during training?",
+      "qualifier_check": "Trainable describes the architecture. The top-n block choice itself remains discrete in Eq. (11) on p. 8."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentences 1–2 state the cost of long contexts and the promise of skipping attention work. Sentence 3 commits the design to hardware as well as algorithms.",
+      "first_answer_position": "Sentence 4 gives compression and selection distinct roles. The numbered claims then separate hardware utilization from training support.",
+      "non_droppable_boundary": "The closing list groups decoding, forward and backward together. Pages 13–14 use different evidence for these stages. Keep estimates and timings explicitly labeled."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 turn long-context latency into a case for sparsity, then ask why reduced theoretical work can leave practical deployment slow.",
+      "reader_prior_expectation": "If each query head selects a small fraction of the cache, one might expect memory reads to fall by the same fraction.",
+      "turning_point": "Page 2 challenges that expectation. Page 4 identifies the missing accounting unit in grouped-query attention, the union of the blocks selected by heads sharing a cache.",
+      "verified_quote": "Many approaches fail to achieve speedups comparable to their theoretical gains",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 6 Eqs. (5)–(6), p. 7 Eq. (10) and p. 8 Eq. (11)",
+      "pre_formula_question": "Who should choose a block when several query heads share the same keys and values? Equation (5) first distinguishes the three branches that consume memory.",
+      "post_formula_insight": "Equation (10) sums block importance over the heads in one group before the top-n choice. The reduction axis in the formula is the same group that shares the cache."
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 2 and p. 13 Figure 6",
+      "first_focal_point": "Follow compression, selection and sliding attention on the left of Figure 2 to their three distinct green masks on the right. Figure 6 then compares forward and backward kernel timings on the same Triton backend.",
+      "if_removed": "The gated sum hides which entries can be skipped. The paired masks make the work visible, while the timing plot tests the practical cost of doing it."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "the union of selections from all query heads within the same GQA group",
+      "phrase_page": 4,
+      "why_it_works": "“Union” supplies an operation a reader can evaluate on a toy cache. It explains why counting each head separately can be misleading.",
+      "rhythm_note": "The argument starts with an example that works under multi-head attention, keeps its selection rule fixed, then changes the sharing arrangement. Only after that comparison does the group sum appear."
+    },
+    "limitations_and_honesty": "Page 13 Figure 6 reports attention-kernel speedups of 9.0× forward and 6.0× backward at 64k. Page 14 Table 4 labels decoding 11.6× as expected from 65,536 versus 5,632 token-equivalents of memory access. The bars in p. 2 Figure 1 should not be reused as three measured end-to-end speedups.",
+    "transferable_move": "Give a tiny example where the algorithm counts one unit and the hardware pays for another. Derive the reduction axis from what is shared, draw the resulting mask, and report measured latency separately from predicted traffic savings.",
+    "when_it_fails": "Four heads selecting disjoint quarters of one shared cache each look 75% sparse but jointly read every block. With independent caches that union argument no longer applies. Even with shared selection, extra indexing work can erase a traffic saving.",
+    "review_provenance": {
+      "primary_reader": "codex_2026",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, page count, intro quote, diction key phrase on exact page, cited limitation numbers, transferable move, and failure boundary against the cached primary 2025-2026 PDF."
+    }
+  }
+]

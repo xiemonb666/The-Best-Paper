@@ -41,8 +41,10 @@ include = ["paperstudio*"]
 paperstudio = [
   "corpus/data/*.json",
   "corpus/data/*.csv",
-  "corpus/data/references/*.md",
-  "corpus/data/references/*.csv",
+  "corpus/data/legacy_v3/*.csv",
+  "corpus/data/legacy_v3/*.md",
+  "corpus/data/legacy_v3/venues/*.md",
+  "server/static/*",
   "server/static/**/*",
 ]
 

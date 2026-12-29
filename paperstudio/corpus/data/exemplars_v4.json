@@ -1,0 +1,1214 @@
+[
+  {
+    "id": "E01",
+    "code": "E01_NeuralODE",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Neural Ordinary Differential Equations",
+    "authors": "Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, David Duvenaud",
+    "venue": "NeurIPS 2018",
+    "year": 2018,
+    "award_status": "NeurIPS 2018 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "mechanism",
+      "architecture",
+      "theory"
+    ],
+    "domains": [
+      "general",
+      "generative",
+      "ai_for_science"
+    ],
+    "source_url": "https://arxiv.org/pdf/1806.07366v5.pdf",
+    "pdf_sha256": "435299cc42b75f9ad43d9aa246c96d3d7bdcc3297aa57f419bdc571b9c25137c",
+    "pdf_pages": 18,
+    "version_note": "arXiv:1806.07366v5, dated 14 December 2019, with the NeurIPS 2018 conference footer.",
+    "bottleneck_tags": [
+      "unmotivated_equation",
+      "missing_expectation_gap",
+      "limit_generalization",
+      "algebraic_simplification",
+      "figure_before_formalism"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Neural",
+        "Ordinary Differential Equations"
+      ],
+      "promise_and_scope": "4-word noun phrase naming the exact fusion of two established objects; zero hype adjectives, maximum searchability.",
+      "qualifier_check": "Broad family name; concrete constant-memory and continuous-flow properties are delegated to the abstract rather than stuffed into the title."
+    },
+    "abstract_anatomy": {
+      "opening_role": "States the paradigm contrast in two crisp sentences: discrete layer sequence vs. neural parameterization of hidden-state derivative.",
+      "first_answer_position": "Sentences 2-4 give the exact mechanism (black-box ODE solver) and three concrete properties (constant memory, adaptive evaluation, precision-speed tradeoff).",
+      "non_droppable_boundary": "Constant memory cost is w.r.t. depth and relies on adjoint reverse-time recomputation rather than storing forward activations."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 opens with the universally familiar ResNet update Eq. (1): h_{t+1} = h_t + f(h_t, theta_t), recognizing it as Euler discretization.",
+      "reader_prior_expectation": "Readers view depth as an integer sequence of discrete residual blocks.",
+      "turning_point": "Page 1 asks a single 11-word question: 'What happens as we add more layers and take smaller steps?' and immediately answers with Eq. (2) dh(t)/dt = f(h(t), t, theta).",
+      "verified_quote": "What happens as we add more layers and take smaller steps?",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 1 Eqs. (1)-(2); Page 2 Eqs. (3)-(5); Page 4 Eq. (6) vs Theorem 1 Eq. (8)",
+      "pre_formula_question": "Eq. (2) directly answers the continuous-limit question posed one sentence earlier; Eq. (8) contrasts cubic-cost Jacobian determinant in Eq. (6) against a simple trace.",
+      "post_formula_insight": "After Theorem 1 Eq. (8), authors immediately explain why f no longer needs to be bijective (uniqueness guarantees bijectivity) and plug in the continuous planar flow."
+    },
+    "figure_craft": {
+      "key_location": "Page 1 Figure 1; Page 2 Figure 2",
+      "first_focal_point": "On p. 1, Figure 1 sits to the right of Eqs. (1)–(2). Circles mark evaluation locations in both panels, so the reader can compare the fixed residual layers with the solver’s choice of evaluation points along a continuous trajectory.",
+      "if_removed": "Readers would need several paragraphs to visualize how adaptive solver steps replace fixed integer depth."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "What happens as we add more layers and take smaller steps?",
+      "phrase_page": 1,
+      "why_it_works": "The verbs “add” and “take” let the reader imagine changing the number and size of the steps. On p. 2, the phrase “instantaneous analog of the chain rule” gives the unfamiliar adjoint dynamics in Eq. (4) a familiar interpretation.",
+      "rhythm_note": "On p. 1, four lines of setup lead to a single residual update. An Euler interpretation prepares the 11-word question, which spans two lines. One sentence then introduces the continuous dynamics before Eq. (2)."
+    },
+    "limitations_and_honesty": "Table 1 on p. 3 distinguishes O(1) storage with respect to depth from O(L̃) time, where L̃ counts forward function evaluations. Figure 3d on p. 4 shows that this count rises during training. Section 6 on p. 8 explains how numerical error can cause a backward reconstruction to drift from the forward trajectory and how checkpointing trades extra storage for shorter reconstruction intervals.",
+    "transferable_move": "When generalizing a discrete object to a continuous/limit regime, write the familiar discrete equation first, ask one plain-English limit question, and place the side-by-side discrete-vs-continuous figure right next to those two equations.",
+    "when_it_fails": "Do NOT force a continuous-limit framing when the discrete step size has no well-defined limit or when solver overhead dominates wall-clock cost without disclosing NFE. Counterexample / sharpening (Codex peer review): For z′ = −λz with λ > 0, a terminal error δ grows to δ exp(λT) during backward reconstruction. A unique smooth flow can still make a constant-storage adjoint inaccurate. Check recovered states or gradients across tolerances.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E02",
+    "code": "E02_ScoreSDE",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Score-Based Generative Modeling through Stochastic Differential Equations",
+    "authors": "Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Abhishek Kumar, Stefano Ermon, Ben Poole",
+    "venue": "ICLR 2021",
+    "year": 2021,
+    "award_status": "ICLR 2021 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "generative",
+      "theory",
+      "mechanism"
+    ],
+    "domains": [
+      "generative",
+      "vision",
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/2011.13456v2.pdf",
+    "pdf_sha256": "b244b740e60628d01bc3d4b98d721c2343be1fb9b67ad22593c8555e66f4d4a6",
+    "pdf_pages": 36,
+    "version_note": "arXiv:2011.13456v2 (ICLR 2021 conference version)",
+    "bottleneck_tags": [
+      "flat_opening",
+      "unify_prior_methods",
+      "unmotivated_equation",
+      "notation_alignment",
+      "memorability_anchor"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Score-Based Generative Modeling",
+        "Stochastic Differential Equations"
+      ],
+      "promise_and_scope": "Explicitly links the generative paradigm to its unifying mathematical lens ('through SDEs').",
+      "qualifier_check": "Accurate scope; does not claim exclusivity over all generative models."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The 13-word opening reverses the roles of data and noise. The reader first sees an easy corruption process and then encounters the generative problem of reversing it.",
+      "first_answer_position": "Sentences 2–3 introduce the forward and reverse SDEs. Once the forward coefficients and terminal prior are specified, the time-dependent score is the remaining unknown. Sentence 4 explains how a neural network estimates the score and a numerical solver generates samples.",
+      "non_droppable_boundary": "The reverse process needs the marginal score across time. On p. 4, global Lipschitz continuity of the coefficients is a sufficient condition for a unique strong solution of the forward SDE. The abstract credits architectural improvements alongside the SDE framework for the CIFAR-10 results."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 Section 1 pairs SMLD and DDPM immediately under one shared operational story ('sequentially corrupting training data with slowly increasing noise, and then learning to reverse this corruption').",
+      "reader_prior_expectation": "Readers previously saw SMLD (Langevin score matching) and DDPM (variational Markov chain) as two distinct frameworks with different losses and performance.",
+      "turning_point": "Page 3 Background writes SMLD Eq. (1) and DDPM Eq. (3) in identically aligned notation so the reader visually discovers both are weighted denoising score matching with weights proportional to 1/E[||grad log p||^2] BEFORE Section 3 even introduces SDEs.",
+      "verified_quote": "Creating noise from data is easy; creating data from noise is generative modeling.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 3 gives the discrete objectives in Eqs. (1) and (3) and the forward SDE in Eq. (5). Page 4 gives the reverse SDE in Eq. (6) and the continuous score objective in Eq. (7).",
+      "pre_formula_question": "After showing Anderson (1982)'s reverse SDE Eq. (6), only ONE quantity is unknown (the score grad_x log p_t(x)), directly motivating Eq. (7).",
+      "post_formula_insight": "The paragraph following Eq. (5) on p. 4 identifies the simplifying assumption that the diffusion coefficient g(t) is scalar and independent of the state. Appendix A treats the more general case. This separation lets the reader see exactly where the score enters Eq. (6)."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1; Page 4 Figure 2",
+      "first_focal_point": "In Figure 1 on p. 2, a strip of progressively noisier images separates the opposing arrows. A box isolates the score in the lower reverse equation. Figure 2 on p. 4 places stochastic and deterministic paths over the evolving densities and directs readers to Sections 3.1–3.3 and 4.3.",
+      "if_removed": "Readers would take pages to connect the stochastic reverse trajectory and the deterministic ODE sharing identical marginals."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Crucially, the reverse-time SDE depends only on the time-dependent gradient field (a.k.a., score) of the perturbed data distribution.",
+      "phrase_page": 1,
+      "why_it_works": "Uses 'Crucially' + 'depends only on' to focus reader attention onto the single learnable bottleneck before listing downstream payoffs.",
+      "rhythm_note": "A 13-word reversal opens the abstract on p. 1. The next sentences introduce the dynamics, the unknown score and the sampling procedure. Three headed paragraphs on p. 2 organize the contributions around sampling and likelihood, controllable generation and unification."
+    },
+    "limitations_and_honesty": "Pages 1–2 credit architectural and sampling improvements alongside the SDE framework for CIFAR-10 IS 9.89 and FID 2.20. Page 5 explains that affine drift yields Gaussian transition kernels whose parameters are often available in closed form. More general SDEs may require solving a forward equation or simulating the process and using sliced score matching.",
+    "transferable_move": "When unifying two previously separate methods, rewrite BOTH methods in identical aligned notation in the Background section so the mathematical overlap is visually obvious before presenting the generalization.",
+    "when_it_fails": "Do NOT force notation unification if hidden assumptions or weighting schedules actually make the two methods non-equivalent—state exact discrepancies explicitly. Counterexample / sharpening (Codex peer review): Set σᵢ² = 1−αᵢ with 0 < αᵢ < 1 and x₀ ≠ 0. The two corruption kernels then have equal covariance but different means, x₀ and √αᵢ x₀. Matching the loss weights cannot establish identical transitions or samplers.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E03",
+    "code": "E03_FlashAttention",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+    "authors": "Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, Christopher Ré",
+    "venue": "NeurIPS 2022",
+    "year": 2022,
+    "award_status": "Verify NeurIPS 2022 against a proceedings record if needed. The p. 1 preprint has no conference imprint. (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "systems",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "systems",
+      "language",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2205.14135v2.pdf",
+    "pdf_sha256": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+    "pdf_pages": 34,
+    "version_note": "arXiv:2205.14135v2 (June 2022)",
+    "bottleneck_tags": [
+      "proxy_vs_real_metric",
+      "missing_expectation_gap",
+      "systems_hardware_grounding",
+      "paradox_motivation",
+      "algorithm_before_after"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "FlashAttention",
+        "Exact Attention",
+        "IO-Awareness"
+      ],
+      "promise_and_scope": "Every word earns its keep: 'Exact' distinguishes it from approximate attention; 'IO-Awareness' names the missing causal principle.",
+      "qualifier_check": "Speed and memory claims are backed by wall-clock measurements and an IO complexity theorem; exactness distinguishes it cleanly from block-sparse extensions."
+    },
+    "abstract_anatomy": {
+      "opening_role": "States the gap between approximate attention's FLOP reductions and real wall-clock speed in two sentences.",
+      "first_answer_position": "Sentence 3 names the missing principle ('IO-aware—accounting for reads and writes between levels of GPU memory'); Sentence 4 names the exact mechanism (tiling between HBM and SRAM).",
+      "non_droppable_boundary": "IO optimality holds for a range of SRAM sizes (not pointwise for every M); speedups specify exact model, sequence length, and baseline (MLPerf 1.1, GPT-2 1K, LRA 1K-4K)."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 Paragraph 2 exposes a sharp empirical puzzle: linear/sub-quadratic approximate attention reduces FLOPs yet rarely achieves real wall-clock speedup.",
+      "reader_prior_expectation": "ML readers default to equating fewer FLOPs with faster GPU execution.",
+      "turning_point": "On p. 2, recomputation raises the FLOP count while reducing HBM traffic enough to improve speed and memory use. Figure 1 reports up to 7.6× speedup over PyTorch for the GPT-2 attention computation. The separate training comparison on pp. 1 and 3 reports 3× speedup at sequence length 1K.",
+      "verified_quote": "Even with the increased FLOPs due to recomputation, our algorithm both runs faster (up to 7.6x on GPT-2 [67], Figure 1 right) and uses less memory",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2 previews the IO bounds. Page 4 gives Algorithm 0 and the stable softmax definition. Page 5 derives the two-block merge and Algorithm 1. Page 6 states Theorem 2 and Proposition 3 for d ≤ M ≤ Nd.",
+      "pre_formula_question": "Algorithm 0 on p. 4 traces quadratic HBM traffic to writing and rereading the full score and probability matrices. That accounting motivates the question of how to normalize a row exactly when the algorithm processes it one block at a time.",
+      "post_formula_insight": "Page 4-5 decomposes softmax on concatenated blocks [x^(1) x^(2)] explicitly via running max m(x) and normalizer l(x), making online tiling immediately verifiable by hand."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1; Page 6 Figure 2",
+      "first_focal_point": "Figure 1 places concrete hardware bandwidth numbers (SRAM 19 TB/s 20 MB vs HBM 1.5 TB/s 40 GB vs DRAM 12.8 GB/s) directly beside the tiling diagram and PyTorch vs FlashAttention runtime bar chart.",
+      "if_removed": "Without Figure 1 on p. 2, the reader would have to connect the roughly 12.7-fold bandwidth difference between SRAM and HBM to the block transfers and measured attention runtime. The capacity labels also explain why the full matrix cannot simply move to SRAM."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "focus on FLOP reduction (which may not correlate with wall-clock speed) and tend to ignore overheads from memory access (IO)",
+      "phrase_page": 1,
+      "why_it_works": "Explicitly separates the proxy metric (FLOPs) from the real bottleneck (memory IO) in one clean contrast clause.",
+      "rhythm_note": "Clean 2-item structured enumerations throughout: challenges (i)/(ii) matched 1-to-1 with techniques (i)/(ii) on Page 2."
+    },
+    "limitations_and_honesty": "Page 3 explicitly admits that beyond sequence length 1K, some approximate methods (e.g., Linformer) become faster than exact FlashAttention; Page 6 Proposition 3 scopes the lower bound over SRAM sizes rather than claiming pointwise optimality for every M; Page 6 Fig 2 openly reports MORE GFLOPs (75.2 vs 66.6) alongside lower HBM IO (4.4 vs 40.3 GB) and faster runtime (7.3 vs 41.7 ms).",
+    "transferable_move": "When a proxy metric and measured speed move in opposite directions, a single comparison can show the work performed, the data moved and the runtime of the same operation. Figure 2 on p. 6 does this for attention forward and backward passes. Separate training benchmarks establish the end-to-end effect.",
+    "when_it_fails": "Never claim wall-clock speedup from FLOP or IO analysis alone without actual hardware measurements under matched precision, batch size, and implementation baselines. Counterexample / sharpening (Codex peer review): p. 6 Fig. 2 middle shows HBM traffic still falling beyond block size 256 while forward runtime levels off. Once arithmetic dominates, a lower byte count alone cannot predict a faster kernel. Measure both and report the workload.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E04",
+    "code": "E04_GIN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "How Powerful are Graph Neural Networks?",
+    "authors": "Keyulu Xu, Weihua Hu, Jure Leskovec, Stefanie Jegelka",
+    "venue": "ICLR 2019",
+    "year": 2019,
+    "award_status": "ICLR 2019 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "theory",
+      "architecture"
+    ],
+    "domains": [
+      "general",
+      "ai_for_science"
+    ],
+    "source_url": "https://arxiv.org/pdf/1810.00826v3.pdf",
+    "pdf_sha256": "a6ebf80c2790b8bac1fa378902993eae26020cc6d0d95e3964eea42b0c66a974",
+    "pdf_pages": 17,
+    "version_note": "arXiv:1810.00826v3 (ICLR 2019 conference version)",
+    "bottleneck_tags": [
+      "concept_reduction",
+      "counterexample_design",
+      "unmotivated_definition",
+      "theory_to_architecture_bridge"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "How Powerful",
+        "Graph Neural Networks"
+      ],
+      "promise_and_scope": "The six-word question asks which graph structures a GNN can distinguish. It makes expressive power the subject of the paper and leaves the name of the proposed architecture for the introduction.",
+      "qualifier_check": "The abstract identifies the Weisfeiler–Lehman test as the benchmark for expressive power. Page 3 specifies its one-dimensional form. Page 4 gives the upper bound and sufficient conditions for matching it."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The first sentence introduces GNNs as a framework for learning graph representations. The second explains how a node’s representation emerges from repeated aggregation and transformation of its neighbors’ features.",
+      "first_answer_position": "Sentence 6 identifies simple graph structures that popular GNN variants cannot distinguish. Sentence 7 introduces an architecture that matches the WL test. The fourth numbered result on p. 2 names it the Graph Isomorphism Network (GIN).",
+      "non_droppable_boundary": "Lemma 2 on p. 4 bounds the distinguishing power of neighborhood-aggregation GNNs by 1-WL. Theorem 3 gives sufficient conditions for equality, including enough layers and injective aggregation, update and graph readout. The analysis assumes countable input features on p. 3, and the sum construction on p. 5 uses bounded-size multisets."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1-2 contrasts the empirical proliferation of heuristic GNN variants against the absence of formal expressivity characterization.",
+      "reader_prior_expectation": "Readers assume mean-pooling (GCN) and max-pooling (GraphSAGE) differ only slightly in optimization or inductive bias.",
+      "turning_point": "On p. 2, repeated neighbor features turn a neighborhood into a multiset. The question becomes whether an aggregation function can distinguish different multisets. For graph-level parity with 1-WL, Theorem 3 on p. 4 also requires an injective center update and graph readout in its sufficient conditions, together with enough layers.",
+      "verified_quote": "What makes the WL test so powerful is its injective aggregation update that maps different node neighborhoods to different feature vectors.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Pages 2–3 give the general update, pooling examples and readout in Eqs. (2.1)–(2.4). Page 4 gives Definition 1, Lemma 2 and Theorem 3. Lemma 5 and Corollary 6 on p. 5 lead to the GIN update in Eq. (4.1) and the graph readout in Eq. (4.2) on p. 6.",
+      "pre_formula_question": "Eqs. (2.2)-(2.3) write GraphSAGE (MAX) and GCN (MEAN) directly under the unified AGGREGATE/COMBINE template Eq. (2.1), setting up the exact question of which multiset aggregators are injective.",
+      "post_formula_insight": "After Definition 1 on p. 4, the paper asks when two neighborhoods receive the same representation. Treating each neighborhood as a multiset turns the loss of structural information into a test for collisions. The paragraph concludes, “This means its aggregation scheme must be injective.”"
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 1",
+      "first_focal_point": "Two arrows converge on the rooted subtree in Figure 1 on p. 3. The left arrow shows what two WL iterations extract from the graph. The right arrow shows what a GNN can capture if its aggregation preserves the full neighbor multiset.",
+      "if_removed": "Readers unfamiliar with 1-WL refinement would struggle to see why neighbor multisets encode rooted subtrees."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "our framework first represents the set of feature vectors of a given node’s neighbors as a multiset, i.e., a set with possibly repeating elements.",
+      "phrase_page": 2,
+      "why_it_works": "Defines the exact mathematical abstraction ('multiset') in plain English right when the reader needs it, before writing the formal 2-tuple Definition 1 on Page 4.",
+      "rhythm_note": "Numbered 4-point result summary on Page 2 progresses strictly from upper bound -> characterization conditions -> failure of existing variants -> optimal simple construction."
+    },
+    "limitations_and_honesty": "Page 3 explicitly notes the countable feature universe assumption; Page 4 explicitly flags that 1-WL itself fails on corner cases such as regular graphs; Page 2 distinguishes representational/training-fit power from generalization.",
+    "transferable_move": "A useful definition turns a design choice into a question that can be tested. Here the multiset exposes which multiplicities an aggregator preserves. The authors derive one sufficient construction in GIN, then use small graph pairs on pp. 6–7 to show exactly what mean and max pooling lose.",
+    "when_it_fails": "Do NOT equate training expressivity / approximation power with test generalization—always keep training fit and test accuracy explicitly separate as Xu et al. do on Page 2. Counterexample / sharpening (Codex peer review): With constant initial labels, a six-cycle and two disjoint triangles have six degree-two nodes each. Every 1-WL round produces the same color histogram despite different connectivity. Even injective updates cannot separate this pair. Separately, p. 8 shows why a stronger expressivity guarantee need not improve test accuracy.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E05",
+    "code": "E05_ViT",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+    "authors": "Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, Jakob Uszkoreit, Neil Houlsby",
+    "venue": "ICLR 2021",
+    "year": 2021,
+    "award_status": "ICLR 2021 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "architecture",
+      "empirical"
+    ],
+    "domains": [
+      "vision",
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2010.11929v2.pdf",
+    "pdf_sha256": "8ce7b83971a14508ca711a27c875c9b6914c4f6767cf3150fb1ca6c07aa056d6",
+    "pdf_pages": 22,
+    "version_note": "arXiv:2010.11929v2 (ICLR 2021 conference version)",
+    "bottleneck_tags": [
+      "honest_negative_result",
+      "scale_trumps_bias_reversal",
+      "remove_inductive_bias",
+      "defensive_hedging",
+      "memorability_anchor"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "16x16 Words",
+        "Transformers",
+        "Image Recognition",
+        "at Scale"
+      ],
+      "promise_and_scope": "Playful idiom metaphor ('16x16 Words') immediately communicates patch tokenization, while the crucial qualifier 'at Scale' honestly scopes where the architecture wins.",
+      "qualifier_check": "Removing 'at Scale' would overclaim on mid-sized datasets where ViT trails ResNet."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Contrasts Transformer dominance in NLP against CNN dominance in vision, noting prior hybrid work kept CNN structure.",
+      "first_answer_position": "Sentence 3 states the minimal premise removal ('reliance on CNNs is not necessary'); Sentence 4 explicitly adds the crucial precondition ('When pre-trained on large amounts of data...').",
+      "non_droppable_boundary": "The abstract ties strong transfer results to large-scale pre-training. The introduction reports successful settings spanning 14M–300M images (p. 2), leaving the minimum data requirement open."
+    },
+    "intro_arc": {
+      "opening_hook": "After three paragraphs on NLP, vision and patch tokenization, the introduction reports that ViT trails comparable ResNets by a few percentage points on ImageNet without strong regularization (p. 1). It then offers a possible explanation in terms of locality and translation equivariance (pp. 1–2).",
+      "reader_prior_expectation": "Readers expect a vision paper either to hide a weak ImageNet-from-scratch baseline or to add heavy vision-specific bells and whistles.",
+      "turning_point": "The first new paragraph on p. 2 changes the training regime to 14M–300M images, then states the reversal in nine words. “We find that large scale training trumps inductive bias.”",
+      "verified_quote": "We find that large scale training trumps inductive bias.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 4 Eqs. (1)-(4)",
+      "pre_formula_question": "Page 3 explains every tensor shape (H, W, C, P, N = HW/P^2) in plain English before presenting the compact 4-line architectural summary Eqs. (1)-(4).",
+      "post_formula_insight": "Immediately after Eqs. (1)-(4), a dedicated paragraph titled 'Inductive bias.' audits *precisely* which two steps still inject 2D structure (patch slicing and resolution-interpolated position embeddings)—nothing else."
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 1",
+      "first_focal_point": "In Figure 1 (p. 3), a 3 × 3 image grid becomes a sequence of linearly projected patches at positions 1–9. A learnable class token occupies position 0. The caption credits Vaswani et al. (2017) for inspiring the encoder illustration.",
+      "if_removed": "Visualizing how 2D spatial grids become a 1D token sequence with [class] token + positional embeddings takes one glance in Figure 1."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "This seemingly discouraging outcome may be expected: Transformers lack some of the inductive biases",
+      "phrase_page": 1,
+      "why_it_works": "Turns a negative regime into the exact setup for the scaling hypothesis—zero defensiveness, complete scientific candor.",
+      "rhythm_note": "A long explanation of the ImageNet deficit runs across the page break. The shift to larger datasets on p. 2 sets up a nine-word statement of the central finding."
+    },
+    "limitations_and_honesty": "The ImageNet deficit on p. 1 applies to training without strong regularization. Page 2 distinguishes public ImageNet-21k from in-house JFT-300M, and p. 3 reports no significant gain from 2D-aware position embeddings. Page 6, footnote 2 discloses that the ImageNet-pretrained models in Figure 3 were fine-tuned again on ImageNet at higher resolution.",
+    "transferable_move": "When a method genuinely loses in a smaller/classic regime before winning in a target regime, state the losing regime FIRST and explain its mechanism—then pivot to the regime boundary where the tradeoff flips.",
+    "when_it_fails": "Never invoke 'scale trumps inductive bias' without testing multiple dataset scales (as ViT does across ImageNet-1k, 21k, JFT-300M) and controlling pre-training compute. Counterexample / sharpening (Codex peer review): Page 7 Figure 4 shows ViT-B/32 trailing ResNet50 on 9M JFT examples and leading on 90M+ with early stopping and a linear five-shot probe. Figure 3 uses fine-tuning and Figure 5 compares compute separately. These results cannot identify a universal crossover at fixed FLOPs under full fine-tuning.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E06",
+    "code": "E06_LoRA",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+    "authors": "Edward Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, Weizhu Chen",
+    "venue": "ICLR 2022",
+    "year": 2022,
+    "award_status": "ICLR 2022 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "architecture",
+      "mechanism",
+      "algorithm"
+    ],
+    "domains": [
+      "language",
+      "systems"
+    ],
+    "source_url": "https://arxiv.org/pdf/2106.09685v2.pdf",
+    "pdf_sha256": "e9a0d3128767db616085dc0f4e6e455e672e89af823e8ed1282793682787395a",
+    "pdf_pages": 26,
+    "version_note": "arXiv:2106.09685v2 (Oct 2021)",
+    "bottleneck_tags": [
+      "skeptical_objection_preemption",
+      "proxy_vs_real_metric",
+      "figure_before_formalism",
+      "missing_expectation_gap"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "LoRA",
+        "Low-Rank Adaptation",
+        "Large Language Models"
+      ],
+      "promise_and_scope": "Short acronym immediately unpacked into the exact mathematical constraint ('Low-Rank') and target regime ('Large Language Models').",
+      "qualifier_check": "Section 4 honestly notes the method applies to any dense layer, while experiments scope strictly to Transformer LMs."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Anchors the pain point in a concrete deployment reality: deploying independent 175B GPT-3 fine-tunes is prohibitively expensive.",
+      "first_answer_position": "Sentence 4 introduces frozen pretrained weights and trainable low-rank factors. Sentence 5 reports 10,000× fewer trainable parameters and a threefold reduction in GPU memory relative to full GPT-3 175B fine-tuning with Adam. Sentence 6 contrasts inference latency with adapters. The deployment argument depends on merging the update into the frozen weights (pp. 4–5).",
+      "non_droppable_boundary": "Zero additional inference latency holds specifically because linear Delta_W = BA can be merged into W_0 at deployment (unless dynamically serving multiple adapters per batch)."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 Paragraph 1 frames how full fine-tuning shifted from a mere 'inconvenience' at GPT-2 scale to a critical deployment bottleneck at 175B scale.",
+      "reader_prior_expectation": "Readers immediately think: 'Wait—don't Adapters and Prefix-Tuning already use <1% parameters?'",
+      "turning_point": "Section 3 (p. 3) asks whether existing solutions suffice. Table 1 (p. 4) reports 20.7% and 30.3% extra latency for two 11M-parameter adapters on GPT-2 medium at batch size 1 and sequence length 128, averaging 100 forward passes on a Quadro RTX8000. The separate argument on p. 3 explains how prefix tuning consumes context length.",
+      "verified_quote": "AREN’T EXISTING SOLUTIONS GOOD ENOUGH?",
+      "quote_page": 3
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eqs. (1)-(2); Page 4 Eq. (3)",
+      "pre_formula_question": "How much information must each task store? Equation (1) on p. 3 optimizes all of Φ, yielding a full-sized update ΔΦ. Equation (2) encodes that update with a smaller parameter set Θ. Equation (3) on p. 4 writes h = W₀x + BAx, and the following paragraph explains how Gaussian A and zero B make the initial update vanish.",
+      "post_formula_insight": "After Eq. (3), the authors explain how scaling the update by α/r reduces the need to retune hyperparameters as rank changes. They then describe approximate recovery of full fine-tuning expressiveness when every weight matrix receives sufficient rank and all biases are trained (p. 4)."
+    },
+    "figure_craft": {
+      "key_location": "Page 1 Figure 1; Page 4 Table 1",
+      "first_focal_point": "Figure 1 sits at the lower right of p. 1 beside the opening introduction paragraph. The input branches into frozen W and a trainable low-rank path with Gaussian A and zero B. Their outputs sum to h.",
+      "if_removed": "Without Table 1's batch-size-1 latency measurements (+20.7% / +30.3%), the critique of Adapters would read like hand-waving since adapter FLOPs are tiny."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "However, large neural networks rely on hardware parallelism to keep the latency low, and adapter layers have to be processed sequentially.",
+      "phrase_page": 3,
+      "why_it_works": "Steelmans the reader's objection ('This seems like a non-issue...') before giving the precise hardware-parallelism reason it actually matters at batch size 1.",
+      "rhythm_note": "Includes an explicit 'Terminologies and Conventions' block on Page 2 before Section 2 so symbols never surprise the reader."
+    },
+    "limitations_and_honesty": "Page 1, footnote 1 points to the measured few-shot versus fine-tuning gap in Table 8 (p. 17). Section 4 distinguishes general dense-layer applicability from the attention weights studied here. Page 5 explains why merging a task’s update complicates serving several tasks in one batch.",
+    "transferable_move": "When strong prior methods appear to solve the same headline metric (e.g., parameter count), steelman them explicitly and test the exact deployment constraint they break (e.g., sequential batch-size-1 latency or context-length consumption) in a small dedicated table.",
+    "when_it_fails": "Do NOT write a rhetorical 'Aren't existing solutions good enough?' section unless you back every critique with a controlled measurement or failure mechanism. Counterexample / sharpening (Codex peer review): In p. 4 Table 1 the penalties drop to +2.2% and +3.0% at batch 32, length 512 and 0.5M adapter parameters. Three settings change together. Use p. 17 Figure 5 to compare batch sizes with sequence length and bottleneck rank fixed before attributing a latency change to batching.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E07",
+    "code": "E07_DPO",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
+    "authors": "Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Ermon, Christopher D. Manning, Chelsea Finn",
+    "venue": "NeurIPS 2023",
+    "year": 2023,
+    "award_status": "NeurIPS 2023 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "mechanism",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "language",
+      "rl",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2305.18290v3.pdf",
+    "pdf_sha256": "92cb3a2b71362acda98a789b03d88688fd33cf5fcf13f81d2b1de30ee7d3b67a",
+    "pdf_pages": 27,
+    "version_note": "arXiv:2305.18290v3 (NeurIPS 2023 + Jul 2024 revision)",
+    "bottleneck_tags": [
+      "algebraic_cancellation_twist",
+      "unmotivated_equation",
+      "memorability_anchor",
+      "concrete_example_opening"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Direct Preference Optimization",
+        "Language Model is Secretly a Reward Model"
+      ],
+      "promise_and_scope": "Subtitle states the exact mathematical duality (closed-form change of variables between policy and reward) as a memorable 8-word insight.",
+      "qualifier_check": "The eight-word subtitle “Your Language Model is Secretly a Reward Model” rests on Eq. (5) (p. 4). The policy log-ratio scaled by β represents the reward up to the additive term β log Z(x). Rewards differing only by a prompt-dependent shift induce the same preferences and optimal policy (pp. 5–6)."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Contrasts broad unsupervised knowledge vs. precise steerability, then summarizes RLHF's two-stage instability.",
+      "first_answer_position": "Sentence 4 introduces “a new parameterization of the reward model in RLHF that enables extraction of the corresponding optimal policy in closed form” and immediately connects it to a simple classification loss (p. 1).",
+      "non_droppable_boundary": "The pairwise loss combines Bradley–Terry preferences with KL-regularized reward maximization (pp. 3–4). Appendix A.3 extends the argument to Plackett–Luce rankings (pp. 16–17). The representation theorem assumes β > 0 and positive reference probability for every prompt–answer pair (p. 18). Experiments cover sentiment, summarization and single-turn dialogue with models up to 6B parameters (pp. 1–2)."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 Paragraph 1 gives two concrete, vivid behavioral examples: wanting a coding assistant to recognize bugs without imitating them, and knowing a misconception held by 50% of people without claiming it true 50% of the time.",
+      "reader_prior_expectation": "Readers assume aligning LMs to pairwise preferences requires fitting a separate reward network and running unstable online PPO sampling.",
+      "turning_point": "Page 4 Eqs. (4)-(7): Eq. (4) looks unusable because of intractable partition function Z(x); Eq. (5) solves for r(x,y) with +beta log Z(x); then one sentence reveals Bradley-Terry depends ONLY on reward *differences*, so Z(x) cancels identically, leaving binary cross-entropy Eq. (7)!",
+      "verified_quote": "Substituting the reparameterization in Eq. 5 for r∗(x, y) into the preference model Eq. 1, the partition function cancels",
+      "quote_page": 4
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eqs. (1)-(3); Page 4 Eqs. (4)-(7)",
+      "pre_formula_question": "Page 4 explicitly points out WHY Eq. (4) cannot be used directly ('still expensive to estimate the partition function Z(x)'), making the reader wonder how Z(x) could ever disappear—one paragraph later Eq. (6) cancels it!",
+      "post_formula_insight": "Page 2 previews the weighting intuition. The gradient on p. 5 assigns greater weight to pairs when the implicit reward favors the rejected answer. Table 3 (p. 22) illustrates degeneration without that weighting. Equation (7) and the p. 5 gradient agree on the sign, while Eq. (21) in Appendix A.4 (p. 17) reverses the margin."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1",
+      "first_focal_point": "Figure 1 (p. 2) places RLHF on the left and DPO on the right. Both start with preference data, but only the left panel shows a separate reward model and an iterative reinforcement learning loop.",
+      "if_removed": "Readers would take longer to see which parts of RLHF are removed vs. which objective is preserved."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "we might want our language model to be aware of a common misconception believed by 50% of people, but we certainly do not want the model to claim this misconception to be true in 50% of queries about it!",
+      "phrase_page": 1,
+      "why_it_works": "The repeated 50% changes meaning mid-sentence, from the share of people who believe a misconception to the share of queries in which a model might endorse it. The contrast makes the difference between learning a belief and repeating it concrete.",
+      "rhythm_note": "Clean 4-step algebraic chain Eqs. (4)->(5)->(6)->(7) where each equation removes one visible obstacle."
+    },
+    "limitations_and_honesty": "Section 7 (p. 10) leaves out-of-distribution generalization and possible reward over-optimization open, notes the 6B experimental ceiling and reports sensitivity to the GPT-4 evaluation prompt. Section 2 (p. 3) distinguishes online labels from offline comparisons, and p. 5 describes the offline training protocol.",
+    "transferable_move": "When a derivation hinges on an algebraic cancellation or change of variables, explicitly pause at the intractable intermediate term (here Z(x)) and name why it blocks direct use BEFORE showing the substitution that makes it cancel.",
+    "when_it_fails": "Do NOT skip stating the exact model class or preference-structure assumptions (e.g., Bradley-Terry difference invariance) under which the cancellation actually holds. Counterexample / sharpening (Codex peer review): Compare completions from two distinct prompts x₁ and x₂. Even a difference-based comparison retains β log[Z(x₁)/Z(x₂)] unless the partition functions coincide. The cancellation on p. 4 depends on the shared prompt as well as shift invariance.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E08",
+    "code": "E08_Chinchilla",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Training Compute-Optimal Large Language Models",
+    "authors": "Jordan Hoffmann, Sebastian Borgeaud, Arthur Mensch, et al. (DeepMind)",
+    "venue": "NeurIPS 2022",
+    "year": 2022,
+    "award_status": "NeurIPS 2022 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "empirical",
+      "mechanism"
+    ],
+    "domains": [
+      "language",
+      "optimization",
+      "systems"
+    ],
+    "source_url": "https://arxiv.org/pdf/2203.15556v1.pdf",
+    "pdf_sha256": "3fd3632a8ef48171bd25282990221d49535d75356192f068b3b2ebe08f2aedd4",
+    "pdf_pages": 36,
+    "version_note": "arXiv:2203.15556v1 (Mar 2022)",
+    "bottleneck_tags": [
+      "challenging_prior_law",
+      "converging_evidence_lines",
+      "concrete_budget_dilemma",
+      "table_exposes_blind_spot"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Training",
+        "Compute-Optimal",
+        "Large Language Models"
+      ],
+      "promise_and_scope": "Precisely specifies *Training* compute-optimal (not inference-optimal!), keeping the optimization objective crisp.",
+      "qualifier_check": "Accurately distinguishes training FLOP optimality while noting downstream inference benefits separately in prose."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentence 1 asks how to allocate a given training budget between model size and token count. Sentence 2 diagnoses undertraining and links it to increasing parameter counts while holding data volume roughly fixed (p. 1).",
+      "first_answer_position": "Sentence 3 summarizes over 400 runs with a rule of thumb. Doubling model size should approximately double training tokens. Sentences 4–5 test the prediction at Gopher’s training budget. The abstract rounds the data increase to 4×, while Table 1 (p. 3) lists 1.4T tokens for Chinchilla (70B) and 300B for Gopher (280B), about 4.67×.",
+      "non_droppable_boundary": "The objective minimizes final pre-training loss for dense autoregressive transformers under a fixed training FLOP budget. The scaling analysis assumes less than one corpus epoch (p. 2, footnote 2 and p. 15). The 1.4T-token Chinchilla run repeats some individual subsets (p. 22, Table A1)."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 frames a real high-stakes engineering decision: compute budget is known in advance and you only get to train once.",
+      "reader_prior_expectation": "Under the Kaplan et al. rule cited on p. 1, 10× more compute calls for 5.5× as many parameters and 1.8× as many tokens. Four of the five earlier models in Table 1 (p. 3) used 270–300B tokens, with LaMDA at 168B.",
+      "turning_point": "Figure 1 (p. 2) shows three fits pointing toward smaller models trained longer than Kaplan’s allocation suggests. Table 1 (p. 3) shows how little token counts varied across four of five earlier models. The authors identify a fixed 130B-token cosine schedule and differences in the model-size range as possible contributors to the discrepancy. Approach 3 reuses the final losses from Approaches 1 and 2 (p. 6).",
+      "verified_quote": "for every doubling of model size the number of training tokens should also be doubled.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2 Eq. (1)",
+      "pre_formula_question": "Page 2 poses the exact italicized question right above Eq. (1): 'Given a fixed FLOPs budget, how should one trade-off model size and the number of training tokens?'",
+      "post_formula_insight": "Footnote 2 on p. 2 explains why the authors treat smoothed training loss as an unbiased estimator of test loss in the infinite-data regime. The assumption concerns the expected value of the estimate and leaves room for individual observations to differ."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1; Page 3 Table 1",
+      "first_focal_point": "Figure 1 (p. 2) places GPT-3, Gopher and MT-NLG above all three predicted parameter frontiers. Chinchilla lies near the first two fits. At Gopher’s budget the methods predict 67B, 63B and 40B parameters (pp. 5–7), and the authors choose 70B at the upper end of their range for data and computational efficiency (p. 9).",
+      "if_removed": "Table 1 (p. 3) makes the pattern and its exception visible together. GPT-3 (175B), Jurassic (178B) and Gopher (280B) each used 300B tokens. MT-NLG (530B) used 270B, while LaMDA (137B) used 168B. Without these rows, the reader could easily miss how closely training budgets in tokens clustered across most of the models."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Using these intermediate losses results in underestimating the effectiveness of training models on less data than 130B tokens",
+      "phrase_page": 3,
+      "why_it_works": "Explains *why* a respected prior paper reached a different answer through a concrete mechanism (cosine LR horizon mismatch) instead of attacking or dismissing it.",
+      "rhythm_note": "Concrete numbers (5.5x vs 1.8x, 4x smaller vs 4x more tokens, 70B vs 280B) make every comparison instantly verifiable."
+    },
+    "limitations_and_honesty": "Page 3 distinguishes the learning-rate schedule effect from the observed curvature and the range of model sizes studied. Pages 4 and 15 qualify power-law extrapolation. Only two comparable large runs were available, with no intermediate validation and less than one corpus epoch in the scaling analysis (p. 15). Page 16 discusses data quality. Pages 2 and 9 report lower inference cost for Chinchilla at equal training compute.",
+    "transferable_move": "A strong challenge to an empirical scaling law plots existing systems against competing predictions, discloses which estimates share observations and tests plausible reasons for disagreement. Here the schedule-length experiment (pp. 3 and 22) helps explain why intermediate checkpoints can overstate the loss of shorter runs.",
+    "when_it_fails": "Do NOT claim a universal scaling law from a single architecture, tokenizer, or dataset distribution without stating the exact FLOP accounting and single-epoch assumptions. Counterexample / sharpening (Codex peer review): A corpus larger than the token budget can still contain repeated subsets. Page 22 Table A1 reports 1.24 epochs of MassiveWeb and 3.40 of Wikipedia. At equal training FLOPs, p. 9 also changes the mixture, optimizer, tokenizer and weight precision, so Chinchilla versus Gopher alone cannot isolate the effect of model and token allocation.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E09",
+    "code": "E09_CLIP",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Learning Transferable Visual Models From Natural Language Supervision",
+    "authors": "Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, Ilya Sutskever",
+    "venue": "ICML 2021",
+    "year": 2021,
+    "award_status": "ICML 2021 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "empirical",
+      "architecture",
+      "mechanism"
+    ],
+    "domains": [
+      "multimodal",
+      "vision",
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2103.00020v1.pdf",
+    "pdf_sha256": "6478b6e571a7d6fcd846d8ef77bfd60c285f1986abb8f475eedc43de403074f5",
+    "pdf_pages": 48,
+    "version_note": "arXiv:2103.00020v1 (Feb 2021)",
+    "bottleneck_tags": [
+      "cross_domain_transfer_question",
+      "honest_prior_history",
+      "isolating_missing_variable",
+      "exemplary_limitations"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Transferable Visual Models",
+        "Natural Language Supervision"
+      ],
+      "promise_and_scope": "Avoids putting the acronym 'CLIP' in the title; states the exact scientific paradigm (supervision signal -> transfer property).",
+      "qualifier_check": "Accurate and durable; 'Transferable' is tested across 30+ diverse datasets."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Pinpoints the exact structural bottleneck of standard vision systems ('fixed set of predetermined object categories').",
+      "first_answer_position": "On p. 1, sentence 4 gives the pre-training task and its scale of 400 million image–text pairs. Sentence 7 qualifies the transfer claim with “often competitive”. Sentence 8 makes the comparison concrete by matching the original ResNet-50 on ImageNet zero-shot without using its 1.28 million training examples.",
+      "non_droppable_boundary": "Carefully says 'often competitive' and 'transfers non-trivially to most tasks' rather than claiming universal superiority over supervised baselines."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 asks a crisp cross-domain transfer question: web-text pre-training revolutionized NLP—'Could scalable pre-training methods which learn directly from web text result in a similar breakthrough in computer vision?'",
+      "reader_prior_expectation": "Readers recall prior caption-supervision attempts achieved dismal accuracy (e.g., 11.5% zero-shot ImageNet in Li et al. 2017 vs 88.4% SOTA).",
+      "turning_point": "The introduction traces caption supervision from Mori et al. (1999) on p. 1 to ConVIRT on p. 2. After reporting Li et al.’s 11.5% zero-shot ImageNet accuracy, it contrasts accelerator days with accelerator years. That gap motivates testing natural language supervision at scale while leaving the relative contributions of data, compute and objective open.",
+      "verified_quote": "While Mahajan et al. (2018) and Kolesnikov et al. (2019) trained their models for accelerator years on millions to billions of images, VirTex, ICMLM, and ConVIRT trained for accelerator days on one to two hundred thousand images.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2 Figure 1 contrastive pairing matrix (I_i · T_j)",
+      "pre_formula_question": "Rather than burying readers in softmax loss notation on Page 1, CLIP introduces the contrastive pairing objective visually via the N x N cosine-similarity matrix in Figure 1 before formalizing the training objective in Section 2.",
+      "post_formula_insight": "Clearly connects pre-training (maximize diagonal I_i · T_i) directly to zero-shot classification (embed prompt templates 'A photo of a {object}.' as dynamic classifier weights)."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1",
+      "first_focal_point": "Three numbered panels show the ENTIRE lifecycle: (1) Contrastive pre-training matrix -> (2) Synthesizing a linear classifier from label text -> (3) Zero-shot prediction.",
+      "if_removed": "Without panel (2), readers often confuse zero-shot transfer with generative captioning instead of dynamic linear-classifier synthesis."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "we match the accuracy of the original ResNet-50 on ImageNet zero-shot without needing to use any of the 1.28 million training examples it was trained on.",
+      "phrase_page": 1,
+      "why_it_works": "Pairs a concrete reference model (original ResNet-50) with the exact training-set denominator avoided (1.28 million labeled examples).",
+      "rhythm_note": "Credits ConVIRT explicitly ('a simplified version of ConVIRT trained from scratch') instead of overclaiming algorithmic novelty."
+    },
+    "limitations_and_honesty": "Section 5 examines train–test overlap (pp. 17–19). Section 6 (pp. 18–20) identifies weaknesses in fine-grained recognition and counting, then reports 88% on MNIST, below logistic regression on raw pixels (p. 19). Section 7 turns to broader impacts on p. 20, with a dedicated bias analysis in §7.1 from p. 21.",
+    "transferable_move": "When reviving an older idea that previously underperformed, state the prior methods' weak numbers candidly, credit the closest precursor explicitly, and compare the exact missing resource order-of-magnitude ('accelerator days' vs 'accelerator years').",
+    "when_it_fails": "Historical comparisons confound the effects of scale and training objective. The 400 million image–text pairs and 100,000–200,000 earlier images on p. 2 differ roughly 2,000–4,000× in item count, with changes in curation and compute. A narrower comparison holds the bag-of-words encoding fixed and finds a 4× improvement in the rate of zero-shot ImageNet learning from changing the objective (Fig. 2, p. 3 and §2.3, p. 4). Counterexample / sharpening (Codex peer review): Cross-paper gains cannot identify the effect of scale or objective alone. P. 3 Fig. 2 and p. 4 §2.3 hold the bag-of-words encoding fixed and report a 4× improvement in zero-shot ImageNet learning efficiency from switching objectives. This is a rate comparison, not a 4× gain in final accuracy.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E10",
+    "code": "E10_PPO",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Proximal Policy Optimization Algorithms",
+    "authors": "John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, Oleg Klimov",
+    "venue": "arXiv 2017 (Landmark RL Paper)",
+    "year": 2017,
+    "award_status": "arXiv 2017 (Landmark RL Paper) (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "algorithm",
+      "mechanism"
+    ],
+    "domains": [
+      "rl",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/1707.06347v2.pdf",
+    "pdf_sha256": "e78feadadbdbb0b601b3c2bcc81404722cd431a489b307545f9b7bea1e8c4f5b",
+    "pdf_pages": 12,
+    "version_note": "arXiv:1707.06347v2 (Aug 2017)",
+    "bottleneck_tags": [
+      "piecewise_objective_intuition",
+      "unmotivated_equation",
+      "honest_negative_result",
+      "algorithm_before_after"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Proximal Policy Optimization",
+        "Algorithms"
+      ],
+      "promise_and_scope": "Plural 'Algorithms' accurately reflects that the paper analyzes BOTH clipped surrogate (Sec 3) and adaptive KL penalty (Sec 4).",
+      "qualifier_check": "Crisp, zero hype."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Contrasts standard 1-update-per-sample policy gradients against multi-epoch minibatch updates.",
+      "first_answer_position": "On p. 1, sentence 2 introduces multiple epochs of minibatch updates. Sentence 3 names PPO and puts the empirical qualifier directly beside its claim about sample complexity. The methods “have some of the benefits of trust region policy optimization (TRPO), but they are much simpler to implement, more general, and have better sample complexity (empirically).”",
+      "non_droppable_boundary": "Notice the parenthetical '(empirically)' right inside the abstract—refusing to conflate empirical sample efficiency with theoretical guarantees!"
+    },
+    "intro_arc": {
+      "opening_hook": "One sentence on p. 1 names the weaknesses of three approaches. Q-learning with function approximation fails on many simple problems, vanilla policy gradients lack data efficiency and robustness, and TRPO complicates the use of dropout or shared parameters. Footnote 1 separately observes that DQN had yet to demonstrate strong performance on continuous-control benchmarks.",
+      "reader_prior_expectation": "Readers wonder why TRPO's penalized objective Eq. (5) with a fixed beta doesn't already give a first-order solution.",
+      "turning_point": "Page 2 Section 2.2 explains WHY fixed beta fails (characteristics change across problems and even *within* a single training run), creating immediate demand for a self-limiting surrogate—then Page 3 introduces Eq. (7) L^CLIP with the two-panel piecewise plot Figure 1!",
+      "verified_quote": "With this scheme, we only ignore the change in probability ratio when it would make the objective improve, and we include it when it makes the objective worse.",
+      "quote_page": 3
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eq. (7) L^CLIP(theta)",
+      "pre_formula_question": "On p. 3, the action-probability ratio r_t(θ) equals 1 at the old policy. Maximizing the surrogate in Eq. (6) without a constraint can produce an excessively large policy update. Eq. (7) addresses the resulting question of how to remove incentives for excessive changes while retaining penalties for harmful ones.",
+      "post_formula_insight": "Unpacks the two pieces inside min() sequentially, explicitly checks first-order agreement around r=1 ('L^CLIP = L^CPI to first order around theta_old'), and plots BOTH sign cases (A>0 and A<0) right underneath!"
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 1; Page 4 Figure 2",
+      "first_focal_point": "Figure 1 plots a SINGLE term of L^CLIP vs ratio r for A>0 (left) and A<0 (right) with a red dot marking the starting point r=1; Figure 2 plots actual surrogate values interpolated along a real Hopper-v1 update step!",
+      "if_removed": "Without Figure 1's two asymmetric hockey-stick curves, most readers misread min(rA, clip(r)A) as symmetric clipping and miss why the 'pessimistic lower bound' only caps improvement!"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "have better sample complexity (empirically)",
+      "phrase_page": 1,
+      "why_it_works": "A single parenthetical word ('empirically') enforces strict scientific precision without sounding defensive.",
+      "rhythm_note": "Section 4 opens on p. 4 by introducing an adaptive penalty that targets a specified KL divergence. Its second sentence pairs the negative result with a reason to keep the comparison. “In our experiments, we found that the KL penalty performed worse than the clipped surrogate objective, however, we’ve included it here because it’s an important baseline.”"
+    },
+    "limitations_and_honesty": "Openly reports that adaptive KL penalty performed worse yet keeps it as a clean baseline (Page 4); marks sample complexity improvement explicitly as empirical (Page 1); notes footnote scope for DQN continuous control (Page 1).",
+    "transferable_move": "Whenever a paper introduces a non-linear / piecewise / min-max objective function, plot ONE scalar term across every sign regime with a marker at the initialization point, then add a second plot interpolating along an actual optimization step.",
+    "when_it_fails": "Do NOT confuse a 1D scalar intuition plot with a global convergence proof—explicitly state that the full objective sums many terms across timesteps/states (as Schulman et al. note in Fig 1 caption). Counterexample / sharpening (Codex peer review): For ε=0.2 and r=2, the p. 3 Eq. (7) term is 1.2 when A=1 and −2 when A=−1. The minimum caps favorable contributions without enforcing a hard ratio or KL constraint. Its lower bound is on the unclipped surrogate. Summing terms does not guarantee return improvement or convergence.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E11",
+    "code": "E11_Mamba",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Mamba: Linear-Time Sequence Modeling with Selective State Spaces",
+    "authors": "Albert Gu, Tri Dao",
+    "venue": "COLM 2024 (arXiv 2023)",
+    "year": 2024,
+    "award_status": "COLM 2024 (arXiv 2023) (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "architecture",
+      "systems",
+      "mechanism"
+    ],
+    "domains": [
+      "language",
+      "systems",
+      "ai_for_science"
+    ],
+    "source_url": "https://arxiv.org/pdf/2312.00752v2.pdf",
+    "pdf_sha256": "adf70ed1803c85b1899dec3e21f3af0b124411439e8654b840ea65f7b9f52b2e",
+    "pdf_pages": 36,
+    "version_note": "arXiv:2312.00752v2 (May 2024)",
+    "bottleneck_tags": [
+      "diagnostic_synthetic_task",
+      "unifying_lens",
+      "missing_expectation_gap",
+      "systems_hardware_grounding",
+      "terminology_disambiguation"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Linear-Time Sequence Modeling",
+        "Selective State Spaces"
+      ],
+      "promise_and_scope": "Pairs the complexity guarantee ('Linear-Time') with the exact mechanism that fixes prior SSMs ('Selective State Spaces').",
+      "qualifier_check": "Linear scaling in sequence length is achieved via hardware-aware parallel scan rather than convolution."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Poses the open puzzle of why subquadratic models (linear attention, gated convs, SSMs) lag Transformers specifically on dense discrete modalities like language.",
+      "first_answer_position": "Sentence 3 names the exact cognitive/computational diagnosis ('inability to perform content-based reasoning'), then Sentences 4-5 deliver the two-part fix (input-dependent parameters + hardware-aware recurrent scan).",
+      "non_droppable_boundary": "Performance claims specify model scale (Mamba-3B vs same/2x Transformer baselines) and modalities (language, audio, genomics)."
+    },
+    "intro_arc": {
+      "opening_hook": "The introduction pairs strong Long Range Arena results with the success of structured state space models on continuous signals such as audio and vision (pp. 1–2). Their weaker performance on information-dense discrete text motivates the search for a mechanism that selects what to remember.",
+      "reader_prior_expectation": "Readers know time-invariant SSMs (LTI) are required for fast FFT convolution—so breaking LTI looks computationally fatal.",
+      "turning_point": "Page 5 Section 3.1 reframes ALL sequence modeling as *context compression* (Attention = zero compression/full KV cache; RNNs = finite state) and uses TWO minimal synthetic tasks (Selective Copying & Induction Heads) to pinpoint the exact failure mode of constant LTI dynamics BEFORE introducing a single selective equation!",
+      "verified_quote": "We argue that a fundamental problem of sequence modeling is compressing context into a smaller state.",
+      "quote_page": 5
+    },
+    "formula_craft": {
+      "key_location": "Page 3 places the continuous system (1a–b), discrete recurrence (2a–b) and global convolution (3a–b) in three side-by-side columns of two equations each. Eq. (4) gives the zero-order-hold discretization separately below.",
+      "pre_formula_question": "Input-dependent dynamics create a computational problem for structured state space models. Pages 3–4 show how time invariance enables a single convolution kernel and why materializing the full recurrent state costs O(BLDN) memory. Section 3.3 on p. 6 acknowledges earlier recurrent models with time-varying Δ.",
+      "post_formula_insight": "Page 4 includes a crisp 'General State Space Models' terminology disambiguation paragraph preventing confusion across control theory, HMMs, Kalman filters, and structured S4."
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 1",
+      "first_focal_point": "Figure 1 links the algorithmic change (input-dependent Delta_t, B_t, C_t) directly to the GPU memory hierarchy (SRAM vs HBM) so the reader sees immediately why selectivity and hardware-aware scan belong in the same paper.",
+      "if_removed": "Without connecting state expansion (D x N) to SRAM vs HBM, the hardware-aware scan would feel bolted onto an architecture paper."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "attention is both effective and inefficient because it explicitly does not compress context at all.",
+      "phrase_page": 5,
+      "why_it_works": "Turns an entire architectural tradeoff into ONE unforgettable cause-and-effect sentence (the exact same property makes attention both strong and quadratic!).",
+      "rhythm_note": "Five sentences open §3 on p. 5. The first links the synthetic tasks to the mechanism (§§3.1–3.2). The next two identify the loss of efficient convolution and introduce the hardware-aware algorithm (§3.3). The last two preview the architecture (§3.4) and further properties of selection (§3.5)."
+    },
+    "limitations_and_honesty": "Section 5 (pp. 16–17) acknowledges that selection can hurt performance on continuous signals and leaves downstream adaptation, prompting and comparative quality at 7B parameters and above open. Section 4.6.1 on p. 16 points to a separate hybrid architecture study in Appendix E.2.2 (pp. 30–31), where interleaving attention yields only a small gain (Fig. 9).",
+    "transferable_move": "Before proposing an architectural modification, articulate a unifying tradeoff lens (e.g., compression vs recall) and design 1-2 minimal diagnostic synthetic tasks that cleanly isolate the exact failure mode of prior models.",
+    "when_it_fails": "Do NOT treat synthetic task success as sufficient proof of real-world scaling—synthetic diagnostics justify *why* a mechanism should work, while controlled real-data scaling curves carry the empirical claim. Counterexample / sharpening (Codex peer review): A fixed-lag copying task can be solved by a static convolution (pp. 6, 10). Randomize gaps and compare layers within the same block. P. 11 Table 1 gives 56.4% for Mamba with S4 and 99.8% with S6. The diagnostic does not establish real-data scaling or quality at 7B.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E12",
+    "code": "E12_EGNN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "E(n) Equivariant Graph Neural Networks",
+    "authors": "Victor Garcia Satorras, Emiel Hoogeboom, Max Welling",
+    "venue": "ICML 2021",
+    "year": 2021,
+    "award_status": "ICML 2021 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "architecture",
+      "mechanism"
+    ],
+    "domains": [
+      "ai_for_science",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2102.09844v3.pdf",
+    "pdf_sha256": "073594e0bf8f8dee9a3a30cb580a15c8eb0823df7941337639d57e1e68e64c90",
+    "pdf_pages": 16,
+    "version_note": "arXiv:2102.09844v3 (ICML 2021 + Feb 2022 revision)",
+    "bottleneck_tags": [
+      "equation_diff_against_baseline",
+      "simplification_over_heavy_machinery",
+      "unmotivated_definition",
+      "ai_for_science_grounding"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "E(n) Equivariant",
+        "Graph Neural Networks"
+      ],
+      "promise_and_scope": "Using E(n) rather than SE(3) signals immediately both the symmetry group (including reflections) and arbitrary dimension n.",
+      "qualifier_check": "E(n) includes translations, rotations and reflections in n dimensions (p. 1). A consequence of this symmetry is that an invariant scalar predictor with unchanged invariant features assigns equal values to mirror images, even when a target depends on chirality."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Names the four exact symmetries (rotations, translations, reflections, permutations) in sentence 1.",
+      "first_answer_position": "Sentences 2–3 of the abstract on p. 1 pair two claims. The model avoids expensive higher-order intermediate representations and extends to dimensions above three. The introduction on the same page identifies spherical harmonics as a specific computation the design avoids.",
+      "non_droppable_boundary": "The abstract on p. 1 reports evaluations on dynamical systems, graph autoencoders and molecular property prediction. The introduction identifies QM9 as the molecular benchmark on p. 2."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 grounds abstract group equivariance in concrete physical tasks (point clouds, 3D molecules, N-body particles) and observes that most real inputs/outputs are just scalars (energy/temperature) and vectors (velocity/momentum).",
+      "reader_prior_expectation": "Readers assume achieving 3D Euclidean equivariance requires heavy Clebsch-Gordan tensor products and spherical harmonics.",
+      "turning_point": "On p. 2 the baseline in Eq. (2) and the proposed layer in Eqs. (3)–(6) share a column. Between them, §3 introduces a coordinate for each node. Immediately after the new equations the authors direct attention to the two principal changes, squared distances in Eq. (3) and a coordinate update in Eq. (4).",
+      "verified_quote": "Notice the main differences between the above proposed method and the original Graph Neural Network from equation 2 are found in equations 3 and 4.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2 Eq. (2) vs Eqs. (3)-(6)",
+      "pre_formula_question": "Section 2.1 translates abstract equivariance phi(T_g(x)) = S_g(phi(x)) into 3 concrete equations (translation, orthogonal rotation/reflection Q, permutation P) before touching graphs.",
+      "post_formula_insight": "Page 3 explains Eq. (4) physically as updating each particle's position along radial pairwise differences (x_i - x_j) weighted by an invariant scalar phi_x(m_{ij})—making equivariance immediately transparent by inspection!"
+    },
+    "figure_craft": {
+      "key_location": "Page 1 Figure 1",
+      "first_focal_point": "Figure 1 on p. 1 shows two paths to the same rotated graph output. Readers can follow either rotation then network evaluation or network evaluation then rotation. The figure labels its top and bottom arrows S_g and T_g respectively, reversing the input and output notation in Eq. (1) on p. 2.",
+      "if_removed": "Non-physics ML readers would spend longer parsing abstract group actions T_g/S_g."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "in practice for many types of data the inputs and outputs are restricted to scalar values (for instance temperature or energy, referred to as type-0 in literature) and 3d vectors (for instance velocity or momentum, referred to as type-1 in literature).",
+      "phrase_page": 1,
+      "why_it_works": "Decodes intimidating representation-theory jargon ('type-0', 'type-1') into physical observables ('temperature/energy', 'velocity/momentum') inline.",
+      "rhythm_note": "Three baseline lines lead to four EGNN lines on p. 2. The authors single out the two principal changes in Eqs. (3)–(4), then explain a further choice on p. 3. Eq. (5) sums over all j≠i, whereas Eq. (2) uses neighbors N(i). The update can also be restricted to neighbors."
+    },
+    "limitations_and_honesty": "Section 3.3 on p. 3 cautions that exchanging messages across all pairs may scale poorly on large point clouds. On QM9, the authors observed no improvement from updating coordinates and describe the invariant variant that skips Eq. (4) on p. 8. The distinction between invariant scalar features and equivariant coordinates on p. 3 also determines how each output behaves under reflection.",
+    "transferable_move": "When your new layer/model modifies a well-known baseline, print the baseline equations and your new equations in identical notation and immediately point out the exact 1-2 lines that changed and what invariant each line guarantees.",
+    "when_it_fails": "A labeled tetrahedron and its reflection have identical pairwise distances and ordinary angles but opposite signed volumes. An E(3)-invariant scalar readout with unchanged invariant features cannot recover that sign. Equivariant coordinates reflect with the input. Complete indexed distances determine positional geometry up to E(n) (pp. 8–9 and Appendix E, p. 16), a result that does not guarantee every message-passing network can recover every invariant. Counterexample / sharpening (Codex peer review): Reflect a labeled noncoplanar tetrahedron with unchanged invariant node and edge attributes. All pairwise distances and ordinary angles agree, but its signed volume reverses. An E(3)-invariant scalar readout must give equal values, so it cannot represent this target. Equivariant coordinate outputs can still reflect with the input.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E13",
+    "code": "E13_SoudryImplicitBias",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The Implicit Bias of Gradient Descent on Separable Data",
+    "authors": "Daniel Soudry, Elad Hoffer, Mor Shpigel Nacson, Suriya Gunasekar, Nathan Srebro",
+    "venue": "JMLR 2018",
+    "year": 2018,
+    "award_status": "JMLR 2018 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "theory"
+    ],
+    "domains": [
+      "optimization",
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/1710.10345v4.pdf",
+    "pdf_sha256": "539924301e767fb324f7c84c925c78f90a3876f31f968744987e0c9a37106e04",
+    "pdf_pages": 57,
+    "version_note": "arXiv:1710.10345v4 (JMLR 19 (2018) 1-57)",
+    "bottleneck_tags": [
+      "quiet_theoretical_clarity",
+      "missing_expectation_gap",
+      "proof_intuition_sketch",
+      "honest_rate_and_scope"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Implicit Bias",
+        "Gradient Descent",
+        "Separable Data"
+      ],
+      "promise_and_scope": "Exact, calm, understated 9-word title naming the phenomenon, algorithm, and exact structural assumption ('Separable Data').",
+      "qualifier_check": "“Separable Data” names the geometric assumption. The theorem also requires a smooth decreasing loss whose negative derivative has a tight exponential tail, and a sufficiently small fixed step size (pp. 2–4)."
+    },
+    "abstract_anatomy": {
+      "opening_role": "States the exact setting in sentence 1 (unregularized logistic regression, homogeneous linear predictors, linearly separable datasets) and the main theorem in sentence 2 (direction converges to hard-margin SVM).",
+      "first_answer_position": "Sentence 2 identifies the limiting direction as the hard-margin SVM solution. Sentences 3–5 describe extensions, explain that directional convergence is only logarithmic in the convergence of the loss, and motivate training past zero classification error. Page 2 gives the directional rates in iteration count.",
+      "non_droppable_boundary": "The abstract restricts the deep-network extension to training a weight layer in a particular setting. The introduction on p. 2 warns that adaptive methods such as ADAM can change the implicit bias."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1-2 contrasts the *known* finite-minimizer case (least squares -> min Euclidean norm) against separable logistic/cross-entropy loss where NO finite minimizer exists and ||w(t)|| -> infinity.",
+      "reader_prior_expectation": "Since ||w(t)|| diverges to infinity, norm-minimization intuition appears completely broken!",
+      "turning_point": "Once the norm diverges, p. 2 shifts attention to the direction that determines classification. Page 3 asks, “The main question we ask is: can we characterize the direction in which w(t) diverges?” Theorem 3 on p. 4 answers it and the following sketch explains why the smallest margins matter.",
+      "verified_quote": "Clearly the norm of the predictor itself is not minimized, since it grows to infinity. However, for prediction, only the direction of the predictor, i.e. the normalized w(t)/∥w(t)∥, is important.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Lemma 1; Page 4 Theorem 3 Eq. (3) & Proof Sketch Eq. (5)",
+      "pre_formula_question": "Under separability, the loss conditions and a step-size bound, Lemma 1 on p. 3 establishes that the loss vanishes while the norm and all signed margins diverge. The remaining question is whether the normalized iterate converges. Definition 2 and Assumption 3 specify the tail behavior used to answer it.",
+      "post_formula_insight": "The sketch on p. 4 assumes exact exponential loss and a limiting direction. In Eq. (5) all gradient contributions decay, but larger-margin terms decay faster. Eq. (6) links the remaining directions to the SVM optimality conditions. Establishing convergence and controlling the residual require further proof."
+    },
+    "figure_craft": {
+      "key_location": "Pages 1-4 contain zero figures—pure algebraic clarity!",
+      "first_focal_point": "Pages 1–4 let the algebra carry the argument. The gradient decomposition in Eq. (5) directs attention to relative decay rates before Fig. 1 on p. 8 illustrates the result on synthetic data with a known maximum-margin separator.",
+      "if_removed": "N/A — positive exemplar for knowing when clean math beats decorative diagrams."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "This happens even though neither the norm ∥w∥, nor the margin constraint, are part of the objective or explicitly introduced into optimization.",
+      "phrase_page": 2,
+      "why_it_works": "Crystallizes the surprise in plain, exact English with zero exclamation marks or hype words.",
+      "rhythm_note": "Footnote 1 on p. 2 explains why a constant shift can normalize the loss. Footnote 2 on p. 3 distinguishes global smoothness from the local control available for exponential loss with an appropriate initial step size."
+    },
+    "limitations_and_honesty": "Page 2 explicitly notes the slow O(1/log t) rate (and degenerate O(log log t / log t) rate) and explicitly warns that changing the optimizer (e.g., to Adam) changes the implicit bias; Page 3 explicitly notes convexity is not needed for Lemma 1.",
+    "transferable_move": "A useful proof sketch separates what the preliminary lemma establishes from what the main theorem must still prove. Here divergence motivates the directional question, the gradient decomposition suggests the SVM conditions, and the closing paragraph identifies the remaining convergence and error bounds.",
+    "when_it_fails": "Do NOT omit a short intuitive proof sketch on the grounds that 'the full proof is in the appendix'—Eq. (5) is the exact memory anchor readers carry home at lunch. Counterexample / sharpening (Codex peer review): Take signed samples x₁ = (1,0), x₂ = (1,1). Both margins equal 1 at ŵ = (1,0), yet the second dual coefficient is zero. A sketch claiming every minimum-margin example retains positive limiting weight fails on this degenerate case (pp. 4–5).",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E14",
+    "code": "E14_VAE",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Auto-Encoding Variational Bayes",
+    "authors": "Diederik P. Kingma, Max Welling",
+    "venue": "ICLR 2014",
+    "year": 2014,
+    "award_status": "ICLR 2014 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "mechanism",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "generative",
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/1312.6114v11.pdf",
+    "pdf_sha256": "bdcb63b79ed88f64f8ee2d43a721930d01dde5441a4dba20ecaa2342b34e017c",
+    "pdf_pages": 14,
+    "version_note": "arXiv:1312.6114v11 (Dec 2022 archival update of ICLR 2014)",
+    "bottleneck_tags": [
+      "direct_problem_question_opener",
+      "unmotivated_equation",
+      "explicit_regime_enumeration",
+      "bottleneck_to_substitution"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Auto-Encoding",
+        "Variational Bayes"
+      ],
+      "promise_and_scope": "“Auto-Encoding” connects the familiar encoder–decoder construction to variational Bayes. The introduction distinguishes the general gradient estimator from the neural recognition model that yields a variational auto-encoder.",
+      "qualifier_check": "Distinguishes the general estimator (SGVB), general algorithm (AEVB), and neural instantiation (VAE) cleanly inside the text."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The opening question on p. 1 asks how to make inference and learning efficient in directed probabilistic models with continuous latent variables, intractable posterior distributions and large datasets.",
+      "first_answer_position": "Sentence 2 offers a scalable stochastic variational algorithm under mild differentiability conditions. Sentence 3 announces two contributions. Sentences 4–5 explain the reparameterized estimator and the recognition model for i.i.d. data with continuous latent variables per datapoint.",
+      "non_droppable_boundary": "Requires continuous latent variables and mild differentiability conditions ('under some mild differentiability conditions')."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 Intro opens with the exact technical question, immediately explains why standard mean-field VB fails (analytically intractable expectations), and jumps straight into Method on Page 1!",
+      "reader_prior_expectation": "Readers expect stochastic gradients of E_{q_phi(z)}[f(z)] to require high-variance score-function (REINFORCE) estimators.",
+      "turning_point": "Section 2.2 on p. 3 displays the naive Monte Carlo gradient estimator and identifies its high variance. Section 2.3 then moves the parameter dependence into a differentiable transformation of auxiliary noise, z̃ = gφ(ϵ, x) with ϵ ∼ p(ϵ) in Eq. (4).",
+      "verified_quote": "Under certain mild conditions outlined in section 2.4 for a chosen approximate posterior qφ(z|x) we can reparameterize the random variable z̃ ∼ qφ(z|x) using a differentiable transformation gφ(ϵ, x) of an (auxiliary) noise variable ϵ:",
+      "quote_page": 3
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eqs. (1)-(6); Page 4 Eq. (7) & Algorithm 1",
+      "pre_formula_question": "Section 2.1 on p. 2 identifies intractable integrals and the cost of full-batch optimization. It separates parameter estimation, latent posterior inference and marginal inference before the variational bound on p. 3 gives these tasks a common starting point.",
+      "post_formula_insight": "Equation (6) on p. 3 gives the generic SGVB estimator. When the KL term can be integrated analytically, Eq. (7) on p. 4 samples only the reconstruction term and typically reduces variance. After Eq. (8), the authors report that one sample per datapoint worked with sufficiently large minibatches, such as M = 100."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1",
+      "first_focal_point": "Figure 1 on p. 2 places the observed x and latent z inside the plate, with θ and φ outside. Solid arrows describe the generative model and dashed arrows describe the variational approximation to the posterior.",
+      "if_removed": "Without solid-vs-dashed arrows, newcomers often confuse the generative decoder p_theta(x|z) with the recognition encoder q_phi(z|x)."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Very importantly, we do not make the common simplifying assumptions about the marginal or posterior probabilities.",
+      "phrase_page": 2,
+      "why_it_works": "Explicitly states which standard assumptions are *dropped* right before enumerating the exact intractability regime.",
+      "rhythm_note": "Zero wasted background: Intro is just 2 paragraphs (Page 1), reaching Method before Page 1 ends."
+    },
+    "limitations_and_honesty": "The main setting permits continuous or discrete observations and assumes continuous latent variables. Page 2 fixes the dataset for simplicity while noting online applicability. Page 6 discusses discrete latents in the comparison with wake-sleep. Appendix F on p. 12 gives the global-parameter variational algorithm, whose experiments are deferred on p. 2.",
+    "transferable_move": "When proposing a variance-reduction or reparameterization trick, write down the naive estimator explicitly, state its concrete failure (e.g., high variance), and present the reparameterization as a single crisp substitution immediately afterward.",
+    "when_it_fails": "Do NOT skip stating the continuity/differentiability conditions required by reparameterization (discrete variables need different estimators!). Counterexample / sharpening (Codex peer review): For ϵ uniform on [0,1] and 0 < φ < 1, z = 1[ϵ < φ] has pathwise derivative zero almost everywhere while dE[z]/dφ = 1. Parameter-independent noise alone cannot justify interchanging differentiation and expectation (pp. 3–4).",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E15",
+    "code": "E15_DDPM",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Denoising Diffusion Probabilistic Models",
+    "authors": "Jonathan Ho, Ajay Jain, Pieter Abbeel",
+    "venue": "NeurIPS 2020",
+    "year": 2020,
+    "award_status": "NeurIPS 2020 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "mechanism",
+      "generative",
+      "theory"
+    ],
+    "domains": [
+      "generative",
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/2006.11239v2.pdf",
+    "pdf_sha256": "aee5e07a802e8dfd2a386374c94fd61d1d056cb7e1e0fec4f28e8120ff5d8505",
+    "pdf_pages": 25,
+    "version_note": "arXiv:2006.11239v2 (NeurIPS 2020 camera-ready)",
+    "bottleneck_tags": [
+      "honest_negative_result",
+      "equation_as_section_roadmap",
+      "unmotivated_equation",
+      "reframe_negative_into_insight"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Denoising",
+        "Diffusion Probabilistic Models"
+      ],
+      "promise_and_scope": "“Denoising” signals the training perspective that connects diffusion probabilistic models to score matching across multiple noise levels.",
+      "qualifier_check": "The introduction on p. 2 credits the diffusion framework to Sohl-Dickstein et al. [53]. Appendix A on p. 13 explicitly attributes the bound decomposition to that earlier work, separating the inherited framework from the proposed parameterization."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The abstract leads with image quality, then links the weighted variational bound to denoising score matching and Langevin dynamics. It also introduces progressive lossy decompression. Sections 3.2 and 3.4 specify the noise-prediction parameterization and training weights behind the connection.",
+      "first_answer_position": "Sentences 2-4 deliver both mechanism (weighted variational bound) and concrete benchmarks (CIFAR-10 IS 9.46, FID 3.17; LSUN 256x256 comparable to ProgressiveGAN).",
+      "non_droppable_boundary": "Specifies unconditional CIFAR-10 and clearly labels LSUN quality as 'similar to ProgressiveGAN' rather than inflating."
+    },
+    "intro_arc": {
+      "opening_hook": "The introduction on p. 2 pairs strong sample quality with weak log likelihoods relative to other likelihood-based models. It separately notes a favorable comparison with estimates from annealed importance sampling for energy-based models and score matching. This discrepancy motivates the coding analysis in §4.3.",
+      "reader_prior_expectation": "Readers expect likelihood-based generative models with great FID to also boast SOTA bits/dim—and expect authors to bury bad NLL in an appendix.",
+      "turning_point": "Instead of defending or hiding bad NLL, Page 2 turns the negative finding into a deeper scientific discovery: most lossless codelength goes to imperceptible details, reframing diffusion sampling as progressive lossy decompression! Meanwhile Page 3 Eq. (5) decomposes the variational bound with underbraces (L_T, L_{t-1}, L_0) that literally serve as the table of contents for Sections 3.1, 3.2, 3.3!",
+      "verified_quote": "We find that the majority of our models’ lossless codelengths are consumed to describe imperceptible image details (Section 4.3).",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3 labels the terms of E_q[L_T + ∑_{t>1} L_{t−1} + L₀] in Eq. (5). Equations (8)–(10) on p. 3 rewrite mean prediction, Eqs. (11)–(12) on p. 4 introduce noise prediction, and Eq. (14) on p. 5 gives the simplified loss.",
+      "pre_formula_question": "Page 3 asks how to reduce variance when optimizing the bound. Equation (5) exposes Gaussian KL terms that admit closed-form evaluation. Section 3 then uses those labels to organize the choices of forward variances, reverse transitions and decoder.",
+      "post_formula_insight": "Section 3.2 on p. 3 interprets the two fixed reverse variances through limiting cases. β_t is optimal for standard Gaussian data and β̃_t for data concentrated at a single point. The corresponding upper and lower bounds on reverse-process entropy apply to data with coordinatewise unit variance."
+    },
+    "figure_craft": {
+      "key_location": "Page 1 Figure 1; Page 2 Figure 2",
+      "first_focal_point": "Figure 1 on p. 1 presents generated CelebA-HQ and unconditional CIFAR10 samples. Figure 2 on p. 2 shows the learned reverse transition pθ(x_{t−1}|x_t) with a solid arrow and the forward noising transition q(x_t|x_{t−1}) with a dashed arrow.",
+      "if_removed": "Without Figure 1 on Page 1, readers accustomed to blurry likelihood-model samples would doubt the claim before reaching Section 3."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Ultimately, our model design is justified by simplicity and empirical results (Section 4).",
+      "phrase_page": 3,
+      "why_it_works": "Disarms theoretical overclaiming in one disarmingly honest sentence—never pretending an empirically-chosen unweighted loss L_simple is theoretically forced.",
+      "rhythm_note": "The three labels in Eq. (5) lead into §§3.1–3.3 on pp. 3–4. Section 3.4 then brings the terms together and explains the change in weighting that leads to the simplified training objective."
+    },
+    "limitations_and_honesty": "Page 2 flags weak log likelihoods. Pages 5–6 report the trade-off between codelength and sample quality under L_simple. Page 13 calls progressive compression a proof of concept because the assumed coding procedure is intractable in high dimensions. Page 8 discusses the sampling-speed trade-off, p. 14 reports timings and p. 9 addresses dataset bias.",
+    "transferable_move": "Use an underbraced decomposition equation as the structural spine for your Method subsections (each underbraced term = one subsection), and whenever an important secondary metric is weak, investigate *why* instead of hiding it.",
+    "when_it_fails": "Do NOT force a negative-metric reinterpretation unless you run an explicit diagnostic (like DDPM's rate-distortion / progressive codelength analysis in Section 4.3) verifying the explanation. Counterexample / sharpening (Codex peer review): Table 1 (p. 5) shows FID improving from 13.51 to 3.17 while the test NLL upper bound worsens from 3.70 to 3.75 bits/dim. The rate–distortion analysis describes where bits go within one model. Low RMSE alone cannot establish perceptual invisibility or explain the entire likelihood gap to other models.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  },
+  {
+    "id": "E16",
+    "code": "E16_SimCLR",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "A Simple Framework for Contrastive Learning of Visual Representations",
+    "authors": "Ting Chen, Simon Kornblith, Mohammad Norouzi, Geoffrey Hinton",
+    "venue": "ICML 2020",
+    "year": 2020,
+    "award_status": "ICML 2020 (p. 1 imprint verified; formal award verified separately)",
+    "paper_types": [
+      "empirical",
+      "mechanism",
+      "architecture"
+    ],
+    "domains": [
+      "vision",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2002.05709v3.pdf",
+    "pdf_sha256": "e1b10db76adeb0d21a014b9abcf42f6a6af928540c223f010fa1d8c293d9d105",
+    "pdf_pages": 20,
+    "version_note": "arXiv:2002.05709v3 (ICML 2020 camera-ready)",
+    "bottleneck_tags": [
+      "component_ablation_discipline",
+      "simplification_over_heavy_machinery",
+      "clear_pipeline_diagram",
+      "honest_baseline_comparison"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Simple Framework",
+        "Contrastive Learning",
+        "Visual Representations"
+      ],
+      "promise_and_scope": "Leads with 'Simple Framework'—a scientific bet that removing complexity + isolating ingredients beats bespoke architectures.",
+      "qualifier_check": "The framework avoids specialized architectures and a memory bank. Component studies on pp. 3–7 test which choices matter under specified augmentation, architecture and optimization settings."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Sentence 1 introduces SimCLR and sentence 2 identifies the specialized architectures and memory bank it dispenses with. After describing the component study, sentence 4 summarizes the findings on augmentation composition, nonlinear projection and training scale.",
+      "first_answer_position": "Sentence 4 enumerates the 3 concrete discoveries (augmentation composition, learnable nonlinear projection head, larger batches/longer training) before quoting ImageNet numbers (76.5% linear top-1; 85.8% top-5 with 1% labels).",
+      "non_droppable_boundary": "The 4× ResNet-50 achieves 76.5% ImageNet top-1 with a linear classifier on frozen features, a 7% relative improvement over the previous best. Its 85.8% top-5 result comes from fine-tuning the base network with 1% of labels (pp. 1, 3, 7–8)."
+    },
+    "intro_arc": {
+      "opening_hook": "Figure 1 on p. 1 plots ImageNet linear top-1 accuracy against parameter count for 17 self-supervised configurations, including different model widths. A gray cross marks supervised ResNet-50, placing the headline accuracy alongside the size of the model that achieved it.",
+      "reader_prior_expectation": "Earlier systems used memory banks or specialized architectures to construct contrastive tasks. The introduction on p. 1 and the examples on p. 4 raise the question of how much of that machinery is necessary.",
+      "turning_point": "Page 2 Figure 2 + four bullet points show a stripped-down 4-step pipeline with one memorable counterintuitive instruction right in the caption: 'After training is completed, we throw away the projection head g(·) and use encoder f(·) and representation h for downstream tasks.'",
+      "verified_quote": "After training is completed, we throw away the projection head g(·) and use encoder f(·) and representation h for downstream tasks.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2 Eq. (1) NT-Xent; Page 3 Algorithm 1",
+      "pre_formula_question": "Page 2 explains how two views of each of N examples supply a positive pair and 2(N−1) negatives per anchor. Cosine similarity and temperature define Eq. (1). Immediately afterward, the authors credit prior uses of the loss by Sohn, Wu et al. and Oord et al.",
+      "post_formula_insight": "Algorithm 1 on p. 3 turns the two augmented views into projections, averages the loss over both directions of each pair and returns the encoder after discarding the projection head. Section 2.2 supplies the LARS optimizer and global batch-normalization details."
+    },
+    "figure_craft": {
+      "key_location": "Page 1 Figure 1; Page 2 Figure 2",
+      "first_focal_point": "Figure 1 on p. 1 makes parameter count visible across methods. Table 6 on p. 7 groups matched ResNet-50 backbones for a closer comparison. Figure 2 on p. 2 distinguishes the downstream representation h from the projection z used for contrastive training.",
+      "if_removed": "Without Figure 1's parameter-count axis, comparisons across ResNet-50 (1x/2x/4x) would mislead readers about capacity vs algorithm."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Not only does SimCLR outperform previous work (Figure 1), but it is also simpler, requiring neither specialized architectures (Bachman et al., 2019; Hénaff et al., 2019) nor a memory bank (Wu et al., 2018; Tian et al., 2019; He et al., 2019; Misra & van der Maaten, 2019).",
+      "phrase_page": 1,
+      "why_it_works": "Pairs performance with explicit subtraction of complexity—telling readers immediately what they no longer have to build.",
+      "rhythm_note": "The four findings on p. 2 guide readers through augmentation in §3, encoder and projection design in §4, and loss and batch size in §5. The final finding connects model scaling in §4.1 with training duration and batch size in §5.2."
+    },
+    "limitations_and_honesty": "Page 2 credits earlier uses of the loss. Page 3 gives the default 4096-example batch and 100-epoch ablation schedule, while §6 on p. 7 uses 1000 epochs. Figure 9 reports one run per bar. With random resampling and longer training, the large-batch advantage shrinks or disappears. Page 13 examines learning-rate scaling.",
+    "transferable_move": "A simplified baseline is easier to assess when the paper names the removed components and credits reused losses. A parameter-count axis reveals differences in capacity, while matched backbones and explicit training budgets help isolate the effects of design choices. A diagram can also show which components survive pretraining.",
+    "when_it_fails": "Do NOT call a method 'simple' if it hides massive batch-size / compute requirements—report batch size, epochs, and parameter count transparently on every comparison curve. Counterexample / sharpening (Codex peer review): Fig. 7 (p. 5) shows that the same model size gives different accuracy at 100 and 1000 epochs. Fig. 9 (p. 7) shows that a short schedule can make a large batch look essential. Compare budgets and learning-rate schedules before attributing a gain to model simplicity or batch size.",
+    "review_provenance": {
+      "primary_reader": "antigravity",
+      "primary_checked_at": "2026-12-29",
+      "peer_reviewer": "codex",
+      "peer_review_applied": true
+    }
+  }
+]

@@ -1,0 +1,79 @@
+[
+  {
+    "id": "L02",
+    "code": "L02_ICLR2026_MultiTurn",
+    "title": "LLMs Get Lost In Multi-Turn Conversation",
+    "source_url": "https://arxiv.org/pdf/2505.06120v1.pdf",
+    "pdf_sha256": "3f0b0783a92df6657b8707c41657869029429412a2aff50c7c1a85f6217c6b2e",
+    "pdf_pages": 36,
+    "decision": "defer",
+    "reason": "The strongest teaching device, a worked example separating a falling upper percentile from a widening spread, fails its own arithmetic. The headline also changes across the opening pages.",
+    "evidence": "Page 7 defines unreliability as the within-instruction 90th minus 10th percentile, then averages across instructions. In situation 3 on pp. 21–22 only instructions 4–8 mix successes and failures. Five ranges of 100 and five of zero average to 50. Page 22 reports 60. Page 1 gives a 39% drop in the abstract and 35% in Figure 1, while p. 2 describes a 25-point change from 90% to 65%. Figure 6 on p. 9 usefully separates two distributional changes, but those two quantiles alone cannot reconstruct the mean."
+  },
+  {
+    "id": "L04",
+    "code": "L04_ICLR2025_LLMFinetuningDynamics",
+    "title": "Learning Dynamics of LLM Finetuning",
+    "source_url": "https://arxiv.org/pdf/2407.10490v4.pdf",
+    "pdf_sha256": "afd8029fb167d4e666f8afb73e1260fd3e9317d22f2b282b3f89e83582c8259a",
+    "pdf_pages": 41,
+    "decision": "defer",
+    "reason": "The missing-probability question is excellent, but the decisive curve changes the conditioning history. Teaching it as a direct accounting of the probability that left the observed responses would overstate the experiment.",
+    "evidence": "Page 6 §3.3 distinguishes a simplified squeezing argument from the full autoregressive update. Appendix E on p. 33 fixes features and updates a linear readout. Page 9 Figure 4 takes each argmax given the preferred answer’s prefix. If the first argmax differs from the preferred token, the next evaluation already uses a different history from free decoding. Figure 5 on p. 10 tracks this diagnostic after altering the training data. It cannot assign the missing mass to one generated sequence."
+  },
+  {
+    "id": "L05",
+    "code": "L05_ICLR2025_AlphaEdit",
+    "title": "AlphaEdit: Null-Space Constrained Knowledge Editing for Language Models",
+    "source_url": "https://arxiv.org/pdf/2410.02355v4.pdf",
+    "pdf_sha256": "1b99c31b28f5e5e069f111beaf286258092bd0fac1e81ff9bacbd936259736cc",
+    "pdf_pages": 32,
+    "decision": "reject",
+    "reason": "The attractive step of dropping a preservation penalty relies on an exact invariant. The abstract promises unchanged model outputs beyond the scope of that invariant, and the practical projection relaxes it.",
+    "evidence": "Page 2 Figure 1 contrasts the objectives. Page 4 Eqs. (7) and (10) preserve the linear map on fixed keys K₀ given ΔPK₀ = 0. Footnote 1 retains eigendirections up to 10⁻² in the experiment. A retained positive eigenvalue permits a nonzero residual even on the stored keys. Figure 5 on p. 8 compares hidden representations empirically. Neither check proves the p. 1 guarantee for arbitrary queries about preserved knowledge."
+  },
+  {
+    "id": "L06",
+    "code": "L06_ICLR2025_DataShapley",
+    "title": "Data Shapley in One Training Run",
+    "source_url": "https://arxiv.org/pdf/2406.11011v3.pdf",
+    "pdf_sha256": "d492e16a7fada96b9476951cf3a39505fdf5dbb2d3f419ec1253011059565486",
+    "pdf_pages": 38,
+    "decision": "defer",
+    "reason": "The introduction distinguishes one realized training trajectory from a retraining average particularly well. The numerical comparison used to sell the implementation cannot be recovered from the accompanying throughput table.",
+    "evidence": "Page 2 poses the change of estimand. Page 4 Eq. (1) fixes the actual checkpoint and varies a subset of the current batch. Page 7 Table 1 reports 70.5 versus 4.2 examples per second for first order and 34.4 versus 1.8 for second order. These imply about 16.8× and 19.1× over the corresponding direct implementations. The adjacent text claims over 30× for both. Page 8 Figure 1 checks approximation fidelity, a different question. Page 10 also leaves efficient Adam support open."
+  },
+  {
+    "id": "L09",
+    "code": "L09_NeurIPS2025_1000LayerRL",
+    "title": "1000 Layer Networks for Self-Supervised RL: Scaling Depth Can Enable New Goal-Reaching Capabilities",
+    "source_url": "https://arxiv.org/pdf/2503.14858v5.pdf",
+    "pdf_sha256": "94ba961e7379a143ceab773c4c5097289875d0d4679dd8e2259a6bef94a512f5",
+    "pdf_pages": 28,
+    "decision": "defer",
+    "reason": "The shared-replay experiment is a promising control for exploration, but its interpretation assigns the remaining gain to expressivity without isolating optimization. The headline depth also requires a component-specific qualification.",
+    "evidence": "Page 4 introduces residual updates that can affect gradient propagation. Figure 8 on p. 7 gives a deep and a shallow learner the same collector’s replay. The argument on p. 8 attributes the remaining difference to expressivity, although changing depth can also change how well a learner fits the same data. Page 10 Figure 12 keeps the actor at 512 after loss explosion and reaches 1,024 only in the two critic encoders. The same page reports little evidence of a gain offline on OGBench."
+  },
+  {
+    "id": "L11",
+    "code": "L11_NeurIPS2025_RLReasoning",
+    "title": "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?",
+    "source_url": "https://arxiv.org/pdf/2504.13837v5.pdf",
+    "pdf_sha256": "76139ea0ba0e9155569c7aa7b8153502f6a5b23fed717af0ca9934ec9d764f9a",
+    "pdf_pages": 31,
+    "decision": "reject",
+    "reason": "The pass@k crossover makes a compelling comparison of sampling budgets. The path-containment claim in the opening figure is stronger than the finite problem coverage and likelihood checks can support.",
+    "evidence": "Page 2 Figure 1 claims all RLVR paths are already present in the base model. The estimator on p. 19 Eq. (2) counts problems with a correct sample. Page 8 Table 2 has 1.0% RL-only successes on MATH500 at k = 128. Page 24 recovers these with 1,024 base samples. That changes the budget and need not recover the same paths. Page 8 Figure 6 examines 16 responses per compared model on each of two AIME24 problems. It cannot establish path containment across the task distribution."
+  },
+  {
+    "id": "L15",
+    "code": "L15_NeurIPS2026_ApproxMDL",
+    "title": "Prediction Under Imperfect Compression: A Theory of Approximate MDL",
+    "source_url": "https://arxiv.org/pdf/2606.04834v3.pdf",
+    "pdf_sha256": "49d2ed26a67cdee43566f5d55558cab3a25eb541464dc7a9c9c279082166e555",
+    "pdf_pages": 29,
+    "decision": "defer",
+    "reason": "The summary table removes the very quantifiers needed to interpret its infinity entries. It is too easy to turn a counterexample to a uniform guarantee into a claim about every approximate predictor.",
+    "evidence": "Page 3 Eqs. (2)–(3) cleanly distinguish fixed additive slack from multiplicative tolerance. The unnumbered table on p. 5 compresses both negative results to +∞. Page 9 Theorem 3.1 covers every admissible additive selector for λ ≥ 1 under realizability. Page 11 Theorem 4.1 gives an environment and a failing multiplicative selector for each λ > 0 and ε > 0. By contrast, p. 24 Theorem A.1 gives failure for every valid finite-slack additive selector in the specified fair-coin setting when 0 < λ < 1. A column identifying the environment and selector quantifiers would preserve the distinction."
+  }
+]

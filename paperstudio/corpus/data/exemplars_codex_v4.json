@@ -1,0 +1,1447 @@
+[
+  {
+    "id": "E18",
+    "code": "E18_CandesRombergTaoCS",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Robust Uncertainty Principles: Exact Signal Reconstruction from Highly Incomplete Frequency Information",
+    "authors": "Emmanuel Candès, Justin Romberg, Terence Tao",
+    "venue": "IEEE Transactions on Information Theory 2006",
+    "year": 2006,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory",
+      "algorithm"
+    ],
+    "domains": [
+      "information_theory",
+      "probability",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/math/0409186v1.pdf",
+    "pdf_sha256": "5ec71073cf6b5e6c1b655308803036d22116cb7021df68dbae3db04cd6eaede2",
+    "pdf_pages": 39,
+    "version_note": "arXiv:math/0409186v1, posted 10 September 2004. All locations refer to the 39-page preprint.",
+    "bottleneck_tags": [
+      "paradox_motivation",
+      "figure_before_formalism",
+      "counterexample_design",
+      "honest_rate_and_scope"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Robust Uncertainty Principles",
+        "Exact Signal Reconstruction",
+        "Highly Incomplete Frequency Information"
+      ],
+      "promise_and_scope": "The subtitle turns an abstract principle into a claim a reader can test by withholding Fourier samples.",
+      "qualifier_check": "The word “exact” makes the sampling model crucial. Page 7 specifies the randomness and immediately supplies masks for which recovery fails."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 gives the signal, the random observation set and the inverse problem before asking whether the missing information is recoverable.",
+      "first_answer_position": "Page 1 answers the question with a support bound followed by a constrained minimization. A single sentence then explains why convexity matters.",
+      "non_droppable_boundary": "Pages 6–7 fix the signal and sample frequencies independently. Theorem 1.3 bounds support by a constant times the expected sample count divided by log N. The probability is over sampling."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 2 gives a scanner only 22 radial lines and shows why guessing the unobserved high frequencies would require implausibly fine interpolation.",
+      "reader_prior_expectation": "Zero filling leaves streaks. Even the proposed total variation penalty might reasonably be expected only to soften those artifacts.",
+      "turning_point": "Page 4 reports an exact phantom reconstruction. Two questions recast surprise as a research program about signal classes and sample counts, then the authors reduce the problem to a line of spikes.",
+      "verified_quote": "For which classes of signals/images can we expect perfect reconstruction?",
+      "quote_page": 4
+    },
+    "formula_craft": {
+      "key_location": "Page 4 Eq. (1.1), page 6 Eqs. (1.4)–(1.8), page 7 Theorem 1.3.",
+      "pre_formula_question": "Which part of sparse recovery makes computation hard? Page 6 counts the candidate supports a direct search would have to inspect.",
+      "post_formula_insight": "The Fourier constraints stay fixed as the objective changes from counting nonzeros to summing magnitudes. The next display defines exactly how the observations are drawn, making the equivalence claim testable."
+    },
+    "figure_craft": {
+      "key_location": "Page 3 Figure 1, revisited on page 34 in Figure 4.",
+      "first_focal_point": "The upper row places the phantom beside the sampling mask. Below them the streaks in (c) make the clean boundary in (d) easy to compare against the original in (a).",
+      "if_removed": "The reader would lose the distinction between cleaning up the artifacts and recovering even the small interior features. Figure 4 repeats the comparison on two new phantoms."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "A puzzling numerical experiment",
+      "phrase_page": 2,
+      "why_it_works": "The heading gives the reader a reason to look for a discrepancy. Page 4 first sets a modest goal of suppressing artifacts, so exact recovery comes as a genuine surprise.",
+      "rhythm_note": "Page 4 moves from a hope to a reported equality to two questions. Each change of sentence form changes what the reader is being asked to evaluate."
+    },
+    "limitations_and_honesty": "Page 7 gives a comb whose entire Fourier support can be missed. Page 35 treats stability with known support separately from robustness to measurement noise, for which the authors describe only preliminary calculations.",
+    "transferable_move": "Give the reader a plausible modest prediction before showing the result. Turn the excess over that prediction into a precise question, then put a failure case next to the first guarantee.",
+    "when_it_fails": "A fixed radial MRI mask can miss structured signal content. Applying the independent-frequency guarantee on page 7 to the mask in Figure 1 would turn one successful reconstruction into an unsupported guarantee.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E20",
+    "code": "E20_TishbyInfoBottleneck",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The information bottleneck method",
+    "authors": "Naftali Tishby, Fernando C. Pereira, William Bialek",
+    "venue": "Allerton 1999",
+    "year": 1999,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory",
+      "algorithm"
+    ],
+    "domains": [
+      "information_theory",
+      "statistics",
+      "multimodal"
+    ],
+    "source_url": "https://arxiv.org/pdf/physics/0004057v1.pdf",
+    "pdf_sha256": "afdbc45366b590086e34faef76ad0570885884489ed32233c8571912ef92ef47",
+    "pdf_pages": 16,
+    "version_note": "arXiv:physics/0004057v1, posted 24 April 2000. Page 1 dates the manuscript 30 September 1999. Presented at the 37th Annual Allerton Conference on Communication, Control, and Computing (1999).",
+    "bottleneck_tags": [
+      "isolating_missing_variable",
+      "unmotivated_definition",
+      "equation_diff_against_baseline",
+      "concept_reduction"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "information",
+        "bottleneck",
+        "method"
+      ],
+      "promise_and_scope": "A physical constraint gives a compact name to compression that must preserve information about a target.",
+      "qualifier_check": "The title leaves the target open. Page 1 supplies two signal–target pairs before introducing the constrained optimization."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 defines relevance through a pair of variables, then pairs faces with names and speech with words. These cross-modal examples motivate the theory. The paper reports no multimodal benchmark.",
+      "first_answer_position": "The first sentence specifies what counts as relevant. The fourth gives the design task of finding a short code for X that retains information about Y.",
+      "non_droppable_boundary": "Page 8 assumes access to the joint law of X and Y and positive mutual information. Its footnote sets aside how to obtain an adequate sample."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 2 distinguishes sending a signal from deciding what matters in it. A transcript can be much shorter than the waveform it describes.",
+      "reader_prior_expectation": "Rate–distortion theory seems to settle how much compression is possible, until the reader has to choose a distortion measure for speech.",
+      "turning_point": "Page 3 keeps the recording fixed and changes the target from words to speaker identity. The variable Y now has a job the reader can explain before it appears in a formula.",
+      "verified_quote": "The choice of additional variable determines the relevant components or features of the signal in each case.",
+      "quote_page": 3
+    },
+    "formula_craft": {
+      "key_location": "Page 5 Eq. (6), page 9 Eqs. (14)–(15), page 12 Eq. (28) and comment 1.",
+      "pre_formula_question": "How can an encoder preserve what matters when the designer cannot specify a perceptual cost? The earlier objective makes that missing input visible.",
+      "post_formula_insight": "Page 9 trades code information against retained information about Y. Page 12 identifies the KL divergence between the target distributions given the signal and given its code as the effective distortion derived from that tradeoff."
+    },
+    "figure_craft": {
+      "key_location": "No numbered figures. Pages 2–3 use a paired speech example, and page 15 describes the information plane in prose after Eq. (35).",
+      "first_focal_point": "The recording stays fixed as the reader imagines two outputs, a transcript and a speaker label. The pair serves as a controlled comparison.",
+      "if_removed": "Without this pair the reader must infer why relevance depends on the target. The prose on page 15 still leaves the geometry of the branching curves to the reader."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "an arbitrary choice of the distortion function is in fact an arbitrary feature selection.",
+      "phrase_page": 3,
+      "why_it_works": "Repeating “arbitrary” makes the reader carry the cost of a seemingly technical choice into a familiar learning problem.",
+      "rhythm_note": "Pages 2–3 linger on speech, rapidly vary the domain, then give the examples a common grammatical form with one variable predicting another."
+    },
+    "limitations_and_honesty": "Page 14 says separate convexity leaves uniqueness unresolved. There is also a printing error in this version. The last line of Eq. (31) on page 13 sums over y while leaving x free, inconsistent with the sum over x in Eq. (18) on page 10. Do not copy that update.",
+    "transferable_move": "Hold the observation fixed and ask for two different outputs. Introduce the variable that explains why the desirable summaries change. Return after the derivation to identify which previously hand-chosen quantity has been determined.",
+    "when_it_fails": "If a speech archive has transcripts alone, the objective can reward preserving words while discarding speaker identity. Claiming that the learned code preserves everything meaningful would silently change the target on page 3.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E22",
+    "code": "E22_BarberConformalBeyondExch",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Conformal prediction beyond exchangeability",
+    "authors": "Rina Foygel Barber, Emmanuel J. Candès, Aaditya Ramdas, Ryan J. Tibshirani",
+    "venue": "The Annals of Statistics 2023",
+    "year": 2023,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory",
+      "algorithm",
+      "empirical"
+    ],
+    "domains": [
+      "statistics",
+      "probability"
+    ],
+    "source_url": "https://arxiv.org/pdf/2202.13415v2.pdf",
+    "pdf_sha256": "32f9cd164577a9f365ca7e9bfdc6ea4f5b3f12227d4e48d780b8f05889071611",
+    "pdf_pages": 55,
+    "version_note": "arXiv:2202.13415v2, posted 25 March 2022. The manuscript on page 1 is dated 28 March 2022.",
+    "bottleneck_tags": [
+      "figure_before_formalism",
+      "isolating_missing_variable",
+      "honest_baseline_comparison",
+      "equation_diff_against_baseline"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Conformal prediction",
+        "exchangeability"
+      ],
+      "promise_and_scope": "The single preposition “beyond” identifies the assumption under pressure while keeping the prediction task fixed.",
+      "qualifier_check": "The title leaves the cost of relaxing that assumption open. Pages 3–4 define a coverage gap and bound it quantitatively."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 names two assumptions behind validity, then shows how time can disrupt both the distribution of observations and the way a model uses them.",
+      "first_answer_position": "The fifth sentence assigns a separate remedy to each problem. Weighted quantiles address drift, and a second procedure permits asymmetric fitting.",
+      "non_droppable_boundary": "Pages 13–14 specify fixed tags and a randomized swap for full conformal prediction. Page 16 bounds the coverage loss. The guarantee can be weak under severe drift."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 2 works through a familiar holdout interval before showing a long drop in coverage on Australian electricity data.",
+      "reader_prior_expectation": "A reader familiar with residual quantiles might expect calibration to keep working with any fitted predictor, even when the calibration cases are old.",
+      "turning_point": "Page 3 pairs two lists. The first locates exchangeability in the data and symmetry in the algorithm. The second shows how time can break each in a different way.",
+      "verified_quote": "how can we calibrate prediction intervals around the output of the model, which are guaranteed to achieve some desired coverage level?",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eqs. (1)–(2), page 4 Eqs. (3)–(4), page 16 Theorems 2a–2b.",
+      "pre_formula_question": "How much coverage could be lost by treating a past case like the next case? Page 3 writes out the two datasets obtained by exchanging those positions.",
+      "post_formula_insight": "Page 4 first measures the swap in total variation on the data, then repeats the bound on residuals. Page 5 explains the gain with drifting features that the predictor ignores."
+    },
+    "figure_craft": {
+      "key_location": "Page 2 Figure 1, page 26 Figure 3, page 27 Table 2.",
+      "first_focal_point": "The blue trajectory sinks well below the 90% reference line. Figure 3 returns to the same series and adds interval widths alongside coverage, with shuffled observations in a second row.",
+      "if_removed": "An average would hide when calibration failed. Without the width column and permutation control one could miss both the cost of covering more outcomes and the effect of time order."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "the result will be meaningful only if this upper bound is small.",
+      "phrase_page": 4,
+      "why_it_works": "The sentence immediately qualifies an assumption-free inequality with a test of its usefulness.",
+      "rhythm_note": "Page 4 follows one short caution with three readings of the same expression, working through equal weights, exchangeable data and deliberate downweighting under drift."
+    },
+    "limitations_and_honesty": "Page 25 links weighting to reduced effective sample size and greater variability. Page 27 reports mean coverage of 0.852 for CP+LS and 0.893 for nex-CP+WLS on the ordered data, against a target of 0.90.",
+    "transferable_move": "Show a guarantee failing over time, define the shortfall in the same units as the plot, then replay the comparison after restoring the assumption. Pair the primary metric with the price paid to improve it.",
+    "when_it_fails": "If a sensor abruptly changes units and every calibration residual comes from the old scale, even the most recent cases can be poor substitutes for the test case. The bound on page 4 can then be vacuous.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E23",
+    "code": "E23_ChernozhukovDML",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Double/Debiased Machine Learning for Treatment and Structural Parameters",
+    "authors": "Victor Chernozhukov, Denis Chetverikov, Mert Demirer, Esther Duflo, Christian Hansen, Whitney Newey, James Robins",
+    "venue": "The Econometrics Journal 2018",
+    "year": 2018,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory",
+      "algorithm",
+      "empirical"
+    ],
+    "domains": [
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/1608.00060v6.pdf",
+    "pdf_sha256": "481f3391d194762a48f2cb5e129367e50aa46d8f6fc40522378f47a3dd32bfa7",
+    "pdf_pages": 71,
+    "version_note": "arXiv:1608.00060v6, posted 12 December 2017. Page references use the 71-page preprint.",
+    "bottleneck_tags": [
+      "diagnostic_synthetic_task",
+      "equation_diff_against_baseline",
+      "counterexample_design",
+      "proof_intuition_sketch"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Double/Debiased Machine Learning",
+        "Treatment and Structural Parameters"
+      ],
+      "promise_and_scope": "The paired names connect the extra prediction task to the bias it helps remove. The final nouns identify what the inference is about.",
+      "qualifier_check": "Page 2 isolates a low-dimensional coefficient amid complex nuisance functions. The title promises no general improvement in predictive accuracy."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 begins with a familiar semiparametric target, then enlarges the nuisance class until classical complexity assumptions break down.",
+      "first_answer_position": "After showing why a plug-in estimate can lose the root-N rate, the summary numbers two ingredients, Neyman-orthogonal scores and cross-fitting, before naming the method.",
+      "non_droppable_boundary": "The normal approximation is asymptotic. For the partially linear example, page 32 requires moment and identification conditions plus explicit nuisance estimation rates."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 2 introduces an outcome equation and a treatment equation. The latter explains why prediction errors can bias the coefficient the reader wants.",
+      "reader_prior_expectation": "A well-trained outcome predictor and a held-out sample might seem sufficient to infer a treatment coefficient.",
+      "turning_point": "Page 3 already splits the sample, yet the expansion of the plug-in estimator exposes a term with nonzero mean. Page 4 gives the second equation a practical job by residualizing the treatment.",
+      "verified_quote": "The second equation keeps track of confounding",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3 Eq. (1.3) and the decomposition below it, page 4 Eq. (1.5), page 5 Eq. (1.6).",
+      "pre_formula_question": "Which factor lets nuisance bias enter the treatment estimate at first order? The authors label the offending term b before changing the estimating equation.",
+      "post_formula_insight": "Page 5 reuses the label b* for a product of two estimation errors. A separate remainder c* gives the next subsection its question about reusing observations."
+    },
+    "figure_craft": {
+      "key_location": "Page 4 Figure 1 and page 7 Figure 2.",
+      "first_focal_point": "On page 4 the same simulated data produce a displaced histogram on the left and a nearly centered one on the right. Page 7 keeps orthogonalization and changes the sample reuse rule in a second experiment.",
+      "if_removed": "One before-and-after histogram could credit the entire improvement to a single ingredient. The second experiment isolates a different failure that survives orthogonalization."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "This estimator is excellent in terms of rates",
+      "phrase_page": 6,
+      "why_it_works": "The praise names its exact criterion. The next two sentences give the favorable rate and show the remainder diverging anyway.",
+      "rhythm_note": "Page 6 moves from a deliberately artificial estimator to a one-line divergence and then to a description of the shifted histogram. The example makes the missing independence concrete."
+    },
+    "limitations_and_honesty": "Page 32 Assumption 4.1(e)(i) requires the product of the two nuisance errors for score (4.3) to be smaller in order than N to the power −1/2. Page 46 reports that changing the fold count affected standard errors differently across applications.",
+    "transferable_move": "Give each correction a different failure to fix. Start with one correction already in place, expose the surviving error term, and then reverse the experiment to test the other correction.",
+    "when_it_fails": "If both nuisance errors decay only as N to the power −1/5, their product can decay as slowly as N to the power −2/5. Splitting the sample alone cannot establish the rate required on page 32.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E27",
+    "code": "E27_RahimiRechtRandomFeatures",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Random Features for Large-Scale Kernel Machines",
+    "authors": "Ali Rahimi, Benjamin Recht",
+    "venue": "NeurIPS 2007",
+    "year": 2007,
+    "award_status": "No award claim",
+    "paper_types": [
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "general",
+      "optimization",
+      "statistics"
+    ],
+    "source_url": "https://proceedings.neurips.cc/paper_files/paper/2007/file/013a006f03dbc5392effeb8f18fda755-Paper.pdf",
+    "pdf_sha256": "c29d8a08451da883afaf5f4bb6e052e7554889407ae79b2cd50f6757527a0971",
+    "pdf_pages": 8,
+    "version_note": "Eight-page proceedings PDF from the 2007 NeurIPS archive.",
+    "bottleneck_tags": [
+      "bottleneck_to_substitution",
+      "unmotivated_equation",
+      "proof_intuition_sketch",
+      "concept_reduction"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Random Features",
+        "Large-Scale Kernel Machines"
+      ],
+      "promise_and_scope": "Page 1 names the intervention first. The adjective “random” invites a precise question about what the features must preserve.",
+      "qualifier_check": "“Large-Scale” identifies the computational motivation. The shift-invariance restriction appears in the abstract on p. 1."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The first sentence on p. 1 gives a two-step recipe that lets the reader keep an existing linear solver.",
+      "first_answer_position": "Sentence two on p. 1 supplies the test for success. Inner products after the random map should approximate the requested kernel.",
+      "non_droppable_boundary": "The approximation concerns a specified shift-invariant kernel (p. 1). Claim 1 on p. 3 controls uniform error on a compact set, with a bound that depends on the spectral second moment."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 prices a nonlinear SVM in days for half a million examples, then points out how cheaply linear machines can train.",
+      "reader_prior_expectation": "Once the p. 1 introduction proposes using a linear solver, factoring the observed Gram matrix looks like the natural next step.",
+      "turning_point": "Page 1 keeps the verb “factor” and changes its object from the matrix to the kernel function. The next sentence draws the immediate consequence that the map can be chosen independently of the sample.",
+      "verified_quote": "This factorization does not depend on the data",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 1, Eq. (1). Pages 2–3, Theorem 1, Eq. (2) and Claim 1. Page 4, Algorithm 1.",
+      "pre_formula_question": "Which quantity has to survive the change of representation? Equation (1) holds the pair x, y fixed and puts the exact inner product and its proposed approximation on one line.",
+      "post_formula_insight": "Page 3 reads the Fourier integral in Eq. (2) as an expectation. One frequency gives an unbiased estimate, averaging reduces variance, and the short proof sketch explains how a net extends a fixed-pair argument."
+    },
+    "figure_craft": {
+      "key_location": "Page 4, Figure 2, above the one-dimensional hat kernel derivation.",
+      "first_focal_point": "Follow a pair of points from the grid at left to a single entry in each black-and-white matrix. Averaging those binary entries produces the graded bands at right.",
+      "if_removed": "The reader would have to infer why a one-hot bin index, a collision indicator and one pixel of an approximate Gram matrix all encode the same event."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "factor the kernel matrix",
+      "phrase_page": 1,
+      "why_it_works": "The repeated verb on p. 1 makes the substitution audible. The new information fits in the few words that replace “matrix”.",
+      "rhythm_note": "A long sentence explains the familiar construction. A short pivot changes its object, then a longer sentence on p. 1 spends the saved space explaining data independence."
+    },
+    "limitations_and_honesty": "Page 4 explicitly rules out the Gaussian for this binning construction. Page 6, Table 1 reports 11.6% Forest Cover error for Fourier features versus 2.2% for binning. The O(D + d) evaluation statement on p. 2 also needs care because forming D ordinary dense projections in Algorithm 1 on p. 4 costs O(Dd).",
+    "transferable_move": "When replacing a costly matrix operation, reuse its verb with the new mathematical object. Write down the entry both methods must reproduce, then draw how one random trial estimates that entry.",
+    "when_it_fails": "For a Gaussian kernel, the candidate grid-width density changes sign (p. 4). Drawing a random grid anyway would give a convincing picture of a sampler that cannot have the claimed distribution.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E28",
+    "code": "E28_JacotNTK",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Neural Tangent Kernel: Convergence and Generalization in Neural Networks",
+    "authors": "Arthur Jacot, Franck Gabriel, Clément Hongler",
+    "venue": "NeurIPS 2018",
+    "year": 2018,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory",
+      "mechanism"
+    ],
+    "domains": [
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1806.07572v4.pdf",
+    "pdf_sha256": "e052eb972f646747ac4554a294eb62874077e59a5f585f459e2dbd5cb2a0975d",
+    "pdf_pages": 19,
+    "version_note": "arXiv:1806.07572v4, dated 10 February 2020. Page 1 identifies the 2018 conference.",
+    "bottleneck_tags": [
+      "limit_generalization",
+      "notation_alignment",
+      "diagnostic_synthetic_task",
+      "proof_intuition_sketch"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Neural Tangent Kernel",
+        "Convergence and Generalization"
+      ],
+      "promise_and_scope": "The title on p. 1 gives the new object a name and assigns it two jobs. Convergence asks how the network moves, and generalization asks what that motion implies away from the sample.",
+      "qualifier_check": "The title omits width. Pages 5–6 distinguish the exact time-varying kernel description from the fixed kernel obtained in the limit."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 starts with the Gaussian process description at initialization. That time qualification leaves the rest of training unexplained.",
+      "first_answer_position": "Sentence two on p. 1 identifies the kernel gradient followed by the network function. The next few sentences separate randomness at initialization from change during training.",
+      "non_droppable_boundary": "The linear evolution equation is for least squares (pp. 6–7). Proposition 2 on p. 6 gives positive definiteness on the unit sphere for a non-polynomial Lipschitz activation and depth at least two."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 separate what a wide network can represent from what training reaches. The introduction then notices that kernels share the puzzle of fitting random labels.",
+      "reader_prior_expectation": "A Gaussian process at initialization describes a random draw. It leaves open how moving the parameters changes predictions (p. 2).",
+      "turning_point": "Page 2 carries the same width limit forward in time. The contribution list names the moving quantity first, then gives its dynamics and a least-squares prediction.",
+      "verified_quote": "it is not known what the optimization of ANNs converges to.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 4, §3.1. Page 5, §4 and Theorem 1. Page 6, Theorem 2 and Remark 4.",
+      "pre_formula_question": "What happens to a parameter gradient when viewed through the output function? Page 4 works the chain rule for a linear combination of random functions, where each parameter derivative is fixed.",
+      "post_formula_insight": "Page 5 repeats the sum of derivative outer products with the nonlinear network in place of the linear map. The moving derivatives explain why a second theorem is needed after initialization. Remark 4 on p. 6 assigns the recursion’s two terms to lower-layer and last-layer learning."
+    },
+    "figure_craft": {
+      "key_location": "Page 9, Figure 3(b–c), following the eigenmode calculation on p. 7.",
+      "first_focal_point": "The target differs from initialization by half the second kernel principal component. The middle panel measures departure from the predicted line. The right panel tests the exponential decay along it.",
+      "if_removed": "A loss curve could improve even as the model left the predicted line. Separating the two components shows how smaller networks can converge faster yet follow the limiting path less closely."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "shrinks as their width grows",
+      "phrase_page": 6,
+      "why_it_works": "Remark 4 on p. 6 changes the unit of observation from one hidden activation to the whole layer. That shift makes room for lower-layer learning even as individual changes shrink.",
+      "rhythm_note": "Two brief observations about scale lead directly back to the two summands of Theorem 1. The remark supplies a physical reading before the next proposition on p. 6."
+    },
+    "limitations_and_honesty": "The proof takes widths to infinity sequentially (p. 11). Theorem 2 on p. 6 assumes a Lipschitz, twice differentiable activation with bounded second derivative and a stochastically bounded integrated training direction over the interval. The ReLU experiments on p. 7 go beyond that smoothness assumption. Page 9 reports only two trials per width for the trajectory test.",
+    "transferable_move": "After deriving a mode-by-mode prediction, construct a target that excites one mode. Plot the predicted decay and the motion perpendicular to that mode separately so a model can fail either test.",
+    "when_it_fails": "For a target mixing two eigenvectors with different eigenvalues, even exact kernel flow bends as the fast component decays (p. 7). Distance from the initial line would falsely diagnose a failure.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E30",
+    "code": "E30_RechtHogwild",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Hogwild!: A Lock-Free Approach to Parallelizing Stochastic Gradient Descent",
+    "authors": "Feng Niu, Benjamin Recht, Christopher Ré, Stephen J. Wright",
+    "venue": "NeurIPS 2011",
+    "year": 2011,
+    "award_status": "No award claim",
+    "paper_types": [
+      "systems",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "systems",
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1106.5730v2.pdf",
+    "pdf_sha256": "b75d570802bf596bc443e2ea396b28a4b7bcc0fc70a0e20267e290f8ad831969",
+    "pdf_pages": 22,
+    "version_note": "arXiv:1106.5730v2, dated 11 November 2011. The title page lists Feng Niu first.",
+    "bottleneck_tags": [
+      "systems_hardware_grounding",
+      "skeptical_objection_preemption",
+      "unmotivated_definition",
+      "honest_baseline_comparison",
+      "isolating_missing_variable"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Hogwild!",
+        "Lock-Free",
+        "Parallelizing Stochastic Gradient Descent"
+      ],
+      "promise_and_scope": "Page 1 pairs a name that suggests disorder with the exact coordination mechanism being removed and the algorithm it serves.",
+      "qualifier_check": "The title promises an approach. Pages 4–5 specify shared memory and atomic scalar addition, both important for interpreting “Lock-Free”."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 grants SGD its serial success and singles out synchronization as the cost of parallel execution.",
+      "first_answer_position": "The fourth sentence on p. 1 gives processors access to the same memory and explicitly entertains overwrites. The next sentence explains when the risk might be small.",
+      "non_droppable_boundary": "The convergence argument depends on overlap and bounded delay (pp. 4, 6–7). The abstract’s speed comparison is an empirical result against particular locking schemes (pp. 11–14)."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 ask where preprocessed data fit. Once the working set fits a multicore machine, memory bandwidth and synchronization become central to the design.",
+      "reader_prior_expectation": "If processors can write the same coordinates, a worker may destroy another worker’s progress. The authors give that objection a full sentence on p. 2.",
+      "turning_point": "Page 2 asks how often the workers actually touch the same entries. That question turns the shape of a loss term into a property of the parallel implementation.",
+      "verified_quote": "run SGD in parallel without locks",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2, Eq. (2.1). Page 3, Eqs. (2.2)–(2.3). Page 4, Eq. (2.6). Page 7, Proposition 4.1.",
+      "pre_formula_question": "A sparse example still appears to update every weight through its global quadratic penalty. Can the whole SVM objective be written as a sum of local terms?",
+      "post_formula_insight": "Page 3 divides each coordinate penalty among the examples that use it. Page 4 can then count three distinct quantities on the same graph, namely edge size, maximum coordinate frequency and edge overlap. The delay terms on p. 7 explain why those distinctions matter."
+    },
+    "figure_craft": {
+      "key_location": "Page 3, Figure 1. Pages 13–14, delay experiment and Figure 5(c).",
+      "first_focal_point": "In Figure 1, look for a shared node in the SVM hypergraph, the matrix completion bipartite graph and the graph-cut example. Each shared node represents a possible collision. In Figure 5(c), follow the round-robin curve as extra computation makes coordination cheaper in relative terms.",
+      "if_removed": "The application examples would lack a common visual test for contention. The timing table alone would also hide where an initially slow baseline catches up."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "What if the gradients are slow?",
+      "phrase_page": 13,
+      "why_it_works": "The short question on p. 13 grants the rival schedule its most favorable condition. It names the variable the authors can manipulate directly.",
+      "rhythm_note": "A graph-cut observation leads to a question, a repeat of the RCV1 experiment with injected delay, and a crossover in Figure 5(c) on p. 14."
+    },
+    "limitations_and_honesty": "Page 6 analyzes one sampled coordinate with replacement under smoothness, strong convexity and bounded gradients. The experiments partition edges without replacement and update every coordinate on an edge. Page 7 bounds lag. Page 14 reports that round robin catches up for sufficiently slow gradients and that RCV1 performs well despite high overlap.",
+    "transferable_move": "Rewrite a familiar objective to expose the shared resources each update touches. Draw the resulting conflicts across applications, then deliberately increase the cost that should let the competing implementation catch up.",
+    "when_it_fails": "A classifier can touch only two coordinates per example and still update a common bias every time. Both overlap fractions in Eq. (2.6) on p. 4 then equal one. Small updates alone cannot justify a near-linear speedup.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E31",
+    "code": "E31_LoshchilovAdamW",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Decoupled Weight Decay Regularization",
+    "authors": "Ilya Loshchilov, Frank Hutter",
+    "venue": "ICLR 2019",
+    "year": 2019,
+    "award_status": "No award claim",
+    "paper_types": [
+      "algorithm",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "optimization",
+      "general",
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/1711.05101v3.pdf",
+    "pdf_sha256": "9d5af48931e773d6983d167e15c06ef594475b751c1f263827f5ed3c7a00d0d8",
+    "pdf_pages": 19,
+    "version_note": "arXiv:1711.05101v3, dated 4 January 2019. The appendix restarts printed page numbers on physical PDF p. 12.",
+    "bottleneck_tags": [
+      "terminology_disambiguation",
+      "equation_diff_against_baseline",
+      "algorithm_before_after",
+      "isolating_missing_variable",
+      "honest_rate_and_scope"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Decoupled",
+        "Weight Decay Regularization"
+      ],
+      "promise_and_scope": "Page 1 puts the change in one adjective. A reader who already uses weight decay has a reason to ask what it was coupled to.",
+      "qualifier_check": "The title names the operation. The abstract on p. 1 specifies adaptive gradients and confines its performance comparison to image classification."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 opens with a conditional equivalence. It supplies the learning-rate rescaling that makes the familiar claim true for standard SGD, then identifies Adam as the problem case.",
+      "first_answer_position": "Sentence two on p. 1 puts the remedy next to the misleading implementation label. Apply shrinkage separately from the gradient update.",
+      "non_droppable_boundary": "An algebraic separation in the update does not guarantee independent optimal settings on every task. Page 2 acknowledges residual coupling, and p. 9 calls for tests beyond image classification."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 sets the routine use of adaptive methods beside the success of momentum SGD on image benchmarks and lists competing explanations for the gap.",
+      "reader_prior_expectation": "If a library labels the L2 penalty “weight decay”, the reader may assume both optimizers receive the same kind of shrinkage (pp. 1–2).",
+      "turning_point": "Page 1 switches from a comparison of optimizers to a comparison of two operations inside each optimizer. The first bold observation names the distinction before the derivation.",
+      "verified_quote": "L2 regularization and weight decay are not identical.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2, Eq. (1) and Proposition 1. Page 3, Algorithm 2, lines 6 and 12, and Proposition 2. Page 12, Eqs. (5)–(8).",
+      "pre_formula_question": "Can a scalar penalty coefficient reproduce the desired multiplicative shrinkage for every weight vector?",
+      "post_formula_insight": "On p. 12 the SGD equations match when the penalty coefficient is λ/α. In the next pair the matrix M_t acts on the penalty gradient. A single scalar cannot cancel unequal coordinate scales. Page 3 shows exactly how AdamW keeps decay out of the moment estimates."
+    },
+    "figure_craft": {
+      "key_location": "Page 3, Algorithms 1–2. Page 6, Figure 2 and §4.2.",
+      "first_focal_point": "On p. 3 pink marks the penalty inside the gradient and green marks the alternative decay in the final update. On p. 6 the ten black circles in each heat map reveal how the best settings line up. Follow the diagonal in the SGD panel across to SGDW.",
+      "if_removed": "A table of best errors would discard the shape of the tuning problem. The diagonal explains why changing just one parameter can make a good setting worse even when a better pair is nearby."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "both mechanisms push weights closer to zero",
+      "phrase_page": 3,
+      "why_it_works": "Page 3 gives both operations the same physical verb before asking which gradients get rescaled. This lets readers track a change in rate while the direction of shrinkage stays familiar.",
+      "rhythm_note": "The prose after Proposition 2 on p. 3 returns to plain SGD for one sentence and then traces the two paths through the adaptive update in parallel clauses."
+    },
+    "limitations_and_honesty": "Figure 2 on p. 6 covers one CIFAR-10 architecture at 100 epochs. Page 9 calls for broader task coverage and treats transfer to other adaptive methods as a conjecture. Page 12 describes the budget normalization as one choice informed by few experiments.",
+    "transferable_move": "Start with the special case in which two names really are interchangeable. Align the update equations, mark the term that changes location, and plot the full tuning surface to test the practical consequence.",
+    "when_it_fails": "In plain SGD with a fixed learning rate, choosing λ′ = λ/α makes the two updates identical (pp. 2, 12). Comparing the same numerical coefficient on both sides would manufacture an apparent algorithmic gain.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E34",
+    "code": "E34_LipmanFlowMatching",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Flow Matching for Generative Modeling",
+    "authors": "Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, Matt Le",
+    "venue": "ICLR 2023",
+    "year": 2023,
+    "award_status": "No award claimed.",
+    "paper_types": [
+      "mechanism",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "generative",
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/2210.02747v2.pdf",
+    "pdf_sha256": "5eeb39ba516396924aba4787452f9d0abdee88467a4d0c264d9f66cad0c5ee14",
+    "pdf_pages": 28,
+    "version_note": "arXiv:2210.02747v2, 8 February 2023. The PDF is labeled Preprint on page 1.",
+    "bottleneck_tags": [
+      "unmotivated_equation",
+      "bottleneck_to_substitution",
+      "proof_intuition_sketch",
+      "honest_rate_and_scope"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Flow Matching",
+        "Generative Modeling"
+      ],
+      "promise_and_scope": "Page 1 names a training operation and its purpose. The word Matching invites the reader to identify the two quantities compared by the loss.",
+      "qualifier_check": "Page 1 leaves the path family open. Page 3 defines the general objective before page 4 specializes to Gaussian conditional paths."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 opens with the ambition to train continuous normalizing flows at scale. Sentence two supplies the training target, a vector field along a fixed conditional probability path.",
+      "first_answer_position": "Page 1 gives the regression rule in sentence two, then places diffusion inside a larger family before introducing optimal transport as a second choice.",
+      "non_droppable_boundary": "Simulation-free describes training. Page 8 still integrates the learned field with an ODE solver to draw samples."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 pairs two obstacles. Diffusion offers scalable training with restricted paths, while a general continuous flow can require costly numerical solves.",
+      "reader_prior_expectation": "Page 1 gives the reader reason to expect a choice between simulating an ODE and accepting a biased gradient or an intractable integral.",
+      "turning_point": "Page 2 splits the problem into constructing a target field from individual examples and training a network without evaluating that field.",
+      "verified_quote": "The goal of this work is to propose Flow Matching (FM)",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 3, Eqs. (5)-(8) and Theorem 1. Page 4, Eq. (9) and Theorem 2. Page 14, both proofs.",
+      "pre_formula_question": "Does the posterior-weighted average in Eq. (8) generate the mixture in Eq. (6)? Theorem 1 answers yes. Page 4 then asks how to train when that average still requires an integral.",
+      "post_formula_insight": "Eq. (9) takes one conditional target at a time. Page 14 expands the two squares and matches the terms involving the network. Only a parameter-independent offset remains, so the expected gradients agree."
+    },
+    "figure_craft": {
+      "key_location": "Page 6, Figures 2 and 3. Page 9, Figure 7.",
+      "first_focal_point": "Figure 3 draws several colored trajectories toward one endpoint. The loops in the diffusion panel make backtracking visible beside the straight conditional transport paths.",
+      "if_removed": "The reader could miss what is geometrically simpler about Eq. (22). Figure 7 separately tests whether the learned sampler needs fewer function evaluations at comparable error."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "it is still intractable to compute",
+      "phrase_page": 4,
+      "why_it_works": "The word still identifies the exact debt left by Theorem 1. A valid definition of the marginal field has yet to give the reader a usable training target.",
+      "rhythm_note": "Pages 3 and 4 each give a displayed identity, a short verbal observation and a theorem. The second cycle begins by naming the computation the first one left unresolved."
+    },
+    "limitations_and_honesty": "Page 4 assumes positive marginal density in Theorem 2. Page 14 states additional regularity and integrability assumptions. Page 6 confines the transport optimality claim to the conditional construction. Page 9, Table 2 reports improved super-resolution FID alongside lower PSNR and SSIM than SR3.",
+    "transferable_move": "When introducing a sampled loss, give separate arguments for what its target represents and which property of the ideal optimization problem it preserves. After the first argument, identify the integral that still prevents implementation.",
+    "when_it_fails": "If a learned path shares parameters with the regressor, the discarded target-only term can have a nonzero derivative. The cancellation on page 14 would then require a new proof.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E36",
+    "code": "E36_HeMAE",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Masked Autoencoders Are Scalable Vision Learners",
+    "authors": "Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr Dollár, Ross Girshick",
+    "venue": "CVPR 2022",
+    "year": 2022,
+    "award_status": "No award claimed.",
+    "paper_types": [
+      "architecture",
+      "empirical",
+      "mechanism"
+    ],
+    "domains": [
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/2111.06377v3.pdf",
+    "pdf_sha256": "1b490443925c72a2b7c770f90dd797e248729ae34a57e1abfe9ed36751c4cc5b",
+    "pdf_pages": 14,
+    "version_note": "arXiv:2111.06377v3, 19 December 2021. Page 1 credits He and Chen with equal technical contribution.",
+    "bottleneck_tags": [
+      "cross_domain_transfer_question",
+      "clear_pipeline_diagram",
+      "component_ablation_discipline",
+      "proxy_vs_real_metric"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Masked Autoencoders",
+        "Scalable Vision Learners"
+      ],
+      "promise_and_scope": "The verb Are makes page 1 a testable claim about a familiar model family. Pages 5 and 7 give scaling two meanings, training time and accuracy as the encoder grows.",
+      "qualifier_check": "Vision identifies the setting. Page 7 supplies the missing conditions for the headline accuracy, including fine-tuning and input resolution."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 states the scaling claim, then lets the reader perform the task in words by masking patches and reconstructing pixels.",
+      "first_answer_position": "Page 1 announces two designs in sentence three. The next two sentences assign a distinct job to each, reducing encoder work and making prediction harder.",
+      "non_droppable_boundary": "Page 5, Table 2 measures pre-training time against an encoder that processes mask tokens. Page 7, Table 3 reports 87.8% after fine-tuning ViT-H at 448 pixels and 86.9% at 224."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 asks why masked prediction took off in language even though related vision experiments predated BERT.",
+      "reader_prior_expectation": "A reader could blame convolutional grids for making mask tokens awkward. Page 1 sets that explanation aside once vision transformers are available.",
+      "turning_point": "Pages 1-2 connect local image redundancy to heavy masking and the gap between pixels and labels to decoder design. Moving mask tokens into the decoder turns the harder task into cheaper encoder training.",
+      "verified_quote": "what makes masked autoencoding different between vision and language?",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 4, Reconstruction target, footnote 1 and Simple implementation. Page 5, Table 1(c).",
+      "pre_formula_question": "Which patches contribute to the loss when the decoder outputs the entire image? Page 4 states the reduction in prose, averaging squared pixel errors over masked patches only.",
+      "post_formula_insight": "Page 4 distinguishes the domain of the loss from the tokens processed by each module. Shuffle, remove, encode and restore give an implementation that needs no specialized sparse operations. Page 5 separately ablates mask tokens in the encoder."
+    },
+    "figure_craft": {
+      "key_location": "Page 1, Figure 1. Page 2, Figure 2 and its caption note.",
+      "first_focal_point": "Figure 1 sends a short stack of visible patches through the tall encoder. Gray placeholders first appear in the longer stack entering the small decoder.",
+      "if_removed": "The timing of token insertion explains why masking saves work. Figure 2 also leaves the model's poor predictions on visible patches exposed, showing a consequence of the loss definition on page 4."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "The reconstruction is sharper.",
+      "phrase_page": 6,
+      "why_it_works": "The short sentence concedes the visual advantage of grid sampling. The next sentence turns to representation quality. Page 5, Table 1(f) shows the cost at 75% masking, with linear accuracy of 66.0% for grid sampling and 73.5% for random sampling.",
+      "rhythm_note": "Page 6 moves through task difficulty, training loss, visual sharpness and recognition quality in four short sentences. Each gives the reader time to form a prediction before the metric changes."
+    },
+    "limitations_and_honesty": "Page 5, Table 2 reports a 2.8-fold speedup for ViT-L with the eight-block decoder and marks the ViT-H baseline as an estimate from ten epochs. Page 8 treats the semantic content of the hidden representation as a hypothesis.",
+    "transferable_move": "When borrowing a task across domains, name the shortcut the new data permits. Draw where the proposed fix changes the computation, then compare the proxy and downstream metric at the same corruption rate.",
+    "when_it_fails": "For a sensor that records a rare event in one isolated patch, masking 75% of patches could erase the only evidence for the label. Test whether the target remains predictable from the visible context before borrowing the ratio.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E38",
+    "code": "E38_WeiCoT",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+    "authors": "Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Brian Ichter, Fei Xia, Ed H. Chi, Quoc V. Le, Denny Zhou",
+    "venue": "NeurIPS 2022",
+    "year": 2022,
+    "award_status": "No award claimed.",
+    "paper_types": [
+      "empirical",
+      "mechanism"
+    ],
+    "domains": [
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2201.11903v6.pdf",
+    "pdf_sha256": "7d9f878c23b460e4566aa4ec9201b1abfb3b8faefb2b1356e411cb90fef72a12",
+    "pdf_pages": 43,
+    "version_note": "arXiv:2201.11903v6, 10 January 2023. Page 1 identifies NeurIPS 2022.",
+    "bottleneck_tags": [
+      "figure_before_formalism",
+      "isolating_missing_variable",
+      "component_ablation_discipline",
+      "exemplary_limitations"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Chain-of-Thought Prompting",
+        "Reasoning",
+        "Large Language Models"
+      ],
+      "promise_and_scope": "Page 1 uses Elicits to describe a change in behavior induced by examples. Readers can inspect that intervention and its outcome in Figure 1 before encountering the introduction.",
+      "qualifier_check": "Large restricts the model class but gives no threshold. Page 21, Table 2 shows how the gain depends on both the model and the task. Page 9 leaves the interpretation of reasoning open."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 defines the new term within the first sentence, then specifies how a few demonstrations supply the intermediate steps.",
+      "first_answer_position": "Page 1 gives the intervention in sentence two. After naming three task families, the final sentence specifies the model size, eight examples, benchmark and trained comparator.",
+      "non_droppable_boundary": "The GSM8K result concerns PaLM 540B with eight exemplars. Page 4 reports greedy decoding and a single exemplar order for PaLM. Page 21, Table 2 gives 17.9% and 56.9% for the standard and augmented prompts."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 2 points to tasks where increasing model size alone left performance low, then develops two lines of prior work in parallel.",
+      "reader_prior_expectation": "Page 2 makes the reader weigh the expense of annotating a training set against the poor performance of ordinary few-shot examples on these tasks.",
+      "turning_point": "Page 2 inserts the intermediate steps into the handful of demonstrations. The reader can compare the resulting triple against the input-output pair already pictured on page 1.",
+      "verified_quote": "Both of the above ideas, however, have key limitations.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2, the input, chain of thought, output triple. Page 4, Figure 3. Pages 5-6, Section 3.3.",
+      "pre_formula_question": "Where can an explanation enter a few-shot example while keeping the checkpoint fixed? The ordered triple on page 2 specifies both its content and its position.",
+      "post_formula_insight": "Figure 3 instantiates the same format across tasks. Pages 5-6 turn its middle field into experimental controls by replacing it with an equation or dots, or moving the explanation after the answer."
+    },
+    "figure_craft": {
+      "key_location": "Page 1, Figure 1. Page 6, Figure 5. Page 23, Table 6.",
+      "first_focal_point": "Both columns ask the same cafeteria question after the same tennis-ball example. Blue highlights the added text in the demonstration and green marks the generated steps. The two final answers, 27 and 9, can be checked by hand.",
+      "if_removed": "The abstract alone leaves room to confuse the added demonstration text with an instruction in the test question. Figure 5 then compares alternative explanations for the effect across two models."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "a lower bound on the capabilities of large language models",
+      "phrase_page": 9,
+      "why_it_works": "The phrase tells the reader which way the inference runs. A score obtained with a particular prompt establishes a demonstrated level of performance while leaving room for better prompts.",
+      "rhythm_note": "Page 9 moves from a description of scaling curves to this compact interpretation, then asks two questions about further gains from scale and prompting."
+    },
+    "limitations_and_honesty": "Page 5 reports that two of 50 inspected correct LaMDA answers had faulty intermediate reasoning. Page 9 leaves the relation to internal computation unresolved. Page 21, Table 2 also tempers the rough scale threshold on page 4. PaLM 62B already improves from 9.6% to 29.9% on GSM8K.",
+    "transferable_move": "Show a paired example with the changed field highlighted, then turn its content, length and position into competing explanations. Report the controls alongside the original method and retain the full prompt for inspection, as on page 35.",
+    "when_it_fails": "A row of dots matched to the character count of an equation on page 6 need not consume the same number of tokens as a verbal explanation. A claim about equal inference cost would require actual token counts and timing.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E39",
+    "code": "E39_SchulmanTRPO",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Trust Region Policy Optimization",
+    "authors": "John Schulman, Sergey Levine, Philipp Moritz, Michael Jordan, Pieter Abbeel",
+    "venue": "ICML 2015",
+    "year": 2015,
+    "award_status": "No award claimed.",
+    "paper_types": [
+      "algorithm",
+      "theory",
+      "mechanism"
+    ],
+    "domains": [
+      "rl",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/1502.05477v5.pdf",
+    "pdf_sha256": "c228ad36d9d46972b898c96d58b5929c51b54cc43fd42f01d751b36f434bfa4a",
+    "pdf_pages": 16,
+    "version_note": "arXiv:1502.05477v5, 20 April 2017. The proceedings notice on page 1 gives 2015.",
+    "bottleneck_tags": [
+      "missing_expectation_gap",
+      "equation_diff_against_baseline",
+      "proof_intuition_sketch",
+      "honest_rate_and_scope"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Trust Region",
+        "Policy Optimization"
+      ],
+      "promise_and_scope": "Page 1 pairs the device that controls step size with the object being optimized. The title gives a reader a concrete question to carry into the derivation, namely what counts as a small change in policy.",
+      "qualifier_check": "The title leaves monotonicity out of the method name. On pages 3-4 the precise meaning of a small update changes between the bound and the algorithm."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 first gives a guarantee for an iterative procedure. The next sentence introduces approximations before giving the practical method its name.",
+      "first_answer_position": "Sentence two on page 1 identifies TRPO. The closing sentence changes the strength of the claim from a guarantee for the ideal procedure to an observed tendency for TRPO.",
+      "non_droppable_boundary": "Page 3, Algorithm 1 uses exact advantages and a maximum-KL penalty. Page 4, Eq. (12) constrains average KL. Page 5 approximates the resulting optimization with samples and a line search."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 groups existing methods by how they search for a policy, then brings in Tetris and locomotion to show how competitive derivative-free search can be.",
+      "reader_prior_expectation": "Page 1 invokes the sample complexity advantages of gradient methods and their success with large supervised models. Their uneven advantage in control now needs an explanation.",
+      "turning_point": "Page 1 promises a bound for nontrivial steps. Page 2 makes the missing quantity precise by showing how a local surrogate can match the gradient while leaving step size undecided.",
+      "verified_quote": "gradient-free random search is unsatisfying",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2, Eqs. (2)-(4). Page 3, Theorem 1 and Eqs. (8)-(11). Page 4, Eq. (12).",
+      "pre_formula_question": "The candidate policy changes which states it visits. How much can the author reuse from the old policy? Page 2 keeps the candidate action probabilities and changes only the visitation weights in passing from Eq. (2) to Eq. (3).",
+      "post_formula_insight": "Eq. (4) preserves value and gradient at the old parameters. Page 3 bounds the cost of a finite change with a worst-state divergence. The prose then explains why that penalty makes steps tiny and why a bound at every state is expensive to enforce."
+    },
+    "figure_craft": {
+      "key_location": "Page 4, Figure 1. Page 5, discussion after Eq. (16).",
+      "first_focal_point": "The blue dots on the left mark all sampled state-action pairs. On the right two dotted branches leave the same selected state, showing how the vine estimator compares actions.",
+      "if_removed": "An expectation over actions in Eq. (14) hides an operational difference. Repeated rollouts from one state require the ability to reset the system, a requirement made explicit on page 5."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "how big of a step to take",
+      "phrase_page": 2,
+      "why_it_works": "After matching two derivatives, the authors state the remaining problem in the words of someone implementing the update. Step size gives the next bound a job.",
+      "rhythm_note": "Page 2 follows Eq. (4) with one sentence that grants a local result and immediately asks for its usable range. Page 5 returns to the gap between proof and implementation in three bullets."
+    },
+    "limitations_and_honesty": "Page 5 lists the penalty change, the use of average KL and the omitted advantage estimation error. Page 7 tests maximum KL only on cart-pole. Page 8, Table 1 discloses a single run per Atari task and substantial variation across initializations.",
+    "transferable_move": "Keep the exact and approximate expressions close enough to compare term by term. After the implementable algorithm, list every relaxation and identify which guarantee the experiments must now investigate.",
+    "when_it_fails": "A policy can change drastically in a rarely visited state while its average KL stays small. An implementation using Eq. (12) on page 4 cannot claim the worst-state control needed for the page 3 guarantee.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E40",
+    "code": "E40_KipfWellingGCN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Semi-Supervised Classification with Graph Convolutional Networks",
+    "authors": "Thomas N. Kipf, Max Welling",
+    "venue": "ICLR 2017",
+    "year": 2017,
+    "award_status": "No award claimed",
+    "paper_types": [
+      "architecture",
+      "mechanism"
+    ],
+    "domains": [
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1609.02907v4.pdf",
+    "pdf_sha256": "a654f884db04a317b0f2414a83f2ba32a9f8442d29bcf1cb5f73f7af78a98070",
+    "pdf_pages": 14,
+    "version_note": "arXiv:1609.02907v4, 22 February 2017. Page 1 identifies the ICLR 2017 conference paper.",
+    "bottleneck_tags": [
+      "theory_to_architecture_bridge",
+      "equation_diff_against_baseline",
+      "component_ablation_discipline",
+      "exemplary_limitations"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Semi-Supervised Classification",
+        "Graph Convolutional Networks"
+      ],
+      "promise_and_scope": "Page 1 puts the task first. The word with introduces the architecture as a means of solving it.",
+      "qualifier_check": "Page 1 narrows classification to nodes with sparse labels. The title leaves the spectral motivation for the abstract."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 opens with the task and locates the computation directly on the graph.",
+      "first_answer_position": "Page 1, sentences 2 and 3 give the first-order spectral motivation and the scaling variable, the number of edges.",
+      "non_droppable_boundary": "Page 3, Eq. (8) retains channel and filter factors. The linear edge count assumes fixed widths and sparse multiplication."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 pairs a document with its citation network and writes the usual graph penalty in Eq. (1).",
+      "reader_prior_expectation": "Page 1 gives the reader a reason to smooth predictions along an edge if its endpoints tend to share a label.",
+      "turning_point": "Page 1 questions what an edge means and moves A from the penalty into f(X, A). The supervised objective survives the change.",
+      "verified_quote": "graph edges need not necessarily encode node similarity",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2, Eqs. (2)-(5). Page 3, Eqs. (6)-(9). Page 7, Table 3.",
+      "pre_formula_question": "Page 2 shows the target layer first in Eq. (2). How much of the costly spectral operation in Eq. (3) must survive to obtain a local update?",
+      "post_formula_insight": "Page 3 separates truncation and rescaling, parameter tying, and the replacement of the unstable operator by a renormalized one. Page 7 turns Eqs. (5)-(8) into rows of Table 3. On Cora, the tied filter scores 79.2% and the renormalized filter 81.5%."
+    },
+    "figure_craft": {
+      "key_location": "Page 4, Figure 1 and Eq. (10).",
+      "first_focal_point": "Four nodes persist from input to output in panel (a). Only two output nodes carry labels, Y1 and Y4. Panel (b) shows a Cora embedding trained with 5% of labels.",
+      "if_removed": "The reader would have to infer from the different index sets in Eqs. (9) and (10) why every node gets a prediction while only some contribute to the loss."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "renormalization trick",
+      "phrase_page": 3,
+      "why_it_works": "The modest label marks the moment an engineering choice enters the spectral argument. Table 3 on page 7 repeats the label beside the exact operator tested.",
+      "rhythm_note": "Page 3 interrupts a sequence of equalities and approximations with a warning about repeated application, then uses an arrow for the proposed replacement."
+    },
+    "limitations_and_honesty": "Page 8, Figure 2 marks a GPU memory failure. Section 7.2 explains why exact mini-batches need the full neighborhood out to the model depth. Pages 8-9 also revisit self-loop weighting through Eq. (11).",
+    "transferable_move": "Give each consequential approximation its own displayed operator. Reuse its equation number and formula as a row in the comparison table so readers can test the argument one change at a time.",
+    "when_it_fails": "If a renormalized layer also gets twice the hidden width or a different label split, a higher accuracy in that row cannot isolate the effect of normalization.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E41",
+    "code": "E41_RonnebergerUNet",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "U-Net: Convolutional Networks for Biomedical Image Segmentation",
+    "authors": "Olaf Ronneberger, Philipp Fischer, Thomas Brox",
+    "venue": "MICCAI 2015",
+    "year": 2015,
+    "award_status": "No award claimed",
+    "paper_types": [
+      "architecture",
+      "empirical"
+    ],
+    "domains": [
+      "vision",
+      "ai_for_science"
+    ],
+    "source_url": "https://arxiv.org/pdf/1505.04597v1.pdf",
+    "pdf_sha256": "a3172b2124f38e260dc2c7ed968d87c31bc94dbc19a42a7ab3dcbd7534319c44",
+    "pdf_pages": 8,
+    "version_note": "arXiv:1505.04597v1, 18 May 2015. Page references follow this eight-page preprint.",
+    "bottleneck_tags": [
+      "figure_before_formalism",
+      "ai_for_science_grounding",
+      "clear_pipeline_diagram",
+      "memorability_anchor"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "U-Net",
+        "Convolutional Networks",
+        "Biomedical Image Segmentation"
+      ],
+      "promise_and_scope": "Page 1 gives a short visual name and spells out the application. Page 2, Figure 1 lets the reader recover the name from the diagram.",
+      "qualifier_check": "Biomedical image segmentation sets the task. The microscopy datasets on pages 6-7 give the actual range tested."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 sets the usual demand for thousands of annotations against the data available for this task.",
+      "first_answer_position": "Page 1, sentence 2 introduces augmentation. Sentence 3 assigns context and localization to the two paths.",
+      "non_droppable_boundary": "Page 1 ties the small training set claim to augmentation. Page 6 specifies the elastic deformations and the seven rotated inputs averaged for the EM result."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 moves from one class per image to one class per pixel, then asks how many annotated images a laboratory can supply.",
+      "reader_prior_expectation": "Pages 1-2 credit the sliding window with both accurate localization and many training patches per image.",
+      "turning_point": "Page 2 explains how increasing patch size buys context at the expense of spatial detail. The diagram above the passage shows where high-resolution features rejoin the expanding path.",
+      "verified_quote": "Good localization and the use of context are possible at the same time.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 3, touching cells. Page 4, Eq. (1). Page 5, Figure 3 and Eq. (2).",
+      "pre_formula_question": "Page 3 identifies a costly mistake within a single class. How can a few background pixels separating adjacent cells matter enough to affect training?",
+      "post_formula_insight": "Page 5 adds a term to the class weight that peaks when distances to the nearest and second-nearest cell borders are both small. The second distance explains why an isolated outer contour receives less emphasis than a narrow gap."
+    },
+    "figure_craft": {
+      "key_location": "Page 2, Figure 1. Page 5, Figure 3(a)-(d).",
+      "first_focal_point": "The long horizontal arrows in Figure 1 connect matching resolutions. In Figure 3 the same field passes from raw microscopy through colored instances and a binary mask to a loss weight map.",
+      "if_removed": "Without panels (c) and (d), it would be easy to mistake the extra term for generic foreground reweighting. The same narrow gaps are visible in both the target and the weights."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "copy and crop",
+      "phrase_page": 2,
+      "why_it_works": "The two verbs in the Figure 1 legend specify what travels across the network and what changes on the way. Page 4 explains the crop through border pixels lost in unpadded convolutions.",
+      "rhythm_note": "Page 2 first gives two advantages of the previous method, then two drawbacks. The repeated enumeration makes its trade-off easy to reconstruct."
+    },
+    "limitations_and_honesty": "Page 6, Table 1 ranks methods by warping error. U-Net leads that column, while DIVE-SCI has lower Rand and pixel errors. Pages 7-8 credit elastic augmentation without isolating its effect in an ablation.",
+    "transferable_move": "Show the same difficult example as an input, an annotation, the actual training target, and the weights applied to that target. Place the weighting equation beside the sequence so a reader can identify the purpose of every distance.",
+    "when_it_fails": "A single foreground mask for a fused pair of cells may contain no instance boundary. Without separate instance annotations or a way to recover them, the two distances cannot identify the missing gap.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E42",
+    "code": "E42_BengioNeuralLM",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "A Neural Probabilistic Language Model",
+    "authors": "Yoshua Bengio, Réjean Ducharme, Pascal Vincent, Christian Jauvin",
+    "venue": "JMLR 2003",
+    "year": 2003,
+    "award_status": "No award claimed",
+    "paper_types": [
+      "architecture",
+      "generative"
+    ],
+    "domains": [
+      "language",
+      "probability"
+    ],
+    "source_url": "https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf",
+    "pdf_sha256": "0bddf9a608d62da449a6413d86cbf6e8b206212595efe0e0a14da0d79d5f4976",
+    "pdf_pages": 19,
+    "version_note": "Journal of Machine Learning Research 3 (2003), 1137-1155. Physical page 1 is journal page 1137.",
+    "bottleneck_tags": [
+      "concrete_example_opening",
+      "unmotivated_definition",
+      "honest_prior_history",
+      "bottleneck_to_substitution"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Neural",
+        "Probabilistic Language Model"
+      ],
+      "promise_and_scope": "Page 1 gives the model family in two modifiers. Probabilistic specifies the output and neural signals how the function is represented.",
+      "qualifier_check": "The indefinite article leaves room for other neural formulations. Page 4 explicitly credits prior neural language models."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 turns dimensionality into an event a reader can picture. The entire test sequence may be absent from training.",
+      "first_answer_position": "Page 1, sentences 4 and 5 propose distributed word representations and joint learning of those representations with the probability function.",
+      "non_droppable_boundary": "Pages 3-4 require nearby word vectors and a smooth predictor for the neighborhood argument. The combinatorial example illustrates possible transfer, without counting successful generalizations."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 counts the free parameters of an unrestricted distribution over ten words from a vocabulary of 100,000. The result is 10^50 minus one.",
+      "reader_prior_expectation": "Page 2 gives back-off a fair hearing. Shorter overlapping contexts can give an unseen sequence positive probability.",
+      "turning_point": "Pages 3-4 replace a cat walking in a bedroom with a dog running in a room, then vary the substitutions separately. The reader can predict which neighbors ought to benefit before seeing the lookup matrix.",
+      "verified_quote": "What happens when a new combination of n words appears that was not seen in the training corpus?",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "Page 2, conditional factorization. Pages 5-6, Section 2 and Figure 1.",
+      "pre_formula_question": "Page 5 asks how to make the same learned word features available at every context position while still producing a normalized next-word distribution.",
+      "post_formula_insight": "Page 5 decomposes f into the shared lookup C and predictor g. Page 6 groups C and the parameters of g in one parameter vector under a single penalized likelihood. The earlier list on page 3 now reads as a training specification."
+    },
+    "figure_craft": {
+      "key_location": "Page 6, Figure 1.",
+      "first_focal_point": "Three context positions at the bottom share C. A separate annotation at the top locates most of the computation near the output.",
+      "if_removed": "The repeated lookups might be read as independent tables. The diagram distinguishes the location of parameter sharing from the location of the main computational cost."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Why does it work?",
+      "phrase_page": 3,
+      "why_it_works": "This brief question reopens the cat and dog example just after the authors specify what to learn. Each substitution now has a technical role.",
+      "rhythm_note": "Page 3 compresses the proposal into three numbered actions. Page 4 slows the explanation down with separate lines for recombinations of the example."
+    },
+    "limitations_and_honesty": "Page 13, Table 1 distinguishes pure neural predictions from mixtures with a trigram. On Brown, MLP9 scores 276 test perplexity and its mixed counterpart MLP10 scores 252. Page 16 flags the difficulty of assigning a single vector to a word with several senses.",
+    "transferable_move": "Use a single observed sequence to generate plausible unseen variants. Explain which substitutions a baseline can exploit, then locate the shared parameter that lets a new model transfer information across positions.",
+    "when_it_fails": "Replacing bank in river bank with lender on the strength of a financial sense makes the wrong prediction. A substitution example needs a context in which the intended senses really coincide.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E44",
+    "code": "E44_CohenGroupCNN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Group Equivariant Convolutional Networks",
+    "authors": "Taco S. Cohen, Max Welling",
+    "venue": "ICML 2016",
+    "year": 2016,
+    "award_status": "No award claimed",
+    "paper_types": [
+      "architecture",
+      "theory"
+    ],
+    "domains": [
+      "vision"
+    ],
+    "source_url": "https://arxiv.org/pdf/1602.07576v3.pdf",
+    "pdf_sha256": "f99aa84fcd750c5f99ce700c635a2128cd741142d3df96d9794645c9cb199570",
+    "pdf_pages": 12,
+    "version_note": "arXiv:1602.07576v3, 3 June 2016. Page 1 identifies the ICML 2016 proceedings.",
+    "bottleneck_tags": [
+      "theory_to_architecture_bridge",
+      "terminology_disambiguation",
+      "equation_diff_against_baseline",
+      "proof_intuition_sketch"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Group Equivariant",
+        "Convolutional Networks"
+      ],
+      "promise_and_scope": "Page 1 names the property the architecture must preserve. Page 2 turns that property into a testable equation.",
+      "qualifier_check": "The title leaves the group unspecified. Pages 4 and 8 identify the discrete examples and the limits of enumerating transformations."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Page 1 introduces symmetry as a source of weight sharing and links it to sample complexity.",
+      "first_answer_position": "Page 1, sentences 2 and 3 identify the layer and make parameter count the comparison variable.",
+      "non_droppable_boundary": "Page 6 compares computation to planar correlation with the expanded filter bank. Page 8 reduces filter counts to keep parameter counts close. Equal parameter counts alone give no guarantee of equal runtime."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 starts with a familiar reason to share weights across positions and asks why the same principle remains useful at depth.",
+      "reader_prior_expectation": "Page 1 distinguishes a label that survives a shift from intermediate feature maps that shift along with the image.",
+      "turning_point": "Page 1 describes shifting before or after the network in ordinary language. Page 2, Eq. (1) generalizes the two orders of operation and allows different actions on input and output.",
+      "verified_quote": "the symmetry (translation) is preserved by each layer",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "Page 2, Eq. (1). Page 5, Eqs. (8)-(12).",
+      "pre_formula_question": "Page 5 first proves that translation commutes with correlation. What extra term prevents the same argument from working for rotations?",
+      "post_formula_insight": "Equation (9) exposes an inverse-rotated filter. Equations (10) and (11) index responses by group elements, first on planar input and then on group features. Equation (12) repeats the change of variables in Eq. (8) with group composition."
+    },
+    "figure_craft": {
+      "key_location": "Page 4, Figures 1 and 2.",
+      "first_focal_point": "In Figure 1 each patch moves along a red arrow and also rotates within its new position. Figure 2 adds blue links for reflections.",
+      "if_removed": "A reader might rotate each spatial plane while leaving orientation indices fixed. The paired views show both actions required by the group transformation."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "correlation and translation commute",
+      "phrase_page": 5,
+      "why_it_works": "The phrase names the equality just established in Eq. (8). It gives the reader a precise verbal test for the next display.",
+      "rhythm_note": "Page 5 alternates a derivation, a short verbal restatement, and a failed extension. The second derivation can then reuse the first almost line for line."
+    },
+    "limitations_and_honesty": "Page 7, Table 1 reports 3.21% error with intermediate rotation pooling and 2.28% for P4CNN on rotated MNIST. Page 8 explicitly limits the construction to discrete groups and warns that enumeration can be infeasible even there.",
+    "transferable_move": "Prove the familiar special case in the notation needed later. Show exactly where the proof breaks under a new transformation, repair the representation, then replay the proof with the changed index visible.",
+    "when_it_fails": "A 45-degree rotation on a square pixel lattice generally requires interpolation. A proof based on permuting lattice sites cannot certify exact equivariance for that implementation.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E47",
+    "code": "E47_HeKaimingInit",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Delving Deep into Rectifiers: Surpassing Human-Level Performance on ImageNet Classification",
+    "authors": "Kaiming He, Xiangyu Zhang, Shaoqing Ren, Jian Sun",
+    "venue": "ICCV 2015",
+    "year": 2015,
+    "award_status": "No award claim",
+    "paper_types": [
+      "mechanism",
+      "theory",
+      "empirical"
+    ],
+    "domains": [
+      "vision",
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1502.01852v1.pdf",
+    "pdf_sha256": "738cb88db1250d9bdbf51569c5ec3a87303c7e946167d58381003d2f93d4127d",
+    "pdf_pages": 11,
+    "version_note": "arXiv:1502.01852v1, 6 Feb 2015. All pages refer to this 11-page preprint.",
+    "bottleneck_tags": [
+      "unmotivated_equation",
+      "equation_decomposition",
+      "competing_explanations",
+      "honest_baseline_comparison"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Rectifiers",
+        "ImageNet Classification"
+      ],
+      "promise_and_scope": "Pairs a mechanism with a benchmark claim. The derivation is the transferable part.",
+      "qualifier_check": "The subtitle specifies ImageNet. The metric, ensemble and human reference sample are essential context on p. 9."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The opening names a familiar activation, then promises two separate interventions.",
+      "first_answer_position": "Sentences 3–6 separate learning a negative slope from setting the initial weight scale. The test score follows both.",
+      "non_droppable_boundary": "The 4.94% is multi-model top-5 error. Neither the scale rule alone nor an individual model earned it."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 starts with tasks on which systems already rival humans, then narrows to a thousand classes.",
+      "reader_prior_expectation": "Model capacity and regularization could explain recent gains without revisiting the activation.",
+      "turning_point": "Page 1 points out how little the training guidelines exploit a property of an already ubiquitous unit.",
+      "verified_quote": "have rarely focused on the properties of the rectifiers.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "p. 4, Eqs. (6)–(10), and p. 5, Eq. (15)",
+      "pre_formula_question": "What quantity propagates when a symmetric preactivation passes through a rectifier? Zero-mean independent weights leave the input second moment in Eq. (7).",
+      "post_formula_insight": "ReLU keeps half the preactivation second moment under symmetry. Eq. (9) multiplies the gains across depth, motivating variance 2/fan-in as a sufficient layerwise choice. With initial negative slope a the numerator becomes 2/(1+a²)."
+    },
+    "figure_craft": {
+      "key_location": "p. 5, Figs. 2–3",
+      "first_focal_point": "Trace the blue Xavier curve in both panels. It descends later on the large 22-layer model and stalls on the small 30-layer model. Both comparisons use ReLU.",
+      "if_removed": "The text alone obscures the distinction between a slow start and a stalled run. Model size also changes between panels."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "This product is the key to the initialization design.",
+      "phrase_page": 4,
+      "why_it_works": "The short sentence points back to the entire product in Eq. (9) and tells the reader exactly where depth enters.",
+      "rhythm_note": "A one-sentence diagnosis separates the recurrence from the sufficient condition. The next paragraph handles the first layer separately."
+    },
+    "limitations_and_honesty": "Page 9 compares with an annotator evaluated on 1,500 test images, cautions against generalizing to vision at large and names context errors. This comparison does not establish a statistically resolved advantage.",
+    "transferable_move": "Expand the recurrence across depth before choosing a constant. Show both a regime in which the baseline recovers and one in which it stalls.",
+    "when_it_fails": "With a=1 the activation is linear. Reusing the ReLU variance would double the forward second moment per layer under the same independence assumptions. The slope must enter the prescription.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E48",
+    "code": "E48_BahdanauAttention",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Neural Machine Translation by Jointly Learning to Align and Translate",
+    "authors": "Dzmitry Bahdanau, Kyunghyun Cho, Yoshua Bengio",
+    "venue": "ICLR 2015",
+    "year": 2015,
+    "award_status": "No award claim",
+    "paper_types": [
+      "architecture",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1409.0473v7.pdf",
+    "pdf_sha256": "84801c8410da51b449d379d2fa4939a416123f2c93991077a680f863026022a7",
+    "pdf_pages": 15,
+    "version_note": "ICLR 2015 imprint, arXiv:1409.0473v7, 19 May 2016. Physical pages of this revision.",
+    "bottleneck_tags": [
+      "missing_expectation_gap",
+      "extend_domain_axis",
+      "unmotivated_equation",
+      "proxy_vs_real_metric"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Neural Machine Translation",
+        "Align and Translate"
+      ],
+      "promise_and_scope": "Two verbs identify what is learned jointly. Their relationship becomes a per-word computation in the method.",
+      "qualifier_check": "The language pair and evaluation vocabulary are necessary qualifications to the performance comparison."
+    },
+    "abstract_anatomy": {
+      "opening_role": "Three sentences move from the field to the single-network goal to a particular fixed-vector design.",
+      "first_answer_position": "Sentence 4 makes a conjecture and gives the intervention together. A translation comparison and a qualitative alignment observation follow.",
+      "non_droppable_boundary": "The abstract specifies English to French. The comparison with Moses depends sharply on unknown-word handling in Table 1."
+    },
+    "intro_arc": {
+      "opening_hook": "Page 1 reduces a multi-component translation system to one network reading and writing a sentence.",
+      "reader_prior_expectation": "A single vector is a convenient interface between variable-length sequences.",
+      "turning_point": "The authors predict where compression should hurt most, then let the decoder consult distinct source positions at each step.",
+      "verified_quote": "This may make it difficult for the neural network to cope with long sentences",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "p. 3, Eqs. (3)–(6)",
+      "pre_formula_question": "Which argument in the old decoder must vary with the target position? Compare the last argument c of g in Eq. (3) with cᵢ in Eq. (4).",
+      "post_formula_insight": "Eq. (5) assembles cᵢ from source annotations. Eq. (6) normalizes scores across source positions for that target step. The new index carries the architectural change."
+    },
+    "figure_craft": {
+      "key_location": "p. 5, Fig. 2 and p. 6, Fig. 3(a)",
+      "first_focal_point": "First read BLEU against sentence length on the full test set. Then follow the bright off-diagonal cells for European Economic Area in the word alignment plot.",
+      "if_removed": "An average score would hide the predicted length dependence. The heatmap supplies an inspectable reordering example, without proving why BLEU changed."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "A potential issue with this encoder–decoder approach",
+      "phrase_page": 1,
+      "why_it_works": "The tentative opening marks a mechanism hypothesis. The following sentence specifies a measurable stressor.",
+      "rhythm_note": "A statement about compression leads to a prediction about length and then to an observation from prior work."
+    },
+    "limitations_and_honesty": "Page 7, Table 1 reports 28.45 vs 33.30 BLEU for the longer-trained model vs Moses on all examples, and 36.15 vs 35.63 on the no-UNK subset with constrained decoding. Page 9 names rare words as open work.",
+    "transferable_move": "Name a bottleneck, give it a measurable stress axis, and reuse that axis in the results. Keep an example of the proposed mechanism separate from the aggregate comparison.",
+    "when_it_fails": "If long inputs contain more out-of-vocabulary words, the length curve mixes vocabulary coverage with compression. Stratify by both and hold the encoder and training budget fixed before assigning causality.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  },
+  {
+    "id": "E50",
+    "code": "E50_RaissiPINN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Physics Informed Deep Learning (Part I): Data-driven Solutions of Nonlinear Partial Differential Equations",
+    "authors": "Maziar Raissi, Paris Perdikaris, George Em Karniadakis",
+    "venue": "arXiv preprint",
+    "year": 2017,
+    "award_status": "No award claim",
+    "paper_types": [
+      "mechanism",
+      "algorithm",
+      "empirical"
+    ],
+    "domains": [
+      "ai_for_science",
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1711.10561v1.pdf",
+    "pdf_sha256": "d56838ec68794c7117dd673347fde6f9a617f3933f36b53b5631287da5eec651",
+    "pdf_pages": 22,
+    "version_note": "arXiv:1711.10561v1, 28 Nov 2017. Part I only. The journal placeholder footer on p. 1 bears a different date. No journal publication or award is inferred.",
+    "bottleneck_tags": [
+      "unmotivated_equation",
+      "equation_decomposition",
+      "honest_rate_and_scope",
+      "proxy_vs_real_metric"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Physics Informed Deep Learning",
+        "Part I",
+        "Data-driven Solutions"
+      ],
+      "promise_and_scope": "The first half names a program. The second selects the unknown to be inferred.",
+      "qualifier_check": "Part I estimates the solution with the operator specified. Parameter discovery belongs to the companion problem."
+    },
+    "abstract_anatomy": {
+      "opening_role": "The opening states what constrains the learner, followed by two inference tasks and two time formulations.",
+      "first_answer_position": "The final sentence narrows the paper to solution inference. Pages 4–6 explain how the constraint enters training.",
+      "non_droppable_boundary": "The continuous-time example penalizes residuals at sampled points. A small empirical penalty alone cannot certify a solution everywhere."
+    },
+    "intro_arc": {
+      "opening_hook": "Pages 1–2 contrast rising data volume with the cost of measuring physical systems.",
+      "reader_prior_expectation": "Few observations leave many functions compatible with the data.",
+      "turning_point": "Pages 3–4 write one parameterized equation and change which quantity is unknown. Fixing the parameters turns the first question into a concrete learning problem.",
+      "verified_quote": "what can be said about the unknown hidden state",
+      "quote_page": 4
+    },
+    "formula_craft": {
+      "key_location": "pp. 4–6, Eqs. (1)–(4)",
+      "pre_formula_question": "What can be evaluated where no field value was measured? Give the differential operator applied to the learned field its own name, f.",
+      "post_formula_insight": "For Burgers’ equation the same parameters generate the field and its differentiated residual. The two loss terms average over distinct sets, labeled boundary or initial data and interior collocation points."
+    },
+    "figure_craft": {
+      "key_location": "p. 8, Fig. 1 and p. 9, Table 1",
+      "first_focal_point": "Read the 100 data markers on the space-time map, then match the three vertical guides to the exact and predicted profiles below. The caption separately counts 10,000 collocation points.",
+      "if_removed": "Without the guides a local steep front is easy to miss. Without the second sample count the experiment appears to have only 100 training constraints."
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "what are the parameters",
+      "phrase_page": 4,
+      "why_it_works": "The adjacent questions exchange the hidden state and the parameters as grammatical subjects. This makes the two tasks distinguishable before introducing algorithms.",
+      "rhythm_note": "The general operator, one physical example and two short questions precede the restricted problem statement."
+    },
+    "limitations_and_honesty": "Page 20 preserves a role for classical solvers and identifies missing uncertainty quantification. Page 9, Table 1 shows nonmonotone error with more collocation points. Treat the p. 5 code as notation, since the local assignment u = u(t, x) shadows the function in Python.",
+    "transferable_move": "Separate measurements from constraints in the loss and in the figure. Link the global map to fixed slices that can expose a local error.",
+    "when_it_fails": "A smooth bump supported away from every sampled point leaves the observed values and local residuals unchanged while altering the interior solution. A dense-looking plot cannot certify the continuum residual.",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "peer_reviewer": "antigravity",
+      "peer_checked_at": "2026-12-29",
+      "peer_review_applied": true,
+      "peer_verification_summary": "Antigravity independently verified PDF SHA-256, exact page count, intro quote on exact page, diction key phrase on exact page, cited limitation numbers, transferable move, and mathematical counterexample/failure boundary against primary PDF."
+    }
+  }
+]

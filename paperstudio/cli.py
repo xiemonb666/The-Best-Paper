@@ -1,0 +1,482 @@
+"""Unified Paper Studio CLI — shares the exact same service & storage as Studio UI and Skill."""
+
+from __future__ import annotations
+
+import json
+import sys
+import webbrowser
+from pathlib import Path
+from typing import Optional
+
+import typer
+import uvicorn
+from rich.console import Console
+from rich.table import Table
+
+from paperstudio import __version__
+from paperstudio.corpus.profiles import get_editorial_brief
+from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery
+from paperstudio.editorial.diagnostics import compute_document_metrics
+from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
+from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.providers import ConsentRequired, ProviderError
+from paperstudio.server.app import _detect_environment, create_app
+from paperstudio.service import PaperStudioService
+
+app = typer.Typer(
+    name="paperstudio",
+    help="Paper Studio — 本地优先的科研论文科学主张核查、阅读体验诊断与交互改稿工作台。",
+    no_args_is_help=True,
+)
+corpus_app = typer.Typer(help="检索与查看经原文核验的顶级科研论文精选案例库。")
+blind_app = typer.Typer(help="11 项盲读探针生成、匿名配对与分通道评分工具。")
+app.add_typer(corpus_app, name="corpus")
+app.add_typer(blind_app, name="blind")
+
+console = Console()
+
+
+def _load_service_and_project(project_dir: Path) -> tuple[PaperStudioService, str]:
+    svc = PaperStudioService()
+    proj = svc.load_project(project_dir)
+    return svc, proj.id
+
+
+@app.command()
+def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON")) -> None:
+    """检查本地 Python、PyMuPDF、LaTeX 编译器、Codex CLI、Ollama 与精选库状态。"""
+    env = _detect_environment()
+    cstats = ExemplarCorpus().stats()
+    payload = {"environment": env, "corpus": cstats}
+    if json_out:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    table = Table(title=f"Paper Studio v{__version__} 环境体检")
+    table.add_column("项目", style="cyan")
+    table.add_column("状态", style="green")
+    table.add_row("PyMuPDF (可选 [pdf] 扩展, AGPL)", str(env["pymupdf"] or "未安装（仅支持 pypdf 文本提取）"))
+    table.add_row("LaTeX 编译器", ", ".join(env["tex_compilers"].keys()) or "未检测到（将执行源码级结构与引用校验）")
+    table.add_row("Codex CLI", env["codex_cli_path"] or "未检测到")
+    table.add_row("Ollama 地址", env["ollama_host"])
+    table.add_row("环境变量 API Key", ", ".join(k for k, v in env["env_api_keys_present"].items() if v) or "无")
+    table.add_row("离线前端构建包", "已就绪" if env["offline_frontend_ready"] else "未构建（需在 frontend/ 执行 npm run build）")
+    table.add_row("精选范例库总量", f"{cstats['total']} 篇 ({cstats['by_tier']})")
+    console.print(table)
+
+
+@app.command("open")
+def open_paper(
+    source: Path = typer.Argument(..., exists=True, help="原始论文路径 (.tex / .md / .txt / .pdf)"),
+    project_dir: Optional[Path] = typer.Option(None, "--project", "-p", help="本地 .paperproject 存储目录"),
+    compare: Optional[Path] = typer.Option(None, "--compare", help="可选第二份 PDF 对照稿"),
+    name: Optional[str] = typer.Option(None, "--name", help="项目显示名称"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """导入原始论文（不可变保存原始字节与 SHA-256），建立本地项目库。"""
+    pdir = project_dir or source.with_suffix(".paperproject")
+    svc = PaperStudioService()
+    proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name)
+    st = svc.get_state(proj.id)
+    metrics = compute_document_metrics(st.nodes)
+    res = {
+        "project": proj.model_dump(mode="json"),
+        "nodes_count": len(st.nodes),
+        "files_count": len(st.files),
+        "metrics": metrics,
+        "warnings": st.warnings,
+    }
+    if json_out:
+        typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        console.print(f"[green]✓ 已导入论文：[/green]{proj.name} ({proj.format})")
+        console.print(f"  项目目录: {proj.project_dir}")
+        console.print(f"  解析节点: {len(st.nodes)} 个 | 文件: {len(st.files)} 个 | 估算词数: {metrics['word_count']}")
+        if st.warnings:
+            for w in st.warnings:
+                console.print(f"  [yellow]提示:[/yellow] {w}")
+
+
+@app.command()
+def analyze(
+    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
+    model: str = typer.Option("offline", "--model", help="模型名称"),
+    base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
+    paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems"),
+    domain: str = typer.Option("auto", "--domain", help="auto | optimization | statistics | vision | generative | language | rl | multimodal | ai_for_science | systems | general"),
+    venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
+    consent: bool = typer.Option(False, "--consent", help="显式同意将该稿件发送至所选本地或外部模型"),
+    no_semantic_audit: bool = typer.Option(False, "--no-semantic-audit", help="跳过阶段 6 的模型语义复核（仍运行确定性科学守卫）"),
+    timeout: float = typer.Option(180.0, "--timeout", help="单阶段超时时间（秒）"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """运行真实 7 阶段分析流水线（支持完全离线确定性模式或真实本地/云端模型）。"""
+    svc, pid = _load_service_and_project(project_dir)
+    cfg = AnalysisConfig(
+        provider=provider,  # type: ignore[arg-type]
+        model=model,
+        base_url=base_url,
+        paper_type=paper_type,
+        domain=domain,
+        venue=venue,
+        consent_granted=consent,
+        run_semantic_audit=not no_semantic_audit,
+        timeout_seconds=timeout,
+    )
+    pipe = PaperAnalysisPipeline()
+    try:
+        outcome = pipe.run(
+            svc,
+            pid,
+            cfg,
+            on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
+        )
+    except ConsentRequired as exc:
+        console.print(f"[red]需要明确数据流授权：[/red]{exc}")
+        console.print("如已确认数据流与费用/额度风险，请附加 [bold]--consent[/bold] 参数重新运行。")
+        raise typer.Exit(code=2)
+    except ProviderError as exc:
+        console.print(f"[red]模型后端调用失败：[/red]{exc}")
+        raise typer.Exit(code=1)
+
+    if json_out:
+        typer.echo(outcome.model_dump_json(indent=2))
+    else:
+        console.print(f"[green]✓ 分析完成[/green] ({outcome.provider}/{outcome.model}, tier={outcome.provider_tier})")
+        console.print(f"  科学主张: {outcome.claims_count} 条 | 批注建议: {outcome.proposals_count} 条 | 跨段依赖: {outcome.dependencies_count} 条 | 科学守卫: {outcome.validation_status}")
+        if outcome.narrative.lunch_retell_three_sentences:
+            console.print("\n[bold]午饭三句话复述（模型诊断）：[/bold]")
+            for idx, s in enumerate(outcome.narrative.lunch_retell_three_sentences, 1):
+                console.print(f"  {idx}. {s}")
+
+
+@app.command()
+def studio(
+    target: Optional[Path] = typer.Argument(None, help="可选：直接打开原稿文件或已有 .paperproject 目录"),
+    pdf: Optional[Path] = typer.Option(None, "--pdf", help="可选：绑定原版编译 PDF 用于原版高清页面红框圈注"),
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    no_browser: bool = typer.Option(False, "--no-browser", help="不自动打开系统浏览器"),
+) -> None:
+    """启动本地 Paper Studio 可视化三栏审阅工作台。"""
+    svc = PaperStudioService()
+    initial_dirs: list[Path] = []
+    if target is not None:
+        if target.is_dir() and (target / "project.sqlite3").is_file():
+            proj = svc.load_project(target)
+            if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
+                svc.attach_pdf(proj.id, pdf)
+            initial_dirs.append(target)
+        elif target.is_file():
+            pdir = target.with_suffix(".paperproject")
+            if (pdir / "project.sqlite3").is_file():
+                proj = svc.load_project(pdir)
+                if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
+                    svc.attach_pdf(proj.id, pdf)
+                initial_dirs.append(pdir)
+            else:
+                open_kw: dict[str, object] = {"project_dir": pdir}
+                if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
+                    open_kw["companion_pdf"] = pdf
+                proj = svc.open_project(target, **open_kw)  # type: ignore[arg-type]
+                initial_dirs.append(Path(proj.project_dir))
+        else:
+            console.print(f"[red]目标路径不存在:[/red] {target}")
+            raise typer.Exit(code=1)
+
+    fastapi_app = create_app(service=svc, initial_project_dirs=initial_dirs)
+    url = f"http://{host}:{port}"
+    console.print(f"[bold green]Paper Studio v{__version__}[/bold green] 运行于 [underline]{url}[/underline]")
+    if not no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
+
+
+@app.command("attach-pdf")
+def attach_pdf_cmd(
+    project_dir: Path = typer.Argument(..., exists=True),
+    pdf_path: Path = typer.Argument(..., exists=True, help="原版论文 PDF 路径"),
+) -> None:
+    """将原版编译 PDF 绑定到已有项目，并为所有批注生成原版 PDF 句级红框坐标。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.attach_pdf(pid, pdf_path)
+    mapped = sum(1 for p in st.proposals if any(a.pdf_page for a in p.source_anchors))
+    console.print(
+        f"[green]✓ 已绑定原版 PDF[/green]：渲染 {len(st.pdf_pages)} 页，"
+        f"成功定位 {mapped}/{len(st.proposals)} 条批注到原版 PDF 红框坐标 (v{st.project.version})"
+    )
+
+
+@app.command("compile-pdf")
+def compile_pdf_cmd(
+    project_dir: Path = typer.Argument(..., exists=True),
+    mode: str = typer.Option("preview", "--mode", help="preview (含全部建议) | accepted (仅已采纳)"),
+) -> None:
+    """使用本机 LaTeX 引擎 (Tectonic/pdflatex/latexmk) 实时编译 1:1 原版与改后新版 PDF 并生成双边句级定位框。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st, status, log = svc.compile_preview_pdf(pid, mode=mode)  # type: ignore[arg-type]
+    if status != "compiled":
+        console.print(f"[yellow]编译状态：{status}[/yellow]\n{log[-600:]}")
+        raise typer.Exit(code=1)
+    before_n = sum(1 for pg in st.pdf_pages if pg.side == "before")
+    after_n = sum(1 for pg in st.pdf_pages if pg.side == "after")
+    mapped_l = sum(1 for p in st.proposals if any(a.pdf_page for a in p.source_anchors))
+    mapped_r = sum(1 for p in st.proposals if p.after_pdf_page)
+    console.print(
+        f"[green]✓ 1:1 双 PDF 编译完成[/green]：原版 {before_n} 页 (定位 {mapped_l}/{len(st.proposals)}) | "
+        f"新版 {after_n} 页 (定位 {mapped_r}/{len(st.proposals)}) (v{st.project.version})"
+    )
+
+
+@app.command()
+def decide(
+    project_dir: Path = typer.Argument(..., exists=True),
+    proposal_id: str = typer.Argument(...),
+    decision: str = typer.Argument(..., help="accept | reject | pending | deferred"),
+) -> None:
+    """记录对单条批注的审阅决定（自动持久化并支持撤销）。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.decide_proposal(pid, proposal_id, decision)  # type: ignore[arg-type]
+    console.print(f"[green]✓[/green] 批注 {proposal_id} -> {decision} (项目版本 v{st.project.version})")
+
+
+@app.command()
+def edit(
+    project_dir: Path = typer.Argument(..., exists=True),
+    proposal_id: str = typer.Argument(...),
+    text: str = typer.Option(..., "--text", "-t", help="作者手改后的新文本"),
+) -> None:
+    """手改单条批注内容，并立即重跑科学主张守卫。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.edit_proposal(pid, proposal_id, new_text=text)
+    prop = next((p for p in st.proposals if p.id == proposal_id), None)
+    console.print(f"[green]✓[/green] 已保存手改 (v{st.project.version}) | 守卫状态: {prop.guard_status if prop else 'N/A'}")
+
+
+@app.command()
+def acknowledge(
+    project_dir: Path = typer.Argument(..., exists=True),
+    proposal_id: str = typer.Argument(...),
+    reason: str = typer.Option(..., "--reason", "-r", help="作者核实科学等价/收窄意图的显式说明"),
+    codes: Optional[str] = typer.Option(None, "--codes", help="逗号分隔的科学守卫规则码（默认签核该条全部可签核科学告警）"),
+) -> None:
+    """作者对已核实的启发式科学告警进行显式签核（严禁绕过语法/引用/依赖硬拦截，改文后自动失效）。"""
+    svc, pid = _load_service_and_project(project_dir)
+    code_list = [c.strip() for c in codes.split(",") if c.strip()] if codes else None
+    try:
+        st = svc.acknowledge_proposal(pid, proposal_id, reason, codes=code_list)
+    except Exception as exc:
+        console.print(f"[red]签核被拒绝：[/red]{exc}")
+        raise typer.Exit(code=1)
+    prop = next((p for p in st.proposals if p.id == proposal_id), None)
+    console.print(
+        f"[green]✓ 已记录作者科学签核[/green] (v{st.project.version}) | "
+        f"当前守卫状态: {prop.guard_status if prop else 'N/A'} | 说明: {reason}"
+    )
+
+
+@app.command()
+def undo(project_dir: Path = typer.Argument(..., exists=True)) -> None:
+    """撤销上一步决定或手改。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.undo(pid)
+    console.print(f"[green]✓ 已撤销[/green] -> 当前版本 v{st.project.version}")
+
+
+@app.command()
+def redo(project_dir: Path = typer.Argument(..., exists=True)) -> None:
+    """重做已撤销的操作。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.redo(pid)
+    console.print(f"[green]✓ 已重做[/green] -> 当前版本 v{st.project.version}")
+
+
+@app.command()
+def validate(
+    project_dir: Path = typer.Argument(..., exists=True),
+    mode: str = typer.Option("accepted", "--mode", help="accepted | preview"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """对当前合并后的整篇稿件执行确定性科学守卫与跨段依赖检查。"""
+    svc, pid = _load_service_and_project(project_dir)
+    rep = svc.validate_project(pid, mode=mode)  # type: ignore[arg-type]
+    if json_out:
+        typer.echo(rep.model_dump_json(indent=2))
+        return
+    console.print(f"整稿核验状态: [bold]{rep.status}[/bold] | 主张变化分类: {rep.change_class} | 检查项: {len(rep.checks)}")
+    for c in rep.checks:
+        color = "red" if c.status == "BLOCK" else ("yellow" if c.status == "WARN" else "green")
+        console.print(f"  [{color}]{c.status}[/{color}] [{c.code}] {c.message}")
+
+
+@app.command()
+def export(
+    project_dir: Path = typer.Argument(..., exists=True),
+    out_dir: Path = typer.Argument(..., help="导出新目录（默认拒绝覆盖已有文件）"),
+    compile_tex: bool = typer.Option(False, "--compile", help="若为 LaTeX 且本机装有编译器则尝试安全编译"),
+    shared_policy: str = typer.Option("reject", "--shared-policy", help="reject | all_occurrences"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """无损导出已采纳修改的论文工程、统一 diff 补丁与可恢复逆补丁。"""
+    svc, pid = _load_service_and_project(project_dir)
+    res = svc.export_project(pid, out_dir, compile_tex=compile_tex, shared_policy=shared_policy)  # type: ignore[arg-type]
+    if json_out:
+        typer.echo(res.model_dump_json(indent=2))
+        return
+    console.print(f"[green]✓ 导出{'成功' if res.success else '受阻'}：[/green]{res.output_dir}")
+    console.print(f"  文件数: {len(res.files)} | 守卫状态: {res.validation.status} | 编译状态: {res.compiler_status}")
+    if res.diff_path:
+        console.print(f"  差异补丁: {res.diff_path}")
+    if res.reverse_path:
+        console.print(f"  逆向恢复补丁: {res.reverse_path}")
+
+
+@app.command()
+def restore(project_dir: Path = typer.Argument(..., exists=True)) -> None:
+    """一键重置全部决定并恢复至原始字节状态（历史事件保留可撤销）。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.restore_original(pid)
+    console.print(f"[green]✓ 已恢复至原始稿件状态[/green] (当前版本 v{st.project.version})")
+
+
+@app.command()
+def brief(
+    paper_type: str = typer.Option("theory", "--type"),
+    domain: str = typer.Option("general", "--domain"),
+    venue: str = typer.Option("GENERAL", "--venue"),
+) -> None:
+    """输出按论文类型、领域与目标会刊组合的差异化科学写作简报。"""
+    typer.echo(json.dumps(get_editorial_brief(paper_type, domain, venue), ensure_ascii=False, indent=2))
+
+
+@corpus_app.command("search")
+def corpus_search_cmd(
+    query: str = typer.Argument("", help="关键词或阅读难点"),
+    tag: Optional[str] = typer.Option(None, "--tag", help="逗号分隔的难点标签"),
+    paper_type: Optional[str] = typer.Option(None, "--type"),
+    domain: Optional[str] = typer.Option(None, "--domain"),
+    venue: Optional[str] = typer.Option(None, "--venue"),
+    limit: int = typer.Option(8, "--limit"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """按阅读难点检索经原文核验的顶级论文精选库。"""
+    corp = ExemplarCorpus()
+    tags = [t.strip() for t in (tag or "").split(",") if t.strip()]
+    res = corp.retrieve(
+        RetrievalQuery(
+            bottleneck_tags=tags,
+            query_text=query,
+            paper_type=paper_type,
+            domain=domain,
+            venue=venue,
+            limit=limit,
+            min_score=0.0 if (not query and not tags) else 0.5,
+        )
+    )
+    if json_out:
+        typer.echo(res.model_dump_json(indent=2))
+        return
+    if not res.hits:
+        console.print(f"[yellow]{res.empty_reason}[/yellow]")
+        return
+    for h in res.hits:
+        e = h.exemplar
+        console.print(f"[bold cyan]{e.id}[/bold cyan] [{e.tier}/{e.status}] {e.title} ({e.venue}) — score={h.score}")
+        console.print(f"  可迁移动作: {e.transferable_move}")
+        console.print(f"  失效边界: {e.when_it_fails}")
+
+
+@corpus_app.command("stats")
+def corpus_stats_cmd() -> None:
+    """查看精选案例库的分层统计。"""
+    typer.echo(json.dumps(ExemplarCorpus().stats(), ensure_ascii=False, indent=2))
+
+
+@blind_app.command("probe")
+def blind_probe_cmd(
+    project_dir: Path = typer.Argument(..., exists=True),
+    out_dir: Path = typer.Argument(...),
+    target_node_id: Optional[str] = typer.Option(None, "--node"),
+) -> None:
+    """为当前项目生成隔离的 11 项盲读探针材料与主持人私有对照表。"""
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    bundle = BlindEvaluator.probe(
+        st.project.name,
+        [n.model_dump(mode="json") for n in st.nodes],
+        target_node_id=target_node_id,
+        out_dir=out_dir,
+    )
+    console.print(f"[green]✓ 已生成盲读探针：[/green]{out_dir} (共 {len(bundle.probes)} 份隔离题签)")
+
+
+@blind_app.command("pair")
+def blind_pair_cmd(
+    left_dir: Path = typer.Argument(..., exists=True),
+    right_dir: Path = typer.Argument(..., exists=True),
+    out_dir: Path = typer.Argument(...),
+    seed: int = typer.Option(1729, "--seed"),
+) -> None:
+    """随机匿名配对两版稿件，检查版本/模型名泄漏并生成盲评目录。"""
+    res = BlindEvaluator.pair(left_dir, right_dir, out_dir, seed=seed)
+    typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+
+
+@blind_app.command("score")
+def blind_score_cmd(review_dir: Path = typer.Argument(..., exists=True)) -> None:
+    """按人/模型/自检分通道统计盲评结果，强制执行事实错误一票否决。"""
+    res = BlindEvaluator.score(review_dir)
+    typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+
+
+@app.command("package-skill")
+def package_skill(
+    out_zip: Path = typer.Argument(..., help="输出自包含 Skill ZIP 路径（拒绝覆盖已有文件）"),
+) -> None:
+    """打包可独立安装的 paper-studio Skill ZIP 并输出逐文件 SHA-256 校验摘要。"""
+    import hashlib
+    import zipfile
+
+    if out_zip.exists():
+        console.print(f"[red]拒绝覆盖已有文件:[/red] {out_zip}")
+        raise typer.Exit(code=1)
+
+    skill_root = Path(__file__).resolve().parent.parent / "skill" / "paper-studio"
+    corpus_data = Path(__file__).resolve().parent / "corpus" / "data"
+    if not (skill_root / "SKILL.md").is_file():
+        console.print(f"[red]未找到 Skill 源目录:[/red] {skill_root}")
+        raise typer.Exit(code=1)
+
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, str] = {}
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(skill_root.rglob("*")):
+            if p.is_file():
+                arc = f"paper-studio/{p.relative_to(skill_root).as_posix()}"
+                raw = p.read_bytes()
+                zf.writestr(arc, raw)
+                manifest[arc] = hashlib.sha256(raw).hexdigest()
+        for p in sorted(corpus_data.rglob("*")):
+            if p.is_file() and p.suffix.lower() in (".json", ".csv", ".md"):
+                arc = f"paper-studio/references/corpus/{p.relative_to(corpus_data).as_posix()}"
+                raw = p.read_bytes()
+                zf.writestr(arc, raw)
+                manifest[arc] = hashlib.sha256(raw).hexdigest()
+        zf.writestr("paper-studio/MANIFEST.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    zip_sha = hashlib.sha256(out_zip.read_bytes()).hexdigest()
+    typer.echo(json.dumps({"zip": str(out_zip), "files": len(manifest), "sha256": zip_sha}, ensure_ascii=False, indent=2))
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    app()
+
+
+if __name__ == "__main__":
+    main()

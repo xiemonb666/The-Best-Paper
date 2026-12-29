@@ -1,0 +1,158 @@
+"""Source coordinates and project-local source collection shared by text parsers."""
+
+from __future__ import annotations
+
+import os
+import re
+from array import array
+from bisect import bisect_right
+from hashlib import sha256
+from pathlib import Path, PureWindowsPath
+
+from paperstudio.models import Anchor, IngestResult, SourceFile, StructuralNode
+
+
+class SourceMap:
+    """Map Python offsets without universal-newline conversion or BOM stripping."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        self.sha256 = sha256(data).hexdigest()
+        self.text = data.decode("utf-8")
+        self._bytes = array("Q", [0])
+        self._utf16 = array("Q", [0])
+        for char in self.text:
+            self._bytes.append(self._bytes[-1] + len(char.encode("utf-8")))
+            self._utf16.append(self._utf16[-1] + 1 + (ord(char) > 0xFFFF))
+        self._lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", self.text))]
+
+    def anchor(
+        self, source_file_id: str, start: int, end: int, *,
+        occurrence_id: str = "", node_id: str | None = None,
+    ) -> Anchor:
+        """Use half-open offsets and 1-based, inclusive first/last touched lines."""
+        if not 0 <= start <= end <= len(self.text):
+            raise ValueError(f"Invalid source span [{start}, {end})")
+        first, last = self._bytes[start], self._bytes[end]
+        return Anchor(
+            source_file_id=source_file_id, source_sha256=self.sha256,
+            byte_start=first, byte_end=last, char_start=start, char_end=end,
+            utf16_start=self._utf16[start], utf16_end=self._utf16[end],
+            line_start=bisect_right(self._lines, start),
+            line_end=bisect_right(self._lines, max(start, end - 1)),
+            occurrence_id=occurrence_id, node_id=node_id,
+            original_span_sha256=sha256(self.data[first:last]).hexdigest(),
+            left_context=self.text[max(0, start - 48):start],
+            right_context=self.text[end:end + 48],
+        )
+
+
+_MEDIA = {
+    ".tex": "application/x-tex", ".bib": "application/x-bibtex",
+    ".md": "text/markdown", ".markdown": "text/markdown",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".svg": "image/svg+xml", ".pdf": "application/pdf", ".eps": "application/postscript",
+    ".gif": "image/gif", ".webp": "image/webp", ".csv": "text/csv",
+}
+_ASSETS = {".bib", ".bst", ".sty", ".cls", ".clo", ".bbx", ".cbx", ".bbl",
+           ".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif", ".webp",
+           ".tikz", ".pgf", ".csv", ".dat", ".tsv", ".tex", ".ltx", ".md", ".markdown"}
+_BIB = re.compile(r"(?im)^[ \t]*@([a-z]+)\s*[{(]\s*([^,\s{}()]+)\s*,")
+
+
+def bib_keys(data: bytes) -> list[str]:
+    text = data.decode("utf-8-sig", errors="replace")
+    return [entry[2] for entry in _BIB.finditer(text)
+            if entry[1].lower() not in {"string", "comment", "preamble"}]
+
+
+class Manuscript:
+    """Keep physical sources unique while recording each use in reading order."""
+
+    def __init__(self, path: Path, format: str):
+        self.root = path.parent
+        self.result = IngestResult(format=format, entrypoint=path.name, files=[], nodes=[],
+                                   objects={}, warnings=[], bib_keys=[])
+        self.files: dict[Path, SourceFile] = {}
+        self.maps: dict[str, SourceMap] = {}
+        self.headings: dict[int, str] = {}
+
+    def resolve(self, source: Path, name: str, extensions=("",)) -> Path | None:
+        # Never dereference absolute, network, device, hidden or out-of-tree paths.
+        name = name.strip()
+        if not name or PureWindowsPath(name).anchor or ":" in name or "\0" in name:
+            return None
+        for base in dict.fromkeys((self.root, source.parent)):
+            for ext in extensions:
+                candidate = Path(os.path.normpath(base / (name + ext)))
+                try:
+                    relative = candidate.relative_to(self.root)
+                    if any(part.startswith(".") or part.endswith(".paperproject")
+                           for part in relative.parts):
+                        continue
+                    if candidate.resolve().is_relative_to(self.root) and candidate.is_file():
+                        return candidate
+                except (OSError, ValueError, RuntimeError):
+                    continue
+        return None
+
+    def add_file(self, path: Path, *, editable: bool = False) -> SourceFile:
+        if path in self.files:
+            return self.files[path]
+        data = path.read_bytes()
+        ext = path.suffix.lower()
+        encoding = "utf-8" if editable or ext == ".bib" else None
+        if encoding and not editable:
+            try:
+                data.decode(encoding)
+            except UnicodeDecodeError:
+                encoding = None
+        file = SourceFile(
+            path=path.relative_to(self.root).as_posix(), sha256=sha256(data).hexdigest(),
+            size_bytes=len(data), encoding=encoding, read_only=not editable,
+            media_type=_MEDIA.get(ext, "application/octet-stream"),
+        )
+        self.files[path] = file
+        self.result.files.append(file)
+        self.result.objects[file.id] = data
+        if ext == ".bib":
+            self.result.bib_keys = list(dict.fromkeys([*self.result.bib_keys, *bib_keys(data)]))
+        return file
+
+    def occurrence(self, path: Path) -> tuple[SourceFile, SourceMap, str]:
+        file = self.add_file(path, editable=True)
+        if file.id not in self.maps:
+            self.maps[file.id] = SourceMap(self.result.objects[file.id])
+        occurrence = f"{file.id}:{len(file.occurrence_ids) + 1}"
+        file.occurrence_ids.append(occurrence)
+        return file, self.maps[file.id], occurrence
+
+    def emit(self, file: SourceFile, occurrence: str, kind: str, start: int, end: int,
+             *, level: int | None = None, **attributes) -> StructuralNode:
+        if level is not None:
+            self.headings = {n: key for n, key in self.headings.items() if n < level}
+        source = self.maps[file.id]
+        node = StructuralNode(
+            type=kind, text=source.text[start:end], order_index=len(self.result.nodes),
+            parent_id=self.headings.get(max(self.headings, default=-1)),
+            anchor=source.anchor(file.id, start, end, occurrence_id=occurrence),
+            **attributes,
+        )
+        node.anchor.node_id = node.id
+        self.result.nodes.append(node)
+        if level is not None:
+            self.headings[level] = node.id
+        return node
+
+    def collect_assets(self):
+        """Only an explicit directory import collects unreferenced manuscript files."""
+        for folder, dirs, names in os.walk(self.root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                             and not d.endswith(".paperproject") and d != "node_modules"
+                             and (Path(folder) / d).resolve().is_relative_to(self.root))
+            for name in sorted(names):
+                path = Path(folder) / name
+                if path.suffix.lower() in _ASSETS and path not in self.files:
+                    safe = self.resolve(self.root, path.relative_to(self.root).as_posix())
+                    if safe:
+                        self.add_file(safe)
