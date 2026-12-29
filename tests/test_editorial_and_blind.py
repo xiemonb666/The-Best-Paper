@@ -192,7 +192,7 @@ Why does averaging stop helping?
             return Reply('{"detected_paper_type":"theory","detected_domain":"optimization",'
                          '"core_scientific_question":"Why?","claims":[],"scientific_gaps":[]}')
         if schema["title"] == "LLMStage3Narrative":
-            assert not images
+            assert len(images) == 1 and images[0].read_bytes() == PNG
             return Reply('{"reader_journey_summary":"Overlap","lunch_retell_three_sentences":["A","B","C"],'
                          '"next_day_lab_question":"Why?","bottleneck_tags":["visual_hierarchy"],"checkpoints":[],'
                          '"narrative_routes":[],"good_paragraphs_to_keep":[],"signature_analogy_or_paradox":"",'

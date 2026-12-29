@@ -1,8 +1,12 @@
 import type {
   CitationAuditReport,
+  DiagnosisPlan,
+  ExportPreflight,
   FullProjectPayload,
   MergedView,
+  PerEditScoreReport,
   ProjectSummary,
+  ReadingStatus,
   ValidationReport,
 } from './types';
 
@@ -39,12 +43,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  uploadProject: (file: File, compareFile?: File | null, name?: string, companionPdf?: File | null) => {
+  uploadProject: (
+    file: File,
+    compareFile?: File | null,
+    name?: string,
+    companionPdf?: File | null,
+    entrypoint?: string,
+  ) => {
     const fd = new FormData();
     fd.append('file', file);
     if (compareFile) fd.append('compare_file', compareFile);
     if (companionPdf) fd.append('companion_pdf', companionPdf);
     if (name) fd.append('name', name);
+    if (entrypoint) fd.append('entrypoint', entrypoint);
     return apiFetch<{ project: { id: string } }>('/api/projects/upload', {
       method: 'POST',
       body: fd,
@@ -78,6 +89,27 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision, accept_dependencies: acceptDependencies }),
     }),
+  batchDecide: (
+    id: string,
+    payload: { decisions?: Record<string, string>; accept_all_pass?: boolean; expected_version?: number },
+  ) =>
+    apiFetch<{ updated_count: number; state: FullProjectPayload['state'] }>(
+      `/api/projects/${id}/proposals/batch-decide`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+  setReadingStatus: (id: string, pid: string, readingStatus: ReadingStatus) =>
+    apiFetch<{ state: FullProjectPayload['state'] }>(
+      `/api/projects/${id}/proposals/${pid}/reading-status`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reading_status: readingStatus }),
+      },
+    ),
   editProposal: (id: string, pid: string, newText: string) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/edit`, {
       method: 'POST',
@@ -105,12 +137,54 @@ export const api = {
   restore: (id: string) => apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/restore`, { method: 'POST' }),
   validate: (id: string, mode: 'accepted' | 'preview') =>
     apiFetch<ValidationReport>(`/api/projects/${id}/validate?mode=${mode}`, { method: 'POST' }),
+  exportPreflight: (id: string) => apiFetch<ExportPreflight>(`/api/projects/${id}/export-preflight`),
   exportProject: (id: string, payload: { output_dir?: string; compile_tex?: boolean; shared_policy?: string }) =>
     apiFetch<Record<string, unknown>>(`/api/projects/${id}/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  // Gate 1 Diagnosis & Approval endpoints
+  diagnose: (id: string, config: Record<string, unknown>) =>
+    apiFetch<{ diagnosis_plan: DiagnosisPlan; state: FullProjectPayload['state'] }>(`/api/projects/${id}/diagnose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    }),
+  updateDiagnosisPlan: (id: string, plan: Partial<DiagnosisPlan>) =>
+    apiFetch<{ diagnosis_plan: DiagnosisPlan }>(`/api/projects/${id}/diagnosis-plan`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(plan),
+    }),
+  importDiagnosisPlan: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<{ diagnosis_plan: DiagnosisPlan }>(`/api/projects/${id}/diagnosis-plan/import`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  // Gate 3 Isolated Per-Edit Scoring
+  scoreEdits: (id: string, config: Record<string, unknown>) =>
+    apiFetch<{ per_edit_scores: PerEditScoreReport }>(`/api/projects/${id}/score-edits`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    }),
+  // External Source Re-Sync (after agent edits local .tex)
+  syncSource: (id: string, file: File, relativePath?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (relativePath) fd.append('relative_path', relativePath);
+    return apiFetch<{ synced_path: string; state: FullProjectPayload['state'] }>(
+      `/api/projects/${id}/sync-source`,
+      {
+        method: 'POST',
+        body: fd,
+      },
+    );
+  },
   corpusSearch: (params: Record<string, string>) => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
     return apiFetch<{ hits: Array<{ exemplar: Record<string, unknown>; score: number; matched_reasons: string[] }>; empty_reason: string | null }>(
@@ -154,7 +228,15 @@ export const api = {
       body: JSON.stringify(config),
     });
     if (!res.ok || !res.body) {
-      throw new Error(`分析请求失败 (HTTP ${res.status})`);
+      let msg = `Analysis request failed (HTTP ${res.status})`;
+      try {
+        const body = await res.json();
+        if (typeof body.detail === 'string') msg = body.detail;
+        else if (body.detail?.disclosure) msg = body.detail.disclosure;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

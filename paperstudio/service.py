@@ -9,19 +9,22 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 from .guard import guard_change, validate_merged
+from .guard._merged import verified_alpha_renamings
 from .ingest import SourceMap, ingest
-from .ingest.pdf_locator import locate_many_on_pdf, render_pdf_pages
+from .ingest.common import Manuscript
+from .ingest.pdf_locator import confidence_tier, locate_many_on_pdf, render_pdf_pages
 from .models import (
     Anchor, AuthorSignOff, Claim, DecisionEvent, Dependency, ExportResult, MergedView, PatchOp,
-    Project, ProjectState, Proposal, ValidationCheck, ValidationReport,
+    Project, ProjectState, Proposal, ReadingStatus, ValidationCheck, ValidationReport,
 )
 from .patch import PatchError, PatchResult, apply_patches, render_merged_preview
-from .patch.engine import validate_span
+from .patch.engine import effective_ops, validate_span
 from .patch.export import _check_links as _check_artifact_path
-from .patch.export import compile_latex_to_pdf, export_files, restore_export
+from .patch.export import compile_latex_to_pdf, export_files, restore_export, validated_source_paths
+from .patch.preview import project_merged_view
 from .storage import ProjectStore, VersionConflict
 
 if TYPE_CHECKING:
@@ -30,6 +33,18 @@ if TYPE_CHECKING:
 Mode = Literal["accepted", "preview"]
 SharedPolicy = Literal["reject", "all_occurrences"]
 DecisionInput = Literal["accept", "reject", "pending", "deferred"]
+
+
+def _rendered_ids(result: PatchResult) -> list[str]:
+    # A selected diagnostic or verbatim annotation contributes no PDF text.
+    return sorted({e.proposal_id for edits in result.edits.values() for e in edits
+                   if e.text or e.end > e.start})
+
+
+def _render_digest(result: PatchResult) -> str:
+    """Identify the exact compiler inputs, independently of the decisions."""
+    manifest = sorted((fid, sha256(data).hexdigest()) for fid, data in result.merged.items())
+    return sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
 
 
 def _proposal(state: ProjectState, proposal_id: str) -> Proposal:
@@ -73,19 +88,42 @@ _SIGNABLE = frozenset({
     "quantifier_binding", "number_drift", "unit_drift", "denominator_drift",
     "metric_relation_drift", "metric_binding_drift", "direction_drift", "bound_drift",
     "causality_drift", "condition_drift", "operator_drift", "math_symbol_drift",
+    "complexity_drift", "metric_qualifier_drift", "citation_binding_drift", "comparison_binding_drift",
 })
 
 
 def _guard_proposal(
     state: ProjectState, proposal: Proposal, originals: dict[str, bytes],
-    maps: dict[str, SourceMap],
+    maps: dict[str, SourceMap], verified_alpha: dict[str, str] | None = None,
 ) -> tuple[ValidationReport, str | None]:
     """Review actual edits with local context, even for a one-word deletion."""
-    ops = proposal.custom_ops if proposal.status == "custom" else proposal.suggested_ops
+    ops = effective_ops(proposal)
     if not ops:
         if proposal.status == "custom":
             return _blocked(PatchError("invalid_patch", "No custom operations"), proposal.id), None
         return ValidationReport(), None
+    fragment_move = False
+    if proposal.kind == "move" or any(op.op == "delete" and op.target_anchor for op in ops):
+        boundaries = {(n.anchor.source_file_id, n.anchor.char_start, n.anchor.char_end) for n in state.nodes}
+        fragment_move = any(
+            op.op == "delete" and (op.anchor.source_file_id, op.anchor.char_start, op.anchor.char_end)
+            not in boundaries for op in ops
+        )
+        if fragment_move:
+            # The word being moved can be unchanged while both claims reverse.
+            # Review the source and destination clauses in their local contexts.
+            expanded = []
+            for op in ops:
+                if op.op == "delete" and op.target_anchor:
+                    a = op.anchor
+                    raw = originals.get(a.source_file_id, b"")[a.byte_start:a.byte_end]
+                    expanded.extend([
+                        PatchOp(op="delete", anchor=a),
+                        PatchOp(op="insert", anchor=op.target_anchor, new_text=raw.decode("utf-8", "replace")),
+                    ])
+                else:
+                    expanded.append(op)
+            ops = expanded
     # Retain context around fragment edits. Otherwise deleting just "not" or
     # changing the subject next to an unchanged number evades comparison.
     contexts = defaultdict(list)
@@ -112,7 +150,7 @@ def _guard_proposal(
         after = op.new_text if op.op != "delete" else (before if op.target_anchor else "")
         # A transferred assertion must be compared as a unit. Treat neither
         # side of a cut-and-paste as an independent new measurement.
-        compound = proposal.kind in ("move", "merge", "split") and len(ops) > 1
+        compound = not fragment_move and proposal.kind in ("move", "merge", "split") and len(ops) > 1
         node = next((n for n in state.nodes if n.anchor.source_file_id == a.source_file_id
                      and (not a.occurrence_id or n.anchor.occurrence_id == a.occurrence_id)
                      and n.anchor.char_start <= a.char_start <= end <= n.anchor.char_end), None)
@@ -139,7 +177,8 @@ def _guard_proposal(
         proposal.author_signoff = signoff = None
     reports = []
     for before, after in pairs:
-        review = guard_change(before, after, proposal=proposal, claims=state.claims)
+        review = guard_change(before, after, proposal=proposal, claims=state.claims,
+                              verified_alpha=verified_alpha)
         if signoff:
             for check in review.checks:
                 if check.status == "BLOCK" and check.code in _SIGNABLE and check.code in signoff.codes:
@@ -152,13 +191,23 @@ def _guard_proposal(
     return _combine(reports), digest
 
 
-def _interactions(state: ProjectState, result: PatchResult) -> list[ValidationReport]:
+def _interactions(state: ProjectState, result: PatchResult,
+                  renamings: dict[str, dict[str, str]]) -> list[ValidationReport]:
     """Check interacting fragments together in original reading order."""
     reports = []
+    # Complete paragraphs can be relocated together before another block.
+    # Their numbers were already checked against the corresponding source.
+    blocks = {(n.anchor.source_file_id, n.anchor.char_start, n.anchor.char_end): n.text.strip()
+              for n in state.nodes}
+    transferred = {(e.proposal_id, blocks[fid, e.start, e.end])
+                   for fid, edits in result.edits.items() for e in edits
+                   if not e.text and (fid, e.start, e.end) in blocks}
     for node in state.nodes:
         a = node.anchor
         edits = [e for e in result.edits.get(a.source_file_id, [])
-                 if a.char_start <= e.start <= e.end <= a.char_end]
+                 if a.char_start <= e.start <= e.end <= a.char_end and not (
+                     e.move_destination and e.start in (a.char_start, a.char_end)
+                     and (e.proposal_id, e.text.strip()) in transferred)]
         ids = {e.proposal_id for e in edits}
         if len(ids) < 2:
             continue
@@ -172,19 +221,28 @@ def _interactions(state: ProjectState, result: PatchResult) -> list[ValidationRe
             return text
 
         text = render(ids)
-        report = guard_change(node.text, text)
         participants = [p for p in state.proposals if p.id in ids]
+        verified = next((p for p in participants if p.id in renamings), None)
+        combined = {k: v for pid in ids for k, v in renamings.get(pid, {}).items()}
+        report = guard_change(node.text, text, proposal=verified, verified_alpha=combined or None)
         if report.status == "BLOCK" and all(p.guard_status != "BLOCK" for p in participants):
             # A code covered on another node cannot excuse a new interaction here.
             # Compare each edit alone and in the context of all its neighbours.
             covered, novel = set(), set()
             for p in participants:
-                solo = guard_change(node.text, render({p.id}))
+                solo = guard_change(node.text, render({p.id}), proposal=p, verified_alpha=renamings.get(p.id))
                 individual = {c.code for c in solo.checks if c.status == "BLOCK"}
+                if p.guard_exempt_intent == "illustrative_toy_example":
+                    # Attribute only the exempt edit's own numbers and symbols.
+                    # A neighbouring change to the same paragraph gets no waiver.
+                    unmarked = guard_change(node.text, render({p.id}))
+                    covered.update(c.code for c in unmarked.checks if c.status == "BLOCK"
+                                   and c.code in {"number_drift", "math_symbol_drift"}
+                                   and c.code not in individual)
                 covered.update(c.code for c in p.guard_checks if c.code in individual
                                and (c.details.get("author_acknowledged")
                                     or p.change_class == "EVIDENCE_CORRECTED" and c.status == "WARN"))
-                marginal = guard_change(render(ids - {p.id}), text)
+                marginal = guard_change(render(ids - {p.id}), text, proposal=p, verified_alpha=renamings.get(p.id))
                 novel.update(c.code for c in marginal.checks if c.status == "BLOCK"
                              and c.code not in individual)
             # The individual report already contains the attributed warning.
@@ -206,18 +264,24 @@ def _evaluate(
 ) -> tuple[ValidationReport, PatchResult | None]:
     reports = {}
     maps = {}
+    renamings = {}
+    try:
+        result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy)
+    except PatchError as exc:
+        result, failure = None, _blocked(exc)
+    else:
+        renamings = verified_alpha_renamings(state, originals, result.merged,
+                                             selected_ids=result.selected_ids)
     for p in state.proposals:
-        report, _ = _guard_proposal(state, p, originals, maps)
+        report, _ = _guard_proposal(state, p, originals, maps, renamings.get(p.id))
         p.guard_status = report.status
         p.guard_checks = report.checks
         p.change_class = report.change_class
         reports[p.id] = report
-    try:
-        result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy)
-    except PatchError as exc:
-        return _blocked(exc), None
+    if result is None:
+        return failure, None
     selected = [r for pid, r in reports.items() if pid in result.selected_ids]
-    selected.extend(_interactions(state, result))
+    selected.extend(_interactions(state, result, renamings))
     selected.append(validate_merged(state, originals, result.merged, selected_ids=result.selected_ids))
     return _combine(selected), result
 
@@ -305,6 +369,58 @@ class PaperStudioService:
         store = self._store(state.project.id)
         return {file.id: store.read_object(file.sha256) for file in state.files}
 
+    def sync_external_source(
+        self, project_id: str, files: dict[str, bytes], *, expected_version: int | None = None,
+    ) -> ProjectState:
+        """Reparse external files relative to the project, preserving undo history.
+
+        The previous revision owns its annotations, sign-offs and PDF coordinates.
+        They cannot be reused against newly ingested source offsets.
+        """
+        previous = self._current(project_id, expected_version)
+        if previous.project.format not in {"latex", "markdown"}:
+            raise ValueError("External sync requires a LaTeX or Markdown source project")
+        if not files or not all(isinstance(k, str) and isinstance(v, bytes) for k, v in files.items()):
+            raise ValueError("Provide relative source paths and file bytes")
+        store = self._store(project_id)
+        sources = {f.path: store.read_object(f.sha256) for f in previous.files}
+        entry = previous.project.entrypoint
+        if entry not in sources:
+            raise ValueError("Missing project entrypoint")
+        paths = validated_source_paths((name, name) for name in sources.keys() | files.keys())
+        if all(sources.get(k) == v for k, v in files.items()):
+            return self._with_ledger(previous)
+        with TemporaryDirectory(dir=store.project_dir) as tmp:
+            root = Path(tmp)
+            for name, data in (sources | files).items():
+                target = root / paths[name]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            bundle = ingest(root / paths[entry])
+            present = {f.path for f in bundle.files}
+            # Preserve previously imported assets that are no longer referenced
+            # by the entrypoint, without creating editable orphan nodes.
+            extras = Manuscript(root / paths[entry], bundle.format)
+            for name in sources:
+                if name not in present:
+                    extras.add_file(root / paths[name])
+            if unknown := files.keys() - sources.keys() - present:
+                raise ValueError(f"Unreferenced new source paths: {sorted(unknown)}")
+            bundle.files.extend(extras.result.files)
+            bundle.objects.update(extras.result.objects)
+            bundle.bib_keys = list(dict.fromkeys(bundle.bib_keys + extras.result.bib_keys))
+        state = ProjectState(project=previous.project, files=bundle.files, nodes=bundle.nodes,
+                             warnings=bundle.warnings, bib_keys=bundle.bib_keys)
+        state.validation, _ = _evaluate(state, bundle.objects)
+        with self._lock:
+            saved = store.sync_sources(state, bundle.objects, expected_version=previous.project.version)
+            if previous.companion_pdf_sha256:
+                target = store.project_dir / "artifacts/pdf/original.pdf"
+                _check_artifact_path(target)
+                target.unlink(missing_ok=True)
+            self._discard_obsolete_pages(store.project_dir, previous.pdf_pages, saved)
+        return self._with_ledger(saved)
+
     @staticmethod
     def _stage_pdf(store: ProjectStore, state: ProjectState, data: bytes, artifacts: Path) -> None:
         if b"%PDF-" not in data[:1024]:
@@ -371,11 +487,17 @@ class PaperStudioService:
                 text = maps[source.id].text[anchor.char_start:anchor.char_end]
                 node = nodes.get(anchor.node_id)
                 context = node.text if node else ""
-                batches[digest].append((anchor, (text or context, context)))
+                order = node.order_index if node else len(nodes)
+                batches[digest].append((order, anchor, (text or context, context)))
         for digest, batch in batches.items():
-            results = locate_many_on_pdf(store.read_object(digest), [query for _, query in batch])
-            for (anchor, _), match in zip(batch, results, strict=True):
+            batch.sort(key=lambda item: (item[0], item[1].char_start))
+            results = locate_many_on_pdf(store.read_object(digest), [query for _, _, query in batch])
+            for (_, anchor, _), match in zip(batch, results, strict=True):
                 anchor.pdf_page, anchor.pdf_rects, anchor.pdf_match_confidence = match
+                anchor.pdf_page_rects = match.page_rects
+        for proposal in proposals:
+            if proposal.source_anchors:
+                proposal.match_confidence = confidence_tier(proposal.source_anchors[0].pdf_match_confidence)
 
     def attach_pdf(
         self, project_id: str, pdf_path: str | Path, *, expected_version: int | None = None,
@@ -397,31 +519,37 @@ class PaperStudioService:
     @staticmethod
     def _locate_revised(state: ProjectState, originals: dict[str, bytes], patch: PatchResult,
                         pdf: bytes) -> None:
+        view = project_merged_view(state, originals, patch, mode=state.preview_mode or "preview")
+        blocks = {b.node_id: b for b in view.blocks}
+        locations = {}
+        for index, block in enumerate(view.blocks):
+            for segment in block.segments:
+                if segment.text:
+                    for pid in segment.proposal_ids:
+                        locations.setdefault(pid, (index, block))
+        edits = defaultdict(list)
+        for group in patch.edits.values():
+            for edit in group:
+                edits[edit.proposal_id].append(edit)
         queries = []
-        maps = {}
-        nodes = {node.id: node for node in state.nodes}
         for proposal in state.proposals:
-            ops = proposal.custom_ops if proposal.status == "custom" else proposal.suggested_ops
-            selected = proposal.id in patch.selected_ids and proposal.kind not in ("keep", "scientific_gap")
             anchor = next(iter(proposal.source_anchors), None)
-            context, original = "", ""
-            if anchor and anchor.source_file_id in originals:
-                fid = anchor.source_file_id
-                if fid not in maps:
-                    maps[fid] = SourceMap(originals[fid])
-                original = maps[fid].text[anchor.char_start:anchor.char_end]
-                node = nodes.get(anchor.node_id)
-                context = node.text if node else ""
-            # A pure deletion has no corresponding glyphs in the revised paper.
-            if selected and ops:
-                text = " ".join(op.new_text for op in ops if op.op != "delete" and op.new_text)
-                if not text and proposal.kind == "move":
-                    text = original
+            order, block = locations.get(proposal.id, (len(blocks), blocks.get(anchor.node_id) if anchor else None))
+            context = block.text if block else ""
+            if proposal.id in edits:
+                # A deletion has no glyphs. For a move use the actual destination.
+                text = next((e.text for e in edits[proposal.id] if e.text.strip()), "")
+            elif anchor and anchor.source_file_id in originals:
+                original = originals[anchor.source_file_id][anchor.byte_start:anchor.byte_end]
+                text = original.decode("utf-8") or context
             else:
-                text = original or context
-            queries.append((text, context))
-        for proposal, match in zip(state.proposals, locate_many_on_pdf(pdf, queries), strict=True):
+                text = context
+            queries.append((order, proposal, (text, context)))
+        queries.sort(key=lambda row: row[0])
+        matches = locate_many_on_pdf(pdf, [q for _, _, q in queries])
+        for (_, proposal, _), match in zip(queries, matches, strict=True):
             proposal.after_pdf_page, proposal.after_pdf_rects, proposal.after_pdf_match_confidence = match
+            proposal.after_pdf_page_rects = match.page_rects
 
     def compile_preview_pdf(
         self, project_id: str, *, mode: Mode = "preview", shared_policy: SharedPolicy = "reject",
@@ -468,6 +596,10 @@ class PaperStudioService:
             state.revised_pdf_sha256 = sha256(data).hexdigest()
             store._put_object(state.revised_pdf_sha256, data)
             state.preview_mode = mode
+            state.rendered_compile_mode = mode
+            state.rendered_proposal_ids = _rendered_ids(patch)
+            state.rendered_input_sha256 = _render_digest(patch)
+            state.revised_pdf_stale = False
             self._locate_revised(state, originals, patch, data)
             with self._lock:
                 saved = self._commit(state, "compile_preview_pdf")
@@ -489,27 +621,47 @@ class PaperStudioService:
         span.pdf_page, span.pdf_rects = a.pdf_page, a.pdf_rects
         return span
 
+    @staticmethod
+    def _refresh_staleness(state: ProjectState, action: str, originals: dict[str, bytes],
+                           accepted: PatchResult | None) -> None:
+        if not state.revised_pdf_sha256 or action in {
+            "compile_preview_pdf", "attach_pdf", "set_reading_status", "acknowledge",
+            "add_dependencies", "add_claims", "remove_claim",
+        }:
+            return
+        mode = state.rendered_compile_mode or state.preview_mode
+        if mode == "preview":
+            if action in {"accept", "reject", "deferred", "batch_decide_proposals"}:
+                return
+            # Decisions leave the compiled preview frozen. Compare custom
+            # wording against the same selection, even after a rejection.
+            rendered = set(state.rendered_proposal_ids)
+            proposals = [
+                p if p.status == "custom" else p.model_copy(update={"status": "accept"})
+                for p in state.proposals if p.id in rendered or p.status == "custom"
+                or (action in {"add_proposals", "regenerate"} and p.status in {"accept", "pending"})
+            ]
+            snapshot = state.model_copy(update={"proposals": proposals})
+            try:
+                accepted = apply_patches(snapshot, originals, shared_policy="all_occurrences")
+            except PatchError:
+                accepted = None
+        state.revised_pdf_stale = (
+            accepted is None or _rendered_ids(accepted) != sorted(state.rendered_proposal_ids)
+            or (state.rendered_input_sha256 is not None and _render_digest(accepted) != state.rendered_input_sha256)
+            or (state.rendered_input_sha256 is None and action in {"custom", "regenerate"})
+        )
+
     def _commit(self, state: ProjectState, action: str, proposal_id: str | None = None) -> ProjectState:
         _check_links(state)
-        stale_preview = state.revised_pdf_sha256 and action in {
-            "add_proposals", "regenerate", "remove_proposal", "reset", "restore", "accept",
-            "reject", "deferred", "custom",
-        }
-        old_pages = state.pdf_pages
-        if stale_preview:
-            state.revised_pdf_sha256 = state.preview_mode = None
-            state.pdf_pages = [page for page in state.pdf_pages if page.side != "after"]
-            for proposal in state.proposals:
-                proposal.after_pdf_page = proposal.after_pdf_match_confidence = None
-                proposal.after_pdf_rects = []
-        state.validation, _ = _evaluate(state, self._originals(state))
+        originals = self._originals(state)
+        state.validation, accepted = _evaluate(state, originals)
+        self._refresh_staleness(state, action, originals, accepted)
         store = self._store(state.project.id)
         with self._lock:
             saved = store.save(
                 state, action=action, proposal_id=proposal_id, expected_version=state.project.version,
             )
-            if stale_preview:
-                self._discard_obsolete_pages(store.project_dir, old_pages, saved)
         return self._with_ledger(saved)
 
     def add_proposals(
@@ -526,6 +678,7 @@ class PaperStudioService:
             p.author_signoff = None  # Only an explicit author decision may grant a waiver.
             p.after_pdf_page = p.after_pdf_match_confidence = None
             p.after_pdf_rects = []
+            p.after_pdf_page_rects = {}
             if not p.source_anchors:
                 p.source_anchors = [op.anchor for op in p.suggested_ops]
             state.proposals.append(p)
@@ -599,8 +752,6 @@ class PaperStudioService:
         self, project_id: str, proposal_id: str, decision: DecisionInput, *,
         expected_version: int | None = None, accept_dependencies: Iterable[str] = (),
     ) -> ProjectState:
-        if decision not in ("accept", "reject", "pending", "deferred"):
-            raise ValueError("Use edit_proposal for a custom decision")
         state = self._current(project_id, expected_version)
         p = _proposal(state, proposal_id)
         # Resolve the entire decision against one revision. A missing ID or
@@ -611,12 +762,44 @@ class PaperStudioService:
             dependency = _proposal(state, dep_id)
             if dependency.status != "custom":
                 dependency.status = "accept"
-        p.status = decision
-        if decision == "pending":
-            p.custom_ops.clear()
-            p.author_signoff = None
+        self._set_decision(p, decision)
         return self._commit(state, "reset" if decision == "pending" else decision, proposal_id)
 
+    @staticmethod
+    def _set_decision(proposal: Proposal, decision: str) -> None:
+        if decision not in get_args(DecisionInput):
+            raise ValueError("Use edit_proposal for a custom decision")
+        proposal.status = decision
+        if decision == "pending":
+            proposal.custom_ops.clear()
+            proposal.author_signoff = None
+
+    def batch_decide_proposals(
+        self, project_id: str, decisions: dict[str, str], *, expected_version: int | None = None,
+    ) -> ProjectState:
+        """Apply and validate a group of decisions as one undoable revision."""
+        state = self._current(project_id, expected_version)
+        if not decisions:
+            return self._with_ledger(state)
+        by_id = {p.id: p for p in state.proposals}
+        for pid, decision in decisions.items():
+            if pid not in by_id:
+                raise KeyError(f"Unknown proposal: {pid}")
+            self._set_decision(by_id[pid], decision)
+        return self._commit(state, "batch_decide_proposals")
+
+    def set_reading_status(
+        self, project_id: str, proposal_id: str, status: ReadingStatus, *,
+        expected_version: int | None = None,
+    ) -> ProjectState:
+        if status not in get_args(ReadingStatus):
+            raise ValueError(f"Unknown reading status: {status}")
+        state = self._current(project_id, expected_version)
+        proposal = _proposal(state, proposal_id)
+        if proposal.reading_status == status:
+            return self._with_ledger(state)
+        proposal.reading_status = status
+        return self._commit(state, "set_reading_status", proposal_id)
 
     def acknowledge_proposal(
         self, project_id: str, proposal_id: str, reason: str, *,
@@ -662,7 +845,11 @@ class PaperStudioService:
                 raise ValueError("A custom edit requires an operation")
         else:
             prior = p.custom_ops if p.status == "custom" else p.suggested_ops
-            if len(prior) == 1 and prior[0].op == "insert":
+            if (p.kind == "merge" and sum(op.op == "replace" for op in prior) == 1
+                    and all(op.op in {"replace", "delete"} for op in prior)):
+                ops = [op.model_copy(update={"new_text": new_text}) if op.op == "replace" else op
+                       for op in prior]
+            elif len(prior) == 1 and prior[0].op == "insert":
                 op = prior[0]
                 ops = [PatchOp(op="insert", anchor=op.anchor, target_anchor=op.target_anchor,
                                new_text=new_text)]

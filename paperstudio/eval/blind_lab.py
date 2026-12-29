@@ -24,7 +24,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 LEAKAGE_PATTERN = re.compile(
-    r"\b(?:v3|v4|paperstudio|paperlab|codex|antigravity|gpt-[456]|gemini|claude|baseline|candidate)\b",
+    r"\b(?:paperstudio|paperlab|codex|antigravity|gpt-[456]|o[13]-|astra|neon|gemini|claude|deepseek|qwen)\b"
+    r"|\\(?:author|thanks)\s*\{",
     re.I,
 )
 
@@ -169,6 +170,14 @@ def _filter_body_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out or nodes
 
 
+def _clean_probe_text(raw: str) -> str:
+    """Render LaTeX prose cleaner for human & blind-reader comprehension (strips TikZ code & layout commands)."""
+    s = re.sub(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}", "[Figure Graphic]", raw)
+    s = re.sub(r"\\(?:label|vspace|hspace|centering|noindent|smallskip|medskip|bigskip)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", "", s)
+    s = re.sub(r"\\(?:textbf|emph|textit|textrm)\{([^{}]+)\}", r"\1", s)
+    return re.sub(r"\n{3,}", "\n\n", s).strip()
+
+
 def generate_probe_bundle(
     title: str,
     nodes: list[dict[str, Any]],
@@ -177,68 +186,100 @@ def generate_probe_bundle(
 ) -> ProbeBundle:
     """Create isolated blind-reader prompt files (inputs/) and moderator answer key (private/)."""
     body_nodes = _filter_body_nodes(nodes)
-    full_text = "\n\n".join(str(n.get("text", "")) for n in body_nodes if n.get("text"))
+    full_text = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes if n.get("text"))
     sha = hashlib.sha256(full_text.encode("utf-8")).hexdigest()
 
-    # Locate abstract, opening, and first key equation/theorem if target_node_id omitted
-    abstract_parts = [n["text"] for n in body_nodes if n.get("type") == "abstract"]
+    # Locate abstract, opening, a distinct prose cut point (P03), and a formula/theorem cut point (P04)
+    abstract_parts = [_clean_probe_text(n["text"]) for n in body_nodes if n.get("type") == "abstract"]
     if not abstract_parts:
         for idx, n in enumerate(body_nodes):
             if "abstract" in str(n.get("title", "")).lower() or "abstract" in str(n.get("text", "")).lower()[:30]:
-                abstract_parts.append(n["text"])
+                abstract_parts.append(_clean_probe_text(n["text"]))
                 if idx + 1 < len(body_nodes) and body_nodes[idx + 1].get("type") == "paragraph":
-                    abstract_parts.append(body_nodes[idx + 1]["text"])
+                    abstract_parts.append(_clean_probe_text(body_nodes[idx + 1]["text"]))
                 break
 
-    target_idx = None
+    formula_idx = None
     if target_node_id:
         for i, n in enumerate(body_nodes):
             if n.get("id") == target_node_id:
-                target_idx = i
+                formula_idx = i
                 break
-    if target_idx is None:
+    if formula_idx is None:
         for i, n in enumerate(body_nodes):
             if n.get("type") in ("equation", "theorem", "proposition", "lemma"):
-                target_idx = i
+                formula_idx = i
                 target_node_id = str(n.get("id", f"node_{i}"))
                 break
-    if target_idx is None and len(body_nodes) >= 3:
-        target_idx = len(body_nodes) // 2
-        target_node_id = str(body_nodes[target_idx].get("id", f"node_{target_idx}"))
+    if formula_idx is None and len(body_nodes) >= 3:
+        formula_idx = len(body_nodes) // 2
+        target_node_id = str(body_nodes[formula_idx].get("id", f"node_{formula_idx}"))
 
-    prefix_nodes = body_nodes[:target_idx] if target_idx is not None else body_nodes[: max(1, len(body_nodes) // 2)]
-    target_node = body_nodes[target_idx] if (target_idx is not None and target_idx < len(body_nodes)) else None
-    prefix_text = "\n\n".join(str(n.get("text", "")) for n in prefix_nodes if n.get("text"))
-    page1_approx = "\n\n".join(str(n.get("text", "")) for n in body_nodes[: min(6, len(body_nodes))] if n.get("text"))
+    # Choose a DISTINCT prose cut point for P03_curiosity_mask (end of Introduction / first major turn)
+    curiosity_idx = None
+    seen_sec = 0
+    for i, n in enumerate(body_nodes):
+        if n.get("type") in ("section", "heading"):
+            seen_sec += 1
+            if seen_sec == 2 and i != formula_idx:
+                curiosity_idx = i
+                break
+    if curiosity_idx is None:
+        curiosity_idx = max(1, min(len(body_nodes) - 1, (formula_idx or 2) - 1))
+
+    curiosity_prefix = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes[:curiosity_idx] if n.get("text"))
+    formula_prefix = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes[: (formula_idx or max(1, len(body_nodes) // 2))] if n.get("text"))
+    target_node = body_nodes[formula_idx] if (formula_idx is not None and formula_idx < len(body_nodes)) else None
+
+    # Approximate page 1 by word budget (~520 words) instead of arbitrary 6-node slice!
+    page1_chunks: list[str] = []
+    p1_words = 0
+    for n in body_nodes:
+        ct = _clean_probe_text(str(n.get("text", "")))
+        if not ct:
+            continue
+        page1_chunks.append(ct)
+        p1_words += len(ct.split())
+        if p1_words >= 480:
+            break
+    page1_approx = "\n\n".join(page1_chunks)
 
     probes = {
         "P01_30s.txt": (
-            f"=== 30秒首印象盲读材料 ===\n标题: {title}\n\n"
+            f"=== 30-Second First-Impression Blind Probe ===\nTitle: {title}\n\n"
             + ("\n\n".join(abstract_parts) if abstract_parts else page1_approx[:1200])
-            + "\n\n[问题] 读完后请收起材料，说明：1) 本文研究什么具体问题？2) 核心结论及前提条件是什么？3) 为什么值得继续读？\n"
+            + "\n\n[Questions] Close the text and answer: 1) What exact problem is studied? 2) What is the core claim & validity condition? 3) Why is it worth reading further?\n"
         ),
         "P02_page1.txt": (
-            f"=== 首页抓手盲读材料 ===\n标题: {title}\n\n{page1_approx}\n\n"
-            "[问题] 读完开头后：1) 你的初始预期是什么？2) 哪一句话让你改变了判断或产生了疑问？3) 你最想立即核实哪项证据？\n"
+            f"=== Page-1 Hook Blind Probe ===\nTitle: {title}\n\n{page1_approx}\n\n"
+            "[Questions] After reading page 1: 1) What did you initially expect? 2) Which sentence shifted your expectation or raised a question? 3) What evidence do you want to verify next?\n"
         ),
         "P03_curiosity_mask.txt": (
-            f"=== 遮下一段盲读材料（截断于目标节点前）===\n标题: {title}\n\n{prefix_text}\n\n"
-            "[已截断] 读到这里，你下一步最想知道什么？请先自由猜测答案方向，再说明你依据的是前文哪条信息。\n"
+            f"=== Masked Next-Section Probe (truncated before Section 2) ===\nTitle: {title}\n\n{curiosity_prefix}\n\n"
+            "[Truncated] What is the #1 question you want answered next? Predict the likely mechanism or obstruction and cite which earlier clue led you there.\n"
         ),
         "P04_formula_mask.txt": (
-            f"=== 遮关键公式/定理盲读材料 ===\n标题: {title}\n\n{prefix_text}\n\n"
-            "[此处隐藏关键公式/定理] 在不看公式的情况下，请写出：1) 接下来要刻画或比较哪两个量？2) 哪些关键变量应当出现在公式里？3) 哪些边界条件不能丢？\n"
+            f"=== Masked Key Formula/Theorem Probe ===\nTitle: {title}\n\n{formula_prefix}\n\n"
+            "[Hidden Formula/Theorem] Without seeing it, write: 1) Which two quantities or tradeoff must the next formula relate? 2) Which variables must appear? 3) Which boundary conditions cannot be dropped?\n"
         ),
         "P05_lunch_retell.txt": (
-            f"=== 全文通读与午饭三句话复述 ===\n标题: {title}\n\n{full_text}\n\n"
-            "[问题] 通读后请合上材料：1) 用 3–4 句话讲给午饭桌上的同行；2) 说出一处你印象最深的公式/例子/图；3) 提出一个回到实验室可以检验、且有可能失败的新问题。\n"
+            f"=== Full Read & 3-Sentence Lunch Retell ===\nTitle: {title}\n\n{full_text}\n\n"
+            "[Questions] Close the paper: 1) Explain the core discovery to a colleague at lunch in 3-4 sentences; 2) Name the single most memorable formula, example, or figure; 3) Pose one falsifiable follow-up experiment for the lab.\n"
         ),
         "P06_delayed_recall_HUMAN_ONLY.txt": (
-            "=== 48–72小时延迟记忆回访模板（严禁由 AI 模型代填）===\n"
-            "指导语：请同一位已参与过 P05 的真人读者，在间隔 48–72 小时且不重新翻阅原稿的前提下口述或写下：\n"
-            "1. 你现在还记得这篇论文最重要的科学发现是什么？\n"
-            "2. 你还记得哪条必须保留的成立条件或失效边界？\n"
-            "3. 你还会想继续追问或验证什么问题？\n"
+            "=== 48-72h Delayed Recall (STRICTLY HUMAN ONLY — NEVER AI-FILLED) ===\n"
+            "Instructions: Ask the same human reader from P05 after 48-72 hours without re-reading:\n"
+            "1. What core scientific discovery do you still remember?\n"
+            "2. Which validity condition or failure boundary do you still recall?\n"
+            "3. What follow-up question would you test?\n"
+        ),
+        "P07_structural_reconstruction.txt": (
+            f"=== Structural Comprehension & Falsification Probe (Anti-Verbosity Bias) ===\nTitle: {title}\n\n{full_text}\n\n"
+            "[Questions — answer strictly from the text without guessing]:\n"
+            "1) State the minimal generating principle in <= 2 sentences.\n"
+            "2) Name ONE exact hypothesis/assumption whose removal invalidates the main claim.\n"
+            "3) Which experiment/proof step rules out which competing explanation?\n"
+            "4) Name ONE honest limitation or failure regime explicitly acknowledged by the paper.\n"
         ),
     }
 
@@ -407,10 +448,11 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
             if rtype not in ("human", "model", "self"):
                 hard_errors.append({"row": row_num, "error": f"Invalid reader_type: {rtype}"})
                 continue
-            if delay and rtype != "human":
+            if (delay or "p06" in item_id.lower() or "delayed_recall" in item_id.lower()) and rtype != "human":
                 hard_errors.append({
                     "row": row_num,
-                    "error": "Forbidden: non-human reader cannot record delayed recall hours.",
+                    "item_id": item_id,
+                    "error": "Forbidden: non-human reader cannot submit P06 delayed recall or delayed recall hours.",
                 })
                 continue
             if af not in ("pass", "fail") or bf not in ("pass", "fail"):
@@ -602,8 +644,11 @@ def score_bidirectional_blind_panel(
         dmap = directions[d]  # {"X": "original"|"revised", "Y": "revised"|"original"}
         x_side = dmap["X"]
         y_side = dmap["Y"]
-        x_pass = bool(j.get("x_factual_pass", True))
-        y_pass = bool(j.get("y_factual_pass", True))
+        # Fail-closed factual verification: missing factual_pass NEVER defaults to True!
+        raw_x_pass = j.get("x_factual_pass")
+        raw_y_pass = j.get("y_factual_pass")
+        x_pass = bool(raw_x_pass) if raw_x_pass is not None else False
+        y_pass = bool(raw_y_pass) if raw_y_pass is not None else False
         raw_winner = str(j.get("overall_winner", "TIE")).upper().strip()
 
         # Enforce Factual-Error-First Veto!
@@ -678,6 +723,7 @@ def score_bidirectional_blind_panel(
         "revised_consistent_win": 0,
         "revised_lean": 0,
         "tie_consistent": 0,
+        "both_vetoed_neither": 0,
         "original_lean": 0,
         "original_consistent_win": 0,
         "position_flip_inconclusive": 0,
@@ -700,6 +746,8 @@ def score_bidirectional_blind_panel(
                 status = "original_lean"
             elif fw == "TIE" and sw == "TIE":
                 status = "tie_consistent"
+            elif fw == "NEITHER" and sw == "NEITHER":
+                status = "both_vetoed_neither"
             else:
                 status = "position_flip_inconclusive"
         counts[status] += 1
@@ -711,7 +759,7 @@ def score_bidirectional_blind_panel(
             "forward_winner": fwd["resolved_winner"] if fwd else None,
             "swapped_winner": swp["resolved_winner"] if swp else None,
             "bidirectional_verdict": status,
-            "revised_factual_pass_both": bool((fwd or {}).get("revised_factual_pass", True) and (swp or {}).get("revised_factual_pass", True)),
+            "revised_factual_pass_both": bool(fwd and swp and fwd.get("revised_factual_pass", False) and swp.get("revised_factual_pass", False)),
             "summary_zh": (fwd or swp or {}).get("key_rationale_zh", ""),
             "remaining_flaws_zh": " / ".join(
                 dict.fromkeys(x for x in ((fwd or {}).get("remaining_flaws_zh", ""), (swp or {}).get("remaining_flaws_zh", "")) if x)
@@ -735,18 +783,20 @@ def score_bidirectional_blind_panel(
                 "delta": round(rm - om, 2),
             })
 
-    # Per-model summary (Astra 6.3 vs Gemini Neon)
+    # Per-model summary (strictly separates NEITHER from ties!)
     by_model: dict[str, dict[str, Any]] = {}
     for u in unblinded:
         mb = by_model.setdefault(
             u["model_family"],
-            {"total_judgments": 0, "revised_wins": 0, "original_wins": 0, "ties": 0, "revised_factual_fails": 0},
+            {"total_judgments": 0, "revised_wins": 0, "original_wins": 0, "ties": 0, "neither": 0, "revised_factual_fails": 0},
         )
         mb["total_judgments"] += 1
         if u["resolved_winner"] == "revised":
             mb["revised_wins"] += 1
         elif u["resolved_winner"] == "original":
             mb["original_wins"] += 1
+        elif u["resolved_winner"] == "NEITHER":
+            mb["neither"] += 1
         else:
             mb["ties"] += 1
         if not u["revised_factual_pass"]:

@@ -44,18 +44,27 @@ interface ProtectedSpan {
   start: number;
   end: number;
   isDisplayMath: boolean;
+  isCodeOrFigure?: boolean;
 }
 
-/** Find indivisible LaTeX math, macro-argument, citation, and environment spans so sentence splitting never breaks syntax. */
+/** Find indivisible LaTeX math, macro-argument, citation, footnote, comment, and environment spans so sentence splitting never breaks syntax. */
 function findProtectedSpans(text: string): ProtectedSpan[] {
   const spans: ProtectedSpan[] = [];
   const n = text.length;
   let i = 0;
 
   while (i < n) {
-    // Display environments: \begin{equation|align|gather|multline|alignat|flalign|displaymath}...
+    // LaTeX line comment % ... (not escaped \%)
+    if (text[i] === '%' && (i === 0 || text[i - 1] !== '\\')) {
+      const nl = text.indexOf('\n', i);
+      const end = nl >= 0 ? nl : n;
+      spans.push({ start: i, end, isDisplayMath: false });
+      i = end;
+      continue;
+    }
+    // Display environments: distinguish genuine display math vs TikZ/tabular code (NEVER feed TikZ to KaTeX!)
     if (text.startsWith('\\begin{', i)) {
-      const envMatch = /^\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|alignat\*?|flalign\*?|displaymath|eqnarray\*?|tikzpicture|tabular)\}/.exec(
+      const envMatch = /^\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|alignat\*?|flalign\*?|displaymath|eqnarray\*?|tikzpicture|tabular\*?)\}/.exec(
         text.slice(i),
       );
       if (envMatch) {
@@ -63,7 +72,8 @@ function findProtectedSpans(text: string): ProtectedSpan[] {
         const endToken = `\\end{${envName}}`;
         const endIdx = text.indexOf(endToken, i + envMatch[0].length);
         const end = endIdx >= 0 ? endIdx + endToken.length : n;
-        spans.push({ start: i, end, isDisplayMath: true });
+        const isCodeFig = envName === 'tikzpicture' || envName.startsWith('tabular');
+        spans.push({ start: i, end, isDisplayMath: !isCodeFig, isCodeOrFigure: isCodeFig });
         i = end;
         continue;
       }
@@ -102,11 +112,12 @@ function findProtectedSpans(text: string): ProtectedSpan[] {
       i = end;
       continue;
     }
-    // Protect \cite{...}, \ref{...}, \eqref{...}, \cref{...}, \label{...}, \url{...}
+    // Protect \cite{...}, \ref{...}, \footnote{...}, \emph{...}, \textbf{...}, \caption{...}, \url{...}
     if (text[i] === '\\') {
-      const cmdMatch = /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:eq|c|C|auto|page|name|v)?ref|label|url|href)\*?(?:\[[^\]]*\])*\{/.exec(
-        text.slice(i),
-      );
+      const cmdMatch =
+        /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:eq|c|C|auto|page|name|v)?ref|label|url|href|footnote|emph|textbf|textit|textsc|caption)\*?(?:\[[^\]]*\])*\{/.exec(
+          text.slice(i),
+        );
       if (cmdMatch) {
         let depth = 1;
         let j = i + cmdMatch[0].length;
@@ -151,10 +162,10 @@ export function splitSemanticSentences(raw: string): Array<{ text: string; isDis
   while (i < n) {
     const sp = insideSpan(i);
     if (sp) {
-      if (sp.isDisplayMath) {
+      if (sp.isDisplayMath || sp.isCodeOrFigure) {
         flushProse(sp.start);
-        const mathPiece = text.slice(sp.start, sp.end).trim();
-        if (mathPiece) segments.push({ text: mathPiece, isDisplayMath: true });
+        const piece = text.slice(sp.start, sp.end).trim();
+        if (piece) segments.push({ text: piece, isDisplayMath: sp.isDisplayMath });
         cursor = sp.end;
       }
       i = sp.end;
@@ -192,10 +203,11 @@ export function splitSemanticSentences(raw: string): Array<{ text: string; isDis
       while (end < n && /['"”’)\]]/.test(text[end])) end++;
       const atBoundary = end >= n || /\s/.test(text[end]);
       if (atBoundary) {
-        // Check abbreviations like e.g., Fig., Thm., initial "A."
+        // Check abbreviations like (Fig. 1), (e.g., foo), (Sec. 2) — strip leading opening parens/brackets!
         const preceding = text.slice(Math.max(cursor, i - 14), i + 1);
-        const lastToken = preceding.split(/\s+/).pop()?.toLowerCase() ?? '';
-        const isInitial = ch === '.' && /(?:^|\s)[A-Z]\.$/.test(preceding);
+        const rawLastToken = preceding.split(/\s+/).pop()?.toLowerCase() ?? '';
+        const lastToken = rawLastToken.replace(/^[([{"'“‘]+/, '');
+        const isInitial = ch === '.' && /(?:^|[\s([{"'])[A-Z]\.$/.test(preceding);
         const isEllipsis = ch === '.' && text[i + 1] === '.';
         if (!ABBREVIATIONS.has(lastToken) && !isInitial && !isEllipsis) {
           flushProse(end);
@@ -266,8 +278,9 @@ function extractSharedClauseContext(
   // Never slice inside formulas or very short sentences
   if (orig.length < 48 || rev.length < 48) return null;
 
-  // Tokenize keeping whitespace chunks AND keeping $...$ / \cmd{...} atomic!
-  const atomicRe = /\$\$[\s\S]*?\$\$|\$(?:[^$\\]|\\.)+\$|\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?|\S+|\s+/g;
+  // Tokenize keeping whitespace chunks AND keeping $...$, \(...\), \cmd{...} atomic!
+  const atomicRe =
+    /\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$(?:[^$\\]|\\.)+\$|\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?|\S+|\s+/g;
   const a = orig.match(atomicRe) ?? [];
   const b = rev.match(atomicRe) ?? [];
   if (a.length < 8 || b.length < 8) return null;

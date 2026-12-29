@@ -110,6 +110,21 @@ class ProbeReq(BaseModel):
     out_dir: str | None = None
 
 
+class BatchDecideReq(BaseModel):
+    decisions: dict[str, Literal["accept", "reject", "deferred", "pending"]] = Field(default_factory=dict)
+    accept_all_pass: bool = False
+    expected_version: int | None = None
+
+
+class ReadingStatusReq(BaseModel):
+    reading_status: Literal["unread", "reviewed", "question", "discuss_external"]
+
+
+class UpdateDiagnosisPlanReq(BaseModel):
+    approved_issue_ids: list[str] | None = None
+    issues: list[dict[str, Any]] | None = None
+
+
 class CitationVerifyReq(BaseModel):
     online: bool = False
     max_online: int = 50
@@ -206,22 +221,36 @@ def _detect_environment() -> dict[str, Any]:
     }
 
 
-def _find_tex_entrypoint(extract_dir: Path) -> Path:
-    """Locate the main .tex file inside an uploaded ZIP bundle."""
+def _find_tex_entrypoint(extract_dir: Path, preferred: str | None = None) -> Path:
+    """Locate the main .tex file inside an uploaded ZIP bundle (never choosing appendix/supplement over main.tex)."""
     tex_files = sorted(extract_dir.rglob("*.tex"))
     if not tex_files:
         md_files = sorted(extract_dir.rglob("*.md"))
         if md_files:
             return md_files[0]
-        raise ValueError("压缩包中未找到 .tex 或 .md 文件")
-    for tf in tex_files:
+        raise ValueError("No .tex or .md file found in ZIP archive")
+    if preferred:
+        pref_norm = preferred.replace("\\", "/").lstrip("/")
+        for tf in tex_files:
+            rel = tf.relative_to(extract_dir).as_posix()
+            if rel == pref_norm or tf.name == Path(pref_norm).name:
+                return tf
+
+    def _rank(tf: Path) -> tuple[int, int, str]:
+        stem = tf.stem.lower()
+        rel_depth = len(tf.relative_to(extract_dir).parts)
+        has_doc = False
         try:
             content = tf.read_text(encoding="utf-8", errors="ignore")
-            if "\\documentclass" in content and "\\begin{document}" in content:
-                return tf
+            has_doc = "\\documentclass" in content and "\\begin{document}" in content
         except Exception:
-            continue
-    return tex_files[0]
+            has_doc = False
+        is_aux = any(k in stem for k in ("appendix", "supp", "supplement", "rebuttal", "response", "cover", "checklist"))
+        is_main = stem in ("main", "paper", "manuscript", "root", "article")
+        # Lowest tuple wins: real document first, main/paper name first, non-auxiliary before aux, shallower path first
+        return (0 if has_doc else 1, 0 if is_main else (2 if is_aux else 1), rel_depth, tf.as_posix())
+
+    return min(tex_files, key=_rank)
 
 
 def render_review_markdown(
@@ -776,12 +805,13 @@ def create_app(
         compare_file: UploadFile | None = File(None),
         companion_pdf: UploadFile | None = File(None),
         name: str | None = Form(None),
+        entrypoint: str | None = Form(None),
     ) -> dict[str, Any]:
         """Upload a .tex, .md, .txt, .pdf, or multi-file LaTeX .zip directly in browser."""
         filename = Path(file.filename or "manuscript.md").name
         suffix = Path(filename).suffix.lower()
         if suffix not in (".tex", ".md", ".txt", ".pdf", ".zip"):
-            raise HTTPException(status_code=400, detail=f"不支持的文件格式: {suffix}（支持 .tex/.md/.txt/.pdf/.zip）")
+            raise HTTPException(status_code=400, detail=f"Unsupported file format: {suffix} (expected .tex/.md/.txt/.pdf/.zip)")
 
         staging = Path(tempfile.mkdtemp(prefix="paperstudio-upload-", dir=str(work_dir)))
         saved_path = staging / filename
@@ -805,10 +835,10 @@ def create_app(
                 for member in zf.infolist():
                     dest = (extract_dir / member.filename).resolve()
                     if not str(dest).startswith(str(extract_dir.resolve())):
-                        raise HTTPException(status_code=400, detail="压缩包包含非法路径穿越")
+                        raise HTTPException(status_code=400, detail="ZIP archive contains illegal path traversal")
                 zf.extractall(extract_dir)
             try:
-                entry_path = _find_tex_entrypoint(extract_dir)
+                entry_path = _find_tex_entrypoint(extract_dir, preferred=entrypoint)
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
             if companion_saved is None:
@@ -944,9 +974,24 @@ def create_app(
                 ((analysis or {}).get("narrative") or {}).get("detected_paper_type")
                 or "overall"
             )
+            p_dom = (
+                ((analysis or {}).get("narrative") or {}).get("detected_domain")
+                or ""
+            )
             pdf_dir = Path(st.project.project_dir) / "artifacts" / "pdf"
             before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
-            after_pdf = next((p for p in (pdf_dir / "after_preview.pdf", pdf_dir / "after_accepted.pdf") if p.is_file()), None)
+            after_pdf = next(
+                (
+                    p
+                    for p in (
+                        pdf_dir / "revised.pdf",
+                        pdf_dir / "after_preview.pdf",
+                        pdf_dir / "after_accepted.pdf",
+                    )
+                    if p.is_file()
+                ),
+                None,
+            )
             revised_nodes = None
             if mv_prev_for_audit and st.proposals:
                 by_id = {b.node_id: b.text for b in mv_prev_for_audit.blocks}
@@ -954,6 +999,7 @@ def create_app(
             best_paper_audit_dict = audit_against_best_paper_standard(
                 st.nodes,
                 paper_type=p_type,
+                domain=p_dom,
                 pdf_path=before_pdf,
                 revised_nodes=revised_nodes,
                 revised_pdf_path=after_pdf,
@@ -1017,14 +1063,17 @@ def create_app(
         return mv.model_dump(mode="json")
 
     @app.get("/api/projects/{project_id}/render/{filename}")
-    def get_rendered_image(project_id: str, filename: str) -> FileResponse:
+    def get_rendered_image(project_id: str, filename: str) -> Response:
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
         safe_name = Path(filename).name
         target = Path(st.project.project_dir) / "artifacts" / "render" / safe_name
         if not target.is_file():
             raise HTTPException(status_code=404, detail="渲染页面不存在")
-        return FileResponse(str(target), headers={"Cache-Control": "no-store"})
+        ext = target.suffix.lower()
+        media = "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg") else "image/webp"
+        raw = target.read_bytes()
+        return Response(content=raw, media_type=media, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/projects/{project_id}/compile-pdf")
     def compile_preview_pdf(
@@ -1075,11 +1124,18 @@ def create_app(
             "endpoint": provider.endpoint,
         }
 
+    def _enforce_offline_privacy(cfg: AnalysisConfig) -> AnalysisConfig:
+        """Hard privacy boundary: offline mode can NEVER invoke an external peer harness."""
+        if cfg.provider == "offline":
+            return cfg.model_copy(update={"peer_provider": "none", "peer_model": "", "review_harness_mode": "single_harness"})
+        return cfg
+
     @app.post("/api/projects/{project_id}/analyze")
     def analyze_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
         _ensure_loaded(project_id)
+        safe_cfg = _enforce_offline_privacy(cfg)
         try:
-            outcome = pipeline.run(svc, project_id, cfg)
+            outcome = pipeline.run(svc, project_id, safe_cfg)
             return outcome.model_dump(mode="json")
         except ConsentRequired as exc:
             raise HTTPException(
@@ -1094,9 +1150,87 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.post("/api/projects/{project_id}/diagnose")
+    def diagnose_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+        """Explicit Gate-1 Diagnosis-Only endpoint (lists macro + micro issues for approval BEFORE editing)."""
+        _ensure_loaded(project_id)
+        safe_cfg = _enforce_offline_privacy(cfg).model_copy(update={"workflow_stage": "diagnose_only"})
+        try:
+            outcome = pipeline.run(svc, project_id, safe_cfg)
+            return outcome.model_dump(mode="json")
+        except ConsentRequired as exc:
+            raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)})
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail={"code": "provider_error", "message": str(exc)})
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.put("/api/projects/{project_id}/diagnosis-plan")
+    def update_diagnosis_plan(project_id: str, req: UpdateDiagnosisPlanReq) -> dict[str, Any]:
+        """Save user's Gate-1 issue approval selections directly from Web Studio."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        pdir = Path(st.project.project_dir)
+        plan_path = pdir / "artifacts" / "analysis" / "diagnosis_plan.json"
+        plan = PaperAnalysisPipeline.load_diagnosis_plan(pdir) or {
+            "workflow_stage": "diagnose_only",
+            "approval_status": "approved_by_user",
+            "issues": [],
+        }
+        if req.issues is not None:
+            plan["issues"] = req.issues
+        if req.approved_issue_ids is not None:
+            allowed = set(req.approved_issue_ids)
+            for it in plan.get("issues", []):
+                if isinstance(it, dict):
+                    iid = str(it.get("issue_id", ""))
+                    it["approved"] = iid in allowed
+                    it["status"] = "approved" if it["approved"] else "skipped"
+        plan["approval_status"] = "approved_by_user"
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"diagnosis_plan": plan}
+
+    @app.post("/api/projects/{project_id}/diagnosis-plan/import")
+    async def import_diagnosis_plan(project_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+        """Import an externally discussed & approved `01_APPROVAL_PLAN.json` into the current project."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        raw = await file.read()
+        try:
+            plan = json.loads(raw.decode("utf-8"))
+            if not isinstance(plan, dict) or not isinstance(plan.get("issues"), list):
+                raise ValueError("Invalid diagnosis plan JSON: missing 'issues' list")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid approval plan JSON: {exc}")
+        plan["approval_status"] = "approved_by_user"
+        pdir = Path(st.project.project_dir)
+        plan_path = pdir / "artifacts" / "analysis" / "diagnosis_plan.json"
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"diagnosis_plan": plan}
+
+    @app.post("/api/projects/{project_id}/score-edits")
+    def score_edits_route(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+        """Trigger Gate-3 independent per-edit scoring (1 or 2 harnesses) directly from Web Studio."""
+        _ensure_loaded(project_id)
+        safe_cfg = _enforce_offline_privacy(cfg)
+        if safe_cfg.provider == "offline":
+            raise HTTPException(status_code=400, detail="Independent per-edit scoring requires an LLM provider (not offline).")
+        try:
+            scores = pipeline.score_edits_independently(svc, project_id, safe_cfg)
+            return {"per_edit_scores": scores}
+        except ConsentRequired as exc:
+            raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)})
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail={"code": "provider_error", "message": str(exc)})
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.post("/api/projects/{project_id}/analyze/stream")
     async def analyze_project_stream(project_id: str, cfg: AnalysisConfig) -> StreamingResponse:
         _ensure_loaded(project_id)
+        safe_cfg = _enforce_offline_privacy(cfg)
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
@@ -1107,7 +1241,7 @@ def create_app(
 
         def worker() -> None:
             try:
-                outcome = pipeline.run(svc, project_id, cfg, on_progress=on_prog)
+                outcome = pipeline.run(svc, project_id, safe_cfg, on_progress=on_prog)
                 loop.call_soon_threadsafe(
                     queue.put_nowait, {"event": "complete", "outcome": outcome.model_dump(mode="json")}
                 )
@@ -1138,6 +1272,95 @@ def create_app(
     # ------------------------------------------------------------------
     # Review Decisions, Custom Edit, Reset, Regenerate, Undo/Redo, Restore
     # ------------------------------------------------------------------
+
+    @app.post("/api/projects/{project_id}/proposals/batch-decide")
+    def batch_decide_proposals_route(project_id: str, req: BatchDecideReq) -> dict[str, Any]:
+        """Batch accept/reject/defer proposals (including one-click 'Accept all PASS actionable edits')."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        decisions = dict(req.decisions)
+        if req.accept_all_pass:
+            for p in st.proposals:
+                if p.kind in ("keep", "scientific_gap") or not (p.suggested_ops or p.custom_ops):
+                    continue
+                if p.status != "pending":
+                    continue
+                has_block = any(c.status == "BLOCK" for c in (p.guard_checks or []))
+                if not has_block:
+                    decisions[p.id] = "accept"
+        if not decisions:
+            return {"state": st.model_dump(mode="json"), "updated_count": 0}
+        try:
+            if hasattr(svc, "batch_decide_proposals"):
+                new_st = svc.batch_decide_proposals(project_id, decisions, expected_version=req.expected_version)
+            else:
+                new_st = st
+                for pid, dec in decisions.items():
+                    new_st = svc.decide_proposal(project_id, pid, dec)
+            return {"state": new_st.model_dump(mode="json"), "updated_count": len(decisions)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/proposals/{proposal_id}/reading-status")
+    def set_reading_status_route(project_id: str, proposal_id: str, req: ReadingStatusReq) -> dict[str, Any]:
+        """Persist researcher reading progress ('unread' | 'reviewed' | 'question' | 'discuss_external')."""
+        _ensure_loaded(project_id)
+        try:
+            if hasattr(svc, "set_reading_status"):
+                st = svc.set_reading_status(project_id, proposal_id, req.reading_status)
+                return {"state": st.model_dump(mode="json")}
+            # Graceful fallback persisted in project artifact sidecar if service method not yet registered
+            st = svc.get_state(project_id)
+            rs_path = Path(st.project.project_dir) / "artifacts" / "analysis" / "reading_status.json"
+            rs_path.parent.mkdir(parents=True, exist_ok=True)
+            rs_map = json.loads(rs_path.read_text(encoding="utf-8")) if rs_path.is_file() else {}
+            rs_map[proposal_id] = req.reading_status
+            rs_path.write_text(json.dumps(rs_map, ensure_ascii=False, indent=2), encoding="utf-8")
+            return {"state": st.model_dump(mode="json"), "reading_status_map": rs_map}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/sync-source")
+    async def sync_external_source_route(
+        project_id: str,
+        file: UploadFile = File(...),
+        relative_path: str | None = Form(None),
+    ) -> dict[str, Any]:
+        """Re-sync an externally edited .tex/.md file back into the SAME project (no orphan projects!)."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        raw_bytes = await file.read()
+        target_rel = (relative_path or st.project.entrypoint).replace("\\", "/").lstrip("/")
+        if hasattr(svc, "sync_external_source"):
+            try:
+                new_st = svc.sync_external_source(project_id, {target_rel: raw_bytes})
+                return {"state": new_st.model_dump(mode="json"), "synced_path": target_rel}
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=501, detail="External source sync requires core service v7.0")
+
+    @app.get("/api/projects/{project_id}/export-preflight")
+    def export_preflight(project_id: str) -> dict[str, Any]:
+        """Return exact accepted/pending/blocked counts BEFORE export so users never silently export 0 edits."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        actionable = [p for p in st.proposals if p.kind not in ("keep", "scientific_gap") and (p.suggested_ops or p.custom_ops)]
+        accepted = [p for p in actionable if p.status in ("accept", "custom")]
+        pending = [p for p in actionable if p.status == "pending"]
+        rejected = [p for p in actionable if p.status == "reject"]
+        deferred = [p for p in actionable if p.status == "deferred"]
+        blocked_accepted = [p for p in accepted if any(c.status == "BLOCK" for c in (p.guard_checks or []))]
+        return {
+            "total_proposals": len(st.proposals),
+            "actionable_count": len(actionable),
+            "accepted_count": len(accepted),
+            "pending_count": len(pending),
+            "rejected_count": len(rejected),
+            "deferred_count": len(deferred),
+            "blocked_accepted_count": len(blocked_accepted),
+            "has_changes": len(accepted) > 0,
+            "validation_status": st.validation.status if st.validation else "PASS",
+        }
 
     @app.post("/api/projects/{project_id}/proposals/{proposal_id}/decide")
     def decide(project_id: str, proposal_id: str, req: DecideReq) -> dict[str, Any]:
@@ -1274,7 +1497,9 @@ def create_app(
                     encoding="utf-8",
                 )
             data = res.model_dump(mode="json")
-            data["report_html_path"] = str(report_path) if (report_path and report_path.is_file()) else None
+            report_str = str(report_path) if (report_path and report_path.is_file()) else None
+            data["report_html_path"] = report_str
+            data["html_report"] = report_str
             return data
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1344,19 +1569,24 @@ def create_app(
         buf = io.BytesIO()
         pdir = Path(st.project.project_dir)
 
-        # Build unified diff between original files and merged preview/accepted files
+        # Build unified diff ONLY on text files, while preserving RAW untouched bytes for all binary assets!
+        _TEXT_EXTS = {".tex", ".ltx", ".sty", ".cls", ".bib", ".bst", ".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml"}
         diff_chunks: list[str] = []
-        orig_by_path: dict[str, str] = {}
+        orig_bytes_by_path: dict[str, bytes] = {}
+        orig_text_by_path: dict[str, str] = {}
         for sf in st.files:
             for obj_p in (pdir / "objects" / "sha256" / sf.sha256, pdir / "objects" / sf.sha256):
                 if obj_p.is_file():
                     try:
-                        orig_by_path[sf.path] = obj_p.read_bytes().decode("utf-8", errors="replace")
+                        raw_b = obj_p.read_bytes()
+                        orig_bytes_by_path[sf.path] = raw_b
+                        if Path(sf.path).suffix.lower() in _TEXT_EXTS or (sf.media_type or "").startswith("text/"):
+                            orig_text_by_path[sf.path] = raw_b.decode("utf-8", errors="replace")
                     except OSError:
                         pass
                     break
         for rel_path, new_text in sorted(mv.files.items()):
-            old_text = orig_by_path.get(rel_path, "")
+            old_text = orig_text_by_path.get(rel_path, "")
             if old_text != new_text:
                 ud = difflib.unified_diff(
                     old_text.splitlines(keepends=True),
@@ -1386,10 +1616,16 @@ def create_app(
                     indent=2,
                 ).encode("utf-8"),
             )
-            for rel_path, old_text in sorted(orig_by_path.items()):
+            for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
                 clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
                 if ".." not in Path(clean_rel).parts:
-                    zf.writestr(f"original_manuscript/{clean_rel}", old_text.encode("utf-8"))
+                    zf.writestr(f"original_manuscript/{clean_rel}", raw_b)
+            # Also copy untouched binary assets into revised_manuscript/ so revised_manuscript compiles standalone!
+            for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
+                if rel_path not in mv.files:
+                    clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
+                    if ".." not in Path(clean_rel).parts:
+                        zf.writestr(f"revised_manuscript/{clean_rel}", raw_b)
             for rel_path, new_text in sorted(mv.files.items()):
                 clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
                 if ".." not in Path(clean_rel).parts:
@@ -1397,15 +1633,17 @@ def create_app(
             per_edit_p = pdir / "artifacts" / "analysis" / "per_edit_scores.json"
             if per_edit_p.is_file():
                 zf.write(per_edit_p, "per_edit_independent_scores.json")
-            std_md = Path(__file__).resolve().parent.parent.parent / "BEST_PAPER_WRITING_STANDARD.zh-CN.md"
-            if std_md.is_file():
-                zf.write(std_md, "BEST_PAPER_WRITING_STANDARD.zh-CN.md")
+            for std_name in ("BEST_PAPER_WRITING_STANDARD.md", "BEST_PAPER_WRITING_STANDARD.zh-CN.md"):
+                std_md = Path(__file__).resolve().parent.parent.parent / std_name
+                if std_md.is_file():
+                    zf.write(std_md, std_name)
             blind_p = pdir / "artifacts" / "blind" / "bidirectional_report.json"
             if blind_p.is_file():
                 zf.write(blind_p, "bidirectional_blind_review.json")
             for pdf_rel, arc_name in (
                 (pdir / "artifacts" / "pdf" / "before.pdf", "pdfs/original.pdf"),
                 (pdir / "artifacts" / "pdf" / "original.pdf", "pdfs/original.pdf"),
+                (pdir / "artifacts" / "pdf" / "revised.pdf", f"pdfs/revised_{mode}.pdf"),
                 (pdir / "artifacts" / "pdf" / f"after_{mode}.pdf", f"pdfs/revised_{mode}.pdf"),
                 (pdir / "artifacts" / "pdf" / "after_preview.pdf", "pdfs/revised_preview.pdf"),
             ):
@@ -1427,10 +1665,12 @@ def create_app(
         pdir = Path(st.project.project_dir)
         plan = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
         if not plan:
-            # Synthesize structured approval checklist from current proposals/findings
+            # Honest provenance: never pretend already-generated edits came from a Gate-1 diagnose-only run!
+            has_edits = any(bool(p.get("suggested_ops")) for p in st_dict.get("proposals", []))
             plan = {
-                "workflow_stage": "diagnose_only",
-                "approval_status": "pending_user_approval",
+                "workflow_stage": "synthesized_from_existing_proposals" if has_edits else "diagnose_only",
+                "is_pre_edit_plan": not has_edits,
+                "approval_status": "already_has_proposals" if has_edits else "pending_user_approval",
                 "executive_summary_zh": ((analysis or {}).get("narrative") or {}).get("reader_journey_summary", ""),
                 "issues": [
                     {

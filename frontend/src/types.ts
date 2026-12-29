@@ -1,6 +1,7 @@
 export type CheckStatus = 'PASS' | 'WARN' | 'BLOCK';
 export type GuardStatus = CheckStatus | 'UNVERIFIED';
 export type Decision = 'pending' | 'accept' | 'reject' | 'custom' | 'deferred';
+export type ReadingStatus = 'unread' | 'reviewed' | 'question' | 'discuss_external';
 export type ProposalKind =
   | 'replace'
   | 'insert'
@@ -88,6 +89,9 @@ export interface Proposal {
   issue_dimension?: string;
   scientific_charm_hook?: string;
   what_changed_summary?: string;
+  bundle_id?: string | null;
+  reading_status?: ReadingStatus;
+  match_confidence?: 'exact' | 'approximate' | 'unmatched' | null;
   category: string;
   severity: string;
   evidence_source: 'computed' | 'model' | 'author' | 'human';
@@ -174,6 +178,9 @@ export interface ProjectState {
   validation: ValidationReport | null;
   can_undo: boolean;
   can_redo: boolean;
+  revised_pdf_stale?: boolean;
+  rendered_proposal_ids?: string[];
+  rendered_compile_mode?: 'preview' | 'accepted' | null;
 }
 
 export interface SweepSegment {
@@ -317,7 +324,7 @@ export interface AnalysisArtifact {
     figure_images_inspected?: number;
     semantic_audit_by_proposal?: Record<
       string,
-      { proposal_id: string; verdict: string; explanation: string; missing_condition: string }
+      { proposal_id: string; verdict: string; explanation: string; missing_condition: string; overall_edit_score?: number }
     >;
   };
   warnings: string[];
@@ -379,29 +386,65 @@ export interface CitationAuditReport {
   warnings: string[];
 }
 
+export interface ScientificCraftLaw {
+  id: string;
+  rank?: number;
+  title_en?: string;
+  title_zh?: string;
+  rule_en?: string;
+  rule_zh?: string;
+  classic_anchors?: string[];
+  name_en?: string;
+  name_zh?: string;
+  principle_en?: string;
+  principle_zh?: string;
+  diagnostic_test_en?: string;
+  diagnostic_test_zh?: string;
+  counter_example_en?: string;
+  when_to_break_en?: string;
+  when_to_break_zh?: string;
+}
+
+export interface DiscriminativeMetricRow {
+  metric: string;
+  label_en?: string;
+  label_zh?: string;
+  classics_median: number | null;
+  controls_median: number | null;
+  cliffs_delta: number | null;
+  effect_size?: string;
+  direction?: string;
+  interpretation_en?: string;
+  interpretation_zh?: string;
+}
+
 export interface BestPaperMetricComparison {
   key: string;
   label_zh: string;
+  label_en?: string;
   category: 'intro' | 'curiosity' | 'visual' | 'rhythm' | string;
   unit: string;
   polarity: string;
   user_value: number | null;
   revised_value?: number | null;
-  revised_status?: 'in_band' | 'above_band' | 'below_band' | 'missing' | null;
+  revised_status?: 'strong' | 'in_band' | 'above_band' | 'below_band' | 'missing' | null;
   target_q10: number | null;
   target_q25: number | null;
   target_median: number | null;
   target_q75: number | null;
   target_q90: number | null;
-  status: 'in_band' | 'above_band' | 'below_band' | 'missing';
+  status: 'strong' | 'in_band' | 'above_band' | 'below_band' | 'missing';
   diagnosis_zh: string;
+  diagnosis_en?: string;
   action_zh: string;
+  action_en?: string;
 }
 
 export interface BestPaperAuditReport {
   evidence_source: string;
   matched_group: string;
   matched_group_label_zh: string;
+  matched_group_label_en?: string;
   benchmark_sample_n: number;
   overall_sample_n: number;
   benchmark_available: boolean;
@@ -425,6 +468,7 @@ export interface BestPaperAuditReport {
   intro_slot_comparison: Array<{
     slot: string;
     label_zh: string;
+    label_en?: string;
     user_pct: number;
     user_words: number;
     revised_pct?: number | null;
@@ -436,6 +480,7 @@ export interface BestPaperAuditReport {
   act_tension_comparison: Array<{
     act: number;
     label_zh: string;
+    label_en?: string;
     words: number;
     tension_per_1k: number;
     revised_tension_per_1k?: number | null;
@@ -495,18 +540,31 @@ export interface BestPaperAuditReport {
     id: string;
     dimension: string;
     title_zh: string;
+    title_en?: string;
     headline_stat: string;
     mechanism_zh: string;
+    mechanism_en?: string;
     paper_type_variations?: Record<string, string>;
     exemplar_proofs?: Array<{ id: string; title: string; metric_fact_zh: string }>;
     when_to_break_law_zh: string;
   }>;
+  scientific_craft_codex?: ScientificCraftLaw[];
+  control_group?: {
+    sample_n?: number;
+    description_en?: string;
+    description_zh?: string;
+    metrics?: Record<string, Record<string, number | null>>;
+  };
+  discriminative_power?: Record<string, DiscriminativeMetricRow> | DiscriminativeMetricRow[];
+  format_strata?: Record<string, Record<string, unknown>>;
+  layout_column_strata?: Record<string, Record<string, unknown>>;
   benchmark_rates?: Record<string, number | null>;
   structural_laws?: Record<string, unknown>;
   craft_laws?: Record<string, unknown>;
   all_groups_structural_summary?: Array<{
     group_id: string;
     label_zh: string;
+    label_en?: string;
     n: number;
     main_pages_med: number | null;
     sections_med: number | null;
@@ -528,14 +586,16 @@ export interface BestPaperAuditReport {
   craft_codex_12d?: Array<{
     id: string;
     name_zh: string;
+    name_en?: string;
     rule_zh: string;
+    rule_en?: string;
   }>;
 }
 
 export interface CoherenceAuditReport {
   evidence_source: string;
-  coherence_verdict: 'coherent' | 'minor_seams' | 'fragmented' | string;
-  coherence_score_pct: number;
+  coherence_verdict: 'coherent' | 'minor_seams' | 'fragmented' | 'unstructured_single_section' | string;
+  coherence_score_pct: number | null;
   summary_zh: string;
   ai_summary_zh?: string;
   stitch_proposals_added?: number;
@@ -577,6 +637,7 @@ export interface BidirectionalBlindReport {
       revised_wins: number;
       original_wins: number;
       ties: number;
+      neither?: number;
       revised_factual_fails: number;
       consistent_revised_pairs?: number;
       position_flip_pairs?: number;
@@ -585,6 +646,7 @@ export interface BidirectionalBlindReport {
   dimension_summary: Array<{
     dimension: string;
     label_zh: string;
+    label_en?: string;
     n: number;
     original_mean: number;
     revised_mean: number;
@@ -630,7 +692,8 @@ export interface PerEditScoreRecord {
       voice_naturalness_score: number;
       overall_edit_score: number;
       verdict: string;
-      rationale_zh: string;
+      rationale_zh?: string;
+      rationale?: string;
     }
   >;
 }
@@ -654,6 +717,41 @@ export interface PerEditScoreReport {
   edits: PerEditScoreRecord[];
 }
 
+export interface DiagnosisIssueItem {
+  issue_id: string;
+  node_id?: string;
+  section_title?: string;
+  dimension?: string;
+  severity?: string;
+  title?: string;
+  why_hard_to_read?: string;
+  proposed_strategy?: string;
+  approved: boolean;
+  author_note?: string;
+}
+
+export interface DiagnosisPlan {
+  stage?: string;
+  manuscript_sha256?: string;
+  approved_at?: string | null;
+  approved_issue_ids?: string[];
+  issues?: DiagnosisIssueItem[];
+  narrative_summary?: string;
+  [key: string]: unknown;
+}
+
+export interface ExportPreflight {
+  total_proposals: number;
+  actionable_count: number;
+  accepted_count: number;
+  pending_count: number;
+  rejected_count: number;
+  deferred_count: number;
+  blocked_accepted_count: number;
+  has_changes: boolean;
+  validation_status: CheckStatus;
+}
+
 export interface FullProjectPayload {
   state: ProjectState;
   metrics: Record<string, number | string>;
@@ -661,7 +759,7 @@ export interface FullProjectPayload {
   best_paper_audit?: BestPaperAuditReport | null;
   coherence_audit?: CoherenceAuditReport | null;
   blind_review_report?: BidirectionalBlindReport | null;
-  diagnosis_plan?: Record<string, unknown> | null;
+  diagnosis_plan?: DiagnosisPlan | null;
   per_edit_scores?: PerEditScoreReport | null;
   citation_audit?: CitationAuditReport | null;
   exemplars: Record<string, ExemplarRecord>;
@@ -670,4 +768,7 @@ export interface FullProjectPayload {
     after: PdfPageRender[];
   };
   latex_macros?: Record<string, string>;
+  revised_pdf_stale?: boolean;
+  rendered_proposal_ids?: string[];
+  rendered_compile_mode?: 'preview' | 'accepted' | null;
 }

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import platform
 import sys
 import webbrowser
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 import uvicorn
@@ -14,11 +17,12 @@ from rich.console import Console
 from rich.table import Table
 
 from paperstudio import __version__
+from paperstudio.corpus.benchmarks import load_empirical_benchmarks
 from paperstudio.corpus.profiles import get_editorial_brief
 from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery
 from paperstudio.editorial.diagnostics import compute_document_metrics
 from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
-from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.eval.blind_lab import BlindEvaluator, save_blind_review_report
 from paperstudio.providers import ConsentRequired, ProviderError
 from paperstudio.server.app import _detect_environment, create_app, render_standalone_html_report
 from paperstudio.service import PaperStudioService
@@ -42,12 +46,62 @@ def _load_service_and_project(project_dir: Path) -> tuple[PaperStudioService, st
     return svc, proj.id
 
 
+@contextmanager
+def _cli_errors() -> Iterator[None]:
+    """Keep diagnostics on stderr, leaving JSON output machine-readable."""
+    try:
+        yield
+    except ConsentRequired as exc:
+        typer.echo(f"需要明确数据流授权：{exc}。请核实数据流和费用后使用 --consent。", err=True)
+        raise typer.Exit(2) from exc
+    except ProviderError as exc:
+        typer.echo(f"模型后端调用失败：{exc}", err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, ValueError, KeyError) as exc:
+        typer.echo(f"操作失败：{exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise typer.BadParameter(f"{path} 必须包含一个 JSON 对象")
+    return data
+
+
+def _issue_ids(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _use_peer(provider: str, peer_provider: str, harnesses: int | None = None) -> bool:
+    if provider == "offline" and peer_provider != "none":
+        raise typer.BadParameter("offline 模式禁止配置外部 --peer-provider")
+    if harnesses == 2 and peer_provider == "none":
+        typer.echo("警告：--harnesses 2 未指定 --peer-provider，将使用单 Harness。", err=True)
+    return peer_provider != "none" and harnesses != 1
+
+
 @app.command()
 def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON")) -> None:
     """检查本地 Python、PyMuPDF、LaTeX 编译器、Codex CLI、Ollama 与精选库状态。"""
     env = _detect_environment()
+    env["python_version"] = platform.python_version()
     cstats = ExemplarCorpus().stats()
-    payload = {"environment": env, "corpus": cstats}
+    try:
+        data = load_empirical_benchmarks()
+        benchmark = {
+            "schema_version": data["schema_version"],
+            "classics_n": data["groups"]["overall"]["n"],
+            "controls_n": data.get("control_group", {}).get("n", 0),
+        }
+        benchmark["ready"] = (
+            benchmark["schema_version"] == "2.0" and benchmark["classics_n"] > 0 and benchmark["controls_n"] > 0
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        benchmark = {"ready": False, "error": str(exc)}
+    payload = {"environment": env, "corpus": cstats, "benchmark_standard": benchmark}
     if json_out:
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -55,13 +109,21 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
     table = Table(title=f"Paper Studio v{__version__} 环境体检")
     table.add_column("项目", style="cyan")
     table.add_column("状态", style="green")
-    table.add_row("PyMuPDF (可选 [pdf] 扩展, AGPL)", str(env["pymupdf"] or "未安装（仅支持 pypdf 文本提取）"))
+    table.add_row("Python", env["python_version"])
+    table.add_row("PyMuPDF (可选 \\[pdf] 扩展, AGPL)", str(env["pymupdf"] or "未安装（仅支持 pypdf 文本提取）"))
     table.add_row("LaTeX 编译器", ", ".join(env["tex_compilers"].keys()) or "未检测到（将执行源码级结构与引用校验）")
     table.add_row("Codex CLI", env["codex_cli_path"] or "未检测到")
     table.add_row("Ollama 地址", env["ollama_host"])
     table.add_row("环境变量 API Key", ", ".join(k for k, v in env["env_api_keys_present"].items() if v) or "无")
     table.add_row("离线前端构建包", "已就绪" if env["offline_frontend_ready"] else "未构建（需在 frontend/ 执行 npm run build）")
     table.add_row("精选范例库总量", f"{cstats['total']} 篇 ({cstats['by_tier']})")
+    table.add_row(
+        "实证写作标准",
+        benchmark.get("error") or (
+            f"v{benchmark['schema_version']} · 经典 {benchmark['classics_n']} 篇 · "
+            f"对照 {benchmark['controls_n']} 篇 · {'已就绪' if benchmark['ready'] else '未就绪'}"
+        ),
+    )
     console.print(table)
 
 
@@ -98,11 +160,13 @@ def open_paper(
 
 
 @app.command()
+@_cli_errors()
 def diagnose(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
-    model: str = typer.Option("offline", "--model", help="模型名称"),
-    harnesses: int = typer.Option(1, "--harnesses", help="诊断协作模式：1（单 Harness 两独立会话协作，默认）或 2（双 Harness 双模型协作）"),
+    model: str = typer.Option("", "--model", help="模型名称，留空时使用后端默认配置"),
+    lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
+    harnesses: int = typer.Option(1, "--harnesses", min=1, max=2, help="诊断协作模式：1（单 Harness 两独立会话协作，默认）或 2（双 Harness 双模型协作）"),
     peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二协作 Harness"),
     peer_model: str = typer.Option("", "--peer-model", help="第二协作 Harness 模型名称"),
     base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
@@ -114,9 +178,10 @@ def diagnose(
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """Gate 1 · 仅诊断列全量问题与优化方向（支持单 Harness 双会话 / 双 Harness 协作复核，暂不改正文），待审批后再优化。"""
+    use_dual = _use_peer(provider, peer_provider, harnesses)
     svc, pid = _load_service_and_project(project_dir)
-    use_dual = harnesses >= 2 and peer_provider != "none"
     cfg = AnalysisConfig(
+        language_for_explanations=lang,  # type: ignore[arg-type]
         workflow_stage="diagnose_only",
         provider=provider,  # type: ignore[arg-type]
         model=model,
@@ -143,15 +208,17 @@ def diagnose(
     else:
         console.print(f"[green]✓ Gate 1 诊断清单已生成（正文未改动）[/green]：共 {outcome.proposals_count} 项待审批问题")
         console.print(f"  审批清单路径: {project_dir / 'artifacts' / 'analysis' / 'diagnosis_plan.json'}")
-        console.print("  下一步：审阅并同意后，运行 `paperstudio analyze` 执行全稿连贯优化。")
+        console.print("  下一步：审阅清单，使用 `paperstudio approve` 确认范围，再运行 `paperstudio analyze`。")
 
 
 @app.command("score-edits")
+@_cli_errors()
 def score_edits_cmd(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("codex_cli", "--provider", help="主独立复核 Harness"),
-    model: str = typer.Option("gpt-6.3-astra", "--model", help="主独立复核模型"),
-    harnesses: int = typer.Option(1, "--harnesses", help="独立上下文复核 Harness 数量：1（默认单 Harness 独立会话）或 2（仅用户明确要求双 Harness 时）"),
+    model: str = typer.Option("", "--model", help="模型名称，留空时使用后端默认配置"),
+    lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
+    harnesses: int = typer.Option(1, "--harnesses", min=1, max=2, help="独立上下文复核 Harness 数量：1（默认单 Harness 独立会话）或 2（仅用户明确要求双 Harness 时）"),
     peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二独立 Harness"),
     peer_model: str = typer.Option("", "--peer-model", help="第二独立 Harness 模型名称"),
     consent: bool = typer.Option(False, "--consent", help="显式同意发送稿件至所选模型"),
@@ -159,9 +226,10 @@ def score_edits_cmd(
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """使用全新独立上下文对话，对每一处修改进行独立逐条打分（按配置支持 1-Harness 或 2-Harness）。"""
+    dual = _use_peer(provider, peer_provider, harnesses)
     svc, pid = _load_service_and_project(project_dir)
-    dual = harnesses >= 2 and peer_provider != "none"
     cfg = AnalysisConfig(
+        language_for_explanations=lang,  # type: ignore[arg-type]
         provider=provider,  # type: ignore[arg-type]
         model=model,
         peer_provider=peer_provider if dual else "none",  # type: ignore[arg-type]
@@ -171,6 +239,8 @@ def score_edits_cmd(
         timeout_seconds=timeout,
     )
     report = PaperAnalysisPipeline().score_edits_independently(svc, pid, cfg, dual_harness=dual)
+    if report.get("omitted_proposal_ids"):
+        typer.echo(f"警告：存在未评分的修改 {report['omitted_proposal_ids']}", err=True)
     if json_out:
         typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -182,15 +252,20 @@ def score_edits_cmd(
 
 
 @app.command()
+@_cli_errors()
 def analyze(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
-    model: str = typer.Option("offline", "--model", help="模型名称"),
+    model: str = typer.Option("", "--model", help="模型名称，留空时使用后端默认配置"),
+    lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
     base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
+    approved_plan: Optional[Path] = typer.Option(None, "--approved-plan", exists=True, dir_okay=False, help="已审批的诊断清单 JSON"),
+    approved: Optional[str] = typer.Option(None, "--approved", help="仅批准指定问题，例如 ISS-01,ISS-02。空字符串表示全部跳过"),
+    intensity: str = typer.Option("auto", "--intensity", help="auto | architectural_lift | surgical_polish"),
     depth: str = typer.Option("exhaustive", "--depth", help="exhaustive（彻底逐节全篇，默认） | standard"),
     peer_provider: str = typer.Option("none", "--peer-provider", help="可选第二独立 Harness 复核：none | ollama | codex_cli | openai_compat | anthropic | gemini"),
     peer_model: str = typer.Option("", "--peer-model", help="可选第二独立 Harness 模型名称"),
-    paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems"),
+    paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems | nature_science_ai4s"),
     domain: str = typer.Option("auto", "--domain", help="auto | optimization | statistics | vision | generative | language | rl | multimodal | ai_for_science | systems | general"),
     venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
     consent: bool = typer.Option(False, "--consent", help="显式同意将该稿件发送至所选本地或外部模型"),
@@ -199,50 +274,214 @@ def analyze(
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """运行全篇 9 维度诊断与改稿流水线（默认 exhaustive 彻底逐节全篇，支持单/双 Harness）。"""
+    _use_peer(provider, peer_provider)
     svc, pid = _load_service_and_project(project_dir)
-    cfg_kwargs: dict[str, object] = {
-        "provider": provider,
-        "model": model,
-        "base_url": base_url,
-        "paper_type": paper_type,
-        "domain": domain,
-        "venue": venue,
-        "consent_granted": consent,
-        "run_semantic_audit": not no_semantic_audit,
-        "timeout_seconds": timeout,
-    }
-    if "analysis_depth" in AnalysisConfig.model_fields:
-        cfg_kwargs["analysis_depth"] = depth
-    if "peer_provider" in AnalysisConfig.model_fields:
-        cfg_kwargs["peer_provider"] = peer_provider
-    if "peer_model" in AnalysisConfig.model_fields:
-        cfg_kwargs["peer_model"] = peer_model
-    cfg = AnalysisConfig(**cfg_kwargs)  # type: ignore[arg-type]
-    pipe = PaperAnalysisPipeline()
-    try:
-        outcome = pipe.run(
-            svc,
-            pid,
-            cfg,
-            on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
-        )
-    except ConsentRequired as exc:
-        console.print(f"[red]需要明确数据流授权：[/red]{exc}")
-        console.print("如已确认数据流与费用/额度风险，请附加 [bold]--consent[/bold] 参数重新运行。")
-        raise typer.Exit(code=2)
-    except ProviderError as exc:
-        console.print(f"[red]模型后端调用失败：[/red]{exc}")
-        raise typer.Exit(code=1)
-
+    cfg = AnalysisConfig(
+        provider=provider,  # type: ignore[arg-type]
+        model=model,
+        approved_plan=_read_object(approved_plan) if approved_plan else None,
+        approved_issue_ids=_issue_ids(approved),
+        elevation_intensity=intensity,  # type: ignore[arg-type]
+        language_for_explanations=lang,  # type: ignore[arg-type]
+        analysis_depth=depth,  # type: ignore[arg-type]
+        peer_provider=peer_provider,  # type: ignore[arg-type]
+        peer_model=peer_model,
+        base_url=base_url,
+        paper_type=paper_type,
+        domain=domain,
+        venue=venue,
+        consent_granted=consent,
+        run_semantic_audit=not no_semantic_audit,
+        timeout_seconds=timeout,
+    )
+    outcome = PaperAnalysisPipeline().run(
+        svc,
+        pid,
+        cfg,
+        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
+    )
     if json_out:
         typer.echo(outcome.model_dump_json(indent=2))
     else:
+        for warning in outcome.warnings:
+            typer.echo(f"警告：{warning}", err=True)
         console.print(f"[green]✓ 分析完成[/green] ({outcome.provider}/{outcome.model}, tier={outcome.provider_tier})")
         console.print(f"  科学主张: {outcome.claims_count} 条 | 批注建议: {outcome.proposals_count} 条 | 跨段依赖: {outcome.dependencies_count} 条 | 科学守卫: {outcome.validation_status}")
         if outcome.narrative.lunch_retell_three_sentences:
             console.print("\n[bold]午饭三句话复述（模型诊断）：[/bold]")
             for idx, s in enumerate(outcome.narrative.lunch_retell_three_sentences, 1):
                 console.print(f"  {idx}. {s}")
+
+
+@app.command()
+@_cli_errors()
+def approve(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    approve_all: bool = typer.Option(False, "--all", help="批准所有问题"),
+    ids: Optional[str] = typer.Option(None, "--ids", help="仅批准这些问题，例如 ISS-01,ISS-02"),
+    skip: Optional[str] = typer.Option(None, "--skip", help="跳过这些问题，批准其余问题"),
+    plan_file: Optional[Path] = typer.Option(None, "--plan-file", exists=True, dir_okay=False, help="导入审阅过的诊断清单"),
+) -> None:
+    """更新 Gate 1 诊断清单，保留用户明确跳过的问题。"""
+    choices = sum((approve_all, ids is not None, skip is not None))
+    if choices > 1 or (choices == 0 and plan_file is None):
+        raise typer.BadParameter("请选择 --all、--ids、--skip 之一，或提供 --plan-file")
+    plan = _read_object(plan_file) if plan_file else None
+    approved_ids = _issue_ids(ids)
+    if choices == 0 and plan is not None:
+        issues = plan.get("issues")
+        if not isinstance(issues, list) or not all(isinstance(i, dict) for i in issues):
+            raise typer.BadParameter("--plan-file 需要包含 issues 数组")
+        approved_ids = [i["issue_id"] for i in issues if i.get("approved", True) is True]
+    skip_ids = _issue_ids(skip)
+    if skip_ids == []:
+        raise typer.BadParameter("--skip 需要至少一个问题 ID")
+    svc, pid = _load_service_and_project(project_dir)
+    result = PaperAnalysisPipeline().approve_diagnosis_plan(
+        svc, pid, approved_ids=approved_ids, skip_ids=skip_ids, plan_data=plan,
+    )
+    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@app.command()
+@_cli_errors()
+def packet(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    stage: str = typer.Option("diagnose", "--stage", help="diagnose | optimize | score"),
+    out: Path = typer.Option(..., "--out", dir_okay=False, help="供宿主模型离线读取的 JSON 文件"),
+) -> None:
+    """导出包含原文、核查结果和返回格式的宿主任务包。"""
+    if stage not in ("diagnose", "optimize", "score"):
+        raise typer.BadParameter("--stage 必须是 diagnose、optimize 或 score")
+    svc, pid = _load_service_and_project(project_dir)
+    data = PaperAnalysisPipeline().export_native_packet(svc, pid, stage=stage)  # type: ignore[arg-type]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    typer.echo(str(out))
+
+
+@app.command("ingest-plan")
+@_cli_errors()
+def ingest_plan(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    plan: Path = typer.Argument(..., exists=True, dir_okay=False),
+) -> None:
+    """校验并保存宿主生成的诊断清单，等待审批。"""
+    svc, pid = _load_service_and_project(project_dir)
+    result = PaperAnalysisPipeline().ingest_native_diagnosis_plan(svc, pid, _read_object(plan))
+    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@app.command("ingest-proposals")
+@_cli_errors()
+def ingest_proposals(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    proposals: Path = typer.Argument(..., exists=True, dir_okay=False),
+) -> None:
+    """将宿主改稿建议绑定到原文并执行科学守卫与连贯性检查。"""
+    svc, pid = _load_service_and_project(project_dir)
+    state = PaperAnalysisPipeline().ingest_native_proposals(svc, pid, _read_object(proposals))
+    typer.echo(json.dumps({
+        "proposals_count": len(state.proposals),
+        "version": state.project.version,
+        "validation_status": state.validation.status if state.validation else None,
+    }))
+
+
+@app.command("ingest-scores")
+@_cli_errors()
+def ingest_scores(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    scores: Path = typer.Argument(..., exists=True, dir_okay=False),
+) -> None:
+    """校验并保存宿主提供的独立逐条评分。"""
+    svc, pid = _load_service_and_project(project_dir)
+    report = PaperAnalysisPipeline().ingest_native_scores(svc, pid, _read_object(scores))
+    typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+@app.command()
+@_cli_errors()
+def sync(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    file_path: Path = typer.Argument(..., exists=True, dir_okay=False),
+    rel_path: Optional[str] = typer.Option(None, "--rel-path", help="项目中的相对路径，默认使用源文件名"),
+) -> None:
+    """同步外部源文件，重新解析论文并保留撤销历史。"""
+    svc, pid = _load_service_and_project(project_dir)
+    state = svc.sync_external_source(pid, {rel_path or file_path.name: file_path.read_bytes()})
+    typer.echo(f"同步完成 (v{state.project.version})")
+
+
+@app.command("batch-decide")
+@_cli_errors()
+def batch_decide(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    accept_pass: bool = typer.Option(False, "--accept-pass", help="采纳科学守卫通过且尚未决定的修改"),
+) -> None:
+    """将通过检查的待审修改作为一次可撤销的决定保存。"""
+    if not accept_pass:
+        raise typer.BadParameter("请用 --accept-pass 确认批量采纳")
+    svc, pid = _load_service_and_project(project_dir)
+    state = svc.get_state(pid)
+    decisions = {
+        p.id: "accept" for p in state.proposals
+        if p.status == "pending" and p.guard_status == "PASS" and p.suggested_ops
+    }
+    # Removing a prerequisite may invalidate the rest of a bundle.
+    accepted = {p.id for p in state.proposals if p.status in ("accept", "custom")}
+    while decisions:
+        selected = accepted.union(decisions)
+        blocked = set()
+        for edge in state.dependencies:
+            source, target = edge.source_proposal_id, edge.target_proposal_id
+            if edge.kind == "co_required" and not {source, target} <= selected:
+                blocked.update((source, target))
+            elif edge.kind == "requires_definition" and target not in selected:
+                blocked.add(source)
+            elif edge.kind == "conflicts_with" and {source, target} <= selected:
+                blocked.update((source, target))
+        if not blocked.intersection(decisions):
+            break
+        for key in blocked:
+            decisions.pop(key, None)
+    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version)
+    typer.echo(f"已采纳 {len(decisions)} 处修改 (v{result.project.version})")
+    if result.validation and result.validation.status != "PASS":
+        typer.echo(f"整稿守卫：{result.validation.status}，请运行 paperstudio validate 查看详情。", err=True)
+
+
+@app.command()
+@_cli_errors()
+def bundle(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    out_zip: Optional[Path] = typer.Argument(None, dir_okay=False),
+    out: Optional[Path] = typer.Option(None, "--out", dir_okay=False, help="输出 ZIP 路径，也可使用位置参数"),
+    kind: str = typer.Option(..., "--kind", help="diagnosis | review"),
+    mode: str = typer.Option("preview", "--mode", help="preview | accepted"),
+) -> None:
+    """直接导出 Gate 1 诊断审批包或 Gate 2 审阅包，无需启动服务器。"""
+    from tempfile import TemporaryDirectory
+
+    from fastapi.testclient import TestClient
+
+    if (out_zip is None) == (out is None):
+        raise typer.BadParameter("请提供一个输出路径，使用 OUT_ZIP 或 --out")
+    if kind not in ("diagnosis", "review") or mode not in ("preview", "accepted"):
+        raise typer.BadParameter("--kind 应为 diagnosis 或 review，--mode 应为 preview 或 accepted")
+    target = out_zip or out
+    assert target is not None
+    svc, pid = _load_service_and_project(project_dir)
+    # Reuse Studio's ZIP writer in-process, without opening a socket or loading the user's project registry.
+    with TemporaryDirectory() as tmp:
+        api = create_app(service=svc, workspace_root=Path(tmp))
+        with TestClient(api) as client:
+            response = client.get(f"/api/projects/{pid}/{kind}-bundle.zip", params={"mode": mode})
+        if response.status_code != 200 or response.headers.get("content-type") != "application/zip":
+            raise ValueError(f"导出失败 (HTTP {response.status_code})")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(response.content)
+    typer.echo(str(target))
 
 
 @app.command()
@@ -582,12 +821,49 @@ def blind_score_cmd(review_dir: Path = typer.Argument(..., exists=True)) -> None
     typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
 
 
+@blind_app.command("create-bidirectional")
+@_cli_errors()
+def blind_create_bidirectional(
+    orig_file: Path = typer.Argument(..., exists=True, dir_okay=False),
+    rev_file: Path = typer.Argument(..., exists=True, dir_okay=False),
+    out_dir: Path = typer.Argument(..., file_okay=False),
+) -> None:
+    """生成正反顺序的匿名稿件对，主持人密钥保存在 private 目录。"""
+    package = BlindEvaluator.bidirectional_package(
+        orig_file.read_text(encoding="utf-8-sig"), rev_file.read_text(encoding="utf-8-sig"), out_dir,
+    )
+    typer.echo(json.dumps(package, ensure_ascii=False, indent=2))
+
+
+@blind_app.command("score-bidirectional")
+@_cli_errors()
+def blind_score_bidirectional(
+    key: Path = typer.Argument(..., exists=True, dir_okay=False),
+    judgments: Path = typer.Argument(..., exists=True, dir_okay=False),
+    project: Optional[Path] = typer.Option(None, "--project", exists=True, file_okay=False),
+) -> None:
+    """汇总双向盲评，核验位置偏差与事实否决，可将报告写入项目。"""
+    rows = json.loads(judgments.read_text(encoding="utf-8-sig"))
+    if isinstance(rows, dict):
+        rows = rows.get("judgments")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise typer.BadParameter("judgments 必须是由 JSON 对象组成的数组")
+    for row in rows:
+        for field in ("x_factual_pass", "y_factual_pass"):
+            if field in row and not isinstance(row[field], bool):
+                raise typer.BadParameter(f"{field} 必须是布尔值")
+    report = BlindEvaluator.score_bidirectional(_read_object(key), rows)
+    if project is not None:
+        save_blind_review_report(project, report)
+    typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 @app.command("standard")
 def standard_cmd(
-    paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture | generative | llm"),
+    paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON（默认输出可直接复用的精炼写作宪法）"),
 ) -> None:
-    """直接输出基于 53 篇双核验顶会佳作预提炼的可复用写作标准与核心规律（无需翻库，O(1) 离线复用）。"""
+    """Writing standard from 110 verified landmark papers benchmarked against 45 ordinary arXiv controls."""
     from paperstudio.corpus.benchmarks import format_reusable_standard_prompt, get_reusable_writing_standard
 
     if as_json:

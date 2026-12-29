@@ -12,23 +12,19 @@ import re
 from typing import Any
 
 from paperstudio.citation.verifier import citation_spans
+from paperstudio.editorial.pdf_metrics import (
+    DEFENSIVE_PHRASE_RE,
+    EMPTY_SUPERLATIVE_RE as _UNIFIED_EMPTY_SUPERLATIVE_RE,
+    detect_min_body_heading_level,
+)
 from paperstudio.models import StructuralNode
 
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 SENTENCE_SPLIT_RE = re.compile(r"(?<![A-Z][a-z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<!et al\.)(?<!Fig\.)(?<!Eq\.)(?<!Sec\.)(?<!Thm\.)[.!?。！？]+(?:\s+|$)")
 
-HEDGE_RE = re.compile(
-    r"\b(?:we do not claim|does not necessarily imply|beyond the scope of this (?:paper|work)|"
-    r"we make no claim|should not be interpreted as|it is worth noting that|it should be noted that|"
-    r"to the best of our knowledge|we cautiously|interestingly|importantly|notably)\b",
-    re.I,
-)
-EMPTY_SUPERLATIVE_RE = re.compile(
-    r"\b(?:novel|state[- ]of[- ]the[- ]art|sota|comprehensive framework|significantly (?:improves?|outperforms?|tighter)|"
-    r"superior|powerful|unprecedented|groundbreaking|breakthrough|dramatically|vastly|effortlessly|seamlessly)\b",
-    re.I,
-)
+HEDGE_RE = DEFENSIVE_PHRASE_RE
+EMPTY_SUPERLATIVE_RE = _UNIFIED_EMPTY_SUPERLATIVE_RE
 MECHANICAL_TRANSITION_RE = re.compile(
     r"(?:^|\.\s+)(?:Moreover|Furthermore|Additionally|In addition|Besides|Next|Finally),?\s+",
     re.M,
@@ -123,7 +119,7 @@ def count_words(text: str) -> int:
     return en + cjk
 
 
-_PROSE = {"paragraph", "abstract", "theorem", "lemma", "proposition", "corollary",
+_PROSE = {"paragraph", "abstract", "list", "theorem", "lemma", "proposition", "corollary",
           "definition", "assumption", "proof"}
 _INTRO = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
 _METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
@@ -140,6 +136,7 @@ def _heading(node: StructuralNode) -> str:
 
 
 def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, list[StructuralNode]]:
+    top_lvl = detect_min_body_heading_level(nodes)
     heading = None
     prose = []
     for node in nodes:
@@ -147,7 +144,7 @@ def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, l
             if heading is None:
                 if _INTRO.match(_heading(node)):
                     heading = node
-            elif node.metadata.get("level", 1) <= heading.metadata.get("level", 1):
+            elif node.metadata.get("level", top_lvl) <= heading.metadata.get("level", top_lvl):
                 break
         elif heading is not None and node.type in _PROSE and node.type != "abstract":
             prose.append(node)

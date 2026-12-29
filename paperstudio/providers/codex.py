@@ -5,22 +5,94 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .base import IMAGE_MIME, ModelProvider, ProviderError, Reply
 
 
-def _environment() -> dict[str, str]:
+_PROXY_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+_STDERR_CAP = 16 * 1024
+_DIAGNOSTIC_CAP = 768
+
+
+def _environment(*, trust_env: bool = False) -> dict[str, str]:
     """Do not give the external agent the host application's unrelated secrets."""
     allowed = {
         "PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "WINDIR", "TEMP", "TMP", "TMPDIR",
         "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME",
         "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG", "LC_ALL", "CODEX_HOME", "CODEX_API_KEY",
     }
+    if trust_env:
+        allowed.update(_PROXY_VARS)
     return {k: v for k, v in os.environ.items() if k.upper() in allowed}
+
+
+async def _stderr_tail(stream: asyncio.StreamReader) -> bytes:
+    """Drain even very verbose CLI transcripts without buffering them in full."""
+    tail = bytearray()
+    while chunk := await stream.read(_STDERR_CAP):
+        tail.extend(chunk)
+        del tail[:-_STDERR_CAP]
+    return bytes(tail)
+
+
+async def _communicate(proc: asyncio.subprocess.Process, data: bytes) -> tuple[bytes, bytes]:
+    async def feed():
+        try:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # An early CLI exit may still have useful diagnostics.
+        finally:
+            proc.stdin.close()
+
+    # Keep draining both pipes during cancellation. Waiting for a killed child
+    # with paused stream readers can otherwise deadlock on a full pipe.
+    io = None
+    try:
+        if getattr(proc, "stderr", None) is None:
+            return await proc.communicate(data)
+        io = asyncio.gather(proc.stdout.read(), _stderr_tail(proc.stderr), feed())
+        output, stderr, _ = await asyncio.shield(io)
+        await proc.wait()
+        return output, stderr
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+        if io is not None and not io.done():
+            await io
+
+
+def _diagnostic(stderr: bytes, prompt: str, env: dict[str, str]) -> str:
+    """Remove CLI prompt echoes, terminal markup, credentials and proxy URLs."""
+    text = stderr[-_STDERR_CAP:].decode("utf-8", errors="replace")
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    if 4 <= len(prompt) <= _STDERR_CAP:
+        for echo in (prompt, json.dumps(prompt, ensure_ascii=False)[1:-1],
+                     json.dumps(prompt, ensure_ascii=True)[1:-1]):
+            text = text.replace(echo, "[redacted]")
+    for key, value in env.items():
+        if value and key.upper() in _PROXY_VARS | {"CODEX_API_KEY", "HOME", "USERPROFILE"}:
+            text = text.replace(value, "[redacted]")
+    # CLI transcripts may echo multiline input with different line endings.
+    lines = [line.strip() for line in text.splitlines() if line.strip() and line.strip().lstrip("> ") not in prompt]
+    # Prefer CLI errors over any surrounding agent transcript.
+    errors = [line for line in lines if re.search(r"(?i)\b(?:error|fatal|failed)\b", line)]
+    text = " ".join(errors or lines)
+    text = re.sub(r"(?i)\b(?:https?|socks5h?)://\S+", "[redacted]", text)
+    text = re.sub(r"(?i)\b(?:bearer|basic)\s+\S+|\bsk-[\w-]+", "[redacted]", text)
+    text = re.sub(
+        r"""(?ix)\b(?:[\w-]{0,64}(?:api[_-]?key|token|password|secret)|authorization|cookie)
+            ["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)""", "[redacted]", text,
+    )
+    return "".join(char for char in text if char.isprintable())[-_DIAGNOSTIC_CAP:]
 
 
 def _launcher(executable: str) -> tuple[str, ...]:
@@ -50,9 +122,11 @@ def _launcher(executable: str) -> tuple[str, ...]:
             dependency = f"codex-win32-{npm_arch}"
             for root in (package, package / "node_modules" / "@openai" / dependency,
                          package.parent / dependency):
-                native = root / "vendor" / f"{target}-pc-windows-msvc" / "codex" / "codex.exe"
-                if os.path.isfile(native):
-                    return (str(native),)
+                vendor = root / "vendor" / f"{target}-pc-windows-msvc"
+                for folder in ("bin", "codex"):
+                    native = vendor / folder / "codex.exe"
+                    if os.path.isfile(native):
+                        return (str(native),)
         entry = package / "bin" / "codex.js"
         node = shutil.which(str(shim.parent / "node.exe")) or shutil.which("node")
         if node and os.path.isfile(entry):
@@ -71,7 +145,14 @@ def _launcher(executable: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class CodexCLIProvider(ModelProvider):
+    """Disable built-in search for closed-book judging. Model inference is still external.
+
+    A CLI lacking --web-search fails the request instead of retrying with search enabled.
+    """
+
     executable: str = "codex"
+    trust_env: bool = field(default=False, kw_only=True)
+    disable_web_search: bool = field(default=False, kw_only=True)
     _command: tuple[str, ...] = field(init=False, repr=False)
     name = "codex_cli"
     tier = "EXTERNAL_CLI"
@@ -80,6 +161,8 @@ class CodexCLIProvider(ModelProvider):
 
     def __post_init__(self):
         super().__post_init__()
+        if type(self.trust_env) is not bool or type(self.disable_web_search) is not bool:
+            raise ValueError("network options must be booleans")
         object.__setattr__(self, "_command", _launcher(self.executable))
 
     @property
@@ -101,21 +184,16 @@ class CodexCLIProvider(ModelProvider):
                 target = Path(directory) / f"img_{index}{suffix}"
                 shutil.copyfile(image, target)
                 image_args.extend(("--image", target.name))
+            env = _environment(trust_env=self.trust_env)
+            search_args = ("--web-search", "disabled") if self.disable_web_search else ()
+            payload = prompt.encode("utf-8")
             proc = await asyncio.create_subprocess_exec(
                 *self._command, "exec", "--sandbox", "read-only", "--ephemeral",
-                "--skip-git-repo-check", "--ignore-user-config", "--model", self.model,
+                "--skip-git-repo-check", "--ignore-user-config", *search_args, "--model", self.model,
                 *image_args, "--output-schema", path.name, "-", cwd=directory, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=_environment(),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
             )
-            try:
-                output, _ = await proc.communicate(prompt.encode("utf-8"))
-            finally:
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    await proc.wait()
+            output, stderr = await _communicate(proc, payload)
             if proc.returncode:
-                raise ProviderError("codex_failed")
+                raise ProviderError("codex_failed", stderr=_diagnostic(stderr or b"", prompt, env))
             return Reply(output.decode("utf-8"))

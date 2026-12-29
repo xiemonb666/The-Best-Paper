@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import posixpath
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 
 from paperstudio.ingest.common import bib_keys
-from paperstudio.models import ProjectState, Proposal, ValidationCheck, ValidationReport
+from paperstudio.models import PatchOp, ProjectState, Proposal, ValidationCheck, ValidationReport
+from paperstudio.patch.engine import effective_ops, is_annotation
 
 from ._checks import finding, report
-from ._syntax import scan, visible, without_links
+from ._science import _ALPHA_TOKEN, citation_binding_changed, negation_binding_changed
+from ._syntax import expand_latex_inputs, scan, visible, without_links
 
 
-_INCLUDE = re.compile(r"\\(?:input|include)\b\s*(?:\{([^{}\\]+)\}|([^\\{}\s%]+))")
 _TERM = r"(?:\\[A-Za-z]+|[A-Za-z][A-Za-z0-9_-]*)"
 # In "Let X denote the audit score", only X is defined. Accept imperative
 # "Denote ..." or "we denote ...", but never consume the predicate as a second definition.
@@ -51,6 +51,7 @@ class _Document:
     text: str = ""
     issues: Counter[tuple[str, str]] = field(default_factory=Counter)
     bibliography: set[str] = field(default_factory=set)
+    math_spans: list[tuple[int, int]] = field(default_factory=list)
 
 
 def _document(state: ProjectState, data: dict[str, bytes]) -> _Document:
@@ -85,37 +86,9 @@ def _document(state: ProjectState, data: dict[str, bytes]) -> _Document:
         doc.issues["missing_source", entry] = 1
         return doc
 
-    # Expand only static names found in the provided in-memory project. The
-    # compiler's search path and files on the local filesystem are never read.
-    occurrences = 0
-    expanded_size = 0
-
-    def expand(path: str, chain: tuple[str, ...]) -> str:
-        nonlocal occurrences, expanded_size
-        if path in chain:
-            doc.issues["include_cycle", path] += 1
-            return ""
-        occurrences += 1
-        expanded_size += len(files[path])
-        if len(chain) > 100 or occurrences > 10000 or expanded_size > 32_000_000:
-            doc.issues["scan_limit", entry] = 1
-            return ""
-
-        def include(match):
-            name = (match[1] or match[2]).strip()
-            extensions = ("",) if posixpath.splitext(name)[1] else (".tex", "")
-            for base in ("", posixpath.dirname(path)):
-                for ext in extensions:
-                    key = posixpath.normpath(posixpath.join(base, name + ext))
-                    if key in files:
-                        return "\n" + expand(key, chain + (path,)) + "\n"
-            doc.issues["missing_include", name] += 1
-            return ""
-
-        return _INCLUDE.sub(include, files[path])
-
-    doc.text = files[entry] if markdown else expand(entry, ())
+    doc.text = files[entry] if markdown else expand_latex_inputs(entry, files, doc.issues)
     syntax = scan(doc.text, markdown)
+    doc.math_spans = syntax.math_spans
     for issue, count in syntax.issues.items():
         doc.issues[issue, ""] += count
     for label, count in syntax.labels.items():
@@ -218,11 +191,145 @@ def _definition_checks(before: str, after: str, definitions: dict[str, int]) -> 
     return checks
 
 
+def _changes_source(op: PatchOp, originals: dict[str, bytes]) -> bool:
+    a, target = op.anchor, op.target_anchor
+    if a.source_file_id not in originals:
+        return False
+    if op.op == "insert":
+        return bool(op.new_text)
+    if op.op == "delete":
+        if target and target.source_file_id == a.source_file_id and target.byte_start in (
+                a.byte_start, a.byte_end):
+            return False
+        return a.byte_end > a.byte_start
+    return not is_annotation(op, originals)
+
+
+def _active_proposals(state: ProjectState, originals: dict[str, bytes],
+                      selected_ids: set[str] | None) -> list[Proposal]:
+    """A decision can select a finding, a verbatim annotation or an empty custom edit."""
+    return [
+        p for p in state.proposals
+        if (p.id in selected_ids if selected_ids is not None else p.status in {"accept", "custom"})
+        and any(_changes_source(op, originals) for op in effective_ops(p))
+    ]
+
+
+# Only atomic variables are renameable. In particular, changing a TeX operator,
+# a function such as \sin, an index value or an English word is not a renaming.
+_VARIABLE = re.compile(
+    r"[A-Za-zΑ-Ωα-ω]|\\(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|"
+    r"mu|nu|xi|omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|varepsilon|vartheta|"
+    r"varpi|varrho|varsigma|varphi|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega)"
+)
+
+
+_MATH_ATOM = re.compile(r"\\[A-Za-z]+|[A-Za-zΑ-Ωα-ω]")
+
+
+def _alpha_candidate(proposal: Proposal, originals: dict[str, bytes], markdown: bool,
+                     spans: dict[str, set[tuple[int, int]]]) -> dict[str, str]:
+    mapping = {}
+    for op in effective_ops(proposal):
+        a = op.anchor
+        if op.op != "replace" or op.target_anchor or a.source_file_id not in originals:
+            return {}
+        fid = a.source_file_id
+        try:
+            prior = originals[fid][a.byte_start:a.byte_end].decode("utf-8")
+            if fid not in spans:
+                text = without_links(visible(originals[fid].decode("utf-8"), markdown)[0])
+                spans[fid] = {
+                    m.span() for lo, hi in scan(text, markdown).math_spans
+                    for m in _ALPHA_TOKEN.finditer(text, lo, hi) if _VARIABLE.fullmatch(m[0])
+                }
+        except UnicodeDecodeError:
+            return {}
+        if _ALPHA_TOKEN.split(prior) != _ALPHA_TOKEN.split(op.new_text):
+            return {}
+        for match, new in zip(_ALPHA_TOKEN.finditer(prior), _ALPHA_TOKEN.findall(op.new_text), strict=True):
+            old = match[0]
+            if old == new:
+                continue
+            where = a.char_start + match.start(), a.char_start + match.end()
+            if where not in spans[fid] or not _VARIABLE.fullmatch(new):
+                return {}
+            if mapping.setdefault(old, new) != new:
+                return {}
+    return mapping
+
+
+def _alpha_projection(doc: _Document, mapping: dict[str, str], *, original: bool) -> list[str] | None:
+    """Compare every affected expression in reading order, including repeated inputs."""
+    if any(code in {"scan_limit", "missing_source", "missing_include", "include_cycle",
+                    "invalid_encoding", "math_delimiter_balance", "unclosed_fence"}
+           for code, _ in doc.issues):
+        return None
+    source, target = set(mapping), set(mapping.values())
+    expected, forbidden = (source, target) if original else (target, source)
+    text = without_links(doc.text)
+    expressions = []
+    seen = set()
+    cursor = 0
+    bare = source - {"a", "A", "I"}  # English articles and pronouns outside math
+    for start, end in doc.math_spans:
+        # A bare occurrence outside math might be a use of the same variable.
+        # Do not infer equivalence when its role is ambiguous.
+        if bare.intersection(_ALPHA_TOKEN.findall(text, cursor, start)):
+            return None
+        cursor = end
+        formula = text[start:end]
+        # Juxtaposition is multiplication in TeX. An unchanged "$xy$" is
+        # still a use of x even though a prose tokenizer sees one word.
+        tokens = set(_MATH_ATOM.findall(formula))
+        if tokens & forbidden:
+            return None  # capture in the source or an unrenamed occurrence in the result
+        affected = tokens & expected
+        if affected:
+            if (re.search(r"\\(?:text\w*|operatorname)\s*\{", formula)
+                    or re.search(r"\b(?:model|method|system|variant|group|algorithm)\s*(?:\$|\\\()\s*$",
+                                 text[max(0, start-48):start], re.I)):
+                return None
+            seen.update(affected)
+            expressions.append(_MATH_ATOM.sub(lambda m: mapping.get(m[0], m[0]), formula)
+                               if original else formula)
+    if seen != expected or bare.intersection(_ALPHA_TOKEN.findall(text, cursor)):
+        return None
+    return expressions
+
+
+def _verified_alpha(proposals: list[Proposal], originals: dict[str, bytes],
+                    old: _Document, new: _Document, markdown: bool) -> dict[str, dict[str, str]]:
+    spans = {}
+    candidates = {p.id: _alpha_candidate(p, originals, markdown, spans) for p in proposals}
+    mapping = {}
+    for changes in candidates.values():
+        for old_name, new_name in changes.items():
+            if mapping.setdefault(old_name, new_name) != new_name:
+                return {}
+    if not mapping or len(set(mapping.values())) != len(mapping):
+        return {}
+    before = _alpha_projection(old, mapping, original=True)
+    if before is None or before != _alpha_projection(new, mapping, original=False):
+        return {}
+    return {pid: changes for pid, changes in candidates.items() if changes}
+
+
+def verified_alpha_renamings(state: ProjectState, originals: dict[str, bytes], merged: dict[str, bytes],
+                             *, selected_ids: set[str] | None = None) -> dict[str, dict[str, str]]:
+    """Return only substitutions proved globally consistent for this exact snapshot."""
+    candidates = [p for p in _active_proposals(state, originals, selected_ids)
+                  if p.guard_exempt_intent == "global_alpha_renaming"]
+    if not candidates:
+        return {}
+    return _verified_alpha(candidates, originals, _document(state, originals), _document(state, merged),
+                           state.project.format != "latex")
+
+
 def _position(proposal: Proposal, text: str) -> int | None:
     """Use the actual merged wording. Ambiguous locations cannot prove a violation."""
-    ops = proposal.custom_ops if proposal.status == "custom" else proposal.suggested_ops
     positions = []
-    for op in ops:
+    for op in effective_ops(proposal):
         value = op.new_text.strip()
         if value and text.count(value) == 1:
             positions.append(text.index(value))
@@ -289,12 +396,30 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
 def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: dict[str, bytes],
                     *, selected_ids: set[str] | None = None) -> ValidationReport:
     """Assess the chosen revision, including pending edits only when explicitly selected."""
-    selected = (selected_ids if selected_ids is not None else
-                {p.id for p in state.proposals if p.status in {"accept", "custom"}})
+    active = _active_proposals(state, originals, selected_ids)
     old, new = _document(state, originals), _document(state, merged)
     checks = _structure(old, new)
+    candidates = [p for p in active if p.guard_exempt_intent == "global_alpha_renaming"]
+    if candidates:
+        verified = _verified_alpha(candidates, originals, old, new, state.project.format != "latex")
+        for proposal in candidates:
+            if proposal.id not in verified:
+                checks.append(finding(
+                    "unverified_alpha_renaming", "BLOCK",
+                    "The edit is not a consistent, capture-free renaming across the manuscript.",
+                    proposal_id=proposal.id, resolution_options=["edit_self_contained"],
+                ))
+    # A move can leave both the edited token and the document-wide token
+    # counts unchanged while transferring a negation or citation to another claim.
+    if old.text != new.text:
+        if negation_binding_changed(old.text, new.text):
+            checks.append(finding("negation_drift", "BLOCK",
+                                  "Negation now applies to a different statement."))
+        if citation_binding_changed(old.text, new.text):
+            checks.append(finding("citation_binding_drift", "BLOCK",
+                                  "The citation now supports a different claim."))
     before, after = without_links(old.text), without_links(new.text)
     definitions = _definitions(after)
     checks.extend(_definition_checks(before, after, definitions))
-    checks.extend(_dependencies(state, selected, new.text, definitions))
+    checks.extend(_dependencies(state, {p.id for p in active}, new.text, definitions))
     return report(checks)

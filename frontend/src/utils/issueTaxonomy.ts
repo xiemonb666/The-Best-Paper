@@ -1,15 +1,18 @@
+import type { UiLang } from '../i18n';
 import type { Proposal } from '../types';
 
+/**
+ * v7.0 Okabe-Ito colorblind-safe 6-hue diagnostic palette + non-color glyph prefix!
+ * Replaces the v6 9-color palette that clustered 5 indistinguishable warm reds/oranges/browns.
+ */
 export type LeftFrameTone =
-  | 'crimson'
-  | 'orange'
-  | 'violet'
-  | 'blue'
-  | 'rose'
-  | 'amber'
-  | 'teal'
-  | 'rust'
-  | 'green'
+  | 'crimson'  // Okabe-Ito Vermilion (#b91c1c) — Curiosity / Macro Architecture
+  | 'orange'   // Okabe-Ito Orange (#b45309)    — Formula & Math Hierarchy
+  | 'violet'   // Okabe-Ito Purple (#6d28d9)    — Visuals & Figures
+  | 'blue'     // Okabe-Ito Blue (#1d4ed8)      — Memory Anchor / Analogy
+  | 'teal'     // Okabe-Ito Bluish-Green (#0f766e) — Flow / Clarity / Compression / Anti-Defense
+  | 'rust'     // Deep Slate-Amber (#92400e)    — Scientific Rigor & Citations
+  | 'green'    // Forest Green (#15803d)        — Preserved Strong Passage
   | 'muted';
 
 export type RightOutcomeTone = 'emerald' | 'sage' | 'gap_dashed' | 'muted';
@@ -19,6 +22,7 @@ export type FrameTone = LeftFrameTone;
 
 export type CanonicalDimension =
   | 'curiosity_tension'
+  | 'macro_architecture'
   | 'formula_clarity'
   | 'figure_visual'
   | 'memory_anchor'
@@ -30,21 +34,31 @@ export type CanonicalDimension =
 
 export interface IssueMeta {
   dimension: CanonicalDimension;
-  label: string;       // Full human label
-  shortLabel: string;  // Concise pill/filter label
-  subtitle: string;    // Plain-language explanation
-  tone: LeftFrameTone; // Left PDF (Original) diagnostic frame color
-  outcomeGainLabel: string; // Concise gain label for Right PDF (Revised)
+  /** Single-char colorblind-safe prefix for margin tags (e.g. "T·01" / "悬·01") */
+  glyphEn: string;
+  glyphZh: string;
+  label: string;       // Default ZH label (backward compatible)
+  labelEn: string;
+  shortLabel: string;
+  shortLabelEn: string;
+  subtitle: string;
+  subtitleEn: string;
+  tone: LeftFrameTone;
+  outcomeGainLabel: string;
+  outcomeGainLabelEn: string;
 }
 
 export interface RightOutcomeMeta {
   tone: RightOutcomeTone;
   badgeText: string;
+  badgeTextEn: string;
   heading: string;
+  headingEn: string;
 }
 
 export const ALL_DIMENSIONS: CanonicalDimension[] = [
   'curiosity_tension',
+  'macro_architecture',
   'formula_clarity',
   'figure_visual',
   'memory_anchor',
@@ -58,126 +72,221 @@ export const ALL_DIMENSIONS: CanonicalDimension[] = [
 export const DIMENSION_META: Record<CanonicalDimension, IssueMeta> = {
   curiosity_tension: {
     dimension: 'curiosity_tension',
+    glyphEn: 'C',
+    glyphZh: '悬',
     label: '科学趣味与悬念',
-    shortLabel: '好奇心悬念',
-    subtitle: '把藏在文中的 ResNet 式反直觉冲突或真实追问推到台前，缩短拖沓铺垫',
+    labelEn: 'Curiosity & Tension',
+    shortLabel: '好奇心',
+    shortLabelEn: 'Curiosity',
+    subtitle: '把反直觉冲突或真实科学障碍推到台前，建立信念更新弧',
+    subtitleEn: 'Surface the genuine expectation gap or obstruction early to drive epistemic pull',
     tone: 'crimson',
     outcomeGainLabel: '增强悬念与追问感',
+    outcomeGainLabelEn: 'Sharper epistemic pull',
+  },
+  macro_architecture: {
+    dimension: 'macro_architecture',
+    glyphEn: 'A',
+    glyphZh: '构',
+    label: '宏观架构与跨节升维',
+    labelEn: 'Macro Architecture',
+    shortLabel: '宏观架构',
+    shortLabelEn: 'Architecture',
+    subtitle: '跨节叙事重排、前移最小反例、压缩冗余概念或重构竞争解释排除阶梯',
+    subtitleEn: 'Cross-section re-architecture, moving buried counterexamples up, elimination ladder & conceptual compression',
+    tone: 'crimson',
+    outcomeGainLabel: '整体结构升维',
+    outcomeGainLabelEn: 'Architectural lift',
   },
   formula_clarity: {
     dimension: 'formula_clarity',
+    glyphEn: 'F',
+    glyphZh: '式',
     label: '公式主次与符号',
-    shortLabel: '公式主次',
-    subtitle: '简化冗余符号与重度嵌套上下标，突出公式主项并补足式前动机与式后直觉',
+    labelEn: 'Formulas & Notation',
+    shortLabel: '公式符号',
+    shortLabelEn: 'Formulas',
+    subtitle: '拆清过载记号、补足式前动机与式后主导项/基线退化直觉',
+    subtitleEn: 'Clarify overloaded notation, motivate key equations, and unpack dominant terms or baseline reductions',
     tone: 'orange',
     outcomeGainLabel: '明晰公式主次与直觉',
+    outcomeGainLabelEn: 'Clearer math hierarchy',
   },
   figure_visual: {
     dimension: 'figure_visual',
-    label: '配图合理性与视觉',
-    shortLabel: '配图与图表',
-    subtitle: '评估图表存在必要性、出现位置是否合理、视觉主次、脱离正文图注自洽与数据可追溯',
+    glyphEn: 'V',
+    glyphZh: '图',
+    label: '配图角色与视觉',
+    labelEn: 'Figures & Visuals',
+    shortLabel: '配图视觉',
+    shortLabelEn: 'Visuals',
+    subtitle: '审视配图认识论角色、落点、图注非重复自洽与数据可追溯性',
+    subtitleEn: 'Evaluate figure epistemic role, placement, self-contained non-redundant captions & data veracity',
     tone: 'violet',
-    outcomeGainLabel: '强化图表叙事与自洽性',
+    outcomeGainLabel: '强化图表叙事与自洽',
+    outcomeGainLabelEn: 'Stronger visual story',
   },
   memory_anchor: {
     dimension: 'memory_anchor',
+    glyphEn: 'M',
+    glyphZh: '锚',
     label: '类比与科学记忆点',
-    shortLabel: '类比与记忆',
-    subtitle: '提炼类似 GAN 假钞团伙与警察的精准心智画面或反例（并严守类比失效边界）',
+    labelEn: 'Memory Anchor',
+    shortLabel: '记忆锚点',
+    shortLabelEn: 'Anchor',
+    subtitle: '提炼可手算最小反例或精准心智模型（标明边界），便于午饭三句话复述',
+    subtitleEn: 'Crystallize a worked minimal example or faithful mental model with explicit limits for lasting recall',
     tone: 'blue',
     outcomeGainLabel: '建立长久科学记忆点',
+    outcomeGainLabelEn: 'Memorable mental model',
   },
   over_defense: {
     dimension: 'over_defense',
-    label: '过度表达与过度防御',
-    shortLabel: '过度表达',
-    subtitle: '剔除无对照空泛吹捧（novel/SOTA）与防御性免责套话，回归克制有力的学术腔调',
-    tone: 'rose',
-    outcomeGainLabel: '去防御/去浮夸腔调',
+    glyphEn: 'D',
+    glyphZh: '防',
+    label: '去防御与克制声线',
+    labelEn: 'Anti-Defense & Voice',
+    shortLabel: '去防御',
+    shortLabelEn: 'Voice',
+    subtitle: '删去空泛自夸与姿态免责套话，把真实成立条件紧贴主张',
+    subtitleEn: 'Cut empty hype and posture disclaimers while keeping true validity conditions tight next to claims',
+    tone: 'teal',
+    outcomeGainLabel: '回归克制学术声线',
+    outcomeGainLabelEn: 'Restrained scholarly voice',
   },
   repetition_bloat: {
     dimension: 'repetition_bloat',
-    label: '反复重复与冗余',
-    shortLabel: '反复冗余',
-    subtitle: '消除前文解释一遍后文又重复解释的啰嗦段落与机械过渡，加快阅读节奏',
-    tone: 'amber',
+    glyphEn: 'R',
+    glyphZh: '简',
+    label: '跨节去重与压缩',
+    labelEn: 'Compression & Dedup',
+    shortLabel: '去重压缩',
+    shortLabelEn: 'Compress',
+    subtitle: '做减法：合并重复铺垫、压缩冗余过渡，加快核心推进节奏',
+    subtitleEn: 'Subtractive editing: eliminate cross-section restatement and mechanical filler',
+    tone: 'teal',
     outcomeGainLabel: '消除重复、收紧节奏',
+    outcomeGainLabelEn: 'Tighter pacing',
   },
   prose_clarity: {
     dimension: 'prose_clarity',
-    label: '表达流畅与结构衔接',
+    glyphEn: 'P',
+    glyphZh: '畅',
+    label: '表达流畅与跨节衔接',
+    labelEn: 'Clarity & Flow',
     shortLabel: '表达衔接',
-    subtitle: '疏通超长难句、消除术语堆积与段落断层，优化相关工作主轴对比',
+    shortLabelEn: 'Flow',
+    subtitle: '疏通超长难句、消除跨节断层并按分歧主轴组织相关工作',
+    subtitleEn: 'Smooth dense prose, bridge section handoffs substantively, and organize Related Work by assumptions',
     tone: 'teal',
     outcomeGainLabel: '提升行文流畅与衔接',
+    outcomeGainLabelEn: 'Smoother flow',
   },
   citation_rigor: {
     dimension: 'citation_rigor',
+    glyphEn: 'S',
+    glyphZh: '严',
     label: '引用核查与科学严谨',
-    shortLabel: '引用与严谨',
-    subtitle: '核查疑似幻觉引用/元数据偏差、量词边界与缺失的实验或证明缺口',
+    labelEn: 'Rigor & Citations',
+    shortLabel: '严谨引用',
+    shortLabelEn: 'Rigor',
+    subtitle: '核查文献真实性、量词边界、承诺证据闭环与诚实负结果',
+    subtitleEn: 'Verify citation integrity, quantifier scope, promise-evidence conservation, and honest limits',
     tone: 'rust',
     outcomeGainLabel: '校准严谨边界与引用',
+    outcomeGainLabelEn: 'Tighter scientific rigor',
   },
   keep_strength: {
     dimension: 'keep_strength',
+    glyphEn: 'K',
+    glyphZh: '佳',
     label: '原文佳段 · 建议保留',
+    labelEn: 'Strong Passage · Keep',
     shortLabel: '原文佳段',
-    subtitle: '全文点评中已具顶级清晰度与说服力的段落或图表，保留原貌、避免过度修改',
+    shortLabelEn: 'Keep',
+    subtitle: '已具顶级清晰度与说服力的原稿段落，完整保留、避免过度改写',
+    subtitleEn: 'Already sharp, high-clarity original passage — preserve intact without over-editing',
     tone: 'green',
     outcomeGainLabel: '原文已佳 · 完整保留',
+    outcomeGainLabelEn: 'Preserved intact',
   },
 };
 
-const LEGACY_DIMENSION_MAP: Record<string, CanonicalDimension> = {
+/**
+ * Pure language-neutral canonical dimension map (v7.0!).
+ * Classification relies ONLY on structured backend enum fields (`issue_dimension` & `kind`),
+ * never breaking when UI or diagnosis reports switch between English and Chinese!
+ */
+const CANONICAL_ALIAS_MAP: Record<string, CanonicalDimension> = {
+  curiosity_tension: 'curiosity_tension',
+  macro_architecture: 'macro_architecture',
+  formula_clarity: 'formula_clarity',
+  formula_math: 'formula_clarity',
   formula_intuition: 'formula_clarity',
+  figure_visual: 'figure_visual',
+  visual_figure: 'figure_visual',
+  memory_anchor: 'memory_anchor',
+  over_defense: 'over_defense',
+  anti_defense: 'over_defense',
+  repetition_bloat: 'repetition_bloat',
+  prose_clarity: 'prose_clarity',
+  clarity_expression: 'prose_clarity',
+  coherence_flow: 'prose_clarity',
+  citation_rigor: 'citation_rigor',
+  citation_bib: 'citation_rigor',
   scientific_rigor: 'citation_rigor',
+  keep_strength: 'keep_strength',
 };
 
-/** Classify any proposal (v5 canonical, v4.2/v4.3 legacy, or free-text) into the 9-color Left diagnostic taxonomy. */
+export function getDimensionLabel(meta: IssueMeta, lang: UiLang): string {
+  return lang === 'en' ? meta.labelEn : meta.label;
+}
+
+export function getDimensionShortLabel(meta: IssueMeta, lang: UiLang): string {
+  return lang === 'en' ? meta.shortLabelEn : meta.shortLabel;
+}
+
+export function getDimensionGlyph(meta: IssueMeta, lang: UiLang): string {
+  return lang === 'en' ? meta.glyphEn : meta.glyphZh;
+}
+
+/** Classify any proposal strictly via canonical enum keys first (zero fragile Chinese-keyword dependency!). */
 export function classifyProposal(p: Proposal): IssueMeta {
-  const raw = (p.issue_dimension || '').trim();
-  const mapped = LEGACY_DIMENSION_MAP[raw] ?? (raw as CanonicalDimension);
+  const raw = (p.issue_dimension || '').trim().toLowerCase();
+  const mapped = CANONICAL_ALIAS_MAP[raw];
   if (mapped && mapped in DIMENSION_META) {
     const base = DIMENSION_META[mapped];
     if (p.status === 'reject') return { ...base, tone: 'muted' };
     return base;
   }
 
+  // Fallback for legacy pre-v7 projects that lacked structured issue_dimension
   let dim: CanonicalDimension;
-  const hay = `${p.category} ${p.title} ${p.why_hard_to_read} ${p.how_revised}`.toLowerCase();
-
   if (p.kind === 'keep') {
     dim = 'keep_strength';
   } else if (p.kind === 'scientific_gap') {
     dim = 'citation_rigor';
-  } else if (/(引用|文献|幻觉|bibtex|\\cite|citation|reference|hallucinat)/.test(hay)) {
-    dim = 'citation_rigor';
-  } else if (/(配图|图注|图表|视觉|示意|tikz|figure|caption|table|diagram|plot|legend|visual|chart)/.test(hay)) {
-    dim = 'figure_visual';
-  } else if (/(重复|反复|啰嗦|冗余|过长|冗长|repetition|redundant|repeat|bloat)/.test(hay)) {
-    dim = 'repetition_bloat';
-  } else if (/(过度防御|过度表达|防御|空泛|吹捧|浮夸|hedg|defensive|overclaim|hype|superlative|novel|sota)/.test(hay)) {
-    dim = 'over_defense';
-  } else if (
-    /(公式|方程|定理|引理|定义|符号|不变量|主次|上下标|equation|formula|symbol|notation|theorem|lemma|definition|matrix)/.test(hay)
-  ) {
-    dim = 'formula_clarity';
-  } else if (
-    /(反例|类比|例子|比喻|画面|记忆|故事|环|假钞|counterexample|analogy|mental image|example|ring)/.test(hay)
-  ) {
-    dim = 'memory_anchor';
-  } else if (
-    /(悬念|好奇|反直觉|悖论|冲突|预期|缺口|动机|引言|开篇|摘要|paradox|curiosity|hook|opening|tension|expectation)/.test(hay)
-  ) {
-    dim = 'curiosity_tension';
-  } else if (
-    /(量词|边界|局限|负结果|严谨|范围|证明|quantifier|boundary|limitation|proof|rigor|claim|scope)/.test(hay)
-  ) {
-    dim = 'citation_rigor';
   } else {
-    dim = 'prose_clarity';
+    const hay = `${p.category} ${p.title}`.toLowerCase();
+    if (/(citation|reference|bibtex|hallucinat|\\cite|rigor|quantifier|boundary|scope|引用|文献|严谨)/.test(hay)) {
+      dim = 'citation_rigor';
+    } else if (/(figure|caption|table|diagram|plot|tikz|visual|配图|图注|图表)/.test(hay)) {
+      dim = 'figure_visual';
+    } else if (/(formula|equation|notation|symbol|theorem|lemma|公式|符号|定理)/.test(hay)) {
+      dim = 'formula_clarity';
+    } else if (/(repetition|redundant|bloat|compress|重复|冗余)/.test(hay)) {
+      dim = 'repetition_bloat';
+    } else if (/(defense|defensive|hedge|hype|superlative|voice|防御|浮夸)/.test(hay)) {
+      dim = 'over_defense';
+    } else if (/(analogy|counterexample|memory|anchor|类比|反例|记忆)/.test(hay)) {
+      dim = 'memory_anchor';
+    } else if (/(macro|architect|bundle|restruct|宏观|架构)/.test(hay)) {
+      dim = 'macro_architecture';
+    } else if (/(curiosity|tension|paradox|hook|opening|悬念|好奇|冲突)/.test(hay)) {
+      dim = 'curiosity_tension';
+    } else {
+      dim = 'prose_clarity';
+    }
   }
 
   const base = DIMENSION_META[dim];
@@ -185,61 +294,131 @@ export function classifyProposal(p: Proposal): IssueMeta {
   return base;
 }
 
-/** Distinct Right-PDF (Revised) outcome styling — NEVER reuses the Left-PDF problem color! */
-export function getRightSideOutcome(p: Proposal): RightOutcomeMeta {
+/**
+ * Distinct Right-PDF (Revised) outcome styling.
+ * v7.0 P1 FIX: Checks whether `p.id` is ACTUALLY baked into the compiled revised PDF (`renderedProposalIds`)
+ * so unaccepted `pending` proposals in `accepted` mode NEVER falsely display a green "Optimized" badge!
+ */
+export function getRightSideOutcome(
+  p: Proposal,
+  renderedProposalIds?: Set<string> | null,
+  renderedCompileMode?: 'preview' | 'accepted' | null,
+): RightOutcomeMeta {
   const meta = classifyProposal(p);
   if (p.kind === 'keep') {
-    return { tone: 'sage', badgeText: '佳段保留', heading: '原文已佳 · 保持原貌' };
+    return {
+      tone: 'sage',
+      badgeText: '佳段保留',
+      badgeTextEn: 'Kept',
+      heading: '原文已佳 · 保持原貌',
+      headingEn: 'Strong passage · preserved intact',
+    };
   }
   if (p.kind === 'scientific_gap') {
-    return { tone: 'gap_dashed', badgeText: '待补证据', heading: '科学/引用缺口 · 未擅自改写' };
+    return {
+      tone: 'gap_dashed',
+      badgeText: '待补证据',
+      badgeTextEn: 'Evidence Gap',
+      heading: '科学/引用缺口 · 未擅自改写',
+      headingEn: 'Scientific/citation gap · not silently rewritten',
+    };
   }
   if (p.status === 'reject') {
-    return { tone: 'muted', badgeText: '保留原文', heading: '已标记保留原文' };
+    return {
+      tone: 'muted',
+      badgeText: '保留原文',
+      badgeTextEn: 'Original Kept',
+      heading: '已标记保留原文',
+      headingEn: 'Rejected · original kept',
+    };
+  }
+  if (p.status === 'deferred') {
+    return {
+      tone: 'muted',
+      badgeText: '暂缓待议',
+      badgeTextEn: 'Deferred',
+      heading: '已标为暂缓讨论',
+      headingEn: 'Deferred for discussion',
+    };
+  }
+  const notAppliedInAcceptedPdf =
+    (renderedProposalIds && renderedProposalIds.size > 0 && !renderedProposalIds.has(p.id)) ||
+    (renderedCompileMode === 'accepted' && p.status === 'pending');
+  if (notAppliedInAcceptedPdf) {
+    return {
+      tone: 'muted',
+      badgeText: '尚未采纳',
+      badgeTextEn: 'Not Yet Accepted',
+      heading: '当前仅展示原稿（采纳后生效）',
+      headingEn: 'Pending · not included in accepted-only PDF',
+    };
   }
   return {
     tone: 'emerald',
     badgeText: '已优化',
+    badgeTextEn: 'Revised',
     heading: `改后强化 · ${meta.outcomeGainLabel}`,
+    headingEn: `Elevated · ${meta.outcomeGainLabelEn}`,
   };
 }
 
 /**
- * Merge same-line fragments into tight per-line spans (for Colored-Text Ink mode via `mix-blend-mode: screen`,
- * so ONLY the actual lines of text change ink color with zero bleed into adjacent paragraphs!).
+ * Merge same-line fragments into tight per-line spans.
+ * v7.0 P1 FIX: Bidirectional horizontal distance + strict column separation so two-column PDFs
+ * NEVER bleed across the center gutter and tint unrelated text in the opposite column!
  */
 export function buildTightLineRects(rects: number[][]): number[][] {
   if (!rects || rects.length === 0) return [];
   const valid = rects.filter((r) => r.length >= 4 && r[2] > r[0] && r[3] > r[1]);
   if (valid.length === 0) return [];
-  const sorted = [...valid].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-  const lines: number[][] = [];
-  for (const r of sorted) {
-    const prev = lines[lines.length - 1];
-    if (prev) {
-      const yOverlap = Math.min(prev[3], r[3]) - Math.max(prev[1], r[1]);
-      const minH = Math.max(0.001, Math.min(prev[3] - prev[1], r[3] - r[1]));
-      if (yOverlap / minH >= 0.45 && r[0] <= prev[2] + 0.045) {
-        prev[0] = Math.min(prev[0], r[0]);
-        prev[1] = Math.min(prev[1], r[1]);
-        prev[2] = Math.max(prev[2], r[2]);
-        prev[3] = Math.max(prev[3], r[3]);
-        continue;
+
+  // Separate left-column, right-column, and full-width fragments BEFORE merging lines
+  const crossesCenter = valid.some((r) => r[0] < 0.44 && r[2] > 0.56);
+  const groups: number[][][] = crossesCenter
+    ? [valid]
+    : [
+        valid.filter((r) => r[2] <= 0.52),
+        valid.filter((r) => r[0] >= 0.48),
+        valid.filter((r) => r[2] > 0.52 && r[0] < 0.48),
+      ].filter((g) => g.length > 0);
+
+  const out: number[][] = [];
+  for (const grp of groups) {
+    const sorted = [...grp].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    const lines: number[][] = [];
+    for (const r of sorted) {
+      let merged = false;
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3); i--) {
+        const prev = lines[i];
+        const yOverlap = Math.min(prev[3], r[3]) - Math.max(prev[1], r[1]);
+        const minH = Math.max(0.001, Math.min(prev[3] - prev[1], r[3] - r[1]));
+        // Bidirectional horizontal gap check (prevents right-col slightly-higher from merging with left-col!)
+        const xGap = Math.max(0, r[0] - prev[2], prev[0] - r[2]);
+        if (yOverlap / minH >= 0.45 && xGap <= 0.045) {
+          prev[0] = Math.min(prev[0], r[0]);
+          prev[1] = Math.min(prev[1], r[1]);
+          prev[2] = Math.max(prev[2], r[2]);
+          prev[3] = Math.max(prev[3], r[3]);
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) {
+        lines.push([
+          Math.max(0.004, r[0] - 0.002),
+          Math.max(0.002, r[1] - 0.001),
+          Math.min(0.996, r[2] + 0.002),
+          Math.min(0.998, r[3] + 0.001),
+        ]);
       }
     }
-    lines.push([
-      Math.max(0.004, r[0] - 0.002),
-      Math.max(0.002, r[1] - 0.001),
-      Math.min(0.996, r[2] + 0.002),
-      Math.min(0.998, r[3] + 0.001),
-    ]);
+    out.push(...lines);
   }
-  return lines;
+  return out;
 }
 
 /**
- * Collapse raw line-level PDF rects into sleek OUTER BOUNDING BOXES (one frame per contiguous passage block,
- * never line-by-line jail bars!). Tight vertical padding prevents adjacent paragraphs from colliding.
+ * Collapse raw line-level PDF rects into sleek OUTER BOUNDING BOXES (one frame per contiguous passage block).
  */
 export function buildOuterPassageFrames(rects: number[][]): number[][] {
   if (!rects || rects.length === 0) return [];
@@ -286,20 +465,22 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
 }
 
 /**
- * Prevent adjacent outer frames on the same PDF page from overlapping along Y, and stagger margin badge Y
- * positions so consecutive numbers (#20, #21, #22) NEVER collide or stack on top of each other.
+ * De-overlap visual outer borders while preserving FULL clickable hitboxes!
+ * v7.0 P1 FIX: Returns BOTH `resolvedOuter` (de-overlapped visual border) AND `hitRects`
+ * (uncut original passage regions with higher zOrder for nested smaller boxes) so clicking
+ * the upper portion of a parent highlight NEVER becomes a dead unclickable zone!
  */
 export function deoverlapPageAnnotations<T extends { outerRects: number[][] }>(
   items: T[],
-): Array<T & { resolvedOuter: number[][]; badgeTop: number; zOrder: number }> {
+): Array<T & { resolvedOuter: number[][]; hitRects: number[][]; badgeTop: number; zOrder: number }> {
   const cloned = items.map((it) => {
     const boxes = it.outerRects.map((r) => [...r]);
+    const origBoxes = it.outerRects.map((r) => [...r]);
     const area = boxes.reduce((acc, r) => acc + Math.max(0, r[2] - r[0]) * Math.max(0, r[3] - r[1]), 0);
     const topY = boxes.length ? Math.min(...boxes.map((r) => r[1])) : 0;
-    return { item: it, boxes, area, topY };
+    return { item: it, boxes, origBoxes, area, topY };
   });
 
-  // Sort top-to-bottom so adjacent paragraphs cleanly yield a crisp visual seam instead of colliding
   cloned.sort((a, b) => a.topY - b.topY);
 
   const GAP = 0.004;
@@ -315,36 +496,21 @@ export function deoverlapPageAnnotations<T extends { outerRects: number[][] }>(
 
             const aH = a[3] - a[1];
             const bH = b[3] - b[1];
-            // Case 1: Slight boundary graze between adjacent paragraphs -> split cleanly at midpoint!
             if (yOverlap < Math.min(aH, bH) * 0.38 && a[1] < b[1] && a[3] < b[3]) {
               const mid = (b[1] + a[3]) / 2;
               a[3] = Math.max(a[1] + 0.008, mid - GAP / 2);
               b[1] = Math.min(b[3] - 0.008, mid + GAP / 2);
             } else if (aH >= bH) {
-              // Case 2a: Smaller box `b` overlaps the top or bottom portion of taller box `a` -> carve `a` disjoint!
-              if (b[1] <= a[1] + aH * 0.35 && b[3] + GAP + 0.012 < a[3]) {
-                a[1] = b[3] + GAP;
-              } else if (b[3] >= a[3] - aH * 0.35 && b[1] - GAP - 0.012 > a[1]) {
-                a[3] = b[1] - GAP;
-              } else {
-                // Strictly middle-nested -> inset horizontally so borders stay distinct
-                b[0] = Math.min(b[2] - 0.012, b[0] + 0.006);
-                b[2] = Math.max(b[0] + 0.012, b[2] - 0.006);
-                b[1] = Math.min(b[3] - 0.008, b[1] + 0.003);
-                b[3] = Math.max(b[1] + 0.008, b[3] - 0.003);
-              }
+              // Inset nested inner box slightly instead of discarding half of outer box!
+              b[0] = Math.min(b[2] - 0.012, b[0] + 0.005);
+              b[2] = Math.max(b[0] + 0.012, b[2] - 0.005);
+              b[1] = Math.min(b[3] - 0.008, b[1] + 0.002);
+              b[3] = Math.max(b[1] + 0.008, b[3] - 0.002);
             } else {
-              // Case 2b: Smaller box `a` overlaps top or bottom of taller box `b` -> carve `b` disjoint!
-              if (a[1] <= b[1] + bH * 0.35 && a[3] + GAP + 0.012 < b[3]) {
-                b[1] = a[3] + GAP;
-              } else if (a[3] >= b[3] - bH * 0.35 && a[1] - GAP - 0.012 > b[1]) {
-                b[3] = a[1] - GAP;
-              } else {
-                a[0] = Math.min(a[2] - 0.012, a[0] + 0.006);
-                a[2] = Math.max(a[0] + 0.012, a[2] - 0.006);
-                a[1] = Math.min(a[3] - 0.008, a[1] + 0.003);
-                a[3] = Math.max(a[1] + 0.008, a[3] - 0.003);
-              }
+              a[0] = Math.min(a[2] - 0.012, a[0] + 0.005);
+              a[2] = Math.max(a[0] + 0.012, a[2] - 0.005);
+              a[1] = Math.min(a[3] - 0.008, a[1] + 0.002);
+              a[3] = Math.max(a[1] + 0.008, a[3] - 0.002);
             }
           }
         }
@@ -352,13 +518,11 @@ export function deoverlapPageAnnotations<T extends { outerRects: number[][] }>(
     }
   }
 
-  // Re-sort by resolved topY so margin badges stay in visual top-to-bottom order after carving
   for (const c of cloned) {
-    c.topY = c.boxes.length ? Math.min(...c.boxes.map((r) => r[1])) : 0;
+    c.topY = c.origBoxes.length ? Math.min(...c.origBoxes.map((r) => r[1])) : 0;
   }
   cloned.sort((a, b) => a.topY - b.topY);
 
-  // Compute collision-free staggered badgeTop values (0.048 >= 18px at 380px sheet height > 15px badge height!)
   const MIN_BADGE_GAP = cloned.length > 1 ? Math.min(0.048, 0.90 / (cloned.length - 1)) : 0.048;
   const badgeYs = cloned.map((c) => Math.max(0.008, Math.min(0.955, c.topY)));
   for (let i = 1; i < badgeYs.length; i++) {
@@ -375,13 +539,14 @@ export function deoverlapPageAnnotations<T extends { outerRects: number[][] }>(
     }
   }
 
-  // Smaller area boxes get higher zOrder so nested spans stay 100% clickable!
+  // Smaller area boxes get higher zOrder so inner annotations always stay clickable over larger ones!
   const byAreaDesc = [...cloned].sort((a, b) => b.area - a.area);
   const zMap = new Map(byAreaDesc.map((c, idx) => [c, idx + 2]));
 
   return cloned.map((c, idx) => ({
     ...c.item,
     resolvedOuter: c.boxes,
+    hitRects: c.origBoxes,
     badgeTop: badgeYs[idx],
     zOrder: zMap.get(c) ?? 2,
   }));

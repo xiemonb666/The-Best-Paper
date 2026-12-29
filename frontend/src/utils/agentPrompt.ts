@@ -31,18 +31,44 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 export function extractProposalSnippets(
   proposal: Proposal,
   nodeMap: Map<string, MergedBlock>,
-): { original: string; revised: string } {
+): { original: string; revised: string; isPureDelete: boolean; isPureInsert: boolean } {
   const anc = proposal.source_anchors[0];
   const blk = anc?.node_id ? nodeMap.get(anc.node_id) : undefined;
   let orig = '';
   if (blk && anc) {
-    const lo = Math.max(0, anc.char_start - blk.anchor.char_start);
-    const hi = Math.min(blk.original_text.length, Math.max(lo, anc.char_end - blk.anchor.char_start));
+    // Use UTF-16 offsets (JS native string indices!) to avoid Python-codepoint drift on Unicode math symbols like 𝛼!
+    const baseStart = blk.anchor.utf16_start ?? blk.anchor.char_start;
+    const ancStart = anc.utf16_start ?? anc.char_start;
+    const ancEnd = anc.utf16_end ?? anc.char_end;
+    const lo = Math.max(0, ancStart - baseStart);
+    const hi = Math.min(blk.original_text.length, Math.max(lo, ancEnd - baseStart));
     orig = blk.original_text.slice(lo, hi) || blk.original_text;
   }
+  // Never present rejected/deferred proposals as active revised prose!
+  if (proposal.status === 'reject' || proposal.status === 'deferred') {
+    return { original: orig.trim(), revised: orig.trim(), isPureDelete: false, isPureInsert: false };
+  }
   const ops = proposal.custom_ops.length ? proposal.custom_ops : proposal.suggested_ops;
-  const rev = ops.length > 0 ? ops.map((o) => o.new_text).join('\n') : orig;
-  return { original: orig.trim(), revised: rev.trim() };
+  if (!ops.length) {
+    return { original: orig.trim(), revised: orig.trim(), isPureDelete: false, isPureInsert: false };
+  }
+  if (proposal.kind === 'delete' || ops.every((o) => o.op === 'delete')) {
+    return { original: orig.trim(), revised: '', isPureDelete: true, isPureInsert: false };
+  }
+  if (proposal.kind === 'insert' && ops.length === 1 && ops[0].op === 'insert') {
+    const appended = ops[0].new_text;
+    const spacer = orig && !orig.endsWith(' ') && appended && !appended.startsWith(' ') ? ' ' : '';
+    return { original: orig.trim(), revised: `${orig.trim()}${spacer}${appended.trim()}`.trim(), isPureDelete: false, isPureInsert: true };
+  }
+  if (proposal.kind === 'move') {
+    const insOp = ops.find((o) => o.op === 'insert');
+    return { original: orig.trim(), revised: (insOp?.new_text || orig).trim(), isPureDelete: false, isPureInsert: false };
+  }
+  const rev = ops
+    .filter((o) => o.op !== 'delete')
+    .map((o) => o.new_text)
+    .join('\n');
+  return { original: orig.trim(), revised: rev.trim(), isPureDelete: false, isPureInsert: false };
 }
 
 function resolveFileLocation(proposal: Proposal, state: ProjectState): string {
@@ -78,7 +104,7 @@ export function buildSingleAgentPrompt(params: {
   const lines: string[] = [];
   lines.push(`# 基于当前已改稿继续精修指令 #${String(index).padStart(2, '0')}（${meta.label}）`);
   lines.push('');
-  lines.push('> **工作流前提**：本段已在当前优化版稿件中完成了初版全盘改写；作者审阅改后对照版后，希望在**当前已改稿基础上继续改良**，且必须保持与整篇论文的上下文、好奇心主线、去防御声线和术语体系完全贯通。');
+  lines.push('> **Source-File Sync Note**: If you have NOT yet exported Paper Studio\'s preview edits to disk, your local `.tex` file still holds the **Original Snippet** below; if you already exported, locate the **Current Preview Draft** below and refine it further while preserving whole-paper coherence.');
   lines.push('');
   lines.push(`- **论文项目**：\`${state.project.name}\`（格式：${state.project.format}）`);
   lines.push(`- **目标位置**：\`${loc}\`${proposal.section_title ? `（章节：${proposal.section_title}）` : ''}`);
@@ -293,7 +319,9 @@ export function buildWholePaperAgentPrompt(params: {
   analysis?: AnalysisArtifact | null;
 }): string {
   const { proposals, proposalIndexMap, state, nodeMap, exemplars, analysis } = params;
-  const actionable = proposals.filter((p) => p.kind !== 'keep' && p.kind !== 'scientific_gap' && p.status !== 'reject');
+  const actionable = proposals.filter(
+    (p) => p.kind !== 'keep' && p.kind !== 'scientific_gap' && p.status !== 'reject' && p.status !== 'deferred',
+  );
   const keeps = proposals.filter((p) => p.kind === 'keep');
   const gaps = proposals.filter((p) => p.kind === 'scientific_gap');
 

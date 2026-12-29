@@ -11,10 +11,11 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -58,22 +59,26 @@ def _snapshot_hash(files: list[_File]) -> str:
 
 
 def _paths(files: list[_File]) -> dict[str, Path]:
+    return validated_source_paths((file.id, file.path) for file in files)
+
+
+def validated_source_paths(entries: Iterable[tuple[str, str]]) -> dict[str, Path]:
     """Check both POSIX and Windows semantics, even when restoring on POSIX."""
     paths: dict[str, Path] = {}
     names = {_DIFF, _REVERSE}
-    for file in files:
-        parts = file.path.split("/")
+    for fid, name in entries:
+        parts = name.split("/")
         if any(
             part in ("", ".", "..") or part.endswith((" ", "."))
             or any(c in '<>:"\\|?*' or ord(c) < 32 for c in part)
             or _reserved(part)
             for part in parts
         ):
-            raise ValueError(f"Unsafe source path: {file.path!r}")
-        key = file.path.casefold()
-        if not file.id or file.id in paths or key in names:
-            raise ValueError(f"Duplicate source ID or reserved path: {file.path!r}")
-        paths[file.id] = Path(*parts)
+            raise ValueError(f"Unsafe source path: {name!r}")
+        key = name.casefold()
+        if not fid or fid in paths or key in names:
+            raise ValueError(f"Duplicate source ID or reserved path: {name!r}")
+        paths[fid] = Path(*parts)
         names.add(key)
     if not paths or any(
         parent.as_posix().casefold() in names
@@ -219,23 +224,65 @@ def compile_latex_to_pdf(
         return _compile(tree, entrypoint, out_pdf=out_pdf, allow_network_bundle=allow_network_bundle)
 
 
+def _executable(name: str) -> str | None:
+    """Reject implicit Windows batch wrappers and project-relative commands."""
+    suffix = ".exe" if os.name == "nt" else ""
+    engine = shutil.which(name + suffix)
+    if not engine and name == "tectonic":
+        local = Path.home() / ".local" / "bin" / (name + suffix)
+        if local.is_file() and os.access(local, os.X_OK):
+            engine = str(local)
+    if engine and (not Path(engine).is_absolute() or Path(engine).name.lower() != name + suffix):
+        raise ValueError(f"Refusing an unsafe {name} path or wrapper.")
+    return engine
+
+
+_UNRESOLVED = re.compile(
+    rb"undefined (?:references?|citations?)\b|(?:citation|reference)\b[^\r\n]{0,512}\bundefined"
+    rb"|rerun to get cross-references right|please \(re\)run (?:biber|bibtex)"
+    rb"|I didn't find a database entry for|^No file [^\r\n]{1,255}\.bbl\.",
+    re.I | re.M,
+)
+
+
+def _reference_warning(log: BinaryIO) -> str:
+    """Scan the whole log, including warnings preceding a long diagnostic tail."""
+    overlap = b""
+    while chunk := log.read(65536):
+        data = overlap + chunk
+        if match := _UNRESOLVED.search(data):
+            return match[0].decode("utf-8", "replace")
+        overlap = data[-1024:]
+    return ""
+
+
 def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
              allow_network_bundle: bool = False) -> tuple[str, str]:
     """Opt-in verification for trusted manuscripts only. This is not an OS sandbox."""
-    # Avoid implicit Windows batch wrappers and latexmk's project-supplied Perl.
-    suffix = ".exe" if os.name == "nt" else ""
+    attempts = []
+    status = "compiler_unavailable"
     for name in ("tectonic", "pdflatex", "latexmk"):
-        engine = shutil.which(name + suffix)
-        if not engine and name == "tectonic":
-            local = Path.home() / ".local" / "bin" / (name + suffix)
-            if local.is_file() and os.access(local, os.X_OK):
-                engine = str(local)
-        if engine:
-            if not Path(engine).is_absolute() or Path(engine).name.lower() != name + suffix:
-                return "compiler_unavailable", "Refusing an unsafe compiler path or wrapper."
+        try:
+            engine = _executable(name)
+        except ValueError as exc:
+            attempts.append(str(exc))
+            continue
+        if not engine:
+            continue
+        status, log = _compile_with(
+            tree, entrypoint, name, engine, out_pdf, allow_network_bundle,
+        )
+        attempts.append(f"{name} ({status})\n{log[-8000:]}")
+        # latexmk is a last resort when the direct pdfLaTeX launcher is absent.
+        if status == "compiled" or name != "tectonic":
             break
-    else:
-        return "compiler_unavailable", "No local Tectonic, pdflatex or latexmk found."
+    return status, "\n".join(attempts) or "No local Tectonic, pdflatex or latexmk found."
+
+
+def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
+                  out_pdf: Path | None, allow_network_bundle: bool) -> tuple[str, str]:
+    # Each attempt gets a pristine tree, including the original pdfTeX directives.
+    suffix = ".exe" if os.name == "nt" else ""
     env = {key: os.environ[key] for key in (
         "PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
         "WINDIR", "TEMP", "TMP", "LANG", "XDG_CACHE_HOME",
@@ -249,7 +296,7 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
             out = cwd / "paperstudio-build" if name == "latexmk" else Path(tmp) / "build"
             out.mkdir()
             if name == "tectonic":
-                flags = ["--untrusted", "--outdir", str(out)]
+                flags = ["--untrusted", "--keep-logs", "--outdir", str(out)]
                 if not allow_network_bundle:
                     flags.insert(0, "--only-cached")
                 # XeTeX lacks the pdfTeX primitive. Strip standalone assignments
@@ -275,10 +322,7 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
                 )
                 env["NoDefaultCurrentDirectoryInExePath"] = "1"
                 # The pdfLaTeX alias can be absent even with pdfTeX installed.
-                pdftex = shutil.which("pdftex" + suffix)
-                if pdftex and (not Path(pdftex).is_absolute()
-                               or Path(pdftex).name.lower() != "pdftex" + suffix):
-                    return "compiler_unavailable", "Refusing an unsafe pdfTeX wrapper."
+                pdftex = _executable("pdftex")
                 backend = (f"pdftex{suffix} -fmt=pdflatex -progname=pdflatex" if pdftex
                            else f"pdflatex{suffix}")
                 if suffix or "miktex" in (pdftex or engine).lower():
@@ -294,30 +338,76 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
                     [engine, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
                     cwd=cwd, env=env, timeout=5, check=True, shell=False,
                 )
-                if b"miktex" in version.stdout.lower():
+                miktex = b"miktex" in version.stdout.lower()
+                if miktex:
                     flags = ["--disable-installer", "--disable-write18", "--dont-parse-first-line"]
                 else:
                     flags = ["-no-shell-escape", "-no-parse-first-line"]
                 flags += ["-halt-on-error", "-interaction=nonstopmode", f"-output-directory={out}"]
-            run = subprocess.run(
-                [engine, *flags, "./" + entrypoint.as_posix()], stdin=subprocess.DEVNULL,
-                stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env, timeout=60, shell=False,
-            )
-            log.seek(max(0, log.tell() - 16384))
-            tail = log.read().decode("utf-8", "replace")
+
+            def run(argv: list[str], workdir: Path, environ: dict[str, str]) -> tuple[int, str]:
+                log.seek(0)
+                log.truncate()
+                result = subprocess.run(
+                    argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    cwd=workdir, env=environ, timeout=60, shell=False,
+                )
+                log.seek(max(0, log.tell() - 16384))
+                return result.returncode, log.read().decode("utf-8", "replace")
+
             pdf = out / entrypoint.with_suffix(".pdf").name
-            if run.returncode or not pdf.is_file() or not pdf.stat().st_size:
+            tex_log = pdf.with_suffix(".log")
+            for index in range(3 if name == "pdflatex" else 1):
+                # A successful exit alone must not publish a prior pass's PDF.
+                pdf.unlink(missing_ok=True)
+                tex_log.unlink(missing_ok=True)
+                code, tail = run([engine, *flags, "./" + entrypoint.as_posix()], cwd, env)
+                if code:
+                    return "failed", tail or f"{name} exited with status {code}."
+                if name == "pdflatex" and index == 0:
+                    aux = pdf.with_suffix(".aux")
+                    if not aux.is_file() or not re.search(rb"(?m)^\s*\\bibdata\{", _read(aux)):
+                        continue
+                    # Camera-ready submissions can ship a finished .bbl without a database.
+                    if (cwd / pdf.with_suffix(".bbl").name).is_file() and not any(cwd.rglob("*.bib")):
+                        continue
+                    bibtex = _executable("bibtex")
+                    if not bibtex:
+                        return "failed", "BibTeX is required by the manuscript but unavailable."
+                    # Run beside the generated .aux, with source-relative styles/databases
+                    # and the distribution's default search paths (trailing separator).
+                    inputs = str(cwd) + os.pathsep
+                    args = ["--disable-installer"] if miktex else []
+                    code, tail = run([bibtex, *args, "./" + aux.name], out,
+                                     dict(env, BIBINPUTS=inputs, BSTINPUTS=inputs))
+                    log.seek(0)
+                    warning = _reference_warning(log)
+                    bbl = pdf.with_suffix(".bbl")
+                    if code or warning or not bbl.is_file() or not _read(bbl).strip():
+                        return "failed", f"BibTeX failed: {warning or tail or 'no bibliography'}"
+            # Tectonic normally hides TeX warnings. Its retained final log is
+            # authoritative, as latexmk's console can include earlier passes.
+            log.seek(0)
+            warning = _reference_warning(log) if not tex_log.is_file() else ""
+            for path in (tex_log, pdf.with_suffix(".blg")):
+                if path.is_file():
+                    _check_links(path)
+                    with path.open("rb") as stream:
+                        warning = warning or _reference_warning(stream)
+            if warning:
+                return "failed", f"Unresolved LaTeX references: {warning}"
+            if not pdf.is_file():
                 return "failed", tail or "Compiler produced no PDF."
+            data = _read(pdf)
+            if not data.startswith(b"%PDF-"):
+                return "failed", "Compiler output is not a PDF."
             if out_pdf is not None:
-                data = _read(pdf)
-                if not data.startswith(b"%PDF-"):
-                    return "failed", "Compiler output is not a PDF."
                 out_pdf.parent.mkdir(parents=True, exist_ok=True)
                 out_pdf.write_bytes(data)
             return "compiled", tail
     except subprocess.TimeoutExpired:
         return "timeout", "Local TeX compilation timed out."
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         return "failed", str(exc)
 
 

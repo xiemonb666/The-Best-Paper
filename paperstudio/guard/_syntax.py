@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from heapq import merge
 
 
 def _blank(match: re.Match) -> str:
     return re.sub(r"[^\r\n]", " ", match.group())
 
 
-_TEX_OPAQUE = re.compile(
-    r"\\\\|\\%|%[^\r\n]*|\\verb\*?(?P<sep>[^\sA-Za-z]).*?(?P=sep)"
-    r"|\\begin\{(?P<env>[vV]erbatim\*?|lstlisting|minted|comment)\}[\s\S]*?"
-    r"\\end\{(?P=env)\}"
+_VERBATIM = (
+    r"\\verb\*?(?P<sep>[^\sA-Za-z])[^\r\n]*?(?P=sep)"
+    r"|\\begin\s*\{(?P<env>[vV]erbatim\*?|lstlisting|minted|comment)\}[\s\S]*?"
+    r"\\end\s*\{(?P=env)\}"
 )
+_TEX_OPAQUE = re.compile(r"\\\\|\\%|%[^\r\n]*|" + _VERBATIM)
+_MD_TEX_OPAQUE = re.compile(r"\\\\|" + _VERBATIM)
 _FENCE = re.compile(r" {0,3}(\x60{3,}|~{3,})(.*)")
 _INLINE_CODE = re.compile(r"(?<!\x60)(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)")
 
@@ -37,7 +42,44 @@ def visible(text: str, markdown: bool) -> tuple[str, bool]:
             continue
         lines[i] = re.sub(r"[^\r\n]", " ", line)
     text = re.sub(r"<!--[\s\S]*?-->", _blank, "".join(lines))
-    return _INLINE_CODE.sub(_blank, text), bool(fence)
+    return _MD_TEX_OPAQUE.sub(_blank, _INLINE_CODE.sub(_blank, text)), bool(fence)
+
+
+_INCLUDE = re.compile(r"\\(?:input|include)\b\s*(?:\{([^{}\\]+)\}|([^\\{}\s%]+))")
+
+
+def expand_latex_inputs(entry: str, files: dict[str, str], issues: Counter) -> str:
+    """Expand a checked, masked source inventory in manuscript order."""
+    # Expand only static names found in the provided in-memory project. The
+    # compiler's search path and files on the local filesystem are never read.
+    occurrences = 0
+    expanded_size = 0
+
+    def expand(path: str, chain: tuple[str, ...]) -> str:
+        nonlocal occurrences, expanded_size
+        if path in chain:
+            issues["include_cycle", path] += 1
+            return ""
+        occurrences += 1
+        expanded_size += len(files[path])
+        if len(chain) > 100 or occurrences > 10000 or expanded_size > 32_000_000:
+            issues["scan_limit", entry] = 1
+            return ""
+
+        def include(match):
+            name = (match[1] or match[2]).strip()
+            extensions = ("",) if posixpath.splitext(name)[1] else (".tex", "")
+            for base in ("", posixpath.dirname(path)):
+                for ext in extensions:
+                    key = posixpath.normpath(posixpath.join(base, name + ext))
+                    if key in files:
+                        return "\n" + expand(key, chain + (path,)) + "\n"
+            issues["missing_include", name] += 1
+            return ""
+
+        return _INCLUDE.sub(include, files[path])
+
+    return expand(entry, ())
 
 
 _MATH_ENVS = {
@@ -48,17 +90,57 @@ _TOKENS = re.compile(
     r"\\(?P<cmd>begin|end)\s*\{(?P<env>[A-Za-z@*]+)\}"
     r"|\\[()[\]]|\\.|[{}]|\$\$?"
 )
+_CITE_CMD = (
+    r"(?i:(?:auto|par|paren|text|foot|footfull|full|smart|super|side|short|long|online|no)?"
+    r"cite(?:[pt]|al[pt]|author|year(?:par)?|title|num|page|s|pnum|yearnp|np|url|date)?)"
+)
 _LINK = re.compile(
     r"\\(?P<op>label|(?:[eEcCpCvV]?[rR]ef|eqref|autoref|pageref|nameref|crefrange|Cref|"
-    r"vref|Vref)|(?:[A-Za-z]*[cC]ite[A-Za-z]*)|bibitem)\*?"
-    r"(?:\s*\[[^\]]*\]){0,2}\s*\{(?P<keys>[^{}\\]*)\}"
+    rf"vref|Vref)|{_CITE_CMD}|bibitem)\*?"
+    r"(?:\s*\[[^\]]*\])*\s*\{(?P<keys>[^{}\\]*)\}"
 )
+_BRACKET = re.compile(r"(?<!\\)\[([^\[\]\n]*@[^\[\]\n]*)\](?!\(|:)")
+_MD_KEY = re.compile(r"(?<![\w.\\])@([\w:.+-]+)")
+
+
+def _links(text: str, markdown: bool):
+    """Walk masked prose in source order, preserving offsets for editorial edits."""
+    def tex():
+        for match in _LINK.finditer(text):
+            yield match.start(), match.end(), match["op"].lower(), [
+                key.strip() for key in match["keys"].split(",") if key.strip()
+            ]
+
+    def brackets():
+        for match in _BRACKET.finditer(text):
+            keys = [k.rstrip(".") for k in _MD_KEY.findall(match[1]) if k.rstrip(".")]
+            if keys:
+                yield match.start(), match.end(), "cite", keys
+
+    yield from merge(tex(), brackets()) if markdown else tex()
+
+
+def citation_links(text: str, *, latex: bool = True) -> Iterator[tuple[int, int, str, list[str]]]:
+    """Return body citations and inline bibliography definitions from raw source."""
+    masked, _ = visible(text, markdown=not latex)
+    for start, end, op, keys in _links(masked, not latex):
+        if op == "bibitem" or ("cite" in op and op != "nocite"):
+            if keys:
+                yield start, end, op, keys
+
+
+def citation_spans(text: str, *, latex: bool = True) -> Iterator[tuple[int, int, list[str]]]:
+    """Yield only body citations, never bibliography definitions or inclusion directives."""
+    for start, end, op, keys in citation_links(text, latex=latex):
+        if op != "bibitem":
+            yield start, end, keys
 
 
 @dataclass
 class Syntax:
     issues: Counter[str] = field(default_factory=Counter)
     math: list[str] = field(default_factory=list)
+    math_spans: list[tuple[int, int]] = field(default_factory=list)
     labels: Counter[str] = field(default_factory=Counter)
     refs: Counter[str] = field(default_factory=Counter)
     cites: Counter[str] = field(default_factory=Counter)
@@ -84,17 +166,13 @@ def _markdown_links(text: str, syntax: Syntax) -> None:
         syntax.refs[key] += 1
     for key in re.findall(r"\[(\^[^\]\n]+)\](?!:)|(?<=\])\[([^\]\n]+)\]", text):
         syntax.refs["md:" + (key[0] or key[1]).casefold()] += 1
-    for bracket in re.findall(r"\[([^\[\]\n]*@[^\[\]\n]*)\](?!\()", text):
-        for key in re.findall(r"(?<![\w.])@([\w:.+-]+)", bracket):
-            syntax.cites[key.rstrip(".")] += 1
 
 
 def scan(text: str, markdown: bool = False) -> Syntax:
     """Inspect already-masked prose, including environments spanning input files."""
     result = Syntax()
-    for match in _LINK.finditer(text):
-        op = match["op"].lower()
-        for key in map(str.strip, match["keys"].split(",")):
+    for _, _, op, keys in _links(text, markdown):
+        for key in keys:
             if op == "label":
                 result.labels[key] += 1
             elif op == "bibitem":
@@ -137,6 +215,7 @@ def scan(text: str, markdown: bool = False) -> Syntax:
         if closing:
             if token == closing:
                 result.math.append(text[math_start:match.start()])
+                result.math_spans.append((math_start, match.start()))
                 closing = None
             else:
                 result.issues["math_delimiter_balance"] += 1
@@ -161,4 +240,4 @@ def scan(text: str, markdown: bool = False) -> Syntax:
 
 
 def without_links(text: str) -> str:
-    return _LINK.sub(_blank, text)
+    return _BRACKET.sub(lambda m: _blank(m) if _MD_KEY.search(m[1]) else m[0], _LINK.sub(_blank, text))

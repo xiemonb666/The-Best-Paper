@@ -11,7 +11,7 @@ from paperstudio.models import (
     MergedBlock, MergedView, ProjectState, Proposal, StructuralNode, SweepSegment,
 )
 
-from .engine import Mode, SharedPolicy, _Edit, apply_patches, is_annotation
+from .engine import Mode, PatchResult, SharedPolicy, _Edit, apply_patches, effective_ops, is_annotation
 
 
 class _Projection:
@@ -134,12 +134,18 @@ def render_merged_preview(
     Deleted spans are represented by zero-width segments at the cut.
     """
     result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy)
+    return project_merged_view(state, originals, result, mode=mode)
+
+
+def project_merged_view(
+    state: ProjectState, originals: dict[str, bytes], result: PatchResult, *, mode: Mode,
+) -> MergedView:
+    """Project a previously merged snapshot, including heading-relative moves."""
     texts = {file.id: result.merged[file.id].decode("utf-8")
              for file in state.files if file.encoding is not None}
     projections = {fid: _Projection(result.edits.get(fid, [])) for fid in texts}
     proposals = {proposal.id: proposal for proposal in state.proposals}
-    operations = {p.id: p.custom_ops if p.status == "custom" else p.suggested_ops
-                  for p in state.proposals}
+    operations = {p.id: effective_ops(p) for p in state.proposals}
     moves = {pid for pid, ops in operations.items() if proposals[pid].kind == "move" or any(
         op.op == "delete" and op.target_anchor is not None for op in ops)}
     marks = defaultdict(list)

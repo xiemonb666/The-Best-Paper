@@ -25,6 +25,13 @@ ProviderTier = Literal["LOCAL_OFFLINE", "LOCAL_MODEL", "EXTERNAL_CLI", "EXTERNAL
 CheckStatus = Literal["PASS", "WARN", "BLOCK"]
 ChangeClass = Literal["EQUIVALENT", "NARROWED", "EVIDENCE_CORRECTED", "UNSUPPORTED_DRIFT"]
 Decision = Literal["pending", "accept", "reject", "custom", "deferred"]
+ReadingStatus = Literal["unread", "reviewed", "question", "discuss_external"]
+MatchConfidence = Literal["exact", "approximate", "unmatched"]
+ISSUE_DIMENSIONS = (
+    "curiosity_tension", "clarity_expression", "formula_math", "visual_figure",
+    "coherence_flow", "anti_defense", "citation_bib", "scientific_rigor",
+    "keep_strength", "macro_architecture",
+)
 ProposalKind = Literal["replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap"]
 NodeType = Literal[
     "section", "paragraph", "heading", "abstract", "theorem", "lemma", "proposition",
@@ -96,13 +103,14 @@ class Anchor(Schema):
     pdf_match_confidence: Literal["exact", "sentence_span", "approximate", "unmatched"] | None = None
     pdf_page: int | None = Field(default=None, ge=1)
     pdf_rects: list[list[float]] = Field(default_factory=list)
+    pdf_page_rects: dict[Annotated[int, Field(ge=1)], list[list[float]]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_ranges(self) -> Anchor:
         for unit in ("byte", "char", "utf16", "line"):
             if getattr(self, f"{unit}_end") < getattr(self, f"{unit}_start"):
                 raise ValueError(f"reversed {unit} range")
-        for rect in self.pdf_rects:
+        for rect in [*self.pdf_rects, *(r for page in self.pdf_page_rects.values() for r in page)]:
             if len(rect) != 4 or not (0 <= rect[0] <= rect[2] <= 1 and 0 <= rect[1] <= rect[3] <= 1):
                 raise ValueError("PDF rectangles must be normalized [x0, y0, x1, y1]")
         return self
@@ -164,7 +172,10 @@ class Dependency(Schema):
 
     source_proposal_id: str
     target_proposal_id: str
-    kind: Literal["requires_definition", "co_required", "conflicts_with", "ordering"]
+    kind: Literal[
+        "requires_definition", "co_required", "conflicts_with", "ordering",
+        "narrative_arc", "notation_consistency",
+    ] = "requires_definition"
     reason: str = ""
     term: str | None = None
 
@@ -214,12 +225,18 @@ class AuthorSignOff(Schema):
 
 
 def canonical_issue_dimension(value: str) -> str:
-    return {"formula_intuition": "formula_clarity", "scientific_rigor": "citation_rigor"}.get(value, value)
+    return "formula_clarity" if value == "formula_intuition" else value
 
 
 class Proposal(Entity):
+    bundle_id: str | None = None
+    reading_status: ReadingStatus = "unread"
+    guard_exempt_intent: Literal["none", "illustrative_toy_example", "global_alpha_renaming"] = "none"
+    match_confidence: MatchConfidence | None = None
+    rationales_i18n: dict[str, dict[str, str]] = Field(default_factory=dict)
     after_pdf_page: int | None = Field(default=None, ge=1)
     after_pdf_rects: list[list[float]] = Field(default_factory=list)
+    after_pdf_page_rects: dict[Annotated[int, Field(ge=1)], list[list[float]]] = Field(default_factory=dict)
     after_pdf_match_confidence: Literal["exact", "sentence_span", "approximate", "unmatched"] | None = None
     author_signoff: AuthorSignOff | None = None
     kind: ProposalKind = "replace"
@@ -284,11 +301,87 @@ class ModelRun(Entity):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class EpistemicTensionStep(Schema):
+    """What the reader expects and learns at one point in the argument."""
+
+    node_id: str = ""
+    question: str = ""
+    expectation: str = ""
+    tension: str = ""
+    resolution: str = ""
+    next_question: str = ""
+
+
+class NotationEntry(Schema):
+    symbol: str
+    meaning: str = ""
+    definition_node_id: str | None = None
+    first_use_node_id: str | None = None
+    scope: str = ""
+    usage_node_ids: list[str] = Field(default_factory=list)
+
+
+class ClaimEvidenceLink(Schema):
+    claim_id: str
+    evidence_node_ids: list[str] = Field(default_factory=list)
+    citation_keys: list[str] = Field(default_factory=list)
+    evidence_source: EvidenceSource = "computed"
+    gap: str = ""
+
+
+class FigureRoleEntry(Schema):
+    node_id: str
+    role: str = ""
+    takeaway: str = ""
+    claim_ids: list[str] = Field(default_factory=list)
+
+
+class SkimStackAudit(Schema):
+    """Check whether the parts a reader skims convey the same result."""
+
+    title: str = ""
+    abstract: str = ""
+    headings: list[str] = Field(default_factory=list)
+    captions: list[str] = Field(default_factory=list)
+    takeaway: str = ""
+    gaps: list[str] = Field(default_factory=list)
+
+
+class PaperEpistemicModel(Schema):
+    core_question: str = ""
+    central_claim: str = ""
+    tension_steps: list[EpistemicTensionStep] = Field(default_factory=list)
+    notation: list[NotationEntry] = Field(default_factory=list)
+    claim_evidence_links: list[ClaimEvidenceLink] = Field(default_factory=list)
+    figure_roles: list[FigureRoleEntry] = Field(default_factory=list)
+    skim_stack: SkimStackAudit = Field(default_factory=SkimStackAudit)
+
+
+class UpgradeBundle(Entity):
+    title: str = ""
+    rationale: str = ""
+    proposal_ids: list[str] = Field(default_factory=list)
+    dependencies: list[Dependency] = Field(default_factory=list)
+
+
+class DiagnosisPlanHeader(Schema):
+    manuscript_sha256: Digest
+    project_version: Offset
+    workflow_stage: str = Field(min_length=1)
+
+
 class ProjectState(Schema):
     pdf_pages: list[PdfPageInfo] = Field(default_factory=list)
     companion_pdf_sha256: Digest | None = None
     revised_pdf_sha256: Digest | None = None
+    revised_pdf_stale: bool = False
+    rendered_proposal_ids: list[str] = Field(default_factory=list)
+    rendered_compile_mode: Literal["preview", "accepted"] | None = None
+    rendered_input_sha256: Digest | None = None
     preview_mode: Literal["preview", "accepted"] | None = None
+    epistemic_model: PaperEpistemicModel | None = None
+    upgrade_bundles: list[UpgradeBundle] = Field(default_factory=list)
+    diagnosis_plan_header: DiagnosisPlanHeader | None = None
     project: Project
     files: list[SourceFile] = Field(default_factory=list)
     nodes: list[StructuralNode] = Field(default_factory=list)

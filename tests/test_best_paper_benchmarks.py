@@ -52,7 +52,15 @@ related_work_share_pct method_theory_share_pct experiments_results_share_pct dis
 
 
 def test_snapshot_is_finite_and_matches_pinned_catalogs():
-    assert SNAP["schema_version"] == "1.0"
+    assert SNAP["schema_version"] == "2.0"
+    assert SNAP["control_group"]["sample_n"] >= 35
+    assert "discriminative_power" in SNAP and "intro_share_pct" in SNAP["discriminative_power"]
+    assert set(SNAP["format_strata"]) == {
+        "conference_8_12p",
+        "nature_science_journal",
+        "long_journal_or_monograph_14p_plus",
+    }
+    assert set(SNAP["layout_column_strata"]) == {"single", "double"}
     assert datetime.fromisoformat(PROV["measured_at"]).tzinfo
     assert PROV["pymupdf_version"]
     assert SNAP["method"]["summary_zh"] and SNAP["method"]["caveats_zh"]
@@ -363,34 +371,35 @@ def test_standard_reuses_snapshot_without_per_paper_retrieval(key):
         and s["core_laws"] == SNAP["core_laws"]
     )
     prompt = format_reusable_standard_prompt(key)
-    assert 850 < len(prompt) < 1550 and g["label_zh"] in prompt
+    assert 1800 < len(prompt) < 6000
+    assert "SCIENTIFIC CRAFT CODEX" in prompt
     assert all(
         word in prompt
         for word in (
-            "摘要",
-            "引言",
-            "算例",
-            "定理",
-            "证明",
-            "实验",
-            "失效",
-            "图注",
-            "量词",
+            "Abstract",
+            "Intro",
+            "Caption",
+            "quantifier",
+            "Promise",
         )
     )
-    assert f"{g['rates']['pct_fig1_page1_or_2']:.2f}%" in prompt
-    assert g["label_zh"] in format_benchmark_prompt_brief(key)
+    assert f"{g['rates']['pct_fig1_page1_or_2']:.1f}%" in prompt
+    assert g.get("label_en", g["label_zh"]) in format_benchmark_prompt_brief(key)
     assert "None" not in prompt and "nan" not in prompt.lower()
     s["core_laws"].clear()
     assert get_empirical_core_laws() == SNAP["core_laws"]
 
 
 def test_handbook_is_generated_from_snapshot():
-    text = (ROOT / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf8")
-    assert text == render_handbook(SNAP)
-    assert all(law["headline_stat"] in text for law in get_empirical_core_laws())
+    from paperstudio.corpus.benchmarks import render_handbook_en
+
+    text_zh = (ROOT / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf8")
+    assert text_zh == render_handbook(SNAP)
+    text_en = (ROOT / "BEST_PAPER_WRITING_STANDARD.md").read_text(encoding="utf8")
+    assert text_en == render_handbook_en(SNAP)
+    assert "Promise–Evidence Conservation" in text_en
     assert all(
-        k not in text
+        k not in text_zh
         for k in PROV["excluded_non_curated_ids"]
         if k not in PROV["duplicate_aliases"]
     )
@@ -442,11 +451,11 @@ def test_replay_real_source_measurements():
 
 
 TRACKS = {
-    "theory": 22,
+    "theory": 23,
     "architecture_mechanism": 29,
     "generative_vision": 23,
-    "llm_rl_empirical": 19,
-    "nature_science_ai4s": 17,
+    "llm_rl_empirical": 24,
+    "nature_science_ai4s": 11,
 }
 
 
@@ -573,8 +582,8 @@ def test_blueprints_and_craft_are_empirical_and_isolated(key):
         len(CRAFT_CODEX_12D) == 12 and str(len(PAPERS)) in CRAFT_CODEX_12D[3]["rule_zh"]
     )
     prompt = format_360_benchmark_prompt_block(key)
-    assert group["label_zh"] in prompt and all(
-        t in prompt for t in ("相关工作", "式后", "图注", "摘要", "局限")
+    assert key in prompt and all(
+        t in prompt for t in ("Related Work", "Abstract", "Explicit questions", "caption-body")
     )
     stnd = get_reusable_writing_standard(key)
     assert (

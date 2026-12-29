@@ -156,7 +156,7 @@ def test_markdown_blocks(tmp_path):
     assert_spans(doc)
     assert doc.warnings == []
     assert [n.type for n in doc.nodes] == ["other", "heading", "paragraph", "heading",
-        "list", "code", "equation", "equation", "table", "paragraph", "paragraph"]
+        "list", "code", "equation", "equation", "table", "paragraph", "figure"]
     assert doc.nodes[0].metadata["kind"] == "front_matter" and doc.nodes[0].read_only
     assert doc.nodes[2].parent_id == doc.nodes[1].id
     assert doc.nodes[2].metadata["links"] == ["https://example.com"]

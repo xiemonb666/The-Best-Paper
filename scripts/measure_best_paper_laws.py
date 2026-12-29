@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import statistics as st
 import sys
@@ -25,10 +26,10 @@ except ImportError:
 
 REPO = Path(__file__).resolve().parents[1]
 DATA = REPO / "paperstudio/corpus/data"
-CACHE = REPO.parent / "_exemplar_cache_scratch"
+CACHE = Path(os.environ.get("PAPERSTUDIO_PDF_CACHE") or (REPO.parent / "_exemplar_cache_scratch"))
 OUT = DATA / "best_paper_empirical_laws.json"
 CATALOGS = {
-    "exemplars_batch100_v6": "d019915f5cfc1e89d6f73a62ea1477189fc498bea06f488ddb3378aeb4bf4833",
+    "exemplars_batch100_v6": "00d8270db8242b4e36a43c2421e0cbca2e4413170ef26565e3ff1420c3d564ed",
     "exemplars_v4": "e1c4e4f2bf83789b7fdfa8dea9e7cb14a29fb7c0508d466a09c62aca2e9852ed",
     "exemplars_codex_v4": "e3759744edd534ab498cca2260777c594585e88ebc2af9c415bf51dae0cf1656",
     "exemplars_latest_2025_2026": "7ab2ad45a6afdc85b50de21fbabeeb23a0aab7d9ebc3a82ba06abc85ce84aadd",
@@ -48,9 +49,10 @@ LABELS = dict(
 # Primary research question, fixed before computing distributions. One vote per paper.
 MEMBERS = {
     "theory": "E04 E13 E18 E20 E22 E23 E27 E28 L01 L13 L14 M13",
-    "architecture_mechanism": "E01 E03 E06 E11 E12 E30 E31 E40 E42 E44 E47 E48 E50 L08 L19 M01 M02 M08 M09",
+    "architecture_mechanism": "E01 E03 E06 E11 E12 E30 E31 E40 E42 E44 E47 E48 L08 L19 M01 M02 M08 M09",
     "generative_vision": "E02 E05 E09 E14 E15 E16 E34 E36 E41 L10 L17 L18 M03",
     "llm_rl_empirical": "E07 E08 E10 E38 E39 L03 L07 M05 M06",
+    "nature_science_ai4s": "E50",
 }
 
 

@@ -3,6 +3,7 @@ from hashlib import sha256
 import pytest
 
 from paperstudio.guard import guard_change, validate_merged, validate_structure
+from paperstudio.ingest import SourceMap
 from paperstudio.models import (
     Anchor, Claim, ClaimRelation, Dependency, PatchOp, Project, ProjectState, Proposal, SourceFile,
 )
@@ -53,6 +54,10 @@ def _anchor():
     ("For each x exists y.", "For each y exists x.", "quantifier_binding"),
     (r"$\forall x\ \exists y$", r"$\exists y\ \forall x$", "quantifier_order"),
     ("Some models work.", "All models work.", "quantifier_drift"),
+    ("This holds for even one example.", "This holds for any one example.", "quantifier_drift"),
+    ("Although the class can contain arbitrarily many concepts, no such choice suffices.",
+     "While allowing the class to contain arbitrarily many concepts, the construction defeats every such choice.",
+     "quantifier_drift"),
     ("It may converge.", "It guarantees convergence.", "certainty_drift"),
     ("The domain is bounded.", "The domain is unbounded.", "bound_drift"),
     ("x < 1", "x <= 1", "operator_drift"),
@@ -210,7 +215,13 @@ def test_existing_symbol_warning_and_hidden_labels():
 
 def test_dependency_actions_preview_and_self_contained_custom_edit():
     state, original = _project("Introduction.")
-    a, b = Proposal(id="M2", status="reject"), Proposal(id="M4", status="accept")
+    source = SourceMap(original["main.tex"])
+    a = Proposal(id="M2", status="reject", suggested_ops=[
+        PatchOp(op="insert", anchor=source.anchor("main.tex", 0, 0), new_text="Define GATE as the cost. "),
+    ])
+    b = Proposal(id="M4", status="accept", suggested_ops=[
+        PatchOp(op="replace", anchor=source.anchor("main.tex", 0, len(source.text)), new_text="Use GATE."),
+    ])
     state.proposals = [a, b]
     state.dependencies = [Dependency(source_proposal_id="M4", target_proposal_id="M2",
                                      kind="requires_definition", reason="M4 uses the gate.")]
@@ -223,6 +234,7 @@ def test_dependency_actions_preview_and_self_contained_custom_edit():
         assert validate_merged(state, original, merged, selected_ids=selected).status == "PASS"
     state.dependencies[0].term = "GATE"
     b.status = "custom"
+    b.custom_ops = b.suggested_ops.copy()
     assert validate_merged(state, original, merged).status == "BLOCK"
     for text in [b"Define GATE as the cost. Use GATE.", b"Use the cost."]:
         assert validate_merged(state, original, {"main.tex": text}).status == "PASS"
@@ -250,10 +262,8 @@ def test_symmetric_dependencies_and_ordering():
     ("The theorem rules out any polynomial bound.", "A polynomial bound cannot hold."),
     ("The theorem refutes the conjecture.", "The conjecture is impossible."),
     ("The theorem precludes this choice.", "This choice cannot work."),
-    ("Although the class can contain arbitrarily many concepts, no such choice suffices.",
-     "While allowing the class to contain arbitrarily many concepts, the construction defeats every such choice."),
 ])
-def test_h1_equivalent_negative_and_capability(before, after):
+def test_equivalent_negative_and_capability(before, after):
     result = guard_change(before, after)
     assert result.status != "BLOCK", result
     assert not {"negation_drift", "certainty_drift"} & {c.code for c in result.checks}
@@ -265,7 +275,7 @@ def test_h1_equivalent_negative_and_capability(before, after):
     ("This does not resolve the problem.",
      "This does not resolve the problem. It is not yet the compression lower bound."),
 ])
-def test_h1_scope_review(before, after):
+def test_scope_review(before, after):
     result = guard_change(before, after)
     assert result.status == "WARN"
     assert result.change_class == "NARROWED"
@@ -354,7 +364,6 @@ def test_wave3_guard_evidence_and_red_lines(before, after, code):
 
 
 @pytest.mark.parametrize(("before", "after", "code"), [
-    ("This holds for even one example.", "This holds for any one example.", "quantifier_added_context"),
     (r"\begin{equation}y=x\end{equation}",
      r"Each variable has a role. \begin{equation}y=x\end{equation}", "quantifier_added_context"),
     (r"$x=y$.", r"Every term is visible here: $x=y$.", "quantifier_added_context"),

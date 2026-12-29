@@ -207,7 +207,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
     judgments = [
         # Pair 1: Consistent revised win (forward -> Y, swapped -> X)
         {
-            "model_family": "Codex Astra 6.3",
+            "model_family": "Harness Model A",
             "role_id": "area_chair",
             "role_name_zh": "AC",
             "direction": "forward",
@@ -217,7 +217,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
             "dimension_scores": _scores(8.0, 9.0),
         },
         {
-            "model_family": "Codex Astra 6.3",
+            "model_family": "Harness Model A",
             "role_id": "area_chair",
             "role_name_zh": "AC",
             "direction": "swapped",
@@ -228,7 +228,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
         },
         # Pair 2: Position flip (picks X both times -> original in fwd, revised in swp)
         {
-            "model_family": "Antigravity Gemini Neon",
+            "model_family": "Harness Model B",
             "role_id": "cross_field_reader",
             "role_name_zh": "Reader",
             "direction": "forward",
@@ -238,7 +238,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
             "dimension_scores": _scores(8.5, 8.0),
         },
         {
-            "model_family": "Antigravity Gemini Neon",
+            "model_family": "Harness Model B",
             "role_id": "cross_field_reader",
             "role_name_zh": "Reader",
             "direction": "swapped",
@@ -249,7 +249,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
         },
         # Pair 3: Factual veto overrides raw_winner="Y" (revised in fwd) & raw_winner="X" (revised in swp)
         {
-            "model_family": "Codex Astra 6.3",
+            "model_family": "Harness Model A",
             "role_id": "hostile_reviewer2",
             "role_name_zh": "Rev2",
             "direction": "forward",
@@ -260,7 +260,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
             "dimension_scores": _scores(8.0, 8.8),
         },
         {
-            "model_family": "Codex Astra 6.3",
+            "model_family": "Harness Model A",
             "role_id": "hostile_reviewer2",
             "role_name_zh": "Rev2",
             "direction": "swapped",
@@ -277,7 +277,7 @@ def test_bidirectional_blind_package_position_flip_and_factual_veto(tmp_path: Pa
     assert report["bidirectional_counts"]["position_flip_inconclusive"] == 1
     assert report["bidirectional_counts"]["original_consistent_win"] == 1  # enforced by factual veto!
     assert len(report["factual_vetoes"]) == 2
-    assert report["by_model"]["Codex Astra 6.3"]["revised_factual_fails"] == 2
+    assert report["by_model"]["Harness Model A"]["revised_factual_fails"] == 2
 
     save_blind_review_report(tmp_path / "proj", report)
     loaded = load_blind_review_report(tmp_path / "proj")

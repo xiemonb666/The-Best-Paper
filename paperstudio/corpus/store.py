@@ -27,8 +27,8 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 class ExemplarRecord(BaseModel):
     id: str
     code: str = ""
-    tier: Literal["curated_v4", "legacy_v3_reading", "legacy_v3_award"]
-    status: Literal["dual_verified", "candidate_primary_verified", "legacy_v3_unreviewed"]
+    tier: Literal["curated_v4", "curated_v7_batch", "legacy_v3_reading", "legacy_v3_award"]
+    status: Literal["dual_verified", "candidate_primary_verified", "sha_identity_verified", "legacy_v3_unreviewed"]
     title: str
     authors: str = ""
     venue: str
@@ -163,35 +163,49 @@ class ExemplarCorpus:
             "exemplars_codex_v4.json",
             "exemplars_latest_2025_2026.json",
             "exemplars_landmarks_v5.json",
+            "exemplars_batch100_v6.json",
         ):
             v4_path = self.data_dir / fname
             if not v4_path.is_file():
                 continue
+            is_batch_catalog = fname == "exemplars_batch100_v6.json"
             raw_list = json.loads(v4_path.read_text(encoding="utf-8"))
             if isinstance(raw_list, dict):
                 raw_list = raw_list.get("exemplars", raw_list.get("items", []))
             for item in raw_list:
+                eid = item["id"]
+                if eid in self._records:
+                    continue
                 intro = item.get("intro_arc", {})
                 formula = item.get("formula_craft", {})
                 fig = item.get("figure_craft", {})
-                eid = item["id"]
-                status = item.get("status", "candidate_primary_verified")
-                if eid in peer_verdicts and peer_verdicts[eid].get("verdict") == "dual_verified":
-                    status = "dual_verified"
-                if status not in ("dual_verified", "candidate_primary_verified", "legacy_v3_unreviewed"):
-                    status = "candidate_primary_verified"
+                # Honest verification provenance: batch100_v6 entries verified PDF SHA-256 & title page
+                # rather than dual independent close-reads, so never conflate them with dual_verified!
+                if is_batch_catalog:
+                    if item.get("status") not in ("dual_verified", "sha_identity_verified", "candidate_primary_verified"):
+                        continue
+                    has_close_read = bool(item.get("transferable_move") or intro.get("verified_quote"))
+                    status = "candidate_primary_verified" if has_close_read else "sha_identity_verified"
+                    tier = "curated_v7_batch"
+                else:
+                    status = item.get("status", "candidate_primary_verified")
+                    if eid in peer_verdicts and peer_verdicts[eid].get("verdict") == "dual_verified":
+                        status = "dual_verified"
+                    if status not in ("dual_verified", "candidate_primary_verified", "sha_identity_verified", "legacy_v3_unreviewed"):
+                        status = "candidate_primary_verified"
+                    tier = "curated_v4"
                 rec = ExemplarRecord(
                     id=eid,
                     code=item.get("code", eid),
-                    tier="curated_v4",
+                    tier=tier,
                     status=status,
                     title=item["title"],
                     authors=item.get("authors", ""),
-                    venue=item["venue"],
+                    venue=item.get("venue") or item.get("group", "verified_corpus"),
                     year=_parse_int(item.get("year")),
                     award_status=item.get("award_status", ""),
-                    paper_types=item.get("paper_types", []),
-                    domains=item.get("domains", []),
+                    paper_types=item.get("paper_types") or ([item["group"]] if item.get("group") else []),
+                    domains=item.get("domains") or ([item["group"]] if item.get("group") else []),
                     bottleneck_tags=item.get("bottleneck_tags", []),
                     source_url=item.get("source_url", ""),
                     pdf_sha256=item.get("pdf_sha256", ""),
@@ -387,7 +401,7 @@ class ExemplarCorpus:
             allowed_tiers = set(query.tiers)
             candidates = [c for c in candidates if c.tier in allowed_tiers]
         if query.verified_only:
-            candidates = [c for c in candidates if c.status in ("dual_verified", "candidate_primary_verified")]
+            candidates = [c for c in candidates if c.status in ("dual_verified", "candidate_primary_verified", "sha_identity_verified")]
 
         for rec in candidates:
             score = 0.0

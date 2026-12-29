@@ -138,14 +138,20 @@ class ProjectStore:
         finally:
             Path(stream.name).unlink(missing_ok=True)
 
-    def create(self, state: ProjectState, objects: dict[str, bytes]) -> ProjectState:
+    @staticmethod
+    def _validate_objects(state: ProjectState, objects: dict[str, bytes]) -> None:
         ids = {source.id for source in state.files}
         if len(ids) != len(state.files) or ids != objects.keys():
             raise ValueError("Source file IDs and supplied objects do not match")
         for source in state.files:
             data = objects[source.id]
+            if not isinstance(data, bytes):
+                raise ValueError(f"Expected source bytes: {source.path}")
             if len(data) != source.size_bytes or hashlib.sha256(data).hexdigest() != source.sha256:
                 raise ValueError(f"Source size or SHA-256 mismatch: {source.path}")
+
+    def create(self, state: ProjectState, objects: dict[str, bytes]) -> ProjectState:
+        self._validate_objects(state, objects)
         with self._transaction(create=True) as db:
             if db.execute("SELECT 1 FROM project").fetchone():
                 raise FileExistsError(f"Project already exists: {self.project_dir}")
@@ -166,7 +172,12 @@ class ProjectStore:
     @staticmethod
     def _append_revision(db: sqlite3.Connection, state: ProjectState, depth: int) -> None:
         revision_id = str(uuid4())
-        payload = state.model_dump_json(exclude={"files", "can_undo", "can_redo"})
+        # The initial manifest remains in source_files. Keep later manifests
+        # alongside their nodes so undo/redo needs no migration or file writes.
+        exclude = {"can_undo", "can_redo"}
+        if depth == 0:
+            exclude.add("files")
+        payload = state.model_dump_json(exclude=exclude)
         db.execute("INSERT INTO revisions VALUES (?, ?)", (revision_id, payload))
         db.execute("INSERT INTO timeline VALUES (?, ?)", (depth, revision_id))
 
@@ -186,7 +197,8 @@ class ProjectStore:
         if row is None:
             raise FileNotFoundError(f"No project in {self.project_dir}")
         state = ProjectState.model_validate_json(row["state_json"])
-        state.files = self._sources(db)
+        if "files" not in state.model_fields_set:  # Initial and all pre-v7 revisions.
+            state.files = self._sources(db)
         state.project.project_dir = str(self.project_dir)
         state.project.version = row["version"]
         state.project.updated_at = datetime.fromisoformat(row["updated_at"])
@@ -203,6 +215,14 @@ class ProjectStore:
     ) -> ProjectState:
         return self._change(action, expected_version, state, proposal_id)
 
+    def sync_sources(
+        self, state: ProjectState, objects: dict[str, bytes], *, expected_version: int
+    ) -> ProjectState:
+        """Commit a re-ingested manuscript and its complete file-ID-to-bytes mapping."""
+        if not isinstance(objects, dict):
+            raise ValueError("Expected a complete mapping of source file IDs to bytes")
+        return self._change("sync_external_source", expected_version, state, objects=objects.copy())
+
     def undo(self, *, expected_version: int) -> ProjectState:
         return self._change("undo", expected_version)
 
@@ -215,6 +235,8 @@ class ProjectStore:
         expected_version: int,
         state: ProjectState | None = None,
         proposal_id: str | None = None,
+        *,
+        objects: dict[str, bytes] | None = None,
     ) -> ProjectState:
         with self._transaction(write=True) as db:
             head = db.execute(
@@ -228,10 +250,20 @@ class ProjectStore:
             version = expected_version + 1
             now = datetime.now(timezone.utc)
             if state is not None:
-                if state.project.id != head["id"] or state.files != self._sources(db):
-                    raise ValueError("Project identity and source manifest are immutable")
+                if state.project.id != head["id"]:
+                    raise ValueError("Project identity is immutable")
                 if state.project.version != expected_version:
                     raise VersionConflict(state.project.version, head["version"])
+                if objects is None:
+                    if state.files != self._load(db).files:
+                        raise ValueError("Source manifest is immutable during ordinary saves")
+                else:
+                    paths = {source.path for source in state.files}
+                    if not paths or len(paths) != len(state.files):
+                        raise ValueError("Expected a nonempty source manifest with unique paths")
+                    self._validate_objects(state, objects)
+                    for source in state.files:
+                        self._put_object(source.sha256, objects[source.id])
                 db.execute("DELETE FROM timeline WHERE depth > ?", (depth,))
                 depth += 1
                 project = state.project.model_copy(update={"version": version, "updated_at": now})

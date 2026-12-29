@@ -39,7 +39,10 @@ def _sha(text: str) -> str:
 
 
 def _scope(provider: ModelProvider) -> str:
-    return _sha(json.dumps([provider.name, provider.tier, provider.model, provider.endpoint]))
+    # Preserve existing default scopes. Changes in network policy must not reuse
+    # older consent or a judge result obtained with web search enabled.
+    options = [key for key in ("trust_env", "disable_web_search") if getattr(provider, key, False)]
+    return _sha(json.dumps([provider.name, provider.tier, provider.model, provider.endpoint, *options]))
 
 
 def _schema(model: type[BaseModel]) -> dict:
@@ -296,6 +299,7 @@ class ProviderGateway:
             if cached is not None:
                 return cached
             retry = False
+            stderr = ""
             try:
                 reply = await _dispatch(provider, prompt, layout, timeout, cancel, images)
                 if all(type(n) is int and 0 <= n < 2**62 for n in (reply.input_tokens, reply.output_tokens)):
@@ -311,7 +315,9 @@ class ProviderGateway:
             except (RetryableError, httpx.NetworkError):
                 error, retry = "temporarily_unavailable", True
             except ProviderError as exc:
-                error = str(exc) if str(exc) in _PUBLIC_ERRORS else "provider_failed"
+                error = exc.code if exc.code in _PUBLIC_ERRORS else "provider_failed"
+                if provider.name == "codex_cli" and error == "codex_failed":
+                    stderr = exc.stderr
             except Exception:
                 error = "provider_failed"
             else:
@@ -321,5 +327,5 @@ class ProviderGateway:
             run.status, run.error = "failed", error
             self._finish(run, key)
             if not retry or attempt == retries:
-                raise ProviderError(error) from None
+                raise ProviderError(error, stderr=stderr) from None
             await asyncio.sleep(min(0.1 * 2 ** min(attempt, 5), 2))

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import cached_property
 from pathlib import Path
 import re
 from typing import Literal
@@ -15,7 +17,34 @@ from .pdf import _pymupdf
 
 Side = Literal["before", "after"]
 Confidence = Literal["exact", "sentence_span", "approximate", "unmatched"]
-Match = tuple[int | None, list[list[float]], Confidence]
+ConfidenceTier = Literal["exact", "approximate", "unmatched"]
+Rects = list[list[float]]
+
+
+def confidence_tier(confidence: Confidence | None) -> ConfidenceTier:
+    """Collapse the legacy sentence-level localization into the public v7 tiers."""
+    if confidence == "exact":
+        return "exact"
+    return "approximate" if confidence in ("sentence_span", "approximate") else "unmatched"
+
+
+class Match(tuple):
+    """Legacy (first page, its rectangles, confidence) plus all one-based page boxes."""
+
+    page_rects: dict[int, Rects]
+
+    def __new__(cls, page_rects: dict[int, Rects], confidence: Confidence):
+        page = next(iter(page_rects), None)
+        match = super().__new__(cls, (page, page_rects.get(page, []), confidence))
+        match.page_rects = page_rects
+        return match
+
+    @property
+    def confidence_tier(self) -> ConfidenceTier:
+        return confidence_tier(self[2])
+
+    def __getnewargs__(self):
+        return self.page_rects, self[2]
 
 
 def _render_page(page, render_dir: Path, side: Side, scale: float, fitz) -> PdfPageInfo:
@@ -44,15 +73,35 @@ def render_pdf_pages(pdf_bytes: bytes, render_dir: Path, *, side: Side = "before
 
 _DROP = re.compile(
     r"\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:auto|eq|page|c|C|name|v)?ref|label|begin|end|parbox|"
-    r"includegraphics|hspace|vspace)\*?(?![a-zA-Z])(?:\s*\[[^\]]*\])*\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+    r"includegraphics|hspace|vspace|textcolor|color|tikz|tikzset|usetikzlibrary|pgfkeys|pgfplotsset|urlstyle|href)"
+    r"\*?(?![a-zA-Z])(?:\s*\[[^\]]*\])*\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
 )
+_SYMBOLS = dict(zip(
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau "
+    "upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega".split(),
+    "αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ", strict=True,
+))
+_SYMBOLS.update({
+    "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "times": "×",
+    "cdot": "·", "pm": "±", "sum": "∑", "prod": "∏", "int": "∫", "infty": "∞", "approx": "≈",
+    "to": "→", "in": "∈", "partial": "∂", "nabla": "∇", "sqrt": "√", "log": "log",
+    "exp": "exp", "sin": "sin", "cos": "cos",
+})
 
 
 def strip_latex_for_pdf_match(text: str) -> str:
     text = re.sub(r"(?<![\\\d])%[^\r\n]*", " ", text)
+    text = re.sub(r"\\begin\s*\{(tikzpicture|pgfpicture|axis|groupplot)\}.*?\\end\s*\{\1\}",
+                  " ", text, flags=re.S)
+    text = re.sub(r"\\(?:draw|filldraw|path|node|coordinate|addplot)\b[^;]*;", " ", text)
+    text = re.sub(r"\\begin\{(?:minipage|tabular\*?|array)\}(?:\s*\[[^\]]*\])?\s*\{[^{}]*\}",
+                  " ", text)
+    text = re.sub(r"\\(?:begin\{[^{}]+\}|caption\*?|section\*?)\s*\[[^\]]*\]", " ", text)
+    text = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r" \1 / \2 ", text)
     text = _DROP.sub(" ", text)
     text = re.sub(r"\\([%&#_$])", r"\1", text)
-    text = re.sub(r"\\(?:[a-zA-Z@]+\*?|.)|[~{}^_$]", " ", text)
+    text = re.sub(r"\\([a-zA-Z@]+)\*?|\\.|[~{}^_$]",
+                  lambda m: _SYMBOLS.get(m[1], " "), text)
     text = re.sub(r"\s+([.,;:!?])", r"\1", text)
     return " ".join(normalize("NFKC", text).split())
 
@@ -63,24 +112,41 @@ def _tokens(text):
     return re.findall(r"[\u3400-\u9fff]|(?:(?![\u3400-\u9fff])[^\W_])+", text)
 
 
-class _Words:
+def _math_tokens(text):
+    # PDF producers disagree about spaces between math glyphs and about minus signs.
+    text = normalize("NFKC", text).replace("−", "-").replace("≤", "<=").replace("≥", ">=")
+    text = text.replace("≠", "!=").replace("∗", "*").replace("⋅", "·")
+    return list(re.sub(r"[\s_^{}]|[.,;:]$", "", text))
+
+
+class _Stream:
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.index = defaultdict(list)
+        for i, token in enumerate(tokens):
+            self.index[token].append(i)
+
+
+class _Words(_Stream):
     """Extract once. Keep token-to-word offsets across hyphenated breaks."""
 
-    def __init__(self, page):
-        self.words = page.get_text("words")
-        self.tokens, self.offsets = [], []
-        self.index = defaultdict(list)
+    def __init__(self, words, *, math=False):
+        self.words = words
+        tokens, self.offsets = [], []
         for i, word in enumerate(self.words):
-            parts = _tokens(word[4])
-            if (parts and self.tokens and i and self.words[i-1][4].endswith(("-", "\xad"))
+            parts = _math_tokens(word[4]) if math else _tokens(word[4])
+            if (not math and parts and tokens and i and self.words[i-1][4].endswith(("-", "\xad"))
                     and self.words[i-1][5:7] != word[5:7]):
-                self.tokens[-1] += parts.pop(0)
+                tokens[-1] += parts.pop(0)
                 self.offsets[-1][1] = i
             for part in parts:
-                self.tokens.append(part)
+                tokens.append(part)
                 self.offsets.append([i, i])
-        for i, token in enumerate(self.tokens):
-            self.index[token].append(i)
+        super().__init__(tokens)
+
+    @cached_property
+    def math(self):
+        return _Words(self.words, math=True)
 
 
 def _rectangles(page, boxes, fitz):
@@ -108,14 +174,41 @@ def _rectangles(page, boxes, fitz):
     return result
 
 
-def _candidates(stream, query):
+def _candidates(stream, query, *, math=False):
     n = len(query)
     exact = [i for i in stream.index.get(query[0], ()) if stream.tokens[i:i+n] == query]
+    if math:
+        # A prefix of a longer number or variable is not an exact formula.
+        for i in exact:
+            if ((i == 0 or stream.offsets[i-1] != stream.offsets[i]) and
+                    (i+n == len(stream.tokens) or stream.offsets[i+n-1] != stream.offsets[i+n])):
+                yield 1., i, i+n, "exact"
+        return
     if exact:
         for i in exact:
             yield 1., i, i+n, "exact"
         return
     if n < 4:
+        # Permit word joining and small spelling differences, but require enough
+        # characters to avoid turning a short unrelated label into a hit.
+        compact = "".join(query)
+        if len(compact) < 6:
+            return
+        for start, word in enumerate(stream.tokens):
+            if not word.startswith(query[0][0]):
+                continue
+            candidate = ""
+            for end in range(start+1, min(len(stream.tokens), start+n+1)+1):
+                candidate += stream.tokens[end-1]
+                if len(candidate) > len(compact)+1:
+                    break
+                if abs(len(candidate)-len(compact)) > 1:
+                    continue
+                if re.findall(r"\d+", candidate) != re.findall(r"\d+", compact):
+                    continue
+                score = SequenceMatcher(None, compact, candidate, autojunk=False).ratio()
+                if score >= .88:
+                    yield .95 * score, start, end, "approximate"
         return
     # Matching bigrams vote for a local window. Never align unrelated page ends.
     votes = Counter()
@@ -129,7 +222,8 @@ def _candidates(stream, query):
         lo = max(0, offset - margin)
         window = stream.tokens[lo:offset+n+margin]
         matches = SequenceMatcher(None, query, window, autojunk=False).get_matching_blocks()[:-1]
-        if not matches or max(m.size for m in matches) < 3:
+        if not matches or (max(m.size for m in matches) < 3 and
+                           not (n == 4 and [m.size for m in matches] == [2, 2])):
             continue
         first, last = matches[0], matches[-1]
         start, end = lo + first.b, lo + last.b + last.size
@@ -145,52 +239,142 @@ def _candidates(stream, query):
         yield .75 * coverage + .25 * density, start, end, "sentence_span" if anchored else "approximate"
 
 
-def _locate(doc, pages, raw, context, fitz) -> Match:
+@dataclass(frozen=True)
+class _Candidate:
+    score: float
+    tier: Confidence
+    # Zero-based page index and half-open token offsets, never mixed across pages.
+    spans: tuple[tuple[int, int, int], ...]
+
+
+def _windows(pages, query, math):
+    for number, page in enumerate(pages):
+        for score, start, end, tier in _candidates(page, query, math=math):
+            yield _Candidate(score, tier, ((number, start, end),))
+        if math or number == 0 or len(query) < 2:
+            continue
+        previous = pages[number-1]
+        if not previous.tokens or not page.tokens:
+            continue
+        # Only a bounded suffix and prefix can participate in a boundary match.
+        width = len(query) + max(5, len(query)//3)
+        left = previous.tokens[-width:]
+        stream = _Stream(left + page.tokens[:width])
+        cut = len(left)
+        for score, start, end, tier in _candidates(stream, query):
+            if start < cut < end:
+                # Trim unrelated running headers and page numbers from both
+                # highlights without changing the score penalty for those gaps.
+                a, b = cut, cut
+                if tier != "exact":
+                    while a > start and stream.tokens[a-1] not in query:
+                        a -= 1
+                    while b < end and stream.tokens[b] not in query:
+                        b += 1
+                    if a == start or b == end:
+                        continue
+                yield _Candidate(score, tier, (
+                    (number-1, len(previous.tokens)-cut+start, len(previous.tokens)-cut+a),
+                    (number, b-cut, end-cut),
+                ))
+
+
+def _choose(choices, preferred_page):
+    if not choices:
+        return None
+    best = max(choice.score for choice in choices)
+    tied = [c for c in choices if best - c.score <= .015 + 1e-12]
+    if preferred_page is not None:
+        # Prefer the nearest page in reading order, advancing on equal distance.
+        def distance(candidate):
+            delta = candidate.spans[0][0] + 1 - preferred_page
+            return abs(delta), delta < 0
+
+        nearest = min(map(distance, tied))
+        tied = [c for c in tied if distance(c) == nearest]
+    winner = max(tied, key=lambda c: (c.score, c.tier == "exact"))
+    page, start, end = winner.spans[0]
+    for other in tied:
+        number, lo, hi = other.spans[0]
+        if number != page or hi <= start or lo >= end:
+            return None  # A page hint cannot disambiguate occurrences on that page.
+    return winner
+
+
+def _locate(doc, pages, raw, context, fitz, preferred_page) -> Match:
     clean = strip_latex_for_pdf_match(raw)
     query = _tokens(clean)
-    if not query:
-        return None, [], "unmatched"
+    math = bool(
+        re.fullmatch(r"\s*(?:\${1,2}.*?\${1,2}|\\\(.*?\\\)|\\\[.*?\\\])\s*[.,;]?\s*", raw, re.S)
+        or (len(query) <= 4 and (re.search(r"[=≈≠≤≥<>∑∏∫±√∞∈→∼≡+×·]", clean)
+                                 or re.search(r"[\w)]\s*[_^]|\b\w\s*[-/−*]\s*\w\b", raw)))
+    )
     surrounding = set(_tokens(strip_latex_for_pdf_match(context))) - set(query)
+    if math:
+        query = _math_tokens(clean)
+    elif preferred_page is None and len(query) >= 4:
+        # At the start of a document prefer the first occurrence of repeated
+        # prose. A short repeated label still needs context or a page hint.
+        preferred_page = 1
+    if not query:
+        return Match({}, "unmatched")
+    streams = [p.math for p in pages] if math else pages
     choices = []
-    for number, stream in enumerate(pages):
-        for score, start, end, tier in _candidates(stream, query):
-            nearby = stream.tokens[max(0, start-40):end+40]
-            support = len(surrounding.intersection(nearby))
-            choices.append((tier == "exact", score + min(.12, .02 * support), number, start, end, tier))
-    if not choices:
-        return None, [], "unmatched"
-    choices.sort(reverse=True)
-    exact, score, number, start, end, tier = choices[0]
-    for other in choices[1:]:
-        if other[0] != exact or score - other[1] > .015:
-            break
-        if other[2] != number or other[4] <= start or other[3] >= end:
-            return None, [], "unmatched"
-    page, stream = doc[number], pages[number]
-    left, right = stream.offsets[start][0], stream.offsets[end-1][1]
-    boxes = stream.words[left:right+1]
-    if exact:
-        # Search gives character precision. Only use hits in this occurrence.
-        hits = page.search_for(clean)
-        local = [r for r in hits if any(r.intersects(fitz.Rect(w[:4])) for w in boxes)]
-        if local and all(any(r.intersects(fitz.Rect(w[:4])) for r in local) for w in boxes):
-            boxes = local
-        elif re.search(r"\\(?:[a-zA-Z]*cite|[a-zA-Z]*ref|alpha|beta|gamma|delta|neq|leq|geq|sum|prod)\b", raw):
-            tier = "sentence_span"
-    rects = _rectangles(page, boxes, fitz)
-    return (number+1, rects, tier) if rects else (None, [], "unmatched")
+    for hit in _windows(streams, query, math):
+        support = set()
+        if surrounding:
+            for number, start, end in hit.spans:
+                stream = streams[number]
+                first, last = stream.offsets[start][0], stream.offsets[end-1][1]
+                nearby = stream.words[max(0, first-40):last+41]
+                support.update(surrounding.intersection(_tokens(" ".join(w[4] for w in nearby))))
+        choices.append(_Candidate(hit.score + min(.12, .02 * len(support)), hit.tier, hit.spans))
+    winner = _choose(choices, preferred_page)
+    if winner is None:
+        return Match({}, "unmatched")
+    tier = winner.tier
+    page_rects = {}
+    for number, start, end in winner.spans:
+        page, stream = doc[number], streams[number]
+        left, right = stream.offsets[start][0], stream.offsets[end-1][1]
+        boxes = stream.words[left:right+1]
+        if tier == "exact" and len(winner.spans) == 1:
+            # Search gives character precision. Only use hits in this occurrence.
+            hits = page.search_for(clean)
+            local = [r for r in hits if any(r.intersects(fitz.Rect(w[:4])) for w in boxes)]
+            if local and all(any(r.intersects(fitz.Rect(w[:4])) for r in local) for w in boxes):
+                boxes = local
+            elif re.search(r"\\(?:[a-zA-Z]*cite|[a-zA-Z]*ref)\b", raw):
+                tier = "sentence_span"
+        rects = _rectangles(page, boxes, fitz)
+        if not rects:
+            return Match({}, "unmatched")
+        page_rects[number+1] = rects
+    return Match(page_rects, tier)
 
 
-def locate_many_on_pdf(pdf_bytes: bytes, queries: list[tuple[str, str]]) -> list[Match]:
+def locate_many_on_pdf(pdf_bytes: bytes, queries: list[tuple[str, str]], *,
+                       preferred_pages: list[int | None] | None = None) -> list[Match]:
+    """Use one-based page hints only to break near-ties in the supplied reading order."""
+    if preferred_pages is not None and len(preferred_pages) != len(queries):
+        raise ValueError("Expected one preferred page per query")
     fitz = _pymupdf()
     if not queries or fitz is None:
-        return [(None, [], "unmatched") for _ in queries]
+        return [Match({}, "unmatched") for _ in queries]
     with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
         if doc.needs_pass:
             raise ValueError("Password-protected PDF")
-        pages = [_Words(page) for page in doc]
-        return [_locate(doc, pages, raw, context, fitz) for raw, context in queries]
+        pages = [_Words(page.get_text("words")) for page in doc]
+        results = []
+        previous = None
+        for i, (raw, context) in enumerate(queries):
+            preferred = preferred_pages[i] if preferred_pages is not None else previous
+            match = _locate(doc, pages, raw, context, fitz, preferred)
+            results.append(match)
+            previous = max(match.page_rects, default=None)
+        return results
 
 
-def locate_text_on_pdf(pdf_bytes: bytes, raw_text: str, *, context_text: str = "") -> Match:
-    return locate_many_on_pdf(pdf_bytes, [(raw_text, context_text)])[0]
+def locate_text_on_pdf(pdf_bytes: bytes, raw_text: str, *, context_text: str = "",
+                       preferred_page: int | None = None) -> Match:
+    return locate_many_on_pdf(pdf_bytes, [(raw_text, context_text)], preferred_pages=[preferred_page])[0]

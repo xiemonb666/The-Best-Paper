@@ -19,6 +19,34 @@ _ENV.update(dict.fromkeys("align gather multline alignat flalign displaymath eqn
                            "equation"))
 _ENV.update(dict.fromkeys(["enumerate", "itemize", "description"], "list"))
 _ENV.update(dict.fromkeys(["verbatim", "Verbatim", "lstlisting", "minted"], "code"))
+_ENV.update(dict.fromkeys("remark example claim fact observation conjecture".split(), "theorem"))
+_DRAWING = re.compile(r"\\(?:begin\s*\{(?:tikzpicture|pgfpicture|axis|groupplot)\*?\}|tikz\b)")
+_CONDITIONALS = set((
+    "if ifcat ifnum ifdim ifodd ifvmode ifhmode ifmmode ifinner ifvoid ifhbox ifvbox "
+    "ifx ifeof iftrue iffalse ifcase ifdefined ifcsname iffontchar ifincsname"
+).split())
+_BRANCH = re.compile(r"\\\\|\\(if[A-Za-z@]*|fi)(?![A-Za-z@])")
+_REGISTERS = set((
+    "looseness clubpenalty widowpenalty displaywidowpenalty brokenpenalty interlinepenalty "
+    "pdfoutput tolerance pretolerance linepenalty hyphenpenalty exhyphenpenalty binoppenalty "
+    "relpenalty predisplaypenalty postdisplaypenalty floatingpenalty doublehyphendemerits "
+    "finalhyphendemerits adjdemerits badness hbadness vbadness hfuzz vfuzz emergencystretch "
+    "parindent parskip baselineskip lineskip hsize vsize textwidth textheight overfullrule "
+    "pdfminorversion pdfcompresslevel pdfobjcompresslevel maxdeadcycles"
+).split())
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+_UNIT = r"[ \t]*(?:true[ \t]*)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|fil{1,3})\b"
+_VALUE = re.compile(
+    rf"[ \t]*(?:=[ \t]*)?{_NUMBER}(?:{_UNIT})?"
+    rf"(?:[ \t]*(?:plus|minus)[ \t]*{_NUMBER}{_UNIT}){{0,2}}(?:[ \t]*\\relax\b)?"
+)
+_INDEXED = re.compile(r"[ \t]*\d+")
+_EXPLICIT = re.compile(r"[ \t]*=")
+_INLINE = set((
+    "label ref autoref eqref cref Cref pageref vref nameref textbf textit emph texttt text "
+    "textsc textsf textcolor url href footnote noindent LaTeX TeX caption quad qquad ldots "
+    "dots xspace ie eg etal iff ifthenelse ifdef ifstrempty"
+).split())
 _MACROS = {"newcommand", "renewcommand", "providecommand", "DeclareRobustCommand",
            "newenvironment", "renewenvironment", "newtheorem", "DeclareMathOperator",
            "def", "edef", "gdef", "xdef"}
@@ -31,6 +59,12 @@ _ASSETS = {
 }
 _STRUCTURE = {"input", "include", "begin", "end"} | _SECTIONS.keys() | _ASSETS.keys()
 _INCLUDE = re.compile(r"\\(?:input|include)(?![a-zA-Z@])")
+_DRAWING_EXTENSIONS = {".tikz", ".pgf"}
+_INCLUDE_EXTENSIONS = {"", ".tex", ".ltx"} | _DRAWING_EXTENSIONS
+_BARE_INPUT = re.compile(r"[ \t]*([^\\{}\s%]+)")
+_NEW_IF = re.compile(r"\s*\\(if[A-Za-z@]+)")
+_NONSPACE = re.compile(r"\S")
+_PROSE_AFTER = re.compile(r"[ \t]*(?![ \t\r\n%]|\\(?:begin|end|section|input|include)\b).")
 _REF = re.compile(r"\\(label|(?:eq|auto|page|c|C|name|v)?ref|[a-zA-Z]*cite[a-zA-Z]*|caption"
                   r"|includegraphics)\*?(?![a-zA-Z@])")
 _TOKEN = re.compile(r"\\\((?:[^\\]|\\(?!\)))*\\\)|\$(?!\$)(?:[^$\\]|\\.)+\$"
@@ -43,6 +77,9 @@ class _LatexProject(Manuscript):
         super().__init__(path, "latex")
         self.graphics_dirs: list[str] = []
         self.expansions = 0
+        self.conditionals = _CONDITIONALS.copy()
+        self.inline = _INLINE.copy()
+        self.environments = _ENV.copy()
 
 
 def _mask(match: re.Match) -> str:
@@ -85,6 +122,40 @@ def _argument(text: str, pos: int) -> tuple[str, int] | None:
     return _group(text, pos)
 
 
+def _args_end(text: str, pos: int) -> int:
+    while arg := _group(text, pos, "[") or _group(text, pos):
+        pos = arg[1]
+    return pos
+
+
+def _assignment_end(text: str, pos: int, cmd: str) -> int | None:
+    if cmd in {"count", "dimen", "skip", "muskip"} and (index := _INDEXED.match(text, pos)):
+        pos = index.end()
+    elif cmd not in _REGISTERS and not _EXPLICIT.match(text, pos):
+        return None
+    value = _VALUE.match(text, pos)
+    return value.end() if value else None
+
+
+def _conditional_end(text: str, pos: int, conditionals: set[str]) -> int | None:
+    """Only primitives and declared switches nest. Argument-taking macros don't."""
+    depth = 1
+    for nested in _BRANCH.finditer(text, pos):
+        if nested[1] == "fi":
+            depth -= 1
+            if not depth:
+                return nested.end()
+        elif nested[1] in conditionals:
+            depth += 1
+    return None
+
+
+def _unclosed_end(text: str, pos: int, cmd: str) -> int:
+    # Some packages use \ifx as an ordinary macro. Recover its arguments locally,
+    # but do not expose the contents of a genuinely unclosed \iffalse etc.
+    return _args_end(text, pos) if cmd == "ifx" else len(text)
+
+
 def _macro_end(text: str, pos: int, command: str) -> int:
     if command in {"def", "gdef", "edef", "xdef"}:
         brace = text.find("{", pos)
@@ -98,8 +169,10 @@ def _macro_end(text: str, pos: int, command: str) -> int:
     for _ in range(2 if command.endswith("environment") else 1):
         body = _argument(text, pos)
         if not body:
-            return len(text)
+            return pos if command == "newtheorem" and name else len(text)
         pos = body[1]
+    if command == "newtheorem" and (counter := _group(text, pos, "[")):
+        pos = counter[1]
     return pos
 
 
@@ -135,6 +208,78 @@ def _metadata(doc: _LatexProject, path: Path, block: str, metadata: dict):
         else:
             key = "labels" if cmd == "label" else "cites" if "cite" in cmd else "refs"
             metadata.setdefault(key, []).extend(k.strip() for k in value.split(",") if k.strip())
+
+
+def _structure_arg(text: str, pos: int, cmd: str) -> tuple[str, int] | None:
+    if arg := _argument(text, pos):
+        return arg
+    if cmd == "input" and (bare := _BARE_INPUT.match(text, pos)):
+        return bare[1], bare.end()
+    return None
+
+
+def _include_target(doc: _LatexProject, path: Path, name: str) -> Path | None:
+    suffix = Path(name.strip()).suffix.lower()
+    if "\\" in name or suffix not in _INCLUDE_EXTENSIONS:
+        return None
+    return doc.resolve(path, name, ("",) if suffix else (".tex", ""))
+
+
+def _static_inputs(doc: _LatexProject, text: str):
+    """Find literal dependencies even inside environments kept as a single node."""
+    conditionals = doc.conditionals.copy()
+    pos = 0
+    while token := _TOKEN.search(text, pos):
+        pos = token.end()
+        cmd = (token[1] or "").rstrip("*")
+        if cmd in {"input", "include"}:
+            if arg := _structure_arg(text, pos, cmd):
+                name, pos = arg
+                yield name
+        elif cmd in _MACROS:
+            pos = _macro_end(text, pos, cmd)
+        elif cmd == "newif" and (switch := _NEW_IF.match(text, pos)):
+            conditionals.add(switch[1])
+            pos = switch.end()
+        elif cmd in conditionals:
+            pos = _conditional_end(text, pos, conditionals) or _unclosed_end(text, pos, cmd)
+        elif cmd == "begin" and (arg := _argument(text, pos)):
+            name, pos = arg
+            if _ENV.get(name.rstrip("*")) == "code" or name == "comment":
+                close = re.compile(r"\\end\s*\{" + re.escape(name) + r"\}").search(text, pos)
+                pos = close.end() if close else len(text)
+        elif cmd.isalpha():
+            # Arguments of opaque macros are not unconditional includes.
+            pos = _args_end(text, pos)
+
+
+def _add_dependency(doc: _LatexProject, path: Path) -> None:
+    dependency = doc.add_file(path)
+    # Read-only inputs still participate in reference and symbol checks.
+    try:
+        doc.result.objects[dependency.id].decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    dependency.encoding = "utf-8"
+
+
+def _collect_inputs(doc: _LatexProject):
+    # Collect after parsing so a regular, editable occurrence always takes priority
+    # over the same file referenced inside a read-only block.
+    queue = [path for path in doc.files if path.suffix.lower() in _INCLUDE_EXTENSIONS]
+    for path in queue:
+        file = doc.files[path]
+        raw = doc.result.objects[file.id]
+        if b"\\input" not in raw and b"\\include" not in raw:
+            continue
+        text = _OPAQUE.sub(_mask, raw.decode("utf-8", errors="replace"))
+        for name in _static_inputs(doc, text):
+            target = _include_target(doc, path, name)
+            if target and target not in doc.files:
+                if len(queue) >= 4096:
+                    raise ValueError("LaTeX include graph exceeds 4096 source files")
+                _add_dependency(doc, target)
+                queue.append(target)
 
 
 def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
@@ -194,30 +339,30 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 doc.result.warnings.append(f"{file.path}: unclosed display math")
         elif cmd in _MACROS:
             info["macro"] = cmd
+            if cmd == "newtheorem" and (env := _group(text, pos)):
+                doc.environments.setdefault(env[0].rstrip("*"), "theorem")
+            elif cmd in {"newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"}:
+                if macro := re.compile(r"\s*\{?\s*\\([A-Za-z@]+)").match(text, pos):
+                    doc.inline.add(macro[1])
             pos = _macro_end(text, pos, cmd)
         elif cmd == "newif":
             # The control sequence is an argument, not an opening conditional.
-            declaration = re.compile(r"\s*\\if[A-Za-z@]+").match(text, pos)
+            declaration = _NEW_IF.match(text, pos)
             if declaration:
+                doc.conditionals.add(declaration[1])
                 pos = declaration.end()
                 info["macro"] = cmd
-        elif cmd.startswith("if"):
+        elif cmd in doc.conditionals:
             # Do not follow includes or execute either branch of TeX conditionals.
-            depth = 1
-            for nested in re.finditer(r"\\(if[A-Za-z@]*|fi)\b", text[pos:]):
-                depth += -1 if nested[1] == "fi" else 1
-                if not depth:
-                    pos += nested.end()
-                    break
-            else:
-                pos = len(text)
+            end = _conditional_end(text, pos, doc.conditionals)
+            if end is None:
+                end = _unclosed_end(text, pos, cmd)
                 doc.result.warnings.append(f"{file.path}: unclosed conditional \\{cmd}")
+            pos = end
             info["conditional"] = cmd
             info["read_only_reason"] = "Review the active conditional branch in the TeX source."
         elif cmd in _STRUCTURE:
-            arg = _argument(text, pos)
-            if not arg and cmd == "input" and (bare := re.compile(r"[ \t]*([^\\{}\s%]+)").match(text, pos)):
-                arg = (bare[1], bare.end())
+            arg = _structure_arg(text, pos, cmd)
             if not arg:
                 doc.result.warnings.append(f"{file.path}: dynamic or malformed {cmd}")
                 pos = min((i for i in (text.find("\n", pos), text.find("\r", pos)) if i >= 0),
@@ -226,19 +371,24 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 name, pos = arg
                 if cmd in {"input", "include"}:
                     info["include"] = name
-                    if "\\" not in name and Path(name).suffix.lower() in {"", ".tex", ".ltx"}:
-                        include = doc.resolve(path, name, ("",) if Path(name).suffix else (".tex", ""))
+                    include = _include_target(doc, path, name)
                     if not include:
                         doc.result.warnings.append(f"{file.path}: unresolved or dynamic include {name!r}")
+                    elif include.suffix.lower() in _DRAWING_EXTENSIONS:
+                        _add_dependency(doc, include)
+                        include = None
                 elif cmd in _ASSETS:
                     _asset(doc, path, cmd, name)
                 elif cmd in _SECTIONS:
                     title, level, kind, readonly = name, _SECTIONS[cmd], "section", False
                     if label := re.compile(r"\s*\\label\s*\{[^{}]*\}").match(text, pos):
                         pos = label.end()
+                elif cmd == "begin" and containers and name in {"center", "flushleft", "flushright"}:
+                    # A layout wrapper inside a split float must not hide its caption.
+                    info["environment"] = name
                 elif cmd == "begin" and name != "document":
                     info["environment"] = name
-                    kind = _ENV.get(name.rstrip("*"), "other")
+                    kind = doc.environments.get(name.rstrip("*"), "other")
                     readonly = kind in {"other", "code"}
                     depth = 1
                     pairs = re.compile(r"\\(begin|end)\s*\{" + re.escape(name) + r"\}")
@@ -249,15 +399,31 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                     if depth:
                         readonly, pos = True, len(text)
                         doc.result.warnings.append(f"{file.path}: unclosed environment {name}")
-                    elif not readonly and _INCLUDE.search(text, pos, close.start()):
+                    elif not readonly and (_INCLUDE.search(text, pos, close.start()) or
+                                           (kind == "figure" and _DRAWING.search(text, pos, close.start()))):
                         # Keep include order and non-overlapping spans even for tables
                         # and other environments split across physical files.
                         open_container, readonly = close.start(), True
                         _metadata(doc, path, text[pos:close.start()], info)
+                        if kind in {"figure", "table"} and (placement := _group(text, pos, "[")):
+                            pos = placement[1]
                     else:
                         pos = close.end()
                 else:
                     info["command"] = cmd
+        elif cmd.isalpha() and (end := _assignment_end(text, pos, cmd)):
+            pos = end
+            info["command"] = cmd
+        elif cmd in {"allowdisplaybreaks", "centering", "raggedright", "raggedleft"}:
+            if option := _group(text, pos, "["):
+                pos = option[1]
+            info["command"] = cmd
+        elif containers and cmd in {"caption", "label"} and (arg := _argument(text, pos)):
+            pos = arg[1]
+            if cmd == "caption":
+                kind, readonly = "paragraph", False
+            else:
+                info["command"] = cmd
         elif cmd in {"maketitle", "tableofcontents", "appendix", "printbibliography",
                      "title", "author", "date", "thanks", "graphicspath", "hypersetup"}:
             if arg := _argument(text, pos):
@@ -265,14 +431,19 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 if cmd == "graphicspath":
                     doc.graphics_dirs = re.findall(r"\{([^{}\\]+)\}", arg[0])
             info["command"] = cmd
-        elif cmd.isalpha() and cmd not in {
-            "label", "ref", "autoref", "eqref", "cref", "Cref", "pageref", "vref", "nameref",
-            "textbf", "textit", "emph", "texttt", "text", "url", "href", "footnote",
-            "noindent", "LaTeX", "TeX", "caption", "quad", "qquad", "ldots", "dots",
-        } and "cite" not in cmd:
+        elif cmd.isalpha():
+            end = _args_end(text, pos)
+            # Unknown inline commands are part of the sentence. Keep standalone
+            # controls and opaque wrappers around \input outside editable spans.
+            protected = _INCLUDE.search(text, pos, end) or _DRAWING.search(text, start, end)
+            if not protected and (
+                cmd in doc.inline or "cite" in cmd or _NONSPACE.search(text, pending, start)
+                or _PROSE_AFTER.match(text, end)
+            ):
+                pos = end
+                continue
             info["command"] = cmd
-            while arg := _argument(text, pos):
-                pos = arg[1]
+            pos = end
         else:
             continue
         paragraph(pending, start)
@@ -302,6 +473,7 @@ def ingest_latex(path: str | Path) -> IngestResult:
             raise ValueError("LaTeX entrypoint outside project directory")
     doc = _LatexProject(path)
     _parse(doc, path)
+    _collect_inputs(doc)
     if directory:
         doc.collect_assets()
     return doc.result

@@ -20,6 +20,12 @@ _LINK = re.compile(r'(!?)\[([^\]]*)\]\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()]*\))+)
 _MATH = re.compile(r" {0,3}(\$\$|\\\[)")
 
 
+def _image(line: str) -> re.Match | None:
+    """Only a standalone image is a block. Inline links stay with their prose."""
+    line = line.strip()
+    return _LINK.fullmatch(line) if line.startswith("![") else None
+
+
 def _separator(line: str) -> bool:
     cells = line.strip().strip("|").split("|")
     return "|" in line and all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
@@ -67,7 +73,7 @@ def ingest_markdown(path: str | Path) -> IngestResult:
 
     def interrupts(i: int) -> bool:
         line = lines[i]
-        return (not line.strip() or table(i) or any(p.match(line) for p in
+        return (not line.strip() or table(i) or _image(line) is not None or any(p.match(line) for p in
                 (_FENCE, _HEADING, _FOOTNOTE, _LIST, _MATH))
                 or (i + 1 < n and bool(_SETEXT.fullmatch(lines[i + 1]))))
 
@@ -112,6 +118,9 @@ def ingest_markdown(path: str | Path) -> IngestResult:
                 else:
                     read_only = True
                     doc.result.warnings.append(f"{file.path}:{first + 1}: unclosed display math")
+        elif match := _image(line):
+            kind = "figure"
+            metadata["caption"] = match[2]
         elif match := _FOOTNOTE.match(line):
             label, metadata["kind"] = match[1], "footnote"
             while i < n and lines[i].startswith(("    ", "\t")):

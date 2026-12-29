@@ -16,7 +16,15 @@ IMAGE_MIME = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", 
 
 
 class ProviderError(RuntimeError):
-    """A safe, public failure code. Do not include provider response bodies."""
+    """A public failure code, optionally accompanied by sanitized CLI diagnostics."""
+
+    def __init__(self, code: str, *, stderr: str = ""):
+        super().__init__(code)
+        self.code = code
+        self.stderr = stderr
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.stderr}" if self.stderr else self.code
 
 
 class ConsentRequired(ProviderError):

@@ -27,23 +27,26 @@ from paperstudio.editorial.diagnostics import (
     count_words,
     split_sentences,
 )
+from paperstudio.editorial.pdf_metrics import (
+    EPISTEMIC_TENSION_RE,
+    EQ_PRE_MOTIVATION_RE,
+    REF_SECTION_RE,
+    SUBSTANTIVE_BRIDGE_RE,
+    count_question_sentences,
+    detect_min_body_heading_level,
+    is_top_level_heading,
+    measure_pdf_visuals,
+)
 from paperstudio.models import StructuralNode
 
 # ---------------------------------------------------------------------------
-# Lexical detectors (strictly aligned with empirical Best-Paper measurement)
+# Unified lexical detectors (v7.0 — 100% aligned with pdf_metrics.py)
 # ---------------------------------------------------------------------------
 
-_REF_SECTION_RE = re.compile(
-    r"^(?:references|bibliography|acknowledg(?:e)?ments?|appendix|appendices|supplement(?:ary|al)?|参考文献|附录)\b",
-    re.I,
-)
+_REF_SECTION_RE = REF_SECTION_RE
 _INTRO_RE = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
 
-_TENSION_RE = re.compile(
-    r"[?？]|\b(?:however|yet|surprisingly|paradox(?:ical(?:ly)?)?|degradation|fails?|challenges?|contrary|despite|why|bottlenecks?|unfortunately|remains open|fundamental problem|in contrast|still)\b"
-    r"|然而|但是|却|为何|为什么|尽管|反而|矛盾|悖论|挑战|失效|退化|瓶颈|反直觉",
-    re.I,
-)
+_TENSION_RE = EPISTEMIC_TENSION_RE
 _CORE_IDEA_RE = re.compile(
     r"\b(?:we (?:propose|present|introduce|use|develop|design|consider|construct|study|derive|formulate|explore|investigate)|"
     r"key (?:idea|insight)|our (?:approach|method|model|framework|algorithm)|this (?:paper|work)|instead of|in this (?:paper|work)|we call)\b"
@@ -66,19 +69,8 @@ _VISUAL_REF_RE = re.compile(
     r"\b(?:fig(?:ure)?s?\.?|tables?)\s*\d+|\\(?:[cC]|auto)?ref\*?\s*\{(?:fig|tab|alg)[^}]*\}|图\s*\d+|表\s*\d+",
     re.I,
 )
-_BRIDGE_CUE_RE = re.compile(
-    r"[?？]|\b(?:previous|so far|above|next|we (?:now|will)|in this section|recall|building on|given this|"
-    r"as (?:discussed|shown)|this leads|we turn|we begin|we first|to (?:answer|address|resolve))\b"
-    r"|回顾|然而|为了回答|为此|自然地引出|上一节|接下来",
-    re.I,
-)
-_EQ_MOTIVATION_RE = re.compile(
-    r"[?？]|\b(?:goal|aim|want|seek|wish|need|motivat\w*|intuition|intuitively|in order to|"
-    r"to (?:understand|show|derive|achieve|obtain|address|avoid|solve|prove|minimize|maximize|capture|ensure|estimate|explain|overcome)|"
-    r"our objective|because|instead|therefore|thus)\b"
-    r"|为何|如何|直觉|目标|衡量|刻画|权衡|比较|关键在于|为了",
-    re.I,
-)
+_BRIDGE_CUE_RE = SUBSTANTIVE_BRIDGE_RE
+_EQ_MOTIVATION_RE = EQ_PRE_MOTIVATION_RE
 _INLINE_RELATED_RE = re.compile(
     r"\\[a-zA-Z]*cite\w*\*?(?:\[[^\]]*\])*\{[^{}]+\}|\[\d+|(?:19|20)\d\d[a-z]?\b|\bet al\.|"
     r"\b(?:prior|previous|recent|existing|earlier) (?:work|studies|methods|approaches)",
@@ -86,7 +78,7 @@ _INLINE_RELATED_RE = re.compile(
 )
 _CITE_COUNT_RE = re.compile(r"\\[a-zA-Z]*cite\w*\*?(?:\[[^\]]*\])*\{[^{}]+\}|\[\d+(?:\s*[-,]\s*\d+)*\]|\([A-Z][a-z]+(?:\s+et\s+al\.?)?,?\s*\d{4}[a-z]?\)")
 
-_PROSE_TYPES = {"paragraph", "abstract", "theorem", "lemma", "proposition", "corollary", "definition", "assumption", "proof"}
+_PROSE_TYPES = {"paragraph", "abstract", "list", "theorem", "lemma", "proposition", "corollary", "definition", "assumption", "proof"}
 
 SLOT_LABELS_ZH = {
     "context_setup": "背景与问题域建立",
@@ -140,22 +132,24 @@ def _load_benchmarks_safe() -> dict[str, Any] | None:
     return None
 
 
-def map_paper_type_to_group(paper_type: str) -> str:
+def map_paper_type_to_group(paper_type: str, domain: str = "") -> str:
     try:
         from paperstudio.corpus.benchmarks import map_paper_type_to_group as _bm_map
 
-        return _bm_map(paper_type)
+        return _bm_map(paper_type, domain)
     except Exception:
         pass
+    for raw in (domain, paper_type):
+        pt = (raw or "").lower().strip()
+        if pt in ("ai_for_science", "nature", "science", "nature_science", "nature_science_ai4s", "ai4s"):
+            return "nature_science_ai4s"
+        if pt in ("generative", "vision", "cv", "multimodal", "generative_vision"):
+            return "generative_vision"
     pt = (paper_type or "").lower().strip()
-    if pt in ("ai_for_science", "nature", "science", "nature_science", "nature_science_ai4s", "ai4s"):
-        return "nature_science_ai4s"
     if pt in ("theory", "math", "statistics", "probability", "information_theory"):
         return "theory"
     if pt in ("architecture", "mechanism", "systems", "architecture_mechanism"):
         return "architecture_mechanism"
-    if pt in ("generative", "vision", "cv", "multimodal", "generative_vision"):
-        return "generative_vision"
     if pt in ("empirical", "algorithm", "llm", "rl", "nlp", "llm_rl_empirical"):
         return "llm_rl_empirical"
     return "overall"
@@ -193,166 +187,8 @@ def _classify_intro_sentence_slot(sent: str, rel_pos: float, para_cite_density: 
 
 
 def _measure_pdf_visuals(pdf_path: Path | None) -> dict[str, Any]:
-    """Measure real physical page count, Fig 1 placement/area/width, and visual drought from PDF via PyMuPDF."""
-    if not pdf_path or not pdf_path.is_file():
-        return {"pdf_measured": False}
-    try:
-        import pymupdf as fitz  # type: ignore
-    except Exception:
-        return {"pdf_measured": False}
-
-    fig_cap_re = re.compile(r"^\s*(?:Figure|Fig\.?)\s+(\d+)\s*[:.]", re.I | re.M)
-    tab_cap_re = re.compile(r"^\s*Table\s+(\d+)\s*[:.]", re.I | re.M)
-    ref_head_re = re.compile(r"^\s*(?:\d+\.?\s*)?(?:References|Bibliography|R\s*EFERENCES)\s*$", re.I | re.M)
-
-    doc = fitz.open(str(pdf_path))
-    try:
-        total_pages = len(doc)
-        main_end_page = total_pages
-        for pno in range(total_pages):
-            txt = doc[pno].get_text("text")
-            if pno >= 2 and ref_head_re.search(txt):
-                main_end_page = pno + 1
-                break
-
-        fig_pages: dict[int, int] = {}
-        fig_captions: dict[int, str] = {}
-        fig_areas: dict[int, float] = {}
-        fig_widths: dict[int, float] = {}
-        tab_pages: dict[int, int] = {}
-        visual_pages: set[int] = set()
-
-        for pno in range(main_end_page):
-            page = doc[pno]
-            pw = float(page.rect.width) or 612.0
-            ph = float(page.rect.height) or 792.0
-            parea = pw * ph
-            blocks = page.get_text("blocks")
-
-            page_fig_nums: list[tuple[int, fitz.Rect, str]] = []
-            for blk in blocks:
-                btxt = str(blk[4]).strip()
-                if not btxt:
-                    continue
-                fm = fig_cap_re.search(btxt)
-                if fm:
-                    fnum = int(fm.group(1))
-                    if fnum not in fig_pages:
-                        fig_pages[fnum] = pno + 1
-                        fig_captions[fnum] = re.sub(r"\s+", " ", btxt)
-                    page_fig_nums.append((fnum, fitz.Rect(blk[:4]), btxt))
-                    visual_pages.add(pno + 1)
-                tm = tab_cap_re.search(btxt)
-                if tm:
-                    tnum = int(tm.group(1))
-                    if tnum not in tab_pages:
-                        tab_pages[tnum] = pno + 1
-                    visual_pages.add(pno + 1)
-
-            if page_fig_nums:
-                # Collect image rects and non-trivial vector drawing rects (excluding full-page frames & tiny rules)
-                graphic_rects: list[fitz.Rect] = []
-                for img_info in page.get_image_info(xrefs=False):
-                    bbox = img_info.get("bbox")
-                    if bbox:
-                        r = fitz.Rect(bbox)
-                        if r.width > 20 and r.height > 20 and r.get_area() < parea * 0.88:
-                            graphic_rects.append(r)
-                for drw in page.get_drawings():
-                    r = drw.get("rect")
-                    if r is None:
-                        continue
-                    fr = fitz.Rect(r)
-                    # Ignore thin header/footer horizontal lines and full-page bounding boxes
-                    if fr.height < 1.5 and fr.width > pw * 0.5:
-                        continue
-                    if fr.width < 1.5 and fr.height > ph * 0.5:
-                        continue
-                    if fr.get_area() > parea * 0.85:
-                        continue
-                    if fr.y0 < ph * 0.05 or fr.y1 > ph * 0.95:
-                        continue
-                    graphic_rects.append(fr)
-
-                for fnum, cap_rect, _ in page_fig_nums:
-                    if fnum in fig_areas:
-                        continue
-                    # Graphics typically sit above (or occasionally just below) the figure caption
-                    nearby = [
-                        r for r in graphic_rects
-                        if (r.y1 <= cap_rect.y0 + 18 and r.y0 >= max(0.0, cap_rect.y0 - ph * 0.55))
-                        or (r.y0 >= cap_rect.y1 - 8 and r.y1 <= min(ph, cap_rect.y1 + ph * 0.45))
-                    ]
-                    # Filter horizontally if caption is single-column
-                    if cap_rect.width < pw * 0.55:
-                        col_nearby = [
-                            r for r in nearby
-                            if min(r.x1, cap_rect.x1 + 30) - max(r.x0, cap_rect.x0 - 30) > 10
-                        ]
-                        if col_nearby:
-                            nearby = col_nearby
-                    if nearby:
-                        ux0 = min(r.x0 for r in nearby)
-                        uy0 = min(r.y0 for r in nearby)
-                        ux1 = max(r.x1 for r in nearby)
-                        uy1 = max(r.y1 for r in nearby)
-                        w_pct = round(100.0 * max(0.0, ux1 - ux0) / pw, 1)
-                        a_pct = round(100.0 * max(0.0, (ux1 - ux0) * (uy1 - uy0)) / parea, 1)
-                        if 1.5 <= a_pct <= 85.0:
-                            fig_areas[fnum] = a_pct
-                            fig_widths[fnum] = min(100.0, w_pct)
-
-        # Max consecutive pages in main body without any figure or table
-        max_drought = 0
-        cur_drought = 0
-        drought_spans: list[tuple[int, int]] = []
-        d_start: int | None = None
-        for p in range(1, main_end_page + 1):
-            if p in visual_pages:
-                if cur_drought >= 3 and d_start is not None:
-                    drought_spans.append((d_start, p - 1))
-                cur_drought = 0
-                d_start = None
-            else:
-                if d_start is None:
-                    d_start = p
-                cur_drought += 1
-                max_drought = max(max_drought, cur_drought)
-        if cur_drought >= 3 and d_start is not None:
-            drought_spans.append((d_start, main_end_page))
-
-        cap_wcs = sorted(count_words(c) for c in fig_captions.values() if c.strip())
-        cap_median = float(cap_wcs[len(cap_wcs) // 2]) if cap_wcs else None
-
-        fig1_num = min(fig_pages.keys()) if fig_pages else None
-        per_fig = []
-        for fn in sorted(fig_pages.keys()):
-            per_fig.append({
-                "figure_num": fn,
-                "page": fig_pages[fn],
-                "area_pct": fig_areas.get(fn),
-                "width_pct": fig_widths.get(fn),
-                "caption_words": count_words(fig_captions.get(fn, "")),
-                "caption_preview": fig_captions.get(fn, "")[:140],
-            })
-
-        return {
-            "pdf_measured": True,
-            "total_pdf_pages": total_pages,
-            "main_body_pages": main_end_page,
-            "main_body_figures_pdf": len(fig_pages),
-            "main_body_tables_pdf": len(tab_pages),
-            "fig1_page": fig_pages.get(fig1_num) if fig1_num is not None else None,
-            "fig1_area_pct": fig_areas.get(fig1_num) if fig1_num is not None else None,
-            "fig1_width_pct": fig_widths.get(fig1_num) if fig1_num is not None else None,
-            "avg_fig_area_pct": round(sum(fig_areas.values()) / len(fig_areas), 1) if fig_areas else None,
-            "caption_words_median_pdf": cap_median,
-            "max_visual_drought_pages": max_drought,
-            "visual_drought_spans": drought_spans,
-            "per_figure_details": per_fig,
-        }
-    finally:
-        doc.close()
+    """Delegate to the single canonical PDF measurement engine (0% corpus-vs-runtime divergence)."""
+    return measure_pdf_visuals(pdf_path)
 
 
 def measure_manuscript_full_profile(
@@ -413,33 +249,39 @@ def measure_manuscript_full_profile(
     )
     ast_cap_median = float(ast_cap_wcs[len(ast_cap_wcs) // 2]) if ast_cap_wcs else None
 
-    # Equation pre-motivation rate (calibrated 1:1 with 53-PDF benchmark: motivation OR tension within 250 chars)
+    # Equation pre-motivation rate (walk backwards skipping non-prose control nodes!)
     eq_motivated = 0
     for idx, n in enumerate(body):
         if n.type != "equation":
             continue
-        prev_txt = body[idx - 1].text[-250:] if idx > 0 else ""
+        prev_txt = ""
+        for j in range(idx - 1, max(-1, idx - 5), -1):
+            if body[j].type in _PROSE_TYPES:
+                prev_txt = body[j].text[-280:]
+                break
+            if body[j].type in ("section", "heading"):
+                break
         if _EQ_MOTIVATION_RE.search(prev_txt) or _TENSION_RE.search(prev_txt):
             eq_motivated += 1
     eq_pre_mot_pct = round(100.0 * eq_motivated / len(ast_eqs), 1) if ast_eqs else None
 
-    # Section bridge rate (for top-level sections after Introduction)
+    # Section bridge rate (using dynamic top heading level — fixes level<=1 bug on LaTeX \section!)
+    top_lvl = detect_min_body_heading_level(body)
     sec_bridges_checked = 0
     sec_bridges_hit = 0
     seen_first_sec = False
     for idx, n in enumerate(body):
-        if n.type in ("section", "heading") and n.metadata.get("level", 1) <= 1:
+        if is_top_level_heading(n, top_lvl):
             if not seen_first_sec:
                 seen_first_sec = True
                 continue
-            # Find first prose node in this section
             for nxt in body[idx + 1 : idx + 6]:
-                if nxt.type in ("section", "heading"):
+                if is_top_level_heading(nxt, top_lvl):
                     break
-                if nxt.type in ("paragraph", "theorem", "definition"):
+                if nxt.type in ("paragraph", "list", "theorem", "definition"):
                     sec_bridges_checked += 1
                     first_two = " ".join(split_sentences(nxt.text)[:2])
-                    if _BRIDGE_CUE_RE.search(first_two):
+                    if _BRIDGE_CUE_RE.search(first_two) or _TENSION_RE.search(first_two):
                         sec_bridges_hit += 1
                     break
     section_bridge_rate_pct = (
@@ -473,7 +315,7 @@ def measure_manuscript_full_profile(
             if current_sec not in act_sections[act_idx]:
                 act_sections[act_idx].append(current_sec)
             t_hits = len(_TENSION_RE.findall(sent))
-            q_hits = sent.count("?") + sent.count("？")
+            q_hits = count_question_sentences(sent)
             tension_total += t_hits
             explicit_questions += q_hits
             act_tensions[act_idx] += t_hits
@@ -696,11 +538,11 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
                 pull = -1
                 effect = "用机械连接词（Moreover/Furthermore/Additionally）拼接段落，未体现因果推进或转折。"
                 action = "删去机械过渡词，改为点明“承接上句的哪个未解疑问”或“哪组证据改变了判断”。"
-            elif has_q or (has_tension and (is_abs or is_intro or is_bridge or wc <= 34)):
+            elif (has_tension and (is_abs or is_intro or is_bridge or wc <= 34)) or (has_q and (is_abs or is_intro) and wc <= 28):
                 role = "curiosity_hook"
                 pull = 1
                 effect = (
-                    "直接向读者抛出具体问题，在心理上制造“等待揭晓”的认知缺口，强力牵引往下阅读。"
+                    "在关键开篇处提出可检验问题并建立预期落差，牵引读者继续阅读。"
                     if has_q
                     else "建立预期与现实之间的张力/转折，激发读者追问“为什么会这样？”。"
                 )
@@ -825,13 +667,34 @@ def _round_opt(v: Any, digits: int = 2) -> float | None:
         return None
 
 
-def _eval_band(val: float | int | None, stat: dict[str, Any] | None) -> str:
+def _eval_band(val: float | int | None, stat: dict[str, Any] | None, polarity: str = "balanced") -> str:
+    """Polarity-aware band evaluation (v7.0).
+
+    Never punishes papers for being on the BETTER side of a monotonic metric
+    (e.g., ResNet having fig1_page=1 or long_sentence_pct=4.91%!).
+    Returns: 'strong' | 'in_band' | 'above_band' | 'below_band' | 'missing'.
+    """
     if val is None or not stat or stat.get("q25") is None or stat.get("q75") is None:
         return "missing"
     v = float(val)
-    if v < float(stat["q25"]):
+    q25 = float(stat["q25"])
+    q75 = float(stat["q75"])
+    if polarity in ("lower_is_sharper", "higher_means_bloated", "lower_is_visual"):
+        if v < q25:
+            return "strong"
+        if v > q75:
+            return "above_band"
+        return "in_band"
+    if polarity == "higher_is_engaging":
+        if v > q75:
+            return "strong"
+        if v < q25:
+            return "below_band"
+        return "in_band"
+    # Balanced metric: flag only outside core IQR
+    if v < q25:
         return "below_band"
-    if v > float(stat["q75"]):
+    if v > q75:
         return "above_band"
     return "in_band"
 
@@ -843,8 +706,9 @@ def audit_against_best_paper_standard(
     benchmarks_data: dict[str, Any] | None = None,
     revised_nodes: list[StructuralNode] | None = None,
     revised_pdf_path: Path | None = None,
+    domain: str = "",
 ) -> dict[str, Any]:
-    """Run complete deterministic Best-Paper Standard audit: IQR comparisons (Before & After Revised),
+    """Run complete deterministic Best-Paper Standard audit: polarity-aware prior comparisons (Before & After),
     Intro 6-slot diff, 5-Act curiosity curve, visual/layout blueprint, and sentence-by-sentence X-Ray."""
     profile = measure_manuscript_full_profile(nodes, pdf_path=pdf_path)
     revised_profile = (
@@ -855,7 +719,7 @@ def audit_against_best_paper_standard(
     xray = build_sentence_pull_xray(revised_nodes if revised_nodes is not None else nodes)
     bm = benchmarks_data or _load_benchmarks_safe()
 
-    group_key = map_paper_type_to_group(paper_type)
+    group_key = map_paper_type_to_group(paper_type, domain=domain)
     groups = (bm or {}).get("groups", {})
     matched_group = groups.get(group_key) or groups.get("overall") or {}
     overall_group = groups.get("overall") or {}
@@ -892,13 +756,15 @@ def audit_against_best_paper_standard(
     for key, label_zh, cat, unit, polarity in metric_specs:
         stat = target_metrics.get(key) or (overall_group.get("metrics") or {}).get(key)
         uval = um.get(key)
-        status = _eval_band(uval, stat)
+        status = _eval_band(uval, stat, polarity=polarity)
         med = _round_opt(stat.get("median"), 2) if stat else None
         q25 = _round_opt(stat.get("q25"), 2) if stat else None
         q75 = _round_opt(stat.get("q75"), 2) if stat else None
         diag = ""
         action = ""
-        if status == "in_band" and uval is not None and med is not None:
+        if status == "strong" and uval is not None and med is not None:
+            diag = f"当前 {_fmt(uval, 2)}{unit}，优于同类型佳作核心区间（中位数 {_fmt(med, 2)}{unit}），无需刻意回调。"
+        elif status == "in_band" and uval is not None and med is not None:
             diag = f"当前 {_fmt(uval, 2)}{unit}，落在同类型顶会佳作核心区间 [{_fmt(q25, 2)}, {_fmt(q75, 2)}]{unit}（中位数 {_fmt(med, 2)}{unit}）。"
         elif status == "above_band" and uval is not None and med is not None:
             diag = f"当前 {_fmt(uval, 2)}{unit}，高于同类型佳作上四分位 {_fmt(q75, 2)}{unit}（中位数 {_fmt(med, 2)}{unit}）。"
@@ -932,7 +798,7 @@ def audit_against_best_paper_standard(
             diag = "当前文稿或参考样本中该指标未检出（例如未附 PDF 或正文无编号配图）。"
 
         rval = rm.get(key) if rm else None
-        rstatus = _eval_band(rval, stat) if rm else None
+        rstatus = _eval_band(rval, stat, polarity=polarity) if rm else None
         comparisons.append({
             "key": key,
             "label_zh": label_zh,
@@ -1088,16 +954,19 @@ def audit_against_best_paper_standard(
             "agent_action_zh": "重写引言前两段：砍掉泛泛宏观铺垫，在第 1–2 段（前 150 词内）直接并置“合乎直觉的旧预期”与“本文揭示的反常现象/核心难题”，并用一个可检验的问题牵引全文。",
         })
 
-    if um.get("equation_count_main", 0) >= 3 and (
-        um.get("equation_pre_motivation_pct") is not None and um["equation_pre_motivation_pct"] < 65.0
+    eq_stat = target_metrics.get("equation_pre_motivation_pct") or {}
+    eq_floor = float(eq_stat.get("q25")) if eq_stat.get("q25") is not None else 15.0
+    if um.get("equation_count_main", 0) >= 4 and (
+        um.get("equation_pre_motivation_pct") is not None and um["equation_pre_motivation_pct"] < max(10.0, eq_floor)
     ):
         layout_blueprint.append({
             "kind": "equation_leadin_upgrade",
             "priority": "medium",
-            "title_zh": f"强化公式“先问后答”引导（当前式前动机率 {um['equation_pre_motivation_pct']}%）",
-            "current_zh": f"正文 {um['equation_count_main']} 条关键公式中，仅 {um['equation_pre_motivation_pct']}% 在式前明确交代了它要回答的具体问题或比较量。",
-            "target_zh": "对标经典论文规律：每一条核心定义/主公式前用 1 句自然语言问出读者此刻的疑惑，式后用 1 个特例或极限检验让公式“活起来”。",
-            "agent_action_zh": "逐条检查正文关键公式：在式前补充“此式要衡量/回答什么问题”的单句引导，在式后补充极限特例或主导项直觉，保持原数学符号与条件 100% 不变。",
+            "title_en": f"Add pre-equation motivation on key formulas (currently {um['equation_pre_motivation_pct']}% vs track Q25 {_fmt(eq_floor, 1)}%)",
+            "title_zh": f"强化关键公式的式前动机引导（当前 {um['equation_pre_motivation_pct']}%，低于同类下四分位 {_fmt(eq_floor, 1)}%）",
+            "current_zh": f"正文 {um['equation_count_main']} 条关键公式中，仅 {um['equation_pre_motivation_pct']}% 在式前交代了它要控制的量或比较目标。",
+            "target_zh": "仅对核心定义/主公式补 1 句式前动机与式后特例检验，routine 一步代数变形无需强行展开。",
+            "agent_action_zh": "检查核心定义与主定理公式：在真正需要直觉的关键式前交代它要控制的量，在式后点明主导项或基线退化特例，保持数学符号与条件 100% 不变。",
         })
 
     # 360-degree structural & deep craft laws from our 110-paper verified snapshot
@@ -1136,17 +1005,21 @@ def audit_against_best_paper_standard(
                 "fig1_p12_pct": c_obj.get("intro_has_teaser_fig_pct"),
             })
     craft_codex_12d: list[dict[str, Any]] = []
+    scientific_craft_codex: list[dict[str, Any]] = []
     try:
-        from paperstudio.corpus.benchmarks import CRAFT_CODEX_12D
+        from paperstudio.corpus.benchmarks import CRAFT_CODEX_12D, SCIENTIFIC_CRAFT_CODEX
 
         craft_codex_12d = list(CRAFT_CODEX_12D)
+        scientific_craft_codex = list(SCIENTIFIC_CRAFT_CODEX)
     except Exception:
         craft_codex_12d = []
+        scientific_craft_codex = []
 
     return {
         "evidence_source": "computed",
         "matched_group": group_key,
         "matched_group_label_zh": matched_group.get("label_zh", group_key),
+        "matched_group_label_en": matched_group.get("label_en", group_key.replace("_", " ").title()),
         "benchmark_sample_n": matched_group.get("n", 0),
         "overall_sample_n": overall_group.get("n", 0),
         "benchmark_available": bool(bm),
@@ -1163,5 +1036,10 @@ def audit_against_best_paper_standard(
         "structural_laws": structural_laws_group,
         "craft_laws": craft_laws_group,
         "all_groups_structural_summary": all_groups_structural,
+        "scientific_craft_codex": scientific_craft_codex,
         "craft_codex_12d": craft_codex_12d,
+        "control_group": (bm or {}).get("control_group", {}),
+        "discriminative_power": (bm or {}).get("discriminative_power", {}),
+        "format_strata": (bm or {}).get("format_strata", {}),
+        "layout_column_strata": (bm or {}).get("layout_column_strata", {}),
     }

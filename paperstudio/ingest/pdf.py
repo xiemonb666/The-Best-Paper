@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from hashlib import sha256
 from io import BytesIO
 from itertools import groupby
 from pathlib import Path
+import re
 
 from paperstudio.models import IngestResult, SourceFile, StructuralNode
 
@@ -36,6 +38,105 @@ class _Line:
     block: int
     text: str
     box: tuple[float, float, float, float]
+    size: float = 0
+    bold: bool = False
+
+
+@dataclass
+class _Block:
+    text: str
+    kind: str = "paragraph"
+    title: str | None = None
+    metadata: dict = field(default_factory=dict)
+    rects: list[list[float]] = field(default_factory=list)
+
+
+_CAPTION = re.compile(
+    r"^(?P<kind>fig(?:ure)?|tab(?:le)?)\.?\s*(?P<number>[A-Z]?\d+(?:\.\d+)*[a-z]?|[IVXLCDM]+)"
+    r"(?:\s*(?P<separator>[.:|–—-])\s*|\s+(?=(?-i:[A-Z]))|$)", re.I
+)
+_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z]\.\d+)[.)]?\s+(.+)$")
+_TOP = re.compile(
+    r"(?:introduction|background|related work|prior work|preliminaries|overview|motivation|"
+    r"problem (?:formulation|statement)|(?:materials and )?methods?|methodology|approach|"
+    r"model|analysis|theory|main results?|(?:experimental )?(?:setup|results?|evaluation)|"
+    r"experiments?(?: and results)?|discussion|results and discussion|conclusions?(?: and future work)?|"
+    r"limitations?|future work|broader impact|acknowledg[e]?ments?|data availability|"
+    r"引言|绪论|相关工作|背景|方法|实验|结果|讨论|结论|致谢)", re.I
+)
+_REFERENCES = re.compile(r"references|bibliography|literature cited|参考文献", re.I)
+_APPENDIX = re.compile(
+    r"append(?:ix|ices)(?:\s+[A-Z0-9]+)?(?:\s*[:.–—-]\s*.+|\s+[A-Z].*)?"
+    r"|supplementary (?:material|information)|附录.*", re.I
+)
+_TAG = re.compile(r"\(([A-Z]?\d+(?:\.\d+)*[a-z]?)\)\s*$")
+
+
+def _equation(text: str) -> bool:
+    if text.startswith(("$$", r"\[")):
+        return True
+    # Avoid treating an inline relation embedded in prose as a display.
+    if not (re.search(r"[=≈≠≤≥<>∑∏∫∝±√∞∈→∼≡^]|(?<=\w)\s*[+*/−]\s*(?=\w)", text)
+            or re.fullmatch(r"[\w.]+\([^()]+\)\s*\([A-Z]?\d+(?:\.\d+)*[a-z]?\)", text)):
+        return False
+    prose = re.findall(r"[a-zA-Z]{4,}", text)
+    return len(prose) <= 2 and not re.search(r"\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b", text)
+
+
+def _classify(line: _Line, body_size: float) -> _Block:
+    text = line.text
+    if re.match(r"^(?:abstract\b|摘要)(?:$|\s|[:.：–—-])", text, re.I):
+        return _Block(text, "abstract", "Abstract")
+    if match := _CAPTION.match(text):
+        caption = text[match.end():]
+        if match["separator"] or not re.match(
+            r"(?:shows?|illustrates?|reports?|presents?|depicts?|is|was|provides?)\b", caption, re.I
+        ):
+            kind = "figure" if match["kind"].lower().startswith("fig") else "table"
+            return _Block(text, kind, metadata={"caption": caption, "number": match["number"]})
+    if _equation(text):
+        tag = _TAG.search(text)
+        return _Block(text, "equation", metadata={"number": tag[1]} if tag else {})
+
+    numbered = _HEADING.match(text)
+    title = (numbered[2] if numbered else text).strip().rstrip(":：")
+    styled = line.bold or (body_size and line.size > body_size * 1.09)
+    short = len(title) <= 120 and len(title.split()) <= 16 and not text.endswith((".", "?", "!", ";", "。"))
+    boundary = None
+    if _REFERENCES.fullmatch(title):
+        boundary = "references"
+    elif short and _APPENDIX.fullmatch(title):
+        boundary = "appendix"
+    if boundary or _TOP.fullmatch(title) or (
+        short and (styled or (numbered and title[0:1].isupper()) or
+                   (len(title) > 3 and title.isupper() and " " in title))
+    ):
+        metadata = {"level": 3 if numbered and "." in numbered[1] else 2}
+        if boundary:
+            metadata["boundary"] = boundary
+        return _Block(text, "section", title, metadata)
+    return _Block(text)
+
+
+def _structure(lines: list[_Line], body_size: float, rectangle):
+    """Split structural transitions even inside a single MuPDF text block."""
+    blocks = []
+    for line in lines:
+        part = _classify(line, body_size)
+        prev = blocks[-1] if blocks else None
+        if prev and prev.kind == "equation" and (tag := _TAG.fullmatch(line.text)):
+            prev.metadata["number"] = tag[1]
+        elif not (prev and part.kind == "paragraph" and prev.kind in
+                  ("paragraph", "abstract", "figure", "table")):
+            blocks.append(part)
+            prev = None
+        if prev:
+            prev.text += "\n" + line.text
+            if "caption" in prev.metadata:
+                prev.metadata["caption"] = (prev.metadata["caption"] + "\n" + line.text).strip()
+        if rect := rectangle(line):
+            blocks[-1].rects.append(rect)
+    return blocks
 
 
 def _reading_order(lines: list[_Line], width: float) -> list[_Line]:
@@ -79,23 +180,43 @@ def _layout(page, fitz):
         for line in block.get("lines", []):
             text = "".join(span["text"] for span in line["spans"]).strip()
             if text:
-                lines.append(_Line(i, text, line["bbox"]))
+                span = max(line["spans"], key=lambda s: len(s["text"]))
+                lines.append(_Line(i, text, line["bbox"], round(span["size"], 1),
+                                   bool(span["flags"] & 16)))
 
     # Extracted coordinates are unrotated. Overlays must follow the rendered PNG.
     bounds, rotation = page.rect, page.rotation_matrix
     width, height = bounds.width, bounds.height
-    ordered = _reading_order(lines, info["width"])
+    # A separate right-aligned equation number must travel with its formula,
+    # otherwise the layout sorter may send every tag to a fictitious column.
+    tags = {}
+    for tag in [line for line in lines if _TAG.fullmatch(line.text)]:
+        candidates = [line for line in lines if id(line) not in tags and line.box[2] <= tag.box[0]
+                      and abs(line.box[3] - tag.box[3]) <= max(tag.size, line.size) * .5
+                      and _equation(line.text)]
+        if candidates:
+            formula = max(candidates, key=lambda line: line.box[2])
+            tags[id(formula)] = tag
+            lines.remove(tag)
+    ordered = []
+    for line in _reading_order(lines, info["width"]):
+        ordered.append(line)
+        if id(line) in tags:
+            ordered.append(tags[id(line)])
+    sizes = Counter()
+    for line in ordered:
+        sizes[line.size] += len(line.text)
+    body_size = sizes.most_common(1)[0][0] if sizes else 0
+
+    def rectangle(line):
+        rect = (fitz.Rect(line.box) * rotation) & bounds
+        if not rect.is_empty:
+            return [rect.x0 / width, rect.y0 / height, rect.x1 / width, rect.y1 / height]
+
     for _, group in groupby(
         ordered, key=lambda line: (line.block, line.box[0] >= info["width"] / 2)
     ):
-        texts, rects = [], []
-        for line in group:
-            texts.append(line.text)
-            rect = fitz.Rect(line.box) * rotation
-            rect &= bounds
-            if not rect.is_empty:
-                rects.append([rect.x0 / width, rect.y0 / height, rect.x1 / width, rect.y1 / height])
-        yield "\n".join(texts), rects
+        yield from _structure(list(group), body_size, rectangle)
 
 
 def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResult):
@@ -115,7 +236,8 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
             raise ValueError(f"{source.path}: password-protected PDF")
         for page in reader.pages:
             text = (page.extract_text() or "").strip()
-            yield [(text, [])] if text else [], None
+            lines = [_Line(0, s.strip(), (0, 0, 0, 0)) for s in text.splitlines() if s.strip()]
+            yield _structure(lines, 0, lambda line: None), None
         return
 
     with fitz.open(stream=data, filetype="pdf") as doc:
@@ -145,6 +267,30 @@ def _source(path: str, data: bytes, *, pdf=False, read_only=False) -> SourceFile
     )
 
 
+def _join_labels(blocks):
+    """MuPDF often puts a standalone label and its content in separate blocks."""
+    pending = None
+    for block in blocks:
+        if pending and block.kind == "paragraph":
+            if pending.kind == "equation" and (tag := _TAG.fullmatch(block.text)):
+                pending.metadata["number"] = tag[1]
+            elif pending.kind in ("figure", "table") and not pending.metadata["caption"]:
+                pending.metadata["caption"] = block.text
+            elif not (pending.kind == "abstract" and re.fullmatch(r"abstract[:.]?|摘要[:：]?",
+                                                                 pending.text, re.I)):
+                yield pending
+                pending = block
+                continue
+            pending.text += "\n" + block.text
+            pending.rects.extend(block.rects)
+            continue
+        if pending:
+            yield pending
+        pending = block
+    if pending:
+        yield pending
+
+
 def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path):
     reference = role == "comparison"
     prefix = "comparison/" if reference else ""
@@ -164,8 +310,9 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
             result.warnings.append(
                 f"{original.path}, page {number}: no extractable text. No OCR performed."
             )
-        for text, rects in blocks:
-            spans.append((cursor, text, number, rects, render_path))
+        for block in _join_labels(blocks):
+            text = block.text
+            spans.append((cursor, block, number, render_path))
             markdown.append(text + "\n\n")
             cursor += len(text) + 2
 
@@ -176,12 +323,24 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
     result.files.extend([original, draft])
     result.objects.update({original.id: data, draft.id: encoded})
     offsets = SourceMap(encoded)
-    for start, text, page, rects, render_path in spans:
+    region = None
+    sections = {}
+    for start, block, page, render_path in spans:
+        text = block.text
         anchor = offsets.anchor(draft.id, start, start + len(text), occurrence_id=occurrence)
         anchor.pdf_page = page
-        anchor.pdf_rects = rects
+        anchor.pdf_rects = block.rects
+        if boundary := block.metadata.get("boundary"):
+            region = boundary
+        if region:
+            block.metadata[f"in_{region}"] = True
+        if block.kind == "section":
+            level = block.metadata["level"]
+            sections = {k: v for k, v in sections.items() if k < level}
         node = StructuralNode(
-            type="paragraph",
+            type=block.kind,
+            title=block.title,
+            parent_id=sections[max(sections)] if sections else None,
             order_index=len(result.nodes),
             text=text,
             anchor=anchor,
@@ -191,9 +350,12 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
                 "pdf_role": role,
                 "render_path": render_path,
                 "lossy": True,
+                **block.metadata,
             },
         )
         node.anchor.node_id = node.id
+        if block.kind == "section":
+            sections[level] = node.id
         result.nodes.append(node)
 
 

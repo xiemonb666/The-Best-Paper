@@ -1,4 +1,4 @@
-"""HTTP transports with explicit destinations, no proxy inheritance or redirects."""
+"""HTTP transports with explicit destinations, opt-in proxy settings and no redirects."""
 
 from __future__ import annotations
 
@@ -48,8 +48,11 @@ async def _post(client: httpx.AsyncClient, path: str, body: dict, headers=None) 
     return payload
 
 
-def _client(base_url: str, timeout: float) -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=False, follow_redirects=False)
+def _client(base_url: str, timeout: float, *, trust_env: bool = False) -> httpx.AsyncClient:
+    # Local models must stay on loopback even when NO_PROXY is unset.
+    remote = httpx.URL(base_url).host not in ("127.0.0.1", "::1", "localhost")
+    return httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=remote and trust_env,
+                             follow_redirects=False)
 
 
 @dataclass(frozen=True)
@@ -97,12 +100,15 @@ class _APIProvider(ModelProvider):
     base_url: str = ""
     api_key: str | None = field(default=None, repr=False)
     key_env: str | None = None
+    trust_env: bool = field(default=False, kw_only=True)
     default_keys: ClassVar[dict[str, str]]
     tier = "EXTERNAL_API"
     disclosure = "Sends text, optional images and output schema to an external API. Token charges may apply."
 
     def __post_init__(self):
         super().__post_init__()
+        if type(self.trust_env) is not bool:
+            raise ValueError("trust_env must be a boolean")
         object.__setattr__(self, "base_url", _destination(self.base_url, local=False))
 
     @property
@@ -146,7 +152,7 @@ class OpenAICompatProvider(_APIProvider):
             for mime, data in _encoded(images)
         ]
         limit = "max_completion_tokens" if host == "api.openai.com" else "max_tokens"
-        async with _client(self.base_url, timeout) as client:
+        async with _client(self.base_url, timeout, trust_env=self.trust_env) as client:
             data = await _post(client, "/chat/completions", {
                 "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "response_format": fmt, limit: self.max_output_tokens,
@@ -168,7 +174,7 @@ class AnthropicProvider(_APIProvider):
             {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
             for mime, data in _encoded(images)
         ]
-        async with _client(self.base_url, timeout) as client:
+        async with _client(self.base_url, timeout, trust_env=self.trust_env) as client:
             data = await _post(client, "/messages", {
                 "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
@@ -189,7 +195,7 @@ class GeminiProvider(_APIProvider):
                         images: tuple[Path, ...] = ()) -> Reply:
         blocks = [{"inlineData": {"mimeType": mime, "data": data}} for mime, data in _encoded(images)]
         path = "/models/" + quote(self.model, safe="") + ":generateContent"
-        async with _client(self.base_url, timeout) as client:
+        async with _client(self.base_url, timeout, trust_env=self.trust_env) as client:
             data = await _post(client, path, {
                 "contents": [{"parts": [{"text": prompt}, *blocks]}],
                 "generationConfig": {"responseMimeType": "application/json",

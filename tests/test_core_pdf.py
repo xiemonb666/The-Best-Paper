@@ -323,8 +323,10 @@ def test_bilateral_pdf_tracks_actual_merged_selection(tmp_path, monkeypatch):
     assert svc.undo(pid).proposals[0].after_pdf_page == 2
     assert (root / "artifacts/render/after_p002.png").exists()
     assert svc.redo(pid).proposals[0].after_pdf_page == 1
-    assert svc.edit_proposal(pid, "p", "Custom wording.").proposals[0].after_pdf_page is None
-    assert not (root / "artifacts/pdf/revised.pdf").exists()
+    stale = svc.edit_proposal(pid, "p", "Custom wording.")
+    assert stale.revised_pdf_stale and stale.proposals[0].after_pdf_page == 1
+    assert (root / "artifacts/pdf/revised.pdf").is_file()
+    assert (root / "artifacts/render/after_p001.png").is_file()
     assert preview().proposals[0].after_pdf_page == 2 and calls[-1] == "Custom wording."
     svc.decide_proposal(pid, "p", "reject")
     assert preview().proposals[0].after_pdf_page == 1 and calls[-1] == "Original wording."
