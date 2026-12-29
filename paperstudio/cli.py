@@ -498,6 +498,20 @@ def blind_score_cmd(review_dir: Path = typer.Argument(..., exists=True)) -> None
     typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
 
 
+@app.command("standard")
+def standard_cmd(
+    paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture | generative | llm"),
+    as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON（默认输出可直接复用的精炼写作宪法）"),
+) -> None:
+    """直接输出基于 53 篇双核验顶会佳作预提炼的可复用写作标准与核心规律（无需翻库，O(1) 离线复用）。"""
+    from paperstudio.corpus.benchmarks import format_reusable_standard_prompt, get_reusable_writing_standard
+
+    if as_json:
+        typer.echo(json.dumps(get_reusable_writing_standard(paper_type), ensure_ascii=False, indent=2))
+    else:
+        typer.echo(format_reusable_standard_prompt(paper_type))
+
+
 @app.command("package-skill")
 def package_skill(
     out_zip: Path = typer.Argument(..., help="输出自包含 Skill ZIP 路径（拒绝覆盖已有文件）"),
@@ -531,6 +545,11 @@ def package_skill(
                 raw = p.read_bytes()
                 zf.writestr(arc, raw)
                 manifest[arc] = hashlib.sha256(raw).hexdigest()
+        std_handbook = Path(__file__).resolve().parent.parent / "BEST_PAPER_WRITING_STANDARD.zh-CN.md"
+        if std_handbook.is_file():
+            raw_hb = std_handbook.read_bytes()
+            zf.writestr("paper-studio/references/BEST_PAPER_WRITING_STANDARD.zh-CN.md", raw_hb)
+            manifest["paper-studio/references/BEST_PAPER_WRITING_STANDARD.zh-CN.md"] = hashlib.sha256(raw_hb).hexdigest()
         zf.writestr("paper-studio/MANIFEST.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
     zip_sha = hashlib.sha256(out_zip.read_bytes()).hexdigest()

@@ -313,7 +313,7 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
             return schema(detected_paper_type="theory", detected_domain="optimization",
                           core_scientific_question=item.revised_text, claims=[], scientific_gaps=[])
         if task == "stage3_narrative":
-            assert prompt_version == "v5.0"
+            assert prompt_version == "v6.0"
             return schema(
                 reader_journey_summary="From overlap to variance.", bottleneck_tags=["unmotivated_equation"],
                 signature_analogy_or_paradox="Counting twice only models overlap, not optimization.",

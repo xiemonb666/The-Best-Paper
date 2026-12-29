@@ -274,6 +274,29 @@ export interface AnalysisArtifact {
     }>;
     scientific_gaps: string[];
     good_paragraphs_to_keep: string[];
+    curiosity_pull_blueprint?: Array<{
+      section_name: string;
+      current_pull_diagnosis: string;
+      curiosity_question_planted: string;
+      payoff_moment: string;
+      cliffhanger_to_next: string;
+    }>;
+    dropoff_danger_zones?: string[];
+    layout_and_visual_moves?: Array<{
+      target_location: string;
+      move_type: string;
+      recommended_spec: string;
+      rationale_zh: string;
+      agent_instruction: string;
+    }>;
+    sentence_pull_reviews?: Array<{
+      node_id: string;
+      sentence_quote: string;
+      role: string;
+      pull_verdict: 'pull' | 'neutral' | 'drag';
+      reader_psychology_zh: string;
+      pull_upgrade_move_zh: string;
+    }>;
     matched_exemplars: Array<Record<string, unknown>>;
     semantic_audit?: {
       overall_scientific_fidelity: string;
@@ -356,10 +379,131 @@ export interface CitationAuditReport {
   warnings: string[];
 }
 
+export interface BestPaperMetricComparison {
+  key: string;
+  label_zh: string;
+  category: 'intro' | 'curiosity' | 'visual' | 'rhythm' | string;
+  unit: string;
+  polarity: string;
+  user_value: number | null;
+  target_q10: number | null;
+  target_q25: number | null;
+  target_median: number | null;
+  target_q75: number | null;
+  target_q90: number | null;
+  status: 'in_band' | 'above_band' | 'below_band' | 'missing';
+  diagnosis_zh: string;
+  action_zh: string;
+}
+
+export interface BestPaperAuditReport {
+  evidence_source: string;
+  matched_group: string;
+  matched_group_label_zh: string;
+  benchmark_sample_n: number;
+  overall_sample_n: number;
+  benchmark_available: boolean;
+  profile: {
+    measurement_source: string;
+    metrics: Record<string, number | boolean | null>;
+    intro_slots_pct: Record<string, number>;
+    intro_slots_words: Record<string, number>;
+    intro_found: boolean;
+    visual_drought_spans: Array<[number, number]>;
+    per_figure_details: Array<{
+      figure_num: number;
+      page: number | null;
+      area_pct: number | null;
+      width_pct: number | null;
+      caption_words: number;
+      caption_preview: string;
+    }>;
+  };
+  metric_comparisons: BestPaperMetricComparison[];
+  intro_slot_comparison: Array<{
+    slot: string;
+    label_zh: string;
+    user_pct: number;
+    user_words: number;
+    target_pct: number;
+    target_words_at_median: number;
+    delta_pct: number;
+  }>;
+  act_tension_comparison: Array<{
+    act: number;
+    label_zh: string;
+    words: number;
+    tension_per_1k: number;
+    question_count: number;
+    sections: string[];
+    target_median_tension_per_1k: number | null;
+    target_q25: number | null;
+    target_q75: number | null;
+    is_dropoff_risk: boolean;
+  }>;
+  dropoff_acts: Array<{
+    act: number;
+    label_zh: string;
+    sections: string[];
+    user_tension_per_1k: number;
+    target_median: number | null;
+    rescue_hint_zh: string;
+  }>;
+  layout_visual_blueprint: Array<{
+    kind: string;
+    priority: string;
+    title_zh: string;
+    current_zh: string;
+    target_zh: string;
+    agent_action_zh: string;
+  }>;
+  sentence_xray: {
+    summary: {
+      total_sentences_audited: number;
+      pull_positive: number;
+      pull_neutral: number;
+      pull_drag: number;
+      pull_ratio_pct: number;
+      drag_ratio_pct: number;
+      intro_sentences_audited: number;
+      intro_pull_count: number;
+      intro_drag_count: number;
+    };
+    sentences: Array<{
+      id: string;
+      node_id: string;
+      section_title: string;
+      section_bucket: string;
+      char_start: number;
+      char_end: number;
+      text: string;
+      word_count: number;
+      role: string;
+      role_label_zh: string;
+      pull_score: number;
+      reader_effect_zh: string;
+      rewrite_direction_zh: string;
+      evidence_source: string;
+    }>;
+  };
+  core_laws: Array<{
+    id: string;
+    dimension: string;
+    title_zh: string;
+    headline_stat: string;
+    mechanism_zh: string;
+    paper_type_variations?: Record<string, string>;
+    exemplar_proofs?: Array<{ id: string; title: string; metric_fact_zh: string }>;
+    when_to_break_law_zh: string;
+  }>;
+  benchmark_rates?: Record<string, number | null>;
+}
+
 export interface FullProjectPayload {
   state: ProjectState;
   metrics: Record<string, number | string>;
   analysis: AnalysisArtifact | null;
+  best_paper_audit?: BestPaperAuditReport | null;
   citation_audit?: CitationAuditReport | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {

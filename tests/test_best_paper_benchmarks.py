@@ -1,0 +1,409 @@
+"""Independent checks of the published snapshot, plus offline PDF replay if present."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import statistics as st
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from paperstudio.corpus.benchmarks import (
+    format_benchmark_prompt_brief,
+    format_reusable_standard_prompt,
+    get_benchmark_for_paper_type,
+    get_benchmark_group,
+    get_empirical_core_laws,
+    get_reusable_writing_standard,
+    load_empirical_benchmarks,
+    map_paper_type_to_group,
+    render_handbook,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "paperstudio/corpus/data"
+CACHE = ROOT.parent / "_exemplar_cache_scratch"
+SNAP = load_empirical_benchmarks()
+PAPERS = SNAP["papers"]
+PROV = SNAP["provenance"]
+MANIFEST = PROV["pdf_manifest"]
+GROUPS = SNAP["groups"]
+SLOTS = set(
+    "context_setup curiosity_tension core_idea_mechanism contributions_results roadmap_org inline_related_work".split()
+)
+METRICS = set(
+    """main_body_words main_body_pages intro_total_words intro_share_pct intro_paragraph_count
+intro_avg_para_words first_tension_word_offset first_tension_intro_pct first_visual_ref_word_offset
+main_body_figures main_body_tables words_per_figure pages_per_figure fig1_page fig1_area_pct
+fig1_width_pct avg_fig_area_pct caption_words_median max_visual_drought_pages tension_per_1k_words
+explicit_questions_main section_bridge_rate_pct equation_count_main equation_pre_motivation_pct
+short_punch_sentence_pct long_sentence_pct sentence_length_cv""".split()
+)
+
+
+def test_snapshot_is_finite_and_matches_pinned_catalogs():
+    assert SNAP["schema_version"] == "1.0"
+    assert datetime.fromisoformat(PROV["measured_at"]).tzinfo
+    assert PROV["pymupdf_version"]
+    assert SNAP["method"]["summary_zh"] and SNAP["method"]["caveats_zh"]
+    json.dumps(SNAP, allow_nan=False)
+    approved = {}
+    rejected = set()
+    for name, sha in PROV["catalog_sha256"].items():
+        raw = (DATA / f"{name}.json").read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == sha
+        for rec in json.loads(raw):
+            if rec.get("status") == "dual_verified":
+                approved[rec["id"]] = rec
+            else:
+                rejected.add(rec["id"])
+    assert len(rejected) == 19
+    assert set(PROV["excluded_non_curated_ids"]) == rejected
+    assert len(PAPERS) == len(MANIFEST) == PROV["total_pdfs_measured"] == 53
+    assert not PROV["unavailable_pdfs"]
+    assert len({m["sha256"] for m in MANIFEST}) == 53
+    assert approved.keys() == PAPERS.keys() == {m["id"] for m in MANIFEST}
+    assert rejected.isdisjoint(PAPERS)
+    for m in MANIFEST:
+        key = m["id"]
+        r = approved[key]
+        assert m.items() <= PAPERS[key].items()
+        assert all(r[k] == m[k] for k in ("title", "year", "venue", "status"))
+        if key == "M01":
+            assert (
+                m["sha256"]
+                == "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a"
+            )
+            assert m["catalog_sha256"] == r["pdf_sha256"] != m["sha256"]
+            assert m["source_url"].endswith("1512.03385v1")
+            assert m["pages_total"] == 12
+        else:
+            assert m["sha256"] == r["pdf_sha256"]
+            assert m["source_url"] == r["source_url"]
+            assert m["pages_total"] == r["pdf_pages"]
+
+
+@pytest.mark.skipif(
+    not CACHE.is_dir(), reason="Primary PDFs are intentionally not distributed"
+)
+def test_source_bytes_all_match():
+    for m in MANIFEST:
+        path = (CACHE / m["cache_path"]).resolve()
+        assert path.is_relative_to(CACHE.resolve())
+        assert path.name.startswith(m["id"])
+        raw = path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == m["sha256"]
+        assert b"%PDF-" in raw[:1024]
+
+
+def test_disjoint_groups():
+    assert set(GROUPS) == {
+        "overall",
+        "theory",
+        "architecture_mechanism",
+        "generative_vision",
+        "llm_rl_empirical",
+    }
+    assert set(GROUPS["overall"]["paper_ids"]) == PAPERS.keys()
+    assigned = [i for k, g in GROUPS.items() if k != "overall" for i in g["paper_ids"]]
+    assert len(assigned) == len(set(assigned)) == len(PAPERS)
+    for i, r in PAPERS.items():
+        assert i in GROUPS[r["group"]]["paper_ids"] and r["group"] != "overall"
+
+
+@pytest.mark.parametrize("i", sorted(PAPERS))
+def test_paper_arithmetic_and_missingness(i):
+    p = PAPERS[i]
+    for k in METRICS:
+        value = p[k]
+        if value is not None:
+            assert type(value) in (int, float) and math.isfinite(value) and value >= 0
+            if k.endswith("_pct"):
+                assert value <= 100
+    n = p["main_body_words"]
+    pages = p["body_page_numbers"]
+    assert n > 0 and pages == sorted(set(pages)) and pages[0] == 1
+    assert len(pages) == p["main_body_pages"] <= p["pages_total"]
+    intro = p["intro_total_words"]
+    assert 0 < intro < n and set(p["intro_pages"]) <= set(pages)
+    assert p["intro_share_pct"] == pytest.approx(100 * intro / n)
+    assert p["intro_avg_para_words"] == pytest.approx(
+        intro / p["intro_paragraph_count"]
+    )
+    for k in ("first_tension_word_offset", "first_visual_ref_word_offset"):
+        assert p[k] is None or 0 <= p[k] < intro
+    t = p["first_tension_word_offset"]
+    assert p["first_tension_intro_pct"] == (
+        None if t is None else pytest.approx(100 * t / intro)
+    )
+    slots = p["intro_slots_pct"]
+    assert (
+        set(slots) == SLOTS
+        and min(slots.values()) >= 0
+        and sum(slots.values()) == pytest.approx(100)
+    )
+    figures = p["figures"]
+    assert (
+        len(figures) == p["main_body_figures"]
+        and len(p["tables"]) == p["main_body_tables"]
+    )
+    first = figures.get("1", {})
+    assert p["fig1_page"] == first.get("page")
+    assert p["fig1_width_pct"] == first.get("width_pct")
+    assert p["fig1_area_pct"] == first.get("area_pct")
+    assert isinstance(p["fig1_in_intro"], bool)
+    if p["fig1_page"] in p["intro_pages"]:
+        assert p["fig1_in_intro"]
+    areas = []
+    occupied = set(p["tables"].values())
+    for f in figures.values():
+        occupied.add(f["page"])
+        if f["bbox_pt"] is None:
+            assert f["area_pct"] is f["width_pct"] is None
+        else:
+            x, y, x1, y1 = f["bbox_pt"]
+            assert x1 > x >= 0 and y1 > y >= 0
+            assert 0 < f["area_pct"] <= f["width_pct"] <= 100
+            areas.append(f["area_pct"])
+    assert occupied <= set(pages)
+    runs = "".join("1" if pg in occupied else "0" for pg in pages).split("1")
+    assert p["max_visual_drought_pages"] == max(map(len, runs))
+    assert p["avg_fig_area_pct"] == (pytest.approx(st.mean(areas)) if areas else None)
+    if figures:
+        assert p["caption_words_median"] == st.median(
+            f["caption_words"] for f in figures.values()
+        )
+        assert p["words_per_figure"] == pytest.approx(n / len(figures))
+        assert p["pages_per_figure"] == pytest.approx(len(pages) / len(figures))
+    else:
+        assert not p["fig1_in_intro"]
+        assert (
+            p["words_per_figure"]
+            is p["pages_per_figure"]
+            is p["caption_words_median"]
+            is None
+        )
+    assert (p["equation_pre_motivation_pct"] is None) == (p["equation_count_main"] == 0)
+    assert (p["section_bridge_rate_pct"] is None) == (p["section_openings"] == 0)
+    assert p["short_punch_sentence_pct"] + p["long_sentence_pct"] <= 100
+    assert p["explicit_questions_main"] <= p["sentence_count"]
+    counts = p["act_marker_counts"]
+    assert len(p["act_tension_curve"]) == len(counts) == 5
+    for a, value in enumerate(p["act_tension_curve"]):
+        assert value == pytest.approx(
+            1000 * counts[a] / (n * (a + 1) // 5 - n * a // 5)
+        )
+    assert p["tension_per_1k_words"] == pytest.approx(1000 * sum(counts) / n)
+
+
+@pytest.mark.parametrize("key", GROUPS)
+def test_all_statistics_recomputed_independently(key):
+    g = GROUPS[key]
+    rows = [PAPERS[i] for i in g["paper_ids"]]
+    n = len(rows)
+    assert g["n"] == len(set(g["paper_ids"])) == n and g["label_zh"]
+    assert set(g["metrics"]) == METRICS
+    for k, m in g["metrics"].items():
+        values = [r[k] for r in rows if r[k] is not None]
+        assert m["n"] == len(values) and m["label_zh"] and m["unit"]
+        q = st.quantiles(values, n=100, method="inclusive")
+        for name, index in [
+            ("q10", 9),
+            ("q25", 24),
+            ("median", 49),
+            ("q75", 74),
+            ("q90", 89),
+        ]:
+            assert m[name] == pytest.approx(q[index])
+        assert m["iqr"] == pytest.approx(q[74] - q[24])
+        assert m["mean"] == pytest.approx(st.mean(values))
+    assert g["rates"] == pytest.approx(
+        {
+            "pct_fig1_page1": 100 * sum(r["fig1_page"] == 1 for r in rows) / n,
+            "pct_fig1_page1_or_2": 100
+            * sum(r["fig1_page"] in (1, 2) for r in rows)
+            / n,
+            "pct_fig1_in_intro": 100 * sum(r["fig1_in_intro"] for r in rows) / n,
+        }
+    )
+    med = {k: st.median(r["intro_slots_pct"][k] for r in rows) for k in SLOTS}
+    assert g["intro_slots_pct"] == pytest.approx(
+        {k: 100 * v / sum(med.values()) for k, v in med.items()}
+    )
+    assert len(g["act_tension_curve"]) == 5
+    for a, act in enumerate(g["act_tension_curve"]):
+        assert act["act"] == a + 1 and act["label_zh"]
+        q = st.quantiles([r["act_tension_curve"][a] for r in rows], method="inclusive")
+        assert [act["q25"], act["median_tension_per_1k"], act["q75"]] == pytest.approx(
+            q
+        )
+
+
+def test_real_section_and_caption_boundaries():
+    assert PAPERS["M02"]["intro_pages"] == [1, 2]
+    assert PAPERS["M02"]["fig1_page"] == 3
+    assert PAPERS["E03"]["intro_pages"] == [1, 2, 3]
+    assert PAPERS["E03"]["main_body_figures"] == 3
+    assert PAPERS["E13"]["main_body_pages"] == 14
+    assert PAPERS["M09"]["main_body_pages"] == 8
+    assert PAPERS["L13"]["intro_pages"][0] == 4
+    assert (
+        29 not in PAPERS["M13"]["body_page_numbers"]
+        and 32 in PAPERS["M13"]["body_page_numbers"]
+    )
+    assert PAPERS["M01"]["fig1_page"] == 1
+    assert 35 < PAPERS["M01"]["fig1_width_pct"] < 43
+    assert 75 < PAPERS["L17"]["fig1_width_pct"] < 90
+    assert PAPERS["L01"]["main_body_figures"] == 0
+
+
+@pytest.mark.parametrize(
+    ("alias", "key"),
+    [
+        ("math", "theory"),
+        ("Theory", "theory"),
+        ("information_theory", "theory"),
+        (" architecture ", "architecture_mechanism"),
+        ("systems", "architecture_mechanism"),
+        ("mechanism", "architecture_mechanism"),
+        ("cv", "generative_vision"),
+        ("vision", "generative_vision"),
+        ("generative", "generative_vision"),
+        ("empirical", "llm_rl_empirical"),
+        ("algorithm", "llm_rl_empirical"),
+        ("LLM", "llm_rl_empirical"),
+        ("rl", "llm_rl_empirical"),
+        ("auto", "overall"),
+        ("unknown", "overall"),
+        ("", "overall"),
+    ],
+)
+def test_aliases(alias, key):
+    assert map_paper_type_to_group(alias) == key
+    assert (
+        get_benchmark_group(alias) == get_benchmark_for_paper_type(key) == GROUPS[key]
+    )
+
+
+def test_laws_trace_to_headlines_and_papers():
+    laws = get_empirical_core_laws()
+    assert len({law["id"] for law in laws}) == len(laws) == 6
+    for law, (a, b) in zip(
+        laws,
+        [
+            ("first_tension_intro_pct", "first_tension_word_offset"),
+            ("section_bridge_rate_pct", "tension_per_1k_words"),
+            ("intro_total_words", "intro_share_pct"),
+            ("fig1_width_pct", "fig1_area_pct"),
+            ("words_per_figure", "max_visual_drought_pages"),
+            ("equation_pre_motivation_pct", "short_punch_sentence_pct"),
+        ],
+        strict=True,
+    ):
+        assert all(
+            law[k]
+            for k in ("dimension", "title_zh", "mechanism_zh", "when_to_break_law_zh")
+        )
+        assert set(law["paper_type_variations"]) == GROUPS.keys() - {"overall"}
+        assert len(law["exemplar_proofs"]) >= 2
+        for k in (a, b):
+            for key, g in GROUPS.items():
+                s = (
+                    law["headline_stat"]
+                    if key == "overall"
+                    else law["paper_type_variations"][key]
+                )
+                m = g["metrics"][k]
+                assert f"{m['median']:.2f} {m['unit']}（n={m['n']}）" in s
+            for proof in law["exemplar_proofs"]:
+                r = PAPERS[proof["id"]]
+                assert proof["title"] == r["title"]
+                assert f"{r[k]:.2f} " in proof["metric_fact_zh"]
+
+
+@pytest.mark.parametrize("key", GROUPS)
+def test_standard_reuses_snapshot_without_per_paper_retrieval(key):
+    s = get_reusable_writing_standard(key)
+    g = GROUPS[key]
+    assert s["sample_summary"]["total_pdfs_measured"] == len(PAPERS)
+    assert s["sample_summary"]["discipline_breakdown"] == {
+        k: v["n"] for k, v in GROUPS.items() if k != "overall"
+    }
+    assert s["sample_summary"]["n"] == g["n"]
+    assert s["curiosity_pull_playbook"]["act_tension_curve"] == g["act_tension_curve"]
+    assert s["intro_architecture_standard"]["intro_slots_pct"] == g["intro_slots_pct"]
+    assert s["visual_layout_standard"]["rates"] == g["rates"]
+    assert (
+        s["formula_and_sentence_standard"]["sentence_length_cv"]
+        == g["metrics"]["sentence_length_cv"]
+    )
+    assert (
+        s["discipline_calibration"]["group"] == key
+        and s["core_laws"] == SNAP["core_laws"]
+    )
+    prompt = format_reusable_standard_prompt(key)
+    assert 850 < len(prompt) < 1550 and g["label_zh"] in prompt
+    assert all(
+        word in prompt
+        for word in (
+            "摘要",
+            "引言",
+            "算例",
+            "定理",
+            "证明",
+            "实验",
+            "失效",
+            "图注",
+            "量词",
+        )
+    )
+    assert f"{g['rates']['pct_fig1_page1_or_2']:.2f}%" in prompt
+    assert g["label_zh"] in format_benchmark_prompt_brief(key)
+    assert "None" not in prompt and "nan" not in prompt.lower()
+    s["core_laws"].clear()
+    assert get_empirical_core_laws() == SNAP["core_laws"]
+
+
+def test_handbook_is_generated_from_snapshot():
+    text = (ROOT / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf8")
+    assert text == render_handbook(SNAP)
+    assert all(law["headline_stat"] in text for law in get_empirical_core_laws())
+    assert all(k not in text for k in PROV["excluded_non_curated_ids"])
+
+
+def test_extractor_handles_split_roman_unnumbered_and_missing_intros():
+    pytest.importorskip("fitz")
+    from scripts.measure_best_paper_laws import Line, fitz, sections
+
+    for titles in [
+        ["1 Introduction", "2 Methods"],
+        ["I. INTRODUCTION", "II. MODEL"],
+        ["Introduction", "Background"],
+        ["Introduction", "2", "Method"],
+    ]:
+        lines = [
+            Line(1, j, t, 12, "bold", fitz.Rect(60, 100, 210, 115))
+            for j, t in enumerate([titles[0], "Some text.", *titles[1:], "Other text."])
+        ]
+        assert sections(lines, "test") == (0, [(2, len(lines) - 1)])
+        lines[0].text = "Overview"
+        assert sections(lines, "test")[0] is None
+
+
+@pytest.mark.skipif(not CACHE.is_dir(), reason="External PDF cache required for replay")
+def test_replay_real_source_measurements():
+    pytest.importorskip("fitz")
+    from scripts.measure_best_paper_laws import analyze, fitz
+
+    if fitz.VersionBind != PROV["pymupdf_version"]:
+        pytest.skip("Exact geometry replay requires the recorded PyMuPDF version")
+    for m in MANIFEST:
+        b = (CACHE / m["cache_path"]).read_bytes()
+        assert hashlib.sha256(b).hexdigest() == m["sha256"]
+        with fitz.open(stream=b, filetype="pdf") as doc:
+            assert len(doc) == m["pages_total"]
+            replay = analyze(doc, m["id"])
+        assert PAPERS[m["id"]] == {**m, **replay}, m["id"]

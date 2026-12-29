@@ -265,13 +265,62 @@ def render_review_markdown(
         )
     lines.append("")
 
+    bp_audit = (analysis or {}).get("best_paper_audit") if isinstance(analysis, dict) else None
+    if isinstance(bp_audit, dict) and bp_audit.get("metric_comparisons"):
+        lines.append("## 零、真实 Best Paper 量化对标、好奇心牵引力与版面配图蓝图")
+        lines.append(
+            f"- **对标组别**：`{bp_audit.get('matched_group_label_zh', bp_audit.get('matched_group', ''))}`"
+            f"（实测精选样本 N = {bp_audit.get('benchmark_sample_n', 0)}，总库 N = {bp_audit.get('overall_sample_n', 0)}）"
+        )
+        lines.append("")
+        lines.append("| 指标 | 当前稿件 | 佳作核心区间 (P25–P75) | 中位数 | 状态与建议 |")
+        lines.append("|---|---:|---:|---:|---|")
+        for c in bp_audit.get("metric_comparisons", []):
+            if c.get("user_value") is None and c.get("target_median") is None:
+                continue
+            unit = c.get("unit") or ""
+            uval = f"{c['user_value']}{unit}" if c.get("user_value") is not None else "—"
+            band = f"[{c.get('target_q25')}, {c.get('target_q75')}]{unit}" if c.get("target_q25") is not None else "—"
+            med = f"{c.get('target_median')}{unit}" if c.get("target_median") is not None else "—"
+            st_lbl = {"in_band": "✓ 落在核心区间", "above_band": "↑ 偏高", "below_band": "↓ 偏低"}.get(c.get("status", ""), "—")
+            lines.append(f"| {c.get('label_zh', '')} | {uval} | {band} | {med} | {st_lbl} {c.get('action_zh') or ''} |")
+        lines.append("")
+        if bp_audit.get("intro_slot_comparison"):
+            lines.append("- **引言六槽位功能分布对照**：" + "；".join(
+                f"{s['label_zh']}：本稿 {s['user_pct']}% ({s['user_words']}词) vs 佳作 {s['target_pct']}%"
+                for s in bp_audit["intro_slot_comparison"]
+            ))
+        if bp_audit.get("layout_visual_blueprint"):
+            lines.append("- **非文字版面/配图/字数重构建议**：")
+            for mv in bp_audit["layout_visual_blueprint"]:
+                lines.append(f"  - **{mv['title_zh']}**：{mv['target_zh']}")
+        lines.append("")
+
     if analysis and analysis.get("narrative"):
         nar = analysis["narrative"]
-        lines.append("## 一、全文科学叙事与审稿人视角总览")
+        lines.append("## 一、全文科学叙事、好奇心牵引力与审稿人视角总览")
         if nar.get("core_scientific_question"):
             lines.append(f"- **核心科学问题**：{nar['core_scientific_question']}")
         if nar.get("signature_analogy_or_paradox"):
             lines.append(f"- **核心心智类比 / 反直觉张力（含边界）**：{nar['signature_analogy_or_paradox']}")
+        if nar.get("curiosity_pull_blueprint"):
+            lines.append("- **全文逐节好奇心牵引力链（悬念 → 揭晓 → 推向下一节钩子）**：")
+            for b in nar["curiosity_pull_blueprint"]:
+                lines.append(
+                    f"  - **{b.get('section_name', '')}**：现状={b.get('current_pull_diagnosis', '')} ｜ "
+                    f"埋下悬念={b.get('curiosity_question_planted', '')} ｜ 揭晓={b.get('payoff_moment', '')} ｜ "
+                    f"下节钩子={b.get('cliffhanger_to_next', '')}"
+                )
+        if nar.get("dropoff_danger_zones"):
+            lines.append("- **读者流失高危区与救援方案**：")
+            for dz in nar["dropoff_danger_zones"]:
+                lines.append(f"  - {dz}")
+        if nar.get("layout_and_visual_moves"):
+            lines.append("- **AI 视觉/配图/结构重配方案**：")
+            for lm in nar["layout_and_visual_moves"]:
+                lines.append(
+                    f"  - [{lm.get('move_type', '')}] `{lm.get('target_location', '')}` ({lm.get('recommended_spec', '')}): {lm.get('rationale_zh', '')}"
+                )
         if nar.get("intro_pacing_diagnosis"):
             lines.append(f"- **引言节奏与过度防御体检**：{nar['intro_pacing_diagnosis']}")
         if nar.get("figure_audit_summary"):
@@ -779,10 +828,29 @@ def create_app(
         except Exception:
             citation_audit_dict = None
 
+        best_paper_audit_dict: dict[str, Any] | None = None
+        try:
+            from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
+
+            p_type = (
+                ((analysis or {}).get("narrative") or {}).get("detected_paper_type")
+                or "overall"
+            )
+            pdf_dir = Path(st.project.project_dir) / "artifacts" / "pdf"
+            before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
+            best_paper_audit_dict = audit_against_best_paper_standard(
+                st.nodes,
+                paper_type=p_type,
+                pdf_path=before_pdf,
+            )
+        except Exception:
+            best_paper_audit_dict = (analysis or {}).get("best_paper_audit")
+
         return {
             "state": st.model_dump(mode="json"),
             "metrics": metrics,
             "analysis": analysis,
+            "best_paper_audit": best_paper_audit_dict,
             "citation_audit": citation_audit_dict,
             "exemplars": exemplars_map,
             "pdf_renders": pdf_pages,
@@ -1093,6 +1161,17 @@ def create_app(
             cit_dict = None
         st_dict = st.model_dump(mode="json")
         mv_dict = mv.model_dump(mode="json")
+        if analysis is None or not analysis.get("best_paper_audit"):
+            try:
+                from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
+
+                p_type = ((analysis or {}).get("narrative") or {}).get("detected_paper_type") or "overall"
+                pdf_dir = Path(st.project.project_dir) / "artifacts" / "pdf"
+                before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
+                bp_audit = audit_against_best_paper_standard(st.nodes, paper_type=p_type, pdf_path=before_pdf)
+                analysis = {**(analysis or {}), "best_paper_audit": bp_audit}
+            except Exception:
+                pass
         md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict)
         html_doc = render_standalone_html_report(st_dict, mv_dict, analysis)
         return st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc
@@ -1162,6 +1241,9 @@ def create_app(
                 clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
                 if ".." not in Path(clean_rel).parts:
                     zf.writestr(f"revised_manuscript/{clean_rel}", new_text.encode("utf-8"))
+            std_md = Path(__file__).resolve().parent.parent.parent / "BEST_PAPER_WRITING_STANDARD.zh-CN.md"
+            if std_md.is_file():
+                zf.write(std_md, "BEST_PAPER_WRITING_STANDARD.zh-CN.md")
             for pdf_rel, arc_name in (
                 (pdir / "artifacts" / "pdf" / "before.pdf", "pdfs/original.pdf"),
                 (pdir / "artifacts" / "pdf" / "original.pdf", "pdfs/original.pdf"),
@@ -1208,6 +1290,27 @@ def create_app(
         from paperstudio.corpus.synthesis import synthesize_corpus_principles
 
         return synthesize_corpus_principles(corpus)
+
+    @app.get("/api/corpus/standard")
+    def corpus_reusable_standard(paper_type: str = "overall") -> dict[str, Any]:
+        """Return the pre-distilled reusable Best-Paper Writing Standard & empirical laws (O(1), zero corpus scan)."""
+        try:
+            from paperstudio.corpus.benchmarks import (
+                format_reusable_standard_prompt,
+                get_reusable_writing_standard,
+                load_empirical_benchmarks,
+            )
+
+            raw = load_empirical_benchmarks()
+            return {
+                "standard": get_reusable_writing_standard(paper_type),
+                "prompt_constitution": format_reusable_standard_prompt(paper_type),
+                "provenance": raw.get("provenance", {}),
+                "groups": raw.get("groups", {}),
+                "core_laws": raw.get("core_laws", []),
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Best-Paper 底层规律标准尚未加载: {exc}")
 
     @app.get("/api/corpus/stats")
     def corpus_stats() -> dict[str, Any]:

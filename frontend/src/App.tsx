@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
+import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
 import { LatexMacroContext, MathText } from './components/MathText';
@@ -2354,10 +2355,31 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 3: Narrative Arc, Curiosity Timeline & Full Inner-Logic Trace */}
+        {/* TAB 3: Whole-Paper Curiosity Pull-Through, Best-Paper Benchmarks, Sentence X-Ray & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <div className="page-scroll">
-            <div className="channel-banner ch-computed">通道 1 · 程序直接计算指标 (Computed · 离线 100% 可复现)</div>
+            {payload.best_paper_audit && (
+              <BestPaperCuriosityLab
+                audit={payload.best_paper_audit}
+                analysis={analysis}
+                projectName={payload.state.project.name}
+                onCopyStandardPrompt={async () => {
+                  try {
+                    const pType = analysis?.narrative.detected_paper_type || 'overall';
+                    const res = await api.corpusStandard(pType);
+                    if (res.prompt_constitution) {
+                      await copyTextToClipboard(res.prompt_constitution);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+              />
+            )}
+
+            <div className="channel-banner ch-computed" style={{ marginTop: 18 }}>
+              通道 1 · 程序直接计算基础文本指标 (Computed · 离线 100% 可复现)
+            </div>
             <div className="grid-4">
               {[
                 ['总词数估算', metrics.word_count],
@@ -2455,7 +2477,7 @@ export default function App() {
                       <div className="diag-section">
                         <div className="diag-label">标题–摘要–引言–结论 前后承诺一致性审计</div>
                         <p className="diag-body">
-                          <MathText text={analysis.narrative.promise_consistency_check} renderMath={true} />
+                          <MathText text={cleanNarrativeDisplay(analysis.narrative.promise_consistency_check)} renderMath={true} />
                         </p>
                       </div>
                     )}
@@ -2465,7 +2487,7 @@ export default function App() {
                         <ol style={{ margin: '4px 0', paddingLeft: 20, lineHeight: 1.6, fontSize: 12.5 }}>
                           {analysis.narrative.reviewer_objection_radar.map((obj, oi) => (
                             <li key={oi} style={{ marginBottom: 4 }}>
-                              <MathText text={obj} renderMath={true} />
+                              <MathText text={cleanNarrativeDisplay(obj)} renderMath={true} />
                             </li>
                           ))}
                         </ol>
@@ -2549,10 +2571,10 @@ export default function App() {
                       <div><b>读者此刻已知：</b><MathText text={cp.reader_knows_now} renderMath={true} /></div>
                       <div><b>读者自然期待：</b><MathText text={cp.reader_expects_next} renderMath={true} /></div>
                       <div style={{ color: 'var(--crimson-deep)' }}>
-                        <b>预期断点：</b><MathText text={cp.expectation_break_or_gap} renderMath={true} />
+                        <b>预期断点：</b><MathText text={cleanNarrativeDisplay(cp.expectation_break_or_gap)} renderMath={true} />
                       </div>
                       <div style={{ color: 'var(--ok)' }}>
-                        <b>建议叙事动作：</b><MathText text={cp.recommended_move} renderMath={true} />
+                        <b>建议叙事动作：</b><MathText text={cleanNarrativeDisplay(cp.recommended_move)} renderMath={true} />
                       </div>
                     </div>
                   ))}

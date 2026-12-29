@@ -119,6 +119,14 @@ export const api = {
   },
   corpusStats: () => apiFetch<Record<string, unknown>>('/api/corpus/stats'),
   corpusSynthesis: () => apiFetch<Record<string, unknown>>('/api/corpus/synthesis'),
+  corpusStandard: (paperType = 'overall') =>
+    apiFetch<{
+      standard: Record<string, unknown>;
+      prompt_constitution: string;
+      provenance: Record<string, unknown>;
+      groups: Record<string, unknown>;
+      core_laws: Array<Record<string, unknown>>;
+    }>(`/api/corpus/standard?paper_type=${encodeURIComponent(paperType)}`),
   getCitations: (id: string) => apiFetch<CitationAuditReport>(`/api/projects/${id}/citations`),
   verifyCitations: (id: string, online = true) =>
     apiFetch<CitationAuditReport>(`/api/projects/${id}/citations/verify`, {

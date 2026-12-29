@@ -33,6 +33,7 @@ from paperstudio.citation.verifier import citation_spans
 from paperstudio.corpus.profiles import get_editorial_brief
 from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery
 from paperstudio.corpus.synthesis import ISSUE_TAGS, synthesize_corpus_principles
+from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
 from paperstudio.editorial.diagnostics import analyze_document
 from paperstudio.ingest.pdf_locator import locate_many_on_pdf
 from paperstudio.models import (
@@ -105,6 +106,31 @@ class LLMNarrativeCheckpoint(_StrictModel):
     recommended_move: str
 
 
+class LLMSectionCuriosityBridge(_StrictModel):
+    section_name: str
+    current_pull_diagnosis: str
+    curiosity_question_planted: str
+    payoff_moment: str
+    cliffhanger_to_next: str
+
+
+class LLMLayoutVisualMove(_StrictModel):
+    target_location: str
+    move_type: Literal["add_figure", "move_figure", "resize_figure", "caption_upgrade", "intro_rebudget", "add_table_or_example"]
+    recommended_spec: str
+    rationale_zh: str
+    agent_instruction: str
+
+
+class LLMSentencePullReview(_StrictModel):
+    node_id: str
+    sentence_quote: str
+    role: str
+    pull_verdict: Literal["pull", "neutral", "drag"]
+    reader_psychology_zh: str
+    pull_upgrade_move_zh: str
+
+
 class LLMStage3Narrative(_StrictModel):
     reviewer_objection_radar: list[str] = Field(default_factory=list)
     promise_consistency_check: str = ""
@@ -118,6 +144,10 @@ class LLMStage3Narrative(_StrictModel):
     checkpoints: list[LLMNarrativeCheckpoint]
     narrative_routes: list[str]
     good_paragraphs_to_keep: list[str]
+    curiosity_pull_blueprint: list[LLMSectionCuriosityBridge] = Field(default_factory=list)
+    dropoff_danger_zones: list[str] = Field(default_factory=list)
+    layout_and_visual_moves: list[LLMLayoutVisualMove] = Field(default_factory=list)
+    sentence_pull_reviews: list[LLMSentencePullReview] = Field(default_factory=list)
 
 
 class LLMProposalItem(_StrictModel):
@@ -224,6 +254,10 @@ class NarrativeDiagnosis(BaseModel):
     checkpoints: list[dict[str, Any]] = Field(default_factory=list)
     scientific_gaps: list[str] = Field(default_factory=list)
     good_paragraphs_to_keep: list[str] = Field(default_factory=list)
+    curiosity_pull_blueprint: list[dict[str, Any]] = Field(default_factory=list)
+    dropoff_danger_zones: list[str] = Field(default_factory=list)
+    layout_and_visual_moves: list[dict[str, Any]] = Field(default_factory=list)
+    sentence_pull_reviews: list[dict[str, Any]] = Field(default_factory=list)
     matched_exemplars: list[dict[str, Any]] = Field(default_factory=list)
     editorial_brief: dict[str, Any] = Field(default_factory=dict)
     semantic_audit: dict[str, Any] | None = None
@@ -235,6 +269,7 @@ class AnalysisOutcome(BaseModel):
     model: str
     provider_tier: str
     metrics: dict[str, Any]
+    best_paper_audit: dict[str, Any] = Field(default_factory=dict)
     narrative: NarrativeDiagnosis
     claims_count: int
     proposals_count: int
@@ -705,6 +740,9 @@ class PaperAnalysisPipeline:
         ptype = auto_type if config.paper_type == "auto" else config.paper_type
         domain = auto_dom if config.domain == "auto" else config.domain
         brief = get_editorial_brief(ptype, domain, config.venue)
+        pdf_dir = Path(state.project.project_dir) / "artifacts" / "pdf"
+        before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
+        best_paper_audit = audit_against_best_paper_standard(nodes, paper_type=ptype, pdf_path=before_pdf)
         stages_done.append("stage1_deterministic_intake")
         record_stage(
             "stage1_intake",
@@ -931,6 +969,7 @@ class PaperAnalysisPipeline:
                 model=provider.model,
                 provider_tier=provider.tier,
                 metrics=metrics,
+                best_paper_audit=best_paper_audit,
                 narrative=narrative,
                 claims_count=len(offline_claims),
                 proposals_count=len(proposals),
@@ -990,9 +1029,17 @@ class PaperAnalysisPipeline:
 
         if config.paper_type == "auto":
             ptype = s2.detected_paper_type
+            best_paper_audit = audit_against_best_paper_standard(nodes, paper_type=ptype, pdf_path=before_pdf)
         if config.domain == "auto" and s2.detected_domain:
             domain = s2.detected_domain.lower().strip()
         brief = get_editorial_brief(ptype, domain, config.venue)
+        reusable_standard_prompt = ""
+        try:
+            from paperstudio.corpus.benchmarks import format_reusable_standard_prompt
+
+            reusable_standard_prompt = format_reusable_standard_prompt(ptype)
+        except Exception:
+            reusable_standard_prompt = ""
 
         claims: list[Claim] = []
         for c in s2.claims:
@@ -1035,21 +1082,40 @@ class PaperAnalysisPipeline:
             t_s2,
         )
 
-        # Stage 3: Macro Reader-Experience & Narrative Arc Diagnosis
+        # Stage 3: Macro Reader-Experience, Whole-Paper Curiosity Pull-Through & Best-Paper Layout Audit
         t_s3 = time.monotonic()
-        emit("stage3_narrative", "阶段 3/6：诊断读者好奇心轨迹、午饭复述与叙事断点", 45)
+        emit("stage3_narrative", "阶段 3/6：对标 Best Paper 规律，诊断全文好奇心悬念、版面配图与逐句推进", 45)
         computed_summary = json.dumps({"metrics": metrics, "flags": computed_findings if exhaustive else local_flags[:18] + structural}, ensure_ascii=False)
+        bm_compact = json.dumps(
+            {
+                "matched_group": best_paper_audit.get("matched_group"),
+                "benchmark_sample_n": best_paper_audit.get("benchmark_sample_n"),
+                "metric_comparisons": [
+                    {k: c[k] for k in ("key", "label_zh", "user_value", "target_q25", "target_median", "target_q75", "status", "action_zh")}
+                    for c in best_paper_audit.get("metric_comparisons", [])
+                ],
+                "intro_slot_comparison": best_paper_audit.get("intro_slot_comparison", []),
+                "act_tension_comparison": best_paper_audit.get("act_tension_comparison", []),
+                "dropoff_acts": best_paper_audit.get("dropoff_acts", []),
+                "layout_visual_blueprint": best_paper_audit.get("layout_visual_blueprint", []),
+                "sentence_xray_summary": (best_paper_audit.get("sentence_xray") or {}).get("summary", {}),
+            },
+            ensure_ascii=False,
+        )
         stage3_prompt = (
-            "You are a world-class scientific exposition editor inspired by the clarity and intellectual pleasure of papers like "
-            "ResNet, Attention, GAN, Neural ODEs, FlashAttention, Score SDE, DPO, and Soudry's Implicit Bias—WITHOUT forcing any formulaic template.\n"
+            "You are a world-class scientific exposition architect trained on our pre-distilled empirical Best-Paper Writing Standard "
+            "(derived directly from 50+ verified top-venue Best Papers & landmarks including ResNet, Transformer, GAN, FlashAttention, "
+            "Score SDE, Flow Matching, DPO, Shannon 1948, and 2025/2026 ICLR/NeurIPS/CVPR/ICML Best Papers)—WITHOUT forcing any rigid template.\n"
             f"Explanation language: {expl_lang}.\n"
             f"Editorial brief for ({ptype} / {domain} / {config.venue}):\n{json.dumps(brief['type_guidance'], ensure_ascii=False)}\n"
             f"Domain focus: {brief['domain_focus']}\n"
             f"Venue guidance: {brief['venue_guidance']}\n\n"
-            f"Core scientific question & gaps from Stage 2:\n{s2.model_dump_json()}\n\n"
-            f"{shared_evidence}"
-            f"Computed readability flags:\n{computed_summary}\n\n"
-            "TASK:\n"
+            + (f"PRE-DISTILLED REUSABLE BEST-PAPER WRITING STANDARD (USE DIRECTLY AS CONSTITUTION):\n{reusable_standard_prompt}\n\n" if reusable_standard_prompt else "")
+            + f"QUANTITATIVE BENCHMARK AUDIT OF THIS MANUSCRIPT VS REAL BEST PAPERS:\n{bm_compact}\n\n"
+            + f"Core scientific question & gaps from Stage 2:\n{s2.model_dump_json()}\n\n"
+            + f"{shared_evidence}"
+            + f"Computed readability flags:\n{computed_summary}\n\n"
+            + "TASK (TOP PRIORITY = WHOLE-PAPER CURIOSITY PULL-THROUGH, INTRO WORD/SLOT DISTRIBUTION, VISUAL/FIGURE ALLOCATION & SENTENCE-LEVEL AUDIT):\n"
             "1. Trace the genuine scientific puzzle through specific manuscript nodes. What would an ordinary domain researcher "
             "expect, on what grounds, and what does the proof or observation actually show? Pinpoint the step that changes "
             "that expectation. NEVER invent conflict, consensus, surprise or evidence. If no reversal is supported, "
@@ -1060,21 +1126,27 @@ class PaperAnalysisPipeline:
             "they will remember tomorrow and the honest boundary where the evidence stops. No dry abstract, notation dumps, "
             "LaTeX or unexplained acronyms. Keep the scope and evidence level intact.\n"
             "3. Propose ONE concrete, falsifiable 'next-day lab question' that follows from altering one assumption/variable.\n"
-            "4. List bottleneck_tags from: [unmotivated_equation, missing_expectation_gap, defensive_hedging, jargon_pileup, proxy_vs_real_metric, honest_negative_result, flat_opening, unify_prior_methods, counterexample_design, diagnostic_synthetic_task, algebraic_cancellation_twist, quiet_theoretical_clarity, skeptical_objection_preemption, equation_diff_against_baseline, component_ablation_discipline, scale_trumps_bias_reversal, piecewise_objective_intuition, unmotivated_definition, paradox_motivation, memorability_anchor, concrete_example_opening, proof_intuition_sketch].\n"
+            "4. List bottleneck_tags from: [unmotivated_equation, missing_expectation_gap, defensive_hedging, jargon_pileup, proxy_vs_real_metric, honest_negative_result, flat_opening, unify_prior_methods, counterexample_design, diagnostic_synthetic_task, algebraic_cancellation_twist, quiet_theoretical_clarity, skeptical_objection_preemption, equation_diff_against_baseline, component_ablation_discipline, scale_trumps_bias_reversal, piecewise_objective_intuition, unmotivated_definition, paradox_motivation, memorability_anchor, concrete_example_opening, proof_intuition_sketch, visual_hierarchy, figure_caption_self_contained].\n"
             "5. Identify good_paragraphs_to_keep (node_ids whose original prose is already sharp and should NOT be over-edited!).\n"
-            "6. Propose 1-2 genuinely distinct narrative_routes ONLY if the paper's evidence supports them (never invent fake drama!).\n\n"
+            "6. Propose 1-2 genuinely distinct narrative_routes ONLY if the paper's evidence supports them (never invent fake drama!).\n"
             "7. In signature_analogy_or_paradox, map THIS mechanism to a faithful mental model (as GAN's "
             "counterfeiter and police illustrate a minimax game), a constructive paradox (as in ResNet: deeper "
             "networks can contain a shallower solution, yet train worse), or a precise worked example. State exactly "
             "where the analogy or argument stops. Never force a metaphor or import another paper's findings.\n"
-            "8. In figure_audit_summary audit every figure and table from source, captions, symbol consistency, "
-            "visual hierarchy and missing explanatory diagrams. Distinguish inferred risks from visible evidence. "
-            "Use visual_hierarchy and figure_caption_self_contained as additional bottleneck tags where relevant.\n"
-            "9. In intro_pacing_diagnosis use measured Introduction length, pacing and defensive hedging to locate "
-            "the first real puzzle and identify expendable setup without dropping scientific conditions.\n"
+            "8. In figure_audit_summary audit every figure and table from source, captions, symbol consistency, placement page, "
+            "area/width sizing vs Best Papers, visual drought spans, and missing explanatory diagrams.\n"
+            "9. In intro_pacing_diagnosis cite the exact measured Introduction word count, body share, and 6-slot distribution vs matched Best Papers; "
+            "locate the first real puzzle, quantify expendable setup/inline-related-work, and keep all scientific conditions intact.\n"
             "10. reviewer_objection_radar: rank the top three serious objections grounded in specific nodes. "
-            "Give fewer if evidence is insufficient. promise_consistency_check: compare the exact scope of Title, "
-            "Abstract and Introduction promises with Theorems, Experiments and Conclusion. Identify absent evidence.\n"
+            "promise_consistency_check: compare Title, Abstract and Introduction promises against Theorems, Experiments and Conclusion.\n"
+            "11. curiosity_pull_blueprint (TOP PRIORITY!): For 4-6 major sections in order (Abstract -> Intro -> Setup/Example -> Method/Main Theorem -> Proof/Experiments -> Closing), "
+            "output concise LLMSectionCuriosityBridge entries (1 crisp sentence per field): current_pull_diagnosis, curiosity_question_planted, payoff_moment, and cliffhanger_to_next.\n"
+            "12. dropoff_danger_zones: list 2-4 exact stretches (section/paragraph/page) where a typical researcher would drop off, and how to rescue each.\n"
+            "13. layout_and_visual_moves: provide 3-5 concrete NON-TEXT structural & visual interventions grounded in the Best-Paper benchmark gaps "
+            "(Intro 6-slot word rebalancing, Figure 1 placement/width/area %, adding a conceptual diagram or comparison table to break visual droughts, or self-contained caption upgrades).\n"
+            "14. sentence_pull_reviews: audit the 10-16 highest-leverage sentences from Abstract, Introduction, and key section openings (worst drag points + key curiosity hooks), "
+            "with exact verbatim sentence_quote, role, pull_verdict ('pull'/'neutral'/'drag'), concise reader_psychology_zh, and concrete pull_upgrade_move_zh.\n"
+            "Do NOT include raw 32-char hex node IDs inside Chinese prose summaries (only put node_id in dedicated `node_id` fields!).\n\n"
             f"MANUSCRIPT NODES:\n{digest}"
         )
         s3: LLMStage3Narrative = gateway.run(
@@ -1082,7 +1154,7 @@ class PaperAnalysisPipeline:
             task="stage3_narrative",
             prompt=stage3_prompt,
             schema=LLMStage3Narrative,
-            prompt_version="v5.0",
+            prompt_version="v6.0",
             timeout=config.timeout_seconds,
             retries=1,
         )
@@ -1197,10 +1269,11 @@ class PaperAnalysisPipeline:
             "its findings as evidence for this manuscript.\n"
             "- NEVER touch `[READ_ONLY]` nodes with destructive replacements.\n\n"
             f"CLAIMS LEDGER:\n{s2.model_dump_json()}\n\n"
-            f"NARRATIVE DIAGNOSIS:\n{s3.model_dump_json()}\n\n"
-            f"RETRIEVED CURATED EXEMPLARS (respect `when_it_fails`!):\n{exemplars_prompt_block}\n\n"
-            f"COMPUTED FRICTION POINTS:\n{computed_summary}\n\n"
-            f"{shared_evidence}"
+            f"NARRATIVE & CURIOSITY PULL-THROUGH BLUEPRINT:\n{s3.model_dump_json()}\n\n"
+            + (f"REUSABLE BEST-PAPER STANDARD (APPLY DIRECTLY):\n{reusable_standard_prompt}\n\n" if reusable_standard_prompt else "")
+            + f"RETRIEVED CURATED EXEMPLARS (respect `when_it_fails`!):\n{exemplars_prompt_block}\n\n"
+            + f"COMPUTED FRICTION POINTS:\n{computed_summary}\n\n"
+            + f"{shared_evidence}"
         )
         figure_images: list[Path] = []
         items: list[tuple[int, LLMProposalItem]] = []
@@ -1432,6 +1505,10 @@ class PaperAnalysisPipeline:
             checkpoints=[cp.model_dump() for cp in s3.checkpoints],
             scientific_gaps=s2.scientific_gaps,
             good_paragraphs_to_keep=s3.good_paragraphs_to_keep,
+            curiosity_pull_blueprint=[b.model_dump() for b in s3.curiosity_pull_blueprint],
+            dropoff_danger_zones=s3.dropoff_danger_zones,
+            layout_and_visual_moves=[m.model_dump() for m in s3.layout_and_visual_moves],
+            sentence_pull_reviews=[r.model_dump() for r in s3.sentence_pull_reviews],
             matched_exemplars=matched_exemplars,
             editorial_brief=brief,
             semantic_audit=semantic_audit_dict,
@@ -1455,6 +1532,7 @@ class PaperAnalysisPipeline:
             model=provider.model,
             provider_tier=provider.tier,
             metrics=metrics,
+            best_paper_audit=best_paper_audit,
             narrative=narrative,
             claims_count=len(claims),
             proposals_count=len(proposals),
