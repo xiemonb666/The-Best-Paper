@@ -239,13 +239,13 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   function openHover(pid: string, side: 'before' | 'after', evt: React.MouseEvent) {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
     const rect = (evt.currentTarget as HTMLElement).getBoundingClientRect();
-    const cardW = 424;
-    const cardMaxH = Math.min(window.innerHeight * 0.76, 520);
+    const cardW = 432;
+    const cardMaxH = Math.min(window.innerHeight - 108, 460);
     const preferRight = side === 'before' ? rect.right + 12 + cardW < window.innerWidth : rect.left - 12 - cardW < 16;
     const x = preferRight
       ? Math.min(window.innerWidth - cardW - 14, rect.right + 12)
       : Math.max(14, rect.left - cardW - 12);
-    const y = Math.min(window.innerHeight - cardMaxH - 16, Math.max(54, rect.top - 10));
+    const y = Math.min(window.innerHeight - cardMaxH - 36, Math.max(52, rect.top - 10));
     setHoveredPid(pid);
     setHoverSide(side);
     setHoverPos({ x, y });
@@ -467,29 +467,6 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           <button className="quiet-icon-btn" onClick={() => setZoom((z) => Math.min(150, z + 10))} title="放大">
             <ZoomIn size={13} />
           </button>
-
-          {issuePages.length > 0 && (
-            <>
-              <span className="hairline-sep" />
-              <div className="page-jump-dots" title="快速跳转到有批注的页码">
-                {issuePages.slice(0, 12).map((pg) => {
-                  const info = pageSummary.get(pg)!;
-                  const leadTone = info.tones[0] ?? 'blue';
-                  return (
-                    <button
-                      key={pg}
-                      type="button"
-                      className={`pg-index-btn ${clampedPage === pg ? 'active' : ''}`}
-                      onClick={() => jumpToPage(pg)}
-                    >
-                      <i className={`mini-dot dot-tone-${leadTone}`} />
-                      P{pg}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
         </div>
 
         <div className="reading-group">
@@ -583,9 +560,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       <div className="dual-spread-grid">
         <section className="dual-half-col">
           <div className="sheet-caption-bar">
-            <span className="sheet-caption-title">原稿 PDF · 9 维问题诊断</span>
+            <span className="sheet-caption-title">原稿 PDF</span>
             <span className="sheet-caption-meta">
-              {beforePages.length} 页 · 不同色外框区分问题类型
+              {beforePages.length} 页 · 9 色外框区分问题类型
             </span>
           </div>
           <div
@@ -601,7 +578,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
 
         <section className="dual-half-col dual-half-right">
           <div className="sheet-caption-bar">
-            <span className="sheet-caption-title" style={{ color: '#047857' }}>改后对照 PDF · 强化成果</span>
+            <span className="sheet-caption-title" style={{ color: '#047857' }}>改后对照 PDF</span>
             <span className="sheet-caption-meta">
               {afterPages.length > 0 ? `${afterPages.length} 页 · 翠绿外框标出改后提升` : '尚未编译'}
             </span>
@@ -685,7 +662,18 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             </div>
 
             <div className="hover-card-body">
-              {/* On RIGHT hover: lead with WHAT CHANGED & SCIENTIFIC CHARM GAIN first! */}
+              {/* Compact Semantic Focus Diff right near the top of Hover Card (Red original -> Green revised, 1 group at a time!) */}
+              {hasRealTextDiff && (
+                <SemanticFocusDiff
+                  key={hoveredProposal.id}
+                  original={hoverSnippets.original}
+                  revised={hoverSnippets.revised}
+                  renderMath={true}
+                  variant="hover"
+                />
+              )}
+
+              {/* On RIGHT hover: lead with WHAT CHANGED & SCIENTIFIC CHARM GAIN! */}
               {isRightSide ? (
                 <>
                   <div className="hover-outcome-box">
@@ -762,17 +750,6 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                     )}
                   </div>
                 </>
-              )}
-
-              {/* Compact Semantic Focus Diff right inside Hover Card (Red original -> Green revised, 1 group at a time!) */}
-              {hasRealTextDiff && (
-                <SemanticFocusDiff
-                  key={hoveredProposal.id}
-                  original={hoverSnippets.original}
-                  revised={hoverSnippets.revised}
-                  renderMath={true}
-                  variant="hover"
-                />
               )}
 
               {firstEx && (

@@ -1081,7 +1081,7 @@ export default function App() {
               {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && activeSpanTexts.revised && (
                 <div className="compare-card">
                   <div className="compare-card-head">
-                    <span>语义逐句对照（红原句 → 绿改后）</span>
+                    <span>逐句对照</span>
                     <div style={{ display: 'flex', gap: 4 }}>
                       {([
                         ['diff', '逐句对照'],
@@ -1625,7 +1625,7 @@ export default function App() {
 
           <nav className="nav-inline" aria-label="主导航">
             <button className={`nav-link ${tab === 'workbench' ? 'active' : ''}`} onClick={() => setTab('workbench')}>
-              精读对照 <span className="nav-count">{proposals.length}</span>
+              精读 <span className="nav-count">{proposals.length}</span>
             </button>
             <button className={`nav-link ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
               科学魅力
@@ -1642,10 +1642,10 @@ export default function App() {
               )}
             </button>
             <button className={`nav-link ${tab === 'corpus' ? 'active' : ''}`} onClick={() => setTab('corpus')}>
-              顶会范例库
+              范例库
             </button>
             <button className={`nav-link ${tab === 'blind' ? 'active' : ''}`} onClick={() => setTab('blind')}>
-              盲读检验
+              盲读
             </button>
           </nav>
 
@@ -1678,7 +1678,7 @@ export default function App() {
           )}
 
           <button className="btn btn-ghost btn-sm" disabled={!activeId || analyzing} onClick={() => setShowAnalyze(true)}>
-            <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? '分析中…' : '重新分析'}
+            <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? '分析中…' : '分析'}
           </button>
 
           {activeId && proposals.length > 0 && (
@@ -1694,7 +1694,7 @@ export default function App() {
                   title="一键导出包含全部修改结果、思路和原因的文档或压缩包（可直接发给 ChatGPT 或同行审阅）"
                 >
                   <Download size={13} />
-                  <span>导出审阅包</span>
+                  <span>审阅包</span>
                 </button>
                 {exportMenuOpen && (
                   <div className="more-dropdown" style={{ width: 256 }}>
@@ -1749,7 +1749,7 @@ export default function App() {
                 title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
               >
                 {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedWhole ? '已复制整篇指令' : '复制整篇 Agent 指令'}</span>
+                <span>{copiedWhole ? '已复制指令' : '复制 Agent 指令'}</span>
               </button>
             </>
           )}
@@ -2186,7 +2186,7 @@ export default function App() {
 
               {citationAudit ? (
                 <>
-                  <div className="grid-4" style={{ marginTop: 10 }}>
+                  <div className="grid-6" style={{ marginTop: 10 }}>
                     {[
                       ['BibTeX 条目总数', citationAudit.total_bib_entries],
                       ['正文引用文献数', citationAudit.total_cited_keys],

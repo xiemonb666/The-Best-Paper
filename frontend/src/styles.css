@@ -80,34 +80,34 @@ html, body, #root {
 
 /* ---------------- Single Calm 46px Editorial Header ---------------- */
 .topbar {
-  display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 16px;
+  display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 14px;
   background: var(--surface); border-bottom: 1px solid var(--border);
-  z-index: 40; flex-shrink: 0;
+  z-index: 40; flex-shrink: 0; overflow: visible;
 }
 .brand {
   display: flex; align-items: baseline; gap: 7px;
-  font-family: var(--font-paper); font-weight: 700; font-size: 16px;
-  color: var(--ink); letter-spacing: -0.02em; white-space: nowrap;
+  font-family: var(--font-paper); font-weight: 700; font-size: 15.5px;
+  color: var(--ink); letter-spacing: -0.02em; white-space: nowrap; flex-shrink: 0;
 }
 .brand-sub {
   font-family: var(--font-ui); font-size: 11px; font-weight: 500;
   color: var(--ink-soft); letter-spacing: 0.04em; text-transform: uppercase;
 }
 .project-select {
-  max-width: 210px; padding: 4px 8px; border-radius: 6px;
+  max-width: 165px; padding: 4px 7px; border-radius: 6px;
   border: 1px solid transparent; background: var(--surface-subtle);
-  color: var(--ink); font-size: 12.5px; font-weight: 500; cursor: pointer;
+  color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; flex-shrink: 1; min-width: 96px;
 }
 .project-select:hover, .project-select:focus {
   border-color: var(--border-strong); background: var(--surface); outline: none;
 }
 
 .nav-inline {
-  display: flex; align-items: center; gap: 2px; height: 100%; margin-left: 6px;
+  display: flex; align-items: center; gap: 1px; height: 100%; margin-left: 2px; flex-shrink: 0;
 }
 .nav-link {
-  display: inline-flex; align-items: center; gap: 5px; height: 100%;
-  padding: 0 10px; border: none; background: transparent;
+  display: inline-flex; align-items: center; gap: 4px; height: 100%;
+  padding: 0 8px; border: none; background: transparent;
   color: var(--ink-muted); font-size: 12.5px; font-weight: 500;
   cursor: pointer; border-bottom: 1.5px solid transparent;
   transition: color 0.12s, border-color 0.12s; white-space: nowrap;
@@ -224,11 +224,12 @@ html, body, #root {
 
 .seg-control {
   display: inline-flex; padding: 2px; border-radius: 6px;
-  background: var(--desk); border: 1px solid var(--border);
+  background: var(--desk); border: 1px solid var(--border); flex-shrink: 0;
 }
 .seg-control button {
   border: none; background: transparent; color: var(--ink-muted); font-size: 11.5px; font-weight: 500;
   padding: 2px 8px; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  white-space: nowrap;
 }
 .seg-control button.active {
   background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm);
@@ -236,7 +237,7 @@ html, body, #root {
 
 .quiet-select {
   padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border);
-  background: var(--surface); font-size: 12px; color: var(--ink); cursor: pointer;
+  background: var(--surface); font-size: 12px; color: var(--ink); cursor: pointer; white-space: nowrap; flex-shrink: 0;
 }
 .zoom-num { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-muted); min-width: 34px; text-align: center; }
 
@@ -509,7 +510,7 @@ html, body, #root {
 
 /* ---------------- Clean Interactive Hover Card (with Copy Agent Prompt) ---------------- */
 .hover-card {
-  position: fixed; z-index: 85; width: 412px; max-height: min(74vh, 500px);
+  position: fixed; z-index: 85; width: 432px; max-height: min(68vh, 460px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface); border: 1px solid var(--border-strong);
   border-top: 2px solid var(--ink); border-radius: 8px; box-shadow: var(--shadow-float);
@@ -571,8 +572,9 @@ html, body, #root {
   border-bottom: 1px solid var(--border);
 }
 .hover-card-body {
-  flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 9px;
+  flex: 1; overflow-y: auto; padding: 10px 14px; display: block;
 }
+.hover-card-body > * + * { margin-top: 9px; }
 .hover-block { display: flex; flex-direction: column; gap: 2px; }
 .hover-kicker {
   font-size: 10.5px; font-weight: 600; color: var(--ink-soft); letter-spacing: 0.03em;
@@ -797,8 +799,8 @@ html, body, #root {
   background: var(--surface-subtle); border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--ink-muted);
 }
 .compare-card-body {
-  padding: 12px 14px; font-family: var(--font-paper); font-size: 14.5px; line-height: 1.7;
-  max-height: 250px; overflow-y: auto;
+  padding: 10px 12px; font-family: var(--font-paper); font-size: 14px; line-height: 1.65;
+  max-height: 440px; overflow-y: auto;
 }
 .diag-section { margin: 10px 0; }
 .diag-label { font-size: 11px; font-weight: 600; color: var(--ink-soft); margin-bottom: 4px; letter-spacing: 0.03em; }
@@ -890,6 +892,8 @@ html, body, #root {
 .page-scroll { flex: 1; overflow-y: auto; padding: 20px 28px; max-width: 1280px; width: 100%; margin: 0 auto; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
 .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+@media (max-width: 1080px) { .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .metric-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 12px 14px; }
 .metric-tile small { display: block; color: var(--ink-muted); font-size: 11px; margin-bottom: 3px; }
 .metric-tile strong { font-size: 20px; color: var(--ink); font-weight: 650; }
@@ -970,6 +974,7 @@ table.data-table th { background: var(--surface-subtle); font-weight: 600; color
 .sfd-expand-toggle {
   margin-left: 4px; border: 1px solid var(--border); background: var(--surface);
   color: var(--ink-secondary); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
 }
 .sfd-expand-toggle:hover { background: var(--surface-subtle); color: var(--ink); }
 
