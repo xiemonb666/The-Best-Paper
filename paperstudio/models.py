@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def new_id() -> str:
@@ -213,6 +213,10 @@ class AuthorSignOff(Schema):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+def canonical_issue_dimension(value: str) -> str:
+    return {"formula_intuition": "formula_clarity", "scientific_rigor": "citation_rigor"}.get(value, value)
+
+
 class Proposal(Entity):
     after_pdf_page: int | None = Field(default=None, ge=1)
     after_pdf_rects: list[list[float]] = Field(default_factory=list)
@@ -221,6 +225,8 @@ class Proposal(Entity):
     kind: ProposalKind = "replace"
     category: str = ""
     issue_dimension: str = ""
+    what_changed_summary: str = ""
+    _normalize_dimension = field_validator("issue_dimension", mode="before")(canonical_issue_dimension)
     scientific_charm_hook: str = ""
     severity: str = "medium"
     evidence_source: EvidenceSource = "computed"

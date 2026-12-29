@@ -17,17 +17,22 @@ import {
 } from 'lucide-react';
 import { describeGuardCheck } from './GuardGlossary';
 import { MathText } from './MathText';
+import { SemanticFocusDiff } from './SemanticFocusDiff';
+import { extractProposalSnippets } from '../utils/agentPrompt';
 import {
+  ALL_DIMENSIONS,
+  DIMENSION_META,
   buildOuterPassageFrames,
   classifyProposal,
+  getRightSideOutcome,
+  type CanonicalDimension,
   type FrameTone,
   type IssueMeta,
+  type RightOutcomeMeta,
 } from '../utils/issueTaxonomy';
-import type { ExemplarRecord, PdfPageRender, Proposal } from '../types';
+import type { ExemplarRecord, MergedBlock, PdfPageRender, Proposal } from '../types';
 
 export type BoxLevel = FrameTone;
-
-/** Backward-compatible export for any caller expecting `mergeLineRects` — now returns sleek outer frames. */
 export const mergeLineRects = buildOuterPassageFrames;
 
 export function getProposalBoxLevel(p: Proposal): { level: BoxLevel; label: string; meta: IssueMeta } {
@@ -41,6 +46,7 @@ interface DualPdfCompareStudioProps {
   proposals: Proposal[];
   activeProposalId: string | null;
   proposalIndexMap: Map<string, number>;
+  nodeMap: Map<string, MergedBlock>;
   exemplars: Record<string, ExemplarRecord>;
   semanticAuditByPid: Record<string, { verdict: string; explanation: string; missing_condition: string }>;
   drawerOpen: boolean;
@@ -61,8 +67,8 @@ interface PageBoxItem {
   proposal: Proposal;
   index: number;
   rects: number[][];
-  level: BoxLevel;
   meta: IssueMeta;
+  outcome: RightOutcomeMeta;
 }
 
 export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
@@ -71,6 +77,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   proposals,
   activeProposalId,
   proposalIndexMap,
+  nodeMap,
   exemplars,
   semanticAuditByPid,
   drawerOpen,
@@ -90,6 +97,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const [pageNum, setPageNum] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(100);
   const [showBoxes, setShowBoxes] = useState<boolean>(true);
+  const [activeDimFilter, setActiveDimFilter] = useState<CanonicalDimension | 'all'>('all');
   const [hoveredPid, setHoveredPid] = useState<string | null>(null);
   const [hoverSide, setHoverSide] = useState<'before' | 'after'>('before');
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
@@ -104,16 +112,34 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const totalPages = Math.max(beforePages.length, afterPages.length, 1);
   const clampedPage = Math.max(1, Math.min(totalPages, pageNum));
 
-  // Build bilateral page -> sleek OUTER frame maps
+  // Count how many proposals belong to each of the 9 canonical dimensions
+  const dimensionCounts = useMemo(() => {
+    const counts = new Map<CanonicalDimension, number>();
+    for (const p of proposals) {
+      const dim = classifyProposal(p).dimension;
+      counts.set(dim, (counts.get(dim) ?? 0) + 1);
+    }
+    return counts;
+  }, [proposals]);
+
+  const visibleProposals = useMemo(
+    () =>
+      activeDimFilter === 'all'
+        ? proposals
+        : proposals.filter((p) => classifyProposal(p).dimension === activeDimFilter),
+    [proposals, activeDimFilter],
+  );
+
+  // Build bilateral page -> sleek OUTER frame maps (Left = 9 diagnostic colors, Right = Emerald/Sage outcome!)
   const { beforeByPage, afterByPage, pageSummary } = useMemo(() => {
     const bMap = new Map<number, PageBoxItem[]>();
     const aMap = new Map<number, PageBoxItem[]>();
-    const summary = new Map<number, { tones: Set<FrameTone>; count: number }>();
+    const summary = new Map<number, { tones: FrameTone[]; count: number }>();
 
-    for (const p of proposals) {
+    for (const p of visibleProposals) {
       const idx = proposalIndexMap.get(p.id) ?? 0;
       const meta = classifyProposal(p);
-      const level = meta.tone;
+      const outcome = getRightSideOutcome(p);
 
       const srcAnc = p.source_anchors.find((a) => a.pdf_page && a.pdf_rects && a.pdf_rects.length > 0);
       if (srcAnc && srcAnc.pdf_page) {
@@ -122,12 +148,12 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           proposal: p,
           index: idx,
           rects: buildOuterPassageFrames(srcAnc.pdf_rects),
-          level,
           meta,
+          outcome,
         });
         bMap.set(srcAnc.pdf_page, list);
-        const s = summary.get(srcAnc.pdf_page) ?? { tones: new Set<FrameTone>(), count: 0 };
-        s.tones.add(level);
+        const s = summary.get(srcAnc.pdf_page) ?? { tones: [], count: 0 };
+        if (!s.tones.includes(meta.tone)) s.tones.push(meta.tone);
         s.count += 1;
         summary.set(srcAnc.pdf_page, s);
       }
@@ -138,25 +164,24 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           proposal: p,
           index: idx,
           rects: buildOuterPassageFrames(p.after_pdf_rects),
-          level,
           meta,
+          outcome,
         });
         aMap.set(p.after_pdf_page, list);
       }
     }
     return { beforeByPage: bMap, afterByPage: aMap, pageSummary: summary };
-  }, [proposals, proposalIndexMap]);
+  }, [visibleProposals, proposalIndexMap]);
 
   const issuePages = useMemo(
     () => Array.from(pageSummary.keys()).sort((a, b) => a - b),
     [pageSummary],
   );
 
-  // Close hover card cleanly on page flip, mode switch, or Esc
   useEffect(() => {
     setHoveredPid(null);
     setHoverPos(null);
-  }, [clampedPage, readMode]);
+  }, [clampedPage, readMode, activeDimFilter]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -180,7 +205,6 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [readMode, totalPages]);
 
-  // Flip / scroll to active proposal's page when picked from drawer
   useEffect(() => {
     if (!activeProposalId) return;
     const prop = proposals.find((p) => p.id === activeProposalId);
@@ -215,9 +239,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   function openHover(pid: string, side: 'before' | 'after', evt: React.MouseEvent) {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
     const rect = (evt.currentTarget as HTMLElement).getBoundingClientRect();
-    const cardW = 412;
-    const cardMaxH = Math.min(window.innerHeight * 0.72, 480);
-    // Prefer opening toward the opposite half so the hovered passage remains unobstructed
+    const cardW = 424;
+    const cardMaxH = Math.min(window.innerHeight * 0.76, 520);
     const preferRight = side === 'before' ? rect.right + 12 + cardW < window.innerWidth : rect.left - 12 - cardW < 16;
     const x = preferRight
       ? Math.min(window.innerWidth - cardW - 14, rect.right + 12)
@@ -275,8 +298,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               <h3>右侧 1:1 改后对照 PDF 尚未编译</h3>
               <p>
                 {hasCompiler
-                  ? '本机已就绪 LaTeX 编译引擎，点击下方即可在数秒内编译出右侧 1:1 对照版 PDF 并同步定位外框。'
-                  : '未检测到本地 LaTeX 编译器。您可以直接在左侧原稿 PDF 上悬浮查看诊断并一键复制 Agent 改稿指令。'}
+                  ? '本机已就绪 LaTeX 编译引擎，点击下方即可在数秒内编译出右侧 1:1 对照版 PDF，并以翠绿外框标出每处改后强化效果。'
+                  : '未检测到本地 LaTeX 编译器。您可以直接在左侧原稿 PDF 上悬浮查看 9 维诊断并一键复制 Agent 改稿指令。'}
               </p>
               {isLatex && hasCompiler && (
                 <button
@@ -322,15 +345,28 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 const p = item.proposal;
                 const isActive = p.id === activeProposalId;
                 const isHovered = p.id === hoveredPid;
+                const frameClass =
+                  side === 'before'
+                    ? `outer-frame frame-${item.meta.tone}`
+                    : `outer-frame outcome-${item.outcome.tone}`;
+                const tagClass =
+                  side === 'before'
+                    ? `frame-tag frame-tag-${item.meta.tone}`
+                    : `frame-tag outcome-tag-${item.outcome.tone}`;
+                const tagText =
+                  side === 'before'
+                    ? String(item.index).padStart(2, '0')
+                    : `${String(item.index).padStart(2, '0')}${item.outcome.tone === 'emerald' ? '✓' : ''}`;
+
                 return (
                   <React.Fragment key={`${side}-${p.id}`}>
                     {item.rects.map((r, ri) => {
-                      const nearLeftEdge = r[0] < 0.055;
+                      const nearLeftEdge = r[0] < 0.06;
                       return (
                         <button
                           key={`${side}-${p.id}-${ri}`}
                           type="button"
-                          className={`outer-frame frame-${item.level} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
+                          className={`${frameClass} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
                           style={{
                             left: `${Math.max(0, r[0] * 100)}%`,
                             top: `${Math.max(0, r[1] * 100)}%`,
@@ -340,13 +376,15 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                           onMouseEnter={(e) => openHover(p.id, side, e)}
                           onMouseLeave={scheduleCloseHover}
                           onClick={() => onSelectProposal(p.id, true)}
-                          aria-label={`${String(item.index).padStart(2, '0')} ${item.meta.label}: ${p.title}`}
+                          aria-label={
+                            side === 'before'
+                              ? `原稿 ${String(item.index).padStart(2, '0')} ${item.meta.label}: ${p.title}`
+                              : `改后 ${String(item.index).padStart(2, '0')} ${item.outcome.heading}: ${p.title}`
+                          }
                         >
                           {ri === 0 && (
-                            <span
-                              className={`frame-tag frame-tag-${item.level} ${nearLeftEdge ? 'is-inside' : ''}`}
-                            >
-                              {String(item.index).padStart(2, '0')}
+                            <span className={`${tagClass} ${nearLeftEdge ? 'is-inside' : ''}`}>
+                              {tagText}
                             </span>
                           )}
                         </button>
@@ -359,7 +397,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           )}
         </div>
         <div className="dual-pdf-page-foot">
-          第 {pg.page} 页{items.length > 0 ? ` · ${items.length} 处批注` : ''}
+          第 {pg.page} 页{items.length > 0 ? ` · ${items.length} 处外框` : ''}
         </div>
       </div>
     );
@@ -370,9 +408,11 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       ? [clampedPage]
       : Array.from({ length: totalPages }, (_, i) => i + 1);
 
+  const presentDimensions = ALL_DIMENSIONS.filter((d) => (dimensionCounts.get(d) ?? 0) > 0);
+
   return (
     <div className="dual-studio-root">
-      {/* TWO CRISP ALIGNED STRIPS (Controls Row + Compact Page-Index & Legend Row) */}
+      {/* Row 1: Crisp Controls Bar */}
       <div className="reading-bar">
         <div className="reading-group">
           <div className="seg-control">
@@ -427,6 +467,29 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           <button className="quiet-icon-btn" onClick={() => setZoom((z) => Math.min(150, z + 10))} title="放大">
             <ZoomIn size={13} />
           </button>
+
+          {issuePages.length > 0 && (
+            <>
+              <span className="hairline-sep" />
+              <div className="page-jump-dots" title="快速跳转到有批注的页码">
+                {issuePages.slice(0, 12).map((pg) => {
+                  const info = pageSummary.get(pg)!;
+                  const leadTone = info.tones[0] ?? 'blue';
+                  return (
+                    <button
+                      key={pg}
+                      type="button"
+                      className={`pg-index-btn ${clampedPage === pg ? 'active' : ''}`}
+                      onClick={() => jumpToPage(pg)}
+                    >
+                      <i className={`mini-dot dot-tone-${leadTone}`} />
+                      P{pg}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="reading-group">
@@ -482,39 +545,36 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </div>
       </div>
 
-      {issuePages.length > 0 && (
+      {/* Row 2: Interactive 9-Dimension Filter Strip (Left = 9 diagnostic colors, Right = Emerald outcome) */}
+      {presentDimensions.length > 0 && (
         <div className="reading-subbar">
-          <div className="page-jump-dots" title="快速跳转到有批注的页码">
-            {issuePages.map((pg) => {
-              const info = pageSummary.get(pg)!;
-              const leadTone: FrameTone = info.tones.has('red')
-                ? 'red'
-                : info.tones.has('violet')
-                  ? 'violet'
-                  : info.tones.has('amber')
-                    ? 'amber'
-                    : info.tones.has('blue')
-                      ? 'blue'
-                      : 'green';
+          <div className="dim-filter-strip">
+            <button
+              type="button"
+              className={`dim-chip ${activeDimFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setActiveDimFilter('all')}
+            >
+              全部 {proposals.length}
+            </button>
+            {presentDimensions.map((dim) => {
+              const info = DIMENSION_META[dim];
+              const cnt = dimensionCounts.get(dim) ?? 0;
               return (
                 <button
-                  key={pg}
+                  key={dim}
                   type="button"
-                  className={`pg-index-btn ${clampedPage === pg ? 'active' : ''}`}
-                  onClick={() => jumpToPage(pg)}
+                  className={`dim-chip ${activeDimFilter === dim ? 'active' : ''}`}
+                  onClick={() => setActiveDimFilter((cur) => (cur === dim ? 'all' : dim))}
+                  title={info.subtitle}
                 >
-                  <i className={`mini-dot dot-tone-${leadTone}`} />
-                  P{pg}
+                  <i className={`mini-dot dot-tone-${info.tone}`} />
+                  {info.shortLabel} <em>{cnt}</em>
                 </button>
               );
             })}
           </div>
-          <div className="quiet-legend" title="外框色彩含义">
-            <span><i className="mini-dot dot-tone-red" />好奇心 / 公式</span>
-            <span><i className="mini-dot dot-tone-violet" />配图 / 视觉</span>
-            <span><i className="mini-dot dot-tone-blue" />类比 / 表达</span>
-            <span><i className="mini-dot dot-tone-amber" />科学缺口</span>
-            <span><i className="mini-dot dot-tone-green" />原文已佳</span>
+          <div className="outcome-legend-mini">
+            <span><i className="mini-dot dot-outcome-emerald" />右侧翠绿 = 已优化</span>
           </div>
         </div>
       )}
@@ -523,9 +583,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       <div className="dual-spread-grid">
         <section className="dual-half-col">
           <div className="sheet-caption-bar">
-            <span className="sheet-caption-title">原稿 PDF</span>
+            <span className="sheet-caption-title">原稿 PDF · 9 维问题诊断</span>
             <span className="sheet-caption-meta">
-              {beforePages.length} 页 · 悬浮外框查看诊断并复制指令
+              {beforePages.length} 页 · 不同色外框区分问题类型
             </span>
           </div>
           <div
@@ -541,9 +601,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
 
         <section className="dual-half-col dual-half-right">
           <div className="sheet-caption-bar">
-            <span className="sheet-caption-title">改后对照 PDF</span>
+            <span className="sheet-caption-title" style={{ color: '#047857' }}>改后对照 PDF · 强化成果</span>
             <span className="sheet-caption-meta">
-              {afterPages.length > 0 ? `${afterPages.length} 页 · 1:1 实时排版对照` : '尚未编译'}
+              {afterPages.length > 0 ? `${afterPages.length} 页 · 翠绿外框标出改后提升` : '尚未编译'}
             </span>
             {isLatex && afterPages.length > 0 && (
               <select
@@ -552,8 +612,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 onChange={(e) => onChangeCompileMode(e.target.value as 'preview' | 'accepted')}
                 title="右侧 PDF 预览范围"
               >
-                <option value="preview">显示全部建议</option>
-                <option value="accepted">仅显示已采纳</option>
+                <option value="preview">全部建议</option>
+                <option value="accepted">仅已采纳</option>
               </select>
             )}
           </div>
@@ -571,9 +631,10 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </section>
       </div>
 
-      {/* CLEAN INTERACTIVE HOVER POPOVER — Clear Taxonomy + Full Rationale + One-Click Copy Agent Prompt */}
+      {/* CONTEXT-AWARE INTERACTIVE HOVER CARD (Left = Problem → What Changed; Right = Revision Gain → Original Issue) */}
       {hoveredProposal && hoverPos && (() => {
         const meta = classifyProposal(hoveredProposal);
+        const outcome = getRightSideOutcome(hoveredProposal);
         const idx = proposalIndexMap.get(hoveredProposal.id) ?? 0;
         const sem = semanticAuditByPid[hoveredProposal.id];
         const firstEx = hoveredProposal.exemplar_ids.map((id) => exemplars[id]).find(Boolean);
@@ -581,21 +642,35 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         const guardAlerts = hoveredProposal.guard_checks.filter(
           (c) => c.status === 'BLOCK' || c.status === 'WARN',
         );
+        const isRightSide = hoverSide === 'after';
+        const hoverSnippets = extractProposalSnippets(hoveredProposal, nodeMap);
+        const hasRealTextDiff =
+          hoveredProposal.kind !== 'keep' &&
+          hoveredProposal.kind !== 'scientific_gap' &&
+          Boolean(hoverSnippets.revised) &&
+          hoverSnippets.revised !== hoverSnippets.original;
 
         return (
           <div
-            className={`hover-card hover-tone-${meta.tone}`}
+            className={`hover-card ${isRightSide ? `hover-outcome-${outcome.tone}` : `hover-tone-${meta.tone}`}`}
             style={{ left: hoverPos.x, top: hoverPos.y }}
             onMouseEnter={keepHover}
             onMouseLeave={scheduleCloseHover}
           >
             <div className="hover-card-top">
-              <span className={`dim-tag dim-tone-${meta.tone}`}>
-                <i className={`mini-dot dot-tone-${meta.tone}`} />
-                {String(idx).padStart(2, '0')} · {meta.label}
-              </span>
+              {isRightSide ? (
+                <span className={`dim-tag outcome-text-${outcome.tone}`}>
+                  <i className={`mini-dot dot-outcome-${outcome.tone}`} />
+                  {String(idx).padStart(2, '0')} · {outcome.heading}
+                </span>
+              ) : (
+                <span className={`dim-tag dim-tone-${meta.tone}`}>
+                  <i className={`mini-dot dot-tone-${meta.tone}`} />
+                  {String(idx).padStart(2, '0')} · {meta.label}
+                </span>
+              )}
               <span className="hover-card-side">
-                {hoverSide === 'before' ? '原稿位置' : '改后对照'}
+                {isRightSide ? '改后版本' : '原稿诊断'}
               </span>
               {hoveredProposal.guard_status === 'BLOCK' && (
                 <span className="hover-guard-flag is-block">红线需核实</span>
@@ -610,46 +685,101 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             </div>
 
             <div className="hover-card-body">
-              <div className="hover-block">
-                <div className="hover-kicker">问题所在</div>
-                <div className="hover-prose">
-                  <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
-                </div>
-                {hoveredProposal.reader_misconception && (
-                  <div className="hover-subnote">
-                    <span>读者误解：</span>
-                    <MathText text={hoveredProposal.reader_misconception} renderMath={true} />
+              {/* On RIGHT hover: lead with WHAT CHANGED & SCIENTIFIC CHARM GAIN first! */}
+              {isRightSide ? (
+                <>
+                  <div className="hover-outcome-box">
+                    <div className="hover-kicker" style={{ color: '#047857' }}>
+                      改了什么 · 增加了怎样的科学趣味与清晰度
+                    </div>
+                    {hoveredProposal.what_changed_summary && (
+                      <div className="hover-prose" style={{ fontWeight: 500, color: 'var(--ink)' }}>
+                        <MathText text={hoveredProposal.what_changed_summary} renderMath={true} />
+                      </div>
+                    )}
+                    {hoveredProposal.scientific_charm_hook && (
+                      <div className="hover-subnote" style={{ color: '#065f46' }}>
+                        <span>趣味与记忆钩子：</span>
+                        <MathText text={hoveredProposal.scientific_charm_hook} renderMath={true} />
+                      </div>
+                    )}
+                    <div className="hover-prose" style={{ marginTop: 3 }}>
+                      <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
+                    </div>
+                    {hoveredProposal.reader_takeaway_after && (
+                      <div className="hover-takeaway">
+                        <span>改后读者感受：</span>
+                        <MathText text={hoveredProposal.reader_takeaway_after} renderMath={true} />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              {hoveredProposal.scientific_charm_hook && (
-                <div className="hover-charm-line">
-                  <div className="hover-kicker">科学趣味与记忆点</div>
-                  <div className="hover-prose">
-                    <MathText text={hoveredProposal.scientific_charm_hook} renderMath={true} />
+                  <div className="hover-block">
+                    <div className="hover-kicker">对应解决的原稿问题（{meta.label}）</div>
+                    <div className="hover-prose">
+                      <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
+                    </div>
                   </div>
-                </div>
+                </>
+              ) : (
+                <>
+                  <div className="hover-block">
+                    <div className="hover-kicker">原稿问题所在（{meta.label}）</div>
+                    <div className="hover-prose">
+                      <MathText text={hoveredProposal.why_hard_to_read || '—'} renderMath={true} />
+                    </div>
+                    {hoveredProposal.reader_misconception && (
+                      <div className="hover-subnote">
+                        <span>审稿人/读者痛点：</span>
+                        <MathText text={hoveredProposal.reader_misconception} renderMath={true} />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="hover-outcome-box">
+                    <div className="hover-kicker" style={{ color: '#047857' }}>
+                      右侧改了什么 · 趣味与清晰度提升
+                    </div>
+                    {hoveredProposal.what_changed_summary && (
+                      <div className="hover-prose" style={{ fontWeight: 500, color: 'var(--ink)' }}>
+                        <MathText text={hoveredProposal.what_changed_summary} renderMath={true} />
+                      </div>
+                    )}
+                    {hoveredProposal.scientific_charm_hook && (
+                      <div className="hover-subnote" style={{ color: '#065f46' }}>
+                        <span>科学趣味钩子：</span>
+                        <MathText text={hoveredProposal.scientific_charm_hook} renderMath={true} />
+                      </div>
+                    )}
+                    <div className="hover-prose" style={{ marginTop: 2 }}>
+                      <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
+                    </div>
+                    {hoveredProposal.reader_takeaway_after && (
+                      <div className="hover-takeaway">
+                        <span>改后效果：</span>
+                        <MathText text={hoveredProposal.reader_takeaway_after} renderMath={true} />
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
-              <div className="hover-block">
-                <div className="hover-kicker">修改思路</div>
-                <div className="hover-prose">
-                  <MathText text={hoveredProposal.how_revised || '—'} renderMath={true} />
-                </div>
-                {hoveredProposal.reader_takeaway_after && (
-                  <div className="hover-takeaway">
-                    <span>改后预期：</span>
-                    <MathText text={hoveredProposal.reader_takeaway_after} renderMath={true} />
-                  </div>
-                )}
-              </div>
+              {/* Compact Semantic Focus Diff right inside Hover Card (Red original -> Green revised, 1 group at a time!) */}
+              {hasRealTextDiff && (
+                <SemanticFocusDiff
+                  key={hoveredProposal.id}
+                  original={hoverSnippets.original}
+                  revised={hoverSnippets.revised}
+                  renderMath={true}
+                  variant="hover"
+                />
+              )}
 
               {firstEx && (
                 <div className="hover-ref-note">
                   <b>顶会原论文借鉴 · {firstEx.id}</b>（{firstEx.venue}）：
-                  {firstEx.transferable_move.slice(0, 110)}
-                  {firstEx.transferable_move.length > 110 ? '…' : ''}
+                  {firstEx.transferable_move.slice(0, 115)}
+                  {firstEx.transferable_move.length > 115 ? '…' : ''}
                 </div>
               )}
 
@@ -675,9 +805,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               )}
 
               {sem && sem.verdict !== 'EQUIVALENT' && (
-                <div className="hover-subnote" style={{ marginTop: 4 }}>
-                  <span>独立复核（{sem.verdict}）：</span>
-                  {sem.explanation.slice(0, 110)}
+                <div className="hover-subnote" style={{ marginTop: 2 }}>
+                  <span>独立语义复核（{sem.verdict}）：</span>
+                  {sem.explanation.slice(0, 120)}
                 </div>
               )}
             </div>

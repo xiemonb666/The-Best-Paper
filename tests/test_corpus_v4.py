@@ -9,17 +9,20 @@ from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery
 def test_corpus_loads_curated_and_legacy_tiers_separately():
     corpus = ExemplarCorpus()
     stats = corpus.stats()
-    assert stats["by_tier"]["curated_v4"] == 45
+    assert stats["by_tier"]["curated_v4"] == 53
     assert stats["by_tier"]["legacy_v3_reading"] == 15
     assert stats["by_tier"]["legacy_v3_award"] == 45
-    assert stats["total"] == 105
+    assert stats["total"] == 113
 
-    # Verify latest 2025-2026 award winners are loaded cleanly and L01 is NOT overwritten by legacy_v3
+    # Verify latest 2025-2026 award winners AND Mount Rushmore landmarks are loaded cleanly
     l01 = corpus.get("L01")
     assert l01 is not None and l01.tier == "curated_v4" and "Succinct" in l01.title
     assert corpus.get("V3_L01") is not None and corpus.get("V3_L01").tier == "legacy_v3_award"
     for latest_id in ("L01", "L03", "L07", "L08", "L10", "L13", "L14", "L17", "L18", "L19"):
         rec = corpus.get(latest_id)
+        assert rec is not None and rec.status == "dual_verified"
+    for landmark_id in ("M01", "M02", "M03", "M05", "M06", "M08", "M09", "M13"):
+        rec = corpus.get(landmark_id)
         assert rec is not None and rec.status == "dual_verified"
 
     # Check primary-source provenance on ALL curated_v4 records

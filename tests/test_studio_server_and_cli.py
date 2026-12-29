@@ -117,10 +117,29 @@ def test_studio_fastapi_full_lifecycle_and_reload(tmp_path: Path):
     assert (exp_dir / "paperstudio_report.html").is_file()
     assert "\\eqref{eq:var}" in (exp_dir / "main.tex").read_text(encoding="utf-8")
 
-    # 8. Corpus search, latex_macros & blind probe via API
+    # 8. Corpus search, synthesis, citations, ChatGPT review brief/ZIP bundle & blind probe via API
     assert isinstance(st2.get("latex_macros"), dict)
     cs = client2.get("/api/corpus/search?tag=proxy_vs_real_metric").json()
     assert len(cs["hits"]) >= 1
+    syn = client2.get("/api/corpus/synthesis")
+    assert syn.status_code == 200
+    assert "dimensions" in syn.json() or len(syn.json()) > 0
+    cit_res = client2.get(f"/api/projects/{pid}/citations")
+    assert cit_res.status_code == 200
+    assert "entries" in cit_res.json()
+    md_res = client2.get(f"/api/projects/{pid}/review-brief.md")
+    assert md_res.status_code == 200
+    assert "Paper Studio" in md_res.text and "ChatGPT" in md_res.text
+    zip_res = client2.get(f"/api/projects/{pid}/review-bundle.zip")
+    assert zip_res.status_code == 200
+    import io
+    import zipfile as _zf
+    with _zf.ZipFile(io.BytesIO(zip_res.content)) as zf:
+        names = set(zf.namelist())
+        assert "REVIEW_FOR_CHATGPT_AND_PEERS.md" in names
+        assert "review_report.html" in names
+        assert "changes.diff" in names
+        assert "review_data.json" in names
     pr = client2.post(f"/api/projects/{pid}/probe", json={}).json()
     assert "P04_formula_mask.txt" in pr["probes"]
     assert Path(project_dir).is_dir()

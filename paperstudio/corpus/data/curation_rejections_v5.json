@@ -1,0 +1,112 @@
+[
+  {
+    "id": "M04",
+    "code": "M04_WGAN",
+    "title": "Wasserstein GAN",
+    "source_url": "https://arxiv.org/pdf/1701.07875",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v3 第 4 页 Example 1 将同一个均匀变量分别放在横坐标 0 与 θ 上。第 5 页图 1 让读者只看 θ 趋近零时曲线如何变化。非零位移下 KL 为无穷，JS 保持 log 2，Wasserstein 距离为 "
+  },
+  {
+    "id": "M07",
+    "code": "M07_Dropout",
+    "title": "Dropout: A Simple Way to Prevent Neural Networks from Overfitting",
+    "source_url": "https://jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf",
+    "pdf_sha256": "9c196ccbe6c6a595a1adba6cd030d35f7c2e548bbf5e7f1278b0109d8dd9ebaa",
+    "pdf_pages": 30,
+    "decision": "reject",
+    "reason": "已复核此前下载的 JMLR 原件。图示清楚，局部恒等式的适用范围在正文中却被扩大。这个问题正好发生在读者由图转向整网推理的关键一步，故维持 E43 的退选决定。",
+    "evidence": "第 2 页图 1 将同一张网删点断边，第 4 页借重组打破基因搭配来解释 co-adaptation。第 24 页坦陈同架构通常需 2–3 倍训练时间。但第 3 页图 2 的等式只保证固定激活经随机连接的期望贡献。正文把它推广到任意隐藏单元。取 m∼Bernoulli(1/2)，则 E[ReLU(m−1/2)]=1/4，而 ReLU(E[m]−1/2)=0。第 18–19 页图 11 比较 MNIST 分类错误率，无法证明预测分布相同。第 18 页图 10 还报告 100 和 500 个样本时没有改善。"
+  },
+  {
+    "id": "M10",
+    "code": "M10_ScalingLaws",
+    "title": "Scaling Laws for Neural Language Models",
+    "source_url": "https://arxiv.org/pdf/2001.08361",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v1 第 3 页图 1 的图注要求另两个资源没有卡住性能。第 5 页分别给出最优分配算力约八个、模型规模六个、数据量两个以上数量级的区间。若统一写成三条曲线都跨六个数量级，就抹去了读者最需要的外推边界。"
+  },
+  {
+    "id": "M11",
+    "code": "M11_RectifiedFlow",
+    "title": "Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow",
+    "source_url": "https://arxiv.org/pdf/2209.03003",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "OpenReview 的会议稿索引（https://openreview.net/pdf?id=gWxpdtQpiYV）可见第 2 页图 1 的说明。应比较初次学习和 reflow 后在同一步数下的样本。轨迹近直带来单步 Euler 的经验收益，不能由路径不交叉直接推出一次离散化必然精确。直接打开会议稿遇到浏览器验证。"
+  },
+  {
+    "id": "M12",
+    "code": "M12_DQN",
+    "title": "Playing Atari with Deep Reinforcement Learning",
+    "source_url": "https://arxiv.org/pdf/1312.5602",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "2013 年预印本第 5 页 Algorithm 1 先存转移再随机抽取，把“相邻样本相关”变成具体的抽样改动。第 6 页说明七款游戏共用算法和超参数。第 2 页图 1 只展示五款游戏，不能把截图数当作实验总数。本地 2015 年 Nature 论文是另一篇工作，不能代替本件。"
+  },
+  {
+    "id": "M14",
+    "code": "M14_MatrixCompletion",
+    "title": "Exact Matrix Completion via Convex Optimization",
+    "source_url": "https://arxiv.org/pdf/0805.4471",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v1 第 2 页用 Netflix 评分矩阵说明缺项的实际含义。第 3 页把秩一矩阵画到只剩右上角一个非零元素，漏采该格便与全零观测无法区分。这说明仅给秩不够，不能把特定的 incoherence 充分条件写成唯一可能的恢复条件。"
+  },
+  {
+    "id": "M15",
+    "code": "M15_FixedXKnockoffs",
+    "title": "Controlling the False Discovery Rate via Knockoffs",
+    "source_url": "https://arxiv.org/pdf/1404.5609",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v3 第 3 页给出线性高斯模型范围。第 7 页 Definition 2 的阈值分子多一个 1，紧接的 Theorem 2 才给 knockoff+ 的普通 FDR 控制。写作上应保留这个小差异。本地 E24 是后续的 model-X 工作，不能代替 Barber 与 Candès 这篇固定设计论文。"
+  },
+  {
+    "id": "M16",
+    "code": "M16_TSNE",
+    "title": "Visualizing Data using t-SNE",
+    "source_url": "https://www.jmlr.org/papers/volume9/vandermaaten08a/vandermaaten08a.pdf",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "JMLR 版 PDF 第 6 页 §3.2 先算半径 r 的球体积怎样随维数变化，解释为什么平面装不下高维空间的中距离邻居。第 7 页再把低维相似度换成一个自由度的 Student t 核。这个解释不能担保二维图上远处各簇的间距就是原空间的距离。"
+  },
+  {
+    "id": "M17",
+    "code": "M17_Distillation",
+    "title": "Distilling the Knowledge in a Neural Network",
+    "source_url": "https://arxiv.org/pdf/1503.02531",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v1 第 2 页用 BMW、垃圾车和胡萝卜区分两种都很罕见的错误。读者先看到只报最高概率类别会丢掉什么，第 2–3 页才把温度引入 softmax。例子解释相对概率的价值，不能充当类别混淆频率的实测报告。"
+  },
+  {
+    "id": "M18",
+    "code": "M18_SHAP",
+    "title": "A Unified Approach to Interpreting Model Predictions",
+    "source_url": "https://arxiv.org/pdf/1705.07874",
+    "pdf_sha256": null,
+    "pdf_pages": null,
+    "decision": "defer",
+    "reason": "本次无法下载原始 PDF，也未找到可核验的同版缓存。仅有公开文本线索，缺少字节级 SHA-256 和本地逐页引文验证，暂缓收录。",
+    "evidence": "arXiv v2 第 2 页先给六种方法找到共同的加性表示，第 4 页依次提出局部准确性、缺失性和一致性。Theorem 1 的唯一性限制在 Definition 1 的模型类内。共用一种表达形式不意味着六种算法都已满足三条性质。"
+  }
+]

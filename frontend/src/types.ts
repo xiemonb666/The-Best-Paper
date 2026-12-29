@@ -87,6 +87,7 @@ export interface Proposal {
   kind: ProposalKind;
   issue_dimension?: string;
   scientific_charm_hook?: string;
+  what_changed_summary?: string;
   category: string;
   severity: string;
   evidence_source: 'computed' | 'model' | 'author' | 'human';
@@ -257,6 +258,8 @@ export interface AnalysisArtifact {
     signature_analogy_or_paradox?: string;
     figure_audit_summary?: string;
     intro_pacing_diagnosis?: string;
+    promise_consistency_check?: string;
+    reviewer_objection_radar?: string[];
     reader_journey_summary: string;
     lunch_retell_three_sentences: string[];
     next_day_lab_question: string;
@@ -309,10 +312,55 @@ export interface ProjectSummary {
   updated_at: string;
 }
 
+export interface CitationEntryAudit {
+  key: string;
+  entry_type: string;
+  raw_title: string;
+  raw_authors: string;
+  raw_year: string;
+  raw_venue: string;
+  raw_doi: string;
+  raw_arxiv: string;
+  cited_in_body: boolean;
+  cite_count: number;
+  local_issues: string[];
+  verification_status:
+    | 'VERIFIED'
+    | 'METADATA_MISMATCH'
+    | 'SUSPECT_HALLUCINATION'
+    | 'UNVERIFIED_OFFLINE'
+    | 'LOOKUP_ERROR'
+    | 'UNDEFINED_KEY';
+  matched_source: string;
+  matched_title: string;
+  matched_authors: string;
+  matched_year: string;
+  matched_url: string;
+  title_similarity: number;
+  mismatches: string[];
+  explanation: string;
+}
+
+export interface CitationAuditReport {
+  mode: 'offline' | 'online';
+  total_bib_entries: number;
+  total_cited_keys: number;
+  undefined_keys: string[];
+  unused_keys: string[];
+  duplicate_keys: string[][];
+  verified_count: number;
+  mismatch_count: number;
+  suspect_hallucination_count: number;
+  unverified_count: number;
+  entries: CitationEntryAudit[];
+  warnings: string[];
+}
+
 export interface FullProjectPayload {
   state: ProjectState;
   metrics: Record<string, number | string>;
   analysis: AnalysisArtifact | null;
+  citation_audit?: CitationAuditReport | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {
     before: PdfPageRender[];

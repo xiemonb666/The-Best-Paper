@@ -158,7 +158,12 @@ class ExemplarCorpus:
             except Exception:
                 peer_verdicts = {}
 
-        for fname in ("exemplars_v4.json", "exemplars_codex_v4.json", "exemplars_latest_2025_2026.json"):
+        for fname in (
+            "exemplars_v4.json",
+            "exemplars_codex_v4.json",
+            "exemplars_latest_2025_2026.json",
+            "exemplars_landmarks_v5.json",
+        ):
             v4_path = self.data_dir / fname
             if not v4_path.is_file():
                 continue

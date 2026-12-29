@@ -56,13 +56,13 @@ def test_offline_diagnostics_and_pipeline_e2e(tmp_path: Path):
     assert any("防御" in c for c in cats)
     assert any("公式" in c for c in cats)
     dimensions = {f["issue_dimension"] for f in findings}
-    assert {"formula_intuition", "prose_clarity", "scientific_rigor"} <= dimensions
+    assert {"formula_clarity", "over_defense"} <= dimensions
     assert dimensions <= {
-        "curiosity_tension", "formula_intuition", "memory_anchor", "figure_visual",
-        "prose_clarity", "scientific_rigor", "keep_strength",
+        "curiosity_tension", "formula_clarity", "memory_anchor", "figure_visual",
+        "prose_clarity", "citation_rigor", "keep_strength", "over_defense", "repetition_bloat",
     }
     equation = next(f for f in findings if f["bottleneck_tag"] == "unmotivated_equation")
-    assert equation["issue_dimension"] == "formula_intuition"
+    assert equation["issue_dimension"] == "formula_clarity"
     assert equation["scientific_charm_hook"]
 
     pipe = PaperAnalysisPipeline()
@@ -252,6 +252,7 @@ def test_proposal_metadata_sqlite_round_trip_and_legacy_json(tmp_path: Path):
 def _formula_proposal() -> LLMProposalItem:
     return LLMProposalItem(
         id_hint="p1", node_id="n1", kind="replace", category="Equation motivation", severity="medium",
+        what_changed_summary="Ask about overlap first so the variance term answers a concrete question.",
         issue_dimension="formula_intuition", scientific_charm_hook="What if both batches are identical?",
         title="Motivate the variance formula", target_quote="We now derive the following key equation:",
         revised_text="How much does averaging help when the two batches overlap?", move_target_node_id="",
@@ -312,7 +313,7 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
             return schema(detected_paper_type="theory", detected_domain="optimization",
                           core_scientific_question=item.revised_text, claims=[], scientific_gaps=[])
         if task == "stage3_narrative":
-            assert prompt_version == "v4.3"
+            assert prompt_version == "v5.0"
             return schema(
                 reader_journey_summary="From overlap to variance.", bottleneck_tags=["unmotivated_equation"],
                 signature_analogy_or_paradox="Counting twice only models overlap, not optimization.",
@@ -325,8 +326,8 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
                 next_day_lab_question="", checkpoints=[], narrative_routes=[], good_paragraphs_to_keep=[],
             )
         if task == "stage5_proposals":
-            assert prompt_version == "v4.3" and "figure_visual" in prompt
-            assert "8 to 18" in prompt and kwargs["images"] == []
+            assert prompt_version == "v5.0" and "figure_visual" in prompt
+            assert "8 to 16" in prompt and kwargs["images"] == []
             return schema(proposals=[item.model_dump(exclude={"exemplar_ids"})])
         assert task.startswith("regen_")
         assert item.issue_dimension in prompt and item.scientific_charm_hook in prompt
@@ -393,3 +394,218 @@ def test_blind_probe_pairing_and_factual_first_enforcement(tmp_path: Path):
     scored = BlindEvaluator.score(review_dir)
     assert scored["by_evidence_channel"]["human"]["total_judgments"] == 1
     assert len(scored["hard_rule_violations"]) == 2
+
+
+def test_corpus_synthesis_counts_and_boundaries():
+    from paperstudio.corpus.synthesis import synthesize_corpus_principles
+
+    corpus = PaperAnalysisPipeline().corpus
+    result = synthesize_corpus_principles(corpus)
+    assert result == synthesize_corpus_principles()
+    assert result["total_exemplars"] == 53
+    assert len(result["dimensions"]) == 9
+    for item in result["dimensions"].values():
+        assert item["count"] == len(item["exemplar_ids"]) > 0
+        assert all(corpus.get(key).status == "dual_verified" for key in item["exemplar_ids"])
+        assert item["transferable_law"] and item["failure_boundary"]
+        for example in item["examples"]:
+            assert example["when_it_fails"] == corpus.get(example["id"]).when_it_fails
+    assert set(result["paper_type_adaptations"]) == {
+        "theory", "architecture", "mechanism", "empirical", "systems", "algorithm",
+    }
+    with patch.object(corpus, "list_all", return_value=[]):
+        empty = synthesize_corpus_principles(corpus)
+        assert empty["total_exemplars"] == 0 and not any(d["count"] for d in empty["dimensions"].values())
+
+
+def test_global_repetition_formula_and_related_work(tmp_path):
+    source = tmp_path / "paper.md"
+    words = ("Independent sampling keeps estimator variance low because every observation contributes fresh "
+             "information about the population distribution while shared batches introduce covariance between "
+             "gradient estimates and prevent averaging from removing correlated measurement noise completely.")
+    source.write_text("\n\n".join([
+        "## Introduction", words, *["irrelevant setup " * 18 for _ in range(10)],
+        "## Results", " ".join(reversed(words.split())), r"Let $m$ and $M$ vary.",
+        r"Here $\mathcal{M}$ is the feasible set.", r"Consider $x_{i_{j}}$ and $x_{a,b}^{(c,d)}$.",
+        r"Use $\tilde{\hat{x}}$.", r"Compare $a+b+c+d+e+f+g+h+i$.", r"Here $\sum_i\prod_j\int z$.",
+        "## Related Work", r"One \cite{a,b} and two \citep{c,d}.",
+        r"Unlike \cite{a,b}, we compare \cite{c,d}.",
+    ]), encoding="utf-8")
+    svc = PaperStudioService()
+    project = svc.open_project(source, project_dir=tmp_path / "test.paperproject")
+    nodes = svc.get_state(project.id).nodes
+    metrics = compute_document_metrics(nodes)
+    flags = detect_computed_findings(nodes, metrics=metrics)
+    assert metrics["overloaded_symbols"] == 1 and metrics["complex_formula_count"] == 4
+    assert metrics["repetition_pairs"] == 46
+    assert any(f["issue_dimension"] == "repetition_bloat" and nodes[1].id in f["why"] for f in flags)
+    assert sum(f["bottleneck_tag"] == "unify_prior_methods" for f in flags) == 1
+    assert all(f["matched_text"] in next(n.text for n in nodes if n.id == f["node_id"]) for f in flags)
+
+
+def test_table_veracity_placement_and_citation_anchors(tmp_path):
+    from paperstudio.citation import load_citation_audit
+
+    source = tmp_path / "main.tex"
+    source.write_text(r"""\documentclass{article}
+\begin{document}
+\section{Introduction}
+Table~\ref{tab:test} reports 95.3 percent accuracy.
+
+We compare \cite{unknown}.
+
+\section{Results}
+\begin{table}
+\begin{tabular}{lc}
+Method & Accuracy $\uparrow$ \\
+A & 90.2 \\
+B & $\mathbf{91.1}$ \\
+C & 94.2 \\
+\end{tabular}
+\caption{Results}\label{tab:test}
+\end{table}
+\end{document}""", encoding="utf-8")
+    svc = PaperStudioService()
+    project = svc.open_project(source, project_dir=tmp_path / "test.paperproject")
+    nodes = svc.get_state(project.id).nodes
+    flags = detect_computed_findings(nodes)
+    assert {"表格加粗值与极值不符", "表格比较条件待核对", "图表与首次引用位置脱节",
+            "正文与图表数值待核对"} <= {f["category"] for f in flags}
+    issue = next(f for f in flags if f["category"] == "表格比较条件待核对")
+    assert all(key in issue["why"] for key in ("单位", "标准差", "样本量", "基线"))
+    for n in nodes:
+        n.text = n.text.replace("95.3", "94.2").replace(r"\mathbf{91.1}", r"\textbf{95.0}")
+    assert not any(f["category"] in ("表格加粗值与极值不符", "正文与图表数值待核对")
+                   for f in detect_computed_findings(nodes))
+    result = PaperAnalysisPipeline().run(svc, project.id, AnalysisConfig())
+    assert result.pipeline_trace["peer_review_mode"] == "solo"
+    assert load_citation_audit(project.project_dir).undefined_keys == ["unknown"]
+    assert any(p.issue_dimension == "citation_rigor" and "unknown" in p.why_hard_to_read and not p.suggested_ops
+               for p in svc.get_state(project.id).proposals)
+
+
+def test_exhaustive_pipeline_preserves_tail_and_resolves_wave_dependencies(tmp_path):
+    source = tmp_path / "long.md"
+    source.write_text("\n\n".join([
+        "# Title", "## Introduction", "Early premise.", "long " * 850 + "END-OF-LONG-PARAGRAPH",
+        *(f"Observation number {i}." for i in range(21)), "## Method",
+        *(f"Mechanism number {i}." for i in range(21)), "## Appendix", r"Late premise. \cite{missing}",
+    ]), encoding="utf-8")
+    svc = PaperStudioService()
+    project = svc.open_project(source, project_dir=tmp_path / "review.paperproject")
+    nodes = svc.get_state(project.id).nodes
+    first = next(n for n in nodes if "Early premise" in n.text)
+    last = nodes[-1]
+    a = _formula_proposal().model_copy(update={"node_id": first.id, "target_quote": "Early premise.",
+                                              "id_hint": "W1-term", "revised_text": "Early premise clarified."})
+    duplicate = a.model_copy(update={"id_hint": "W2-alias"})
+    b = a.model_copy(update={"node_id": last.id, "target_quote": "Late premise.", "id_hint": "W2-use",
+                             "revised_text": "Late premise clarified.", "depends_on_id_hints": ["W1-term", "W2-alias"]})
+    digests = []
+    calls = []
+
+    def respond(provider, *, task, prompt, schema, **kwargs):
+        calls.append((provider.model, task))
+        if task == "stage2_claims":
+            assert "END-OF-LONG-PARAGRAPH" in prompt and "Late premise." in prompt
+            return schema(detected_paper_type="theory", detected_domain="optimization",
+                          core_scientific_question="Why?", claims=[], scientific_gaps=[])
+        if task == "stage6_semantic_audit":
+            assert provider.model == "reviewer" and "Late premise clarified." in prompt
+            return schema(overall_scientific_fidelity="needs_review", summary="Check scope.", items=[],
+                          peer_disagreements=["The appendix uses a narrower domain."])
+        assert "dual_verified" in prompt and "OFFLINE CITATION AUDIT" in prompt and "undefined_in_bib" in prompt
+        if task == "stage3_narrative":
+            return schema(reader_journey_summary="", signature_analogy_or_paradox="", figure_audit_summary="",
+                          intro_pacing_diagnosis="", lunch_retell_three_sentences=["a", "b", "c"],
+                          next_day_lab_question="", bottleneck_tags=[], checkpoints=[], narrative_routes=[],
+                          good_paragraphs_to_keep=[], reviewer_objection_radar=["Scope?"],
+                          promise_consistency_check="Title is broader than proof.")
+        digests.append(prompt.split("MANUSCRIPT NODES:\n")[-1])
+        assert "data veracity" in prompt and "truncated zeros" in prompt
+        if task == "stage5_wave_a":
+            return schema(proposals=[a], audited_node_ids=[n.id for n in nodes if f"[{n.id}]" in digests[-1]])
+        assert task == "stage5_wave_b" and "W1-term" in prompt
+        return schema(proposals=[duplicate, b])
+
+    cfg = AnalysisConfig(provider="ollama", model="primary", peer_provider="ollama", peer_model="reviewer",
+                         consent_granted=True, max_nodes_to_send=1)
+    assert cfg.analysis_depth == "exhaustive" and cfg.max_requests == 30
+    with patch.object(ProviderGateway, "run", side_effect=respond):
+        result = PaperAnalysisPipeline().run(svc, project.id, cfg)
+    assert len(calls) == 5 and calls[-1] == ("reviewer", "stage6_semantic_audit")
+    assert len(digests) == 2 and "END-OF-LONG-PARAGRAPH" in digests[0]
+    front, back = result.pipeline_trace["stage5_waves"]
+    assert front["reported_audited_node_ids"] == front["node_ids"] and not front["unconfirmed_node_ids"]
+    assert back["unconfirmed_node_ids"] == back["node_ids"] and any("未确认" in w for w in result.warnings)
+    assert all(sum(f"[{n.id}]" in d for d in digests) == 1 for n in nodes)
+    assert result.proposals_count == 3 and result.dependencies_count == 1
+    assert result.narrative.peer_review_mode == result.pipeline_trace["peer_review_mode"] == "dual_harness"
+    assert result.narrative.peer_disagreements == ["The appendix uses a narrower domain."]
+    assert result.narrative.reviewer_objection_radar == ["Scope?"]
+    assert result.narrative.promise_consistency_check == "Title is broader than proof."
+    assert {"stage5_wave_a", "stage5_wave_b"} <= {s["stage"] for s in result.pipeline_trace["stages"]}
+    svc.close_project(project.id)
+    svc.load_project(project.project_dir)
+    saved = svc.get_state(project.id)
+    assert all(p.what_changed_summary == a.what_changed_summary for p in saved.proposals[:2])
+    gap = saved.proposals[2]
+    assert gap.evidence_source == "computed" and gap.issue_dimension == "citation_rigor"
+    assert "missing" in gap.why_hard_to_read and not gap.suggested_ops
+    assert saved.dependencies[0].source_proposal_id == saved.proposals[1].id
+    assert saved.dependencies[0].target_proposal_id == saved.proposals[0].id
+    assert Proposal(issue_dimension="formula_intuition").issue_dimension == "formula_clarity"
+    assert Proposal().what_changed_summary == ""
+
+
+def test_wave_partition_and_scoped_images(tmp_path):
+    from paperstudio.editorial.pipeline import _review_waves
+
+    source = tmp_path / "draft.md"
+    source.write_text("# Title\n\nTest.", encoding="utf-8")
+    svc = PaperStudioService()
+    project = svc.open_project(source, project_dir=tmp_path / "test.paperproject")
+    state = svc.get_state(project.id)
+    nodes = [state.nodes[-1].model_copy(update={"id": str(i)}) for i in range(420)]
+    assert len(_review_waves(nodes[:42], True)) == 1
+    assert len(_review_waves(nodes, False)) == 2
+    assert len(_review_waves(nodes, True)) > 10
+    render = Path(project.project_dir) / "artifacts" / "render"
+    render.mkdir(parents=True, exist_ok=True)
+    for i, node in enumerate(nodes[:9], 1):
+        node.type = "figure"
+        node.anchor = node.anchor.model_copy(update={"pdf_page": i})
+        (render / f"before_p{i:03d}.png").write_bytes(PNG + bytes([i]))
+    waves = _review_waves(nodes, True)
+    assert [n.id for wave in waves for n in wave] == [n.id for n in nodes]
+    images = [_collect_figure_images(state, wave, scoped=True) for wave in waves]
+    assert max(map(len, images)) <= 4
+    assert [p.name for group in images for p in group] == [f"before_p{i:03d}.png" for i in range(1, 10)]
+
+
+def test_peer_gateway_consent_and_budget_are_mandatory(tmp_path):
+    source = tmp_path / "source.md"
+    source.write_text(SAMPLE_MD, encoding="utf-8")
+    svc = PaperStudioService()
+    project = svc.open_project(source, project_dir=tmp_path / "review.paperproject")
+    pipeline = PaperAnalysisPipeline()
+    cfg = AnalysisConfig(peer_provider="ollama", peer_model="peer-only", peer_api_key="peer-secret")
+    calls = []
+
+    async def generate(provider, prompt, schema, timeout, *, images=()):
+        assert provider.model == "peer-only" and schema["title"] == "LLMStage6SemanticAudit"
+        assert "peer-secret" not in prompt and "Adaptive Batch" in prompt
+        calls.append(provider.model)
+        return Reply('{"overall_scientific_fidelity":"high","summary":"No drift","items":[],"peer_disagreements":[]}')
+
+    with patch.object(OllamaProvider, "_generate", generate):
+        denied = pipeline.run(svc, project.id, cfg)
+        assert denied.narrative.peer_review_mode == "solo" and denied.narrative.semantic_audit is None
+        assert any("复核未完成" in w for w in denied.warnings) and not calls
+        capped = pipeline.run(svc, project.id, cfg.model_copy(update={"consent_granted": True, "max_requests": 0}))
+        assert capped.narrative.semantic_audit is None and not calls
+        assert any("request_limit" in w for w in capped.warnings)
+        approved = pipeline.run(svc, project.id, cfg.model_copy(update={"consent_granted": True}))
+        assert calls == ["peer-only"] and approved.narrative.peer_review_mode == "dual_harness"
+        assert approved.narrative.semantic_audit["summary"] == "No drift"
+        assert "peer-secret" not in approved.model_dump_json()

@@ -1,0 +1,612 @@
+[
+  {
+    "id": "M01",
+    "code": "M01_ResNet",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Deep Residual Learning for Image Recognition",
+    "authors": "Kaiming He, Xiangyu Zhang, Shaoqing Ren, Jian Sun",
+    "venue": "CVPR 2016",
+    "year": 2016,
+    "award_status": "No award claim",
+    "paper_types": [
+      "architecture",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "vision",
+      "optimization"
+    ],
+    "source_url": "https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf",
+    "pdf_sha256": "51b5de45eb0b558b19c3affe49503cff50cb170a32de602983d6e2ec286942a7",
+    "pdf_pages": 9,
+    "version_note": "CVF 公开会议版，印刷页 770–778。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "paradox_motivation",
+      "figure_before_formalism",
+      "equation_diff_against_baseline",
+      "honest_negative_result"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Residual Learning",
+        "Image Recognition"
+      ],
+      "promise_and_scope": "标题把学习对象 residual 放在方法名里，读完图 2 就能解释这个词。",
+      "qualifier_check": "for Image Recognition 给出了检验场景，深度本身没有充当性能承诺。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要首句把深度带来的训练困难摆在精度之前。",
+      "first_answer_position": "第二、三句先承诺让深网容易训练，再指定每组层要参照输入学习差值。",
+      "non_droppable_boundary": "训练更容易与测试更准确是两个判断。摘要的 can 给后者留下了实验条件。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页先承认深度曾带来进步，再把提问推进一步。梯度和初始化已足以让网络开始收敛，继续堆层还会出什么问题？",
+      "reader_prior_expectation": "把浅网的层照抄到深网，新增的层传回输入。既然旧解还在，最优训练误差至多持平。",
+      "turning_point": "图 1 左图偏偏让 56 层普通网络输给 20 层。此时读者需要解释优化器为什么没找到现成的解。第 2 页图 2 才把恒等通路直接画进网络。",
+      "verified_quote": "The deeper network has higher training error, and thus test error.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "pp. 2–3, §3.1–3.2, Eqs. (1)–(2)",
+      "pre_formula_question": "如果理想映射 H 恰好接近恒等，能否把已经知道的那一部分交给一条固定通路？",
+      "post_formula_insight": "先把目标改写成 F(x)=H(x)−x，再把计算写成 y=F(x,{Wᵢ})+x。读者令 F=0 即可验算旧解。维度改变时式 (2) 把裸 x 换成 Wₛx，指出这次验算的前提。"
+    },
+    "figure_craft": {
+      "key_location": "p. 1 Fig. 1, p. 2 Fig. 2, p. 8 Fig. 6",
+      "first_focal_point": "先看 CIFAR-10 左图的训练曲线，再看右图的测试曲线。下一页沿弧线从 x 直接走到加号，刚才在脑中构造的解变成手指能描出的路径。",
+      "if_removed": "只留测试图，过拟合就足以解释排序。没有图 6 右栏，读者又容易把这一路径误当成深度越大越好的保证。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "a solution by construction",
+      "phrase_page": 1,
+      "why_it_works": "construction 让读者亲自造出一个权重配置，随后才有资格对曲线感到意外。",
+      "rhythm_note": "先给可检查的存在性论证，再用实际训练结果打断它，最后把“存在”和“能找到”分开。"
+    },
+    "limitations_and_honesty": "第 7 页表 6 与第 8 页图 6 右栏给出另一种失败。1202 层残差网络训练误差低于 0.1%，测试误差却为 7.93%，高于 110 层的 6.43%。作者把过拟合作为可能解释。这里的训练表现已经和图 1 的退化不同。",
+    "transferable_move": "先让读者把旧解嵌入新模型，再把最可能推翻直觉的训练指标放在第一张图。用新公式中一个可手算的取值把旧解找回来。 Which setting of the new parameters reproduces the old predictor, and can training find it?",
+    "when_it_fails": "先检查模型族能否嵌套。降采样、通道变化或不可逆约束可能破坏恒等构造。即使构造成立，它也只比较可达最优值，不能推出有限步优化一定成功。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M02",
+    "code": "M02_Transformer",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Attention Is All You Need",
+    "authors": "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, Illia Polosukhin",
+    "venue": "NeurIPS 2017",
+    "year": 2017,
+    "award_status": "No award claim",
+    "paper_types": [
+      "architecture",
+      "algorithm",
+      "systems"
+    ],
+    "domains": [
+      "language",
+      "systems"
+    ],
+    "source_url": "https://papers.nips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
+    "pdf_sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
+    "pdf_pages": 11,
+    "version_note": "NeurIPS 2017 proceedings，正式版共 11 页。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "bottleneck_to_substitution",
+      "table_exposes_blind_spot",
+      "algebraic_simplification",
+      "clear_pipeline_diagram"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Attention",
+        "All You Need"
+      ],
+      "promise_and_scope": "All You Need 把读者的质疑集中到一个可查的问题上。删去循环和卷积后，位置间如何交换信息？",
+      "qualifier_check": "第 3 页架构图仍有前馈层、残差连接和位置编码。标题缩写了序列混合机制的选择。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要先把注意力放回旧模型，作为连接编码器和解码器的部件。",
+      "first_answer_position": "第三句把配角提升为序列交互的主角，并明确点名删去的两类结构。",
+      "non_droppable_boundary": "翻译质量、训练并行性和自回归生成速度要分别评价。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 2 页从 hₜ 依赖 hₜ₋₁ 写起。即使每步算得很快，一条样本内部仍有先后次序。",
+      "reader_prior_expectation": "用卷积可以并行，读者于是会问，为何还要换一种层？",
+      "turning_point": "第 6 页表 1 另开一列 maximum path length。两种能并行的层也可能需要不同层数才能让远端位置相遇。这一列让架构选择有了第二个判据。",
+      "verified_quote": "The fundamental constraint of sequential computation, however, remains.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "p. 4, Eq. (1) and footnote 4",
+      "pre_formula_question": "同样是点积，为什么键向量越长，越需要在 softmax 前除一个数？",
+      "post_formula_insight": "主式 softmax(QKᵀ/√dₖ)V 只保留打分、缩放、加权三步。脚注假设各分量独立、均值零、方差一，dₖ 个乘积之和方差为 dₖ，故除以标准差。正文用 suspect 标明梯度过小是解释性假设。"
+    },
+    "figure_craft": {
+      "key_location": "p. 4 Fig. 2, p. 6 Table 1",
+      "first_focal_point": "左图自下而上读单头，右图把左侧整条计算压成一块，叠放在多组投影和拼接之间。表 1 再横读自注意力一行，O(1) 的串行步数和最长路径紧挨 O(n²d) 的工作量。",
+      "if_removed": "如果只画多头，读者看不出缩放发生在归一化之前。如果省掉复杂度列，两个常数会被误读成总成本。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "We suspect that for large values",
+      "phrase_page": 4,
+      "why_it_works": "suspect 把可推算的方差与需要实测的训练效应分开，避免脚注替整套机制背书。",
+      "rhythm_note": "主文在点积之后只停一拍解释缩放，独立性假设和方差运算下沉到同页脚注，随后复用整个算子。"
+    },
+    "limitations_and_honesty": "第 6 页将 O(n²d) 和循环层 O(nd²) 比较，给出 n<d 的有利区间。限制邻域虽可缩减工作量，却拉长最远路径。第 3 页的解码器仍逐个生成输出。",
+    "transferable_move": "给每个竞争方案安排同一组量纲。把总工作量、必须顺序执行的步数和最远依赖路径分列，再用一张可嵌套的图说明关键算子如何复用。 How much work does a layer do, how much must run in sequence, and how far can a signal travel?",
+    "when_it_fails": "表中按层计算的路径长度不能替代端到端延迟测量。长上下文可能让二次项主导，相关或异方差的分量也会改变脚注的方差计算。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M03",
+    "code": "M03_GAN",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Generative Adversarial Nets",
+    "authors": "Ian J. Goodfellow, Jean Pouget-Abadie, Mehdi Mirza, Bing Xu, David Warde-Farley, Sherjil Ozair, Aaron Courville, Yoshua Bengio",
+    "venue": "NeurIPS 2014",
+    "year": 2014,
+    "award_status": "No award claim",
+    "paper_types": [
+      "generative",
+      "algorithm",
+      "theory"
+    ],
+    "domains": [
+      "generative",
+      "statistics"
+    ],
+    "source_url": "https://papers.nips.cc/paper_files/paper/2014/file/f033ed80deb0234979a61f95710dbe25-Paper.pdf",
+    "pdf_sha256": "331961622a2f6588c48a34ecddc6a3d052ffe8fcfba333f233d5f27b2da5565d",
+    "pdf_pages": 9,
+    "version_note": "NeurIPS 2014 proceedings，正式版共 9 页。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "memorability_anchor",
+      "piecewise_objective_intuition",
+      "figure_before_formalism",
+      "theory_to_architecture_bridge"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Generative",
+        "Adversarial Nets"
+      ],
+      "promise_and_scope": "两个修饰词分工明确。Generative 说最终想得到什么，Adversarial 说训练信号从哪里来。",
+      "qualifier_check": "读者要到第 3 页才知道两位参与者各自能改变哪些变量。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要第一句给 G 和 D 分派不同的工作，第二句改用对手失误来定义生成器的成功。",
+      "first_answer_position": "第三句把两项工作收束为同一场 minimax game。",
+      "non_droppable_boundary": "理想解的论断限定在任意函数的空间，有限网络的训练另有算法和困难。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页先谈深度生成模型难以处理的似然计算，再让造假者递出一张假币，让警察判断来源。读者先学会判一张样本。",
+      "reader_prior_expectation": "通常要为生成器写一条固定的评分规则。这里连裁判也在学习，裁判变强后造假者究竟沿什么方向改？",
+      "turning_point": "第 3 页把故事里的两个动词分别写到 min 和 max 下方。第 4 页图 1 让裁判先动一次，再冻结裁判观察生成器怎样搬动样本。",
+      "verified_quote": "The generative model can be thought of as analogous to a team of counterfeiters",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "p. 3 Eq. (1), p. 4 Proposition 1",
+      "pre_formula_question": "同一个分数怎样奖励识真、识假，又让生成器从中得到相反的信号？",
+      "post_formula_insight": "min_G max_D V(D,G)=E_{x∼p_data}[log D(x)]+E_{z∼p_z}[log(1−D(G(z)))]。沿 G 的出现位置读，只有第二项通过假样本回传。固定 G 后最优 D 是两密度之比 p_data/(p_data+p_g)，两者相等且为正处可直接读出 1/2。"
+    },
+    "figure_craft": {
+      "key_location": "p. 4 Fig. 1(a)–(d) and Algorithm 1",
+      "first_focal_point": "沿四格追同一条黑色点线。先看蓝色虚线逼近最优判别器，再看下方 z 到 x 的箭头改变间距，绿色实线随之移动。最后绿色与黑色重合，蓝线变平。",
+      "if_removed": "缺少下方箭头，曲线移动很容易被理解为直接改写密度。箭头告诉读者实际可调的是采样映射。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "without detection",
+      "phrase_page": 1,
+      "why_it_works": "这两个词给造假者一个可以操作的目标，警察的识别概率随后就有了方向。",
+      "rhythm_note": "叙事从一张假币切到两个期望，又退回四个可逐格核对的动作，最后才进入收敛论证。"
+    },
+    "limitations_and_honesty": "第 3 页紧跟式 (1) 坦陈，早期 D 很容易拒绝假样本，生成器的原损失会饱和。作者建议改用最大化 log D(G(z))。第 5 页的收敛论证依赖最优判别器和分布空间中的更新。",
+    "transferable_move": "先用角色说明谁观察什么、谁能改什么。把角色名直接写到极值符号下，再用相邻两格分别冻结一方，让读者看清一次更新。 Freeze the judge for one panel. Which way does a generated sample move under that fixed score?",
+    "when_it_fails": "有限容量、交替的梯度步与理想内层求优有距离。仅凭 D 输出 1/2 不能宣告成功，失去判别能力的常数分类器也会给出同样读数。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M05",
+    "code": "M05_RethinkingGeneralization",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Understanding Deep Learning Requires Rethinking Generalization",
+    "authors": "Chiyuan Zhang, Samy Bengio, Moritz Hardt, Benjamin Recht, Oriol Vinyals",
+    "venue": "ICLR 2017",
+    "year": 2017,
+    "award_status": "ICLR 2017 Best Paper Award (https://www.iclr.cc/archive/www/doku.php%3Fid%3Diclr2017%3Aschedule.html)",
+    "paper_types": [
+      "empirical",
+      "theory",
+      "mechanism"
+    ],
+    "domains": [
+      "vision",
+      "statistics",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1611.03530v2",
+    "pdf_sha256": "a71f1294a021cebc6939ec977fc073b6d7b4f183950eba761ec55364d30b729f",
+    "pdf_pages": 15,
+    "version_note": "arXiv:1611.03530v2，2017-02-26。ICLR 2017 日程列为 Best Paper Award。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "diagnostic_synthetic_task",
+      "challenging_prior_law",
+      "isolating_missing_variable",
+      "counterexample_design"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Deep Learning",
+        "Generalization"
+      ],
+      "promise_and_scope": "Requires Rethinking 预告一次解释危机。读者会带着自己的泛化解释去找它在哪个实验上失效。",
+      "qualifier_check": "标题提出重新思考的必要性，论文仍留下了为何真实标签能泛化的问题。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要先把巨大模型和很小的训练测试差距放在同一句中。",
+      "first_answer_position": "第二句列出模型族和正则化两个候选解释，随后报告它们在随机化实验中缺少区分力。",
+      "non_droppable_boundary": "实验针对某些解释的充分性，不能从中推出正则化无用。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页把模型规模和泛化差距放在一起，让熟悉容量理论的人先给出自己的解释。第 2 页只换训练标签，保留图像和网络。",
+      "reader_prior_expectation": "如果同一套训练方法只容许学到简单规律，完全随机的标签应该很难记住。",
+      "turning_point": "第 2 页先把结果单独成行，再把图 1 所示的 CIFAR-10 现象拆成零训练错误和接近随机猜测的测试表现。读者现在必须解释两个训练集为何同样可拟合，泛化却相差很大。",
+      "verified_quote": "when trained on a completely random labeling of the true data, neural networks achieve 0 training error.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "p. 5, §2.2, Eq. (1)",
+      "pre_formula_question": "刚才让网络追逐随机标签的操作，在熟悉的复杂度定义中对应哪一步？",
+      "post_formula_insight": "在 E_σ[sup_{h∈H} n⁻¹Σᵢσᵢh(xᵢ)] 里，先指随机符号 σ，再指可随符号选择函数的 sup。二分类若能匹配每组符号，平均相关就到 1。实验由此解释了为什么只看整个函数类的界可能很松。"
+    },
+    "figure_craft": {
+      "key_location": "p. 4 Fig. 1(a)–(c)",
+      "first_focal_point": "先看训练损失能否降下去，再看污染比例增加时要多等多久，最后沿同一污染比例读测试错误。图注交代训练错误为零，读者才可以把末图读成泛化差距。",
+      "if_removed": "单给完全打乱的端点，很难判断记忆是否要付出训练时间，也看不到部分污染怎样逐渐改变泛化。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "Randomization tests.",
+      "phrase_page": 2,
+      "why_it_works": "小标题用一个可复现的动作替代抽象争论。读者连网络都不用换就能想象这个检验。",
+      "rhythm_note": "先把二元反例说到极简，随后把开关变成连续的污染比例，最后才带回复杂度公式。"
+    },
+    "limitations_and_honesty": "第 5 页的 ImageNet 随机标签实验仅达到 95.20% 的训练 top-1 准确率，作者说明沿用了原超参数。零训练错误要限定在图 1 的 CIFAR-10 设置。第 2 页也承认显式正则化可以改善泛化。",
+    "transferable_move": "写下某个解释应当能区分的两个世界。只打乱目标关系，先确认模型在两边是否都能完成训练，再并列训练成本和留出集表现。 What should the proposed explanation predict if the images stay the same but their labels are randomized?",
+    "when_it_fails": "若输入里有完全相同的副本却被分配不同标签，确定性分类器本来就无法全部记住。反过来，记住若干次随机标注也不足以证明任意标注均可实现，更不能否定依赖实际学得解的界。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M06",
+    "code": "M06_LotteryTicket",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The Lottery Ticket Hypothesis: Finding Sparse, Trainable Neural Networks",
+    "authors": "Jonathan Frankle, Michael Carbin",
+    "venue": "ICLR 2019",
+    "year": 2019,
+    "award_status": "ICLR 2019 Best Paper Award (https://iclr.cc/Conferences/2019/Awards)",
+    "paper_types": [
+      "empirical",
+      "algorithm",
+      "mechanism"
+    ],
+    "domains": [
+      "vision",
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1803.03635v5",
+    "pdf_sha256": "e5fe9482538b6573b59382f058c6eaefd933a9941cf7c06baf5c7577c62f68ec",
+    "pdf_pages": 42,
+    "version_note": "arXiv:1803.03635v5，2019-03-04，含 ICLR 2019 发表页眉。会方列为 Best Paper Award。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "memorability_anchor",
+      "component_ablation_discipline",
+      "isolating_missing_variable",
+      "honest_negative_result"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Lottery Ticket Hypothesis",
+        "Sparse, Trainable Neural Networks"
+      ],
+      "promise_and_scope": "主标题给出能复述的比喻，副标题立刻要求中奖者同时满足稀疏和可训练两个条件。",
+      "qualifier_check": "Hypothesis 保留了检验空间。Finding 还提醒读者发现一张票需要代价。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要先给出一个已经成功的操作，训练完成后可以剪掉大量参数。",
+      "first_answer_position": "第二句把剪枝时间挪到起跑线，第三句提出原始初始化可能随同结构一起保留下来。",
+      "non_droppable_boundary": "保留训练结束时的权重与重置到最初抽到的权重回答不同问题。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页让读者面对剪枝留下的浪费。如果最后只用少数连接，为什么训练一开始还要负担整张网？",
+      "reader_prior_expectation": "只要知道哪些边会留下，照这张稀疏图重新抽权重就应该够了。",
+      "turning_point": "第 2 页将一张票定义为掩码和初值的配对。第 4 页保留同一掩码、只重抽权重。这个对照使比喻承担了可被推翻的预测。",
+      "verified_quote": "it can match the test accuracy of the original network after training for at most the same number of iterations.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "p. 2, The Lottery Ticket Hypothesis and formal statement",
+      "pre_formula_question": "若一张票只靠训练更久才追平，算不算赢？又怎样排除直接保留整网的平凡解？",
+      "post_formula_insight": "把 f(x;θ₀) 改成 f(x;m⊙θ₀)，给子网的迭代数和精度加撇号。j′≤j、a′≥a、‖m‖₀≪"
+    },
+    "figure_craft": {
+      "key_location": "p. 2 Fig. 1, pp. 4–5 Fig. 4",
+      "first_focal_point": "图 1 横轴朝右剩余权重越来越少。先读左边早停要几步，再读右边那一步能得多少测试精度。图 1 的虚线是随机稀疏网络，图 4 才有保留中奖掩码后重抽初值的比较。",
+      "if_removed": "把两个对照合并成一个 random，会让拓扑结构和初值重新混在一起。只报告准确率又会漏掉训练预算。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "winning tickets",
+      "phrase_page": 2,
+      "why_it_works": "中奖发生在初始化时，辨认出中奖者却在训练之后。两个时点的错位让读者记住实验为什么必须重置。",
+      "rhythm_note": "先给一句自然语言判据，随后让三个数学条件逐项兑现承诺，最后用剪枝和重置步骤告诉读者怎么寻找。"
+    },
+    "limitations_and_honesty": "第 2 页明确提到较深网络对学习率敏感，高学习率下需要 warmup。第 5 页图 4 的误差线取极值范围。找到掩码花费的稠密训练和重复剪枝也没有包含在 j′ 中。",
+    "transferable_move": "把比喻拆成可交换的部件。给每个成功条件配一个量，再做一次只替换其中一个部件的实验。图例逐字写清随机化的是结构还是初值。 Keep the mask, redraw the surviving weights, and measure both time to early stopping and accuracy at that point.",
+    "when_it_fails": "如果目标是减少端到端训练成本，就要另报找票的所有轮次和实际硬件耗时。存在一个能训练的子网，仍不能告诉用户如何在训练前便宜地找到它。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M08",
+    "code": "M08_Adam",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Adam: A Method for Stochastic Optimization",
+    "authors": "Diederik P. Kingma, Jimmy Lei Ba",
+    "venue": "ICLR 2015",
+    "year": 2015,
+    "award_status": "No award claim",
+    "paper_types": [
+      "algorithm",
+      "theory",
+      "empirical"
+    ],
+    "domains": [
+      "optimization",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/1412.6980v9",
+    "pdf_sha256": "eab9c73ae2ceda884b94830bda99312254bac4806f6c9f045cbab90721ecda31",
+    "pdf_pages": 15,
+    "version_note": "arXiv:1412.6980v9，2017-01-30，含 ICLR 2015 发表页眉。下载记录与本件均为 584641 字节。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "algorithm_before_after",
+      "algebraic_cancellation_twist",
+      "notation_alignment",
+      "unmotivated_equation"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Adam",
+        "Stochastic Optimization"
+      ],
+      "promise_and_scope": "短名便于引用，副标题给出任务。读者要在正文里从 adaptive moments 读懂算法。",
+      "qualifier_check": "A Method 留下与其他方法并列比较的余地。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要用低阶矩估计交代算法，再列计算、存储和缩放性质。",
+      "first_answer_position": "开篇就把每个参数的步长与一阶、二阶信息联系起来，下一页给出可直接实现的循环。",
+      "non_droppable_boundary": "尺度抵消的推导先令 ε=0。代码中的稳定项会改变这一性质。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页先摆出稀疏梯度和随时间变化的目标。第 2 页把记忆历史的成本压成两个与参数同形的向量，读者可以逐行跟算。",
+      "reader_prior_expectation": "从零开始看似最省事，可是第一步只收到新观测的 1−β 倍。β 越接近一，旧历史的缺席越显眼。",
+      "turning_point": "第 2 页算法框把两次除法摆在更新之前。第 3 页再展开其中一行，证明除数正好是已经积累的几何权重，读者由此能自己还原另一行。",
+      "verified_quote": "The good news is that this initialization bias can be easily counteracted",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "p. 2 Algorithm 1 and §2.1, p. 3 §3 Eqs. (1)–(4)",
+      "pre_formula_question": "两条移动平均为何要各除一次，而且除数还随 t 变？",
+      "post_formula_insight": "先按相同次序排 mₜ、vₜ 和各自的校正值。展开 vₜ 得 (1−β₂)Σᵢβ₂^(t−i)gᵢ²。二阶矩恒定时，期望中只剩共同因子 1−β₂ᵗ。再读更新比值，正的坐标缩放 c 在分子贡献 c，在分母贡献 √(c²)。"
+    },
+    "figure_craft": {
+      "key_location": "p. 2 Algorithm 1, p. 6 Fig. 1",
+      "first_focal_point": "算法框中一阶和二阶更新成对排放，读者只需找出 g 与 g² 的差别。图 1 左右换成 MNIST 图像和 IMDB 词袋特征，纵轴保留训练负对数似然，便于看出比较对象也能跟上。",
+      "if_removed": "若只给合并后的有效学习率，两个初始化偏差会藏在同一个系数里。只给终点则看不到稀疏特征上与 AdaGrad 接近的速度。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "at the expense of clarity",
+      "phrase_page": 2,
+      "why_it_works": "作者直接点明重排运算的阅读代价，给读者一个优先学习较长写法的理由。",
+      "rhythm_note": "算法先按概念分行，正文才给实现时的短写法。推导只展开二阶矩，避免把同一个几何级数写两次。"
+    },
+    "limitations_and_honesty": "第 3 页式 (4) 留下非平稳余项 ζ，只有二阶矩平稳时才自动消失。第 6 页讨论图 1 时明说 Adam 与 AdaGrad 收敛一样快。图中是训练目标，无法据此排出测试性能的顺序。",
+    "transferable_move": "先写一版能让两条递推逐行对齐的算法，再用第一步手算暴露初始化偏差。把省运算的重排放在读者已经看懂变量之后。 Start with one nonzero gradient. How much weight has each moving average actually received after one step?",
+    "when_it_fails": "当 ε 与 √v̂ 同量级时，c m̂/(c√v̂+ε) 仍依赖 c。快速漂移的梯度也会留下 ζ。校正累计权重不能保证估计正好等于当前分布的矩。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M09",
+    "code": "M09_BatchNorm",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+    "authors": "Sergey Ioffe, Christian Szegedy",
+    "venue": "ICML 2015",
+    "year": 2015,
+    "award_status": "No award claim",
+    "paper_types": [
+      "algorithm",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "optimization",
+      "vision"
+    ],
+    "source_url": "https://proceedings.mlr.press/v37/ioffe15.pdf",
+    "pdf_sha256": "f2eb20b4e97409aef516a6506ea76c7c051860eeded3006a6d9687c364847b27",
+    "pdf_pages": 9,
+    "version_note": "PMLR 37 正式会议版。后续机制研究仅用于迁移警示。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "component_ablation_discipline",
+      "proxy_vs_real_metric",
+      "concept_reduction",
+      "unmotivated_equation"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Batch Normalization",
+        "Internal Covariate Shift"
+      ],
+      "promise_and_scope": "冒号前给出可实施的操作，后半截同时押上训练加速和原因。这个 by 值得单独检查。",
+      "qualifier_check": "达到同一精度所需的步数可直接测量。解释为何加速还需要能区分机制的干预。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "摘要先让读者站到某个中间层的位置，观察前层参数改变后输入跟着移动。",
+      "first_answer_position": "作者给现象命名，随后把归一化放入模型，并指定用每个训练批次计算统计量。",
+      "non_droppable_boundary": "摘要的 14 倍对应给定精度的训练步数，不能直接换算为相同倍数的墙钟加速。"
+    },
+    "intro_arc": {
+      "opening_hook": "第 1 页把深网暂时截成 F₂(F₁(u,Θ₁),Θ₂)。对下游 F₂ 来说，上游每次更新都相当于换了一批输入的生成方式。",
+      "reader_prior_expectation": "若输入分布在动，把它固定就好。可强行标准化会不会连网络需要表达的尺度与偏置也一起抹去？",
+      "turning_point": "第 3 页先缩小任务，从联合白化退到逐维标准化，再交还两个可学习参数。读者此时知道第 4 页算法最后一行为什么必须存在。",
+      "verified_quote": "Then, Θ2 does not have to readjust to compensate for the change in the distribution of x.",
+      "quote_page": 2
+    },
+    "formula_craft": {
+      "key_location": "pp. 3–4, §3 and Algorithm 1",
+      "pre_formula_question": "一个标量该参照哪一组样本，标准化以后谁来决定它进入非线性区间的位置？",
+      "post_formula_insight": "框内连续四行动作是求批均值、求批方差、标准化、缩放平移。最后写 yᵢ=γx̂ᵢ+β，输出与内部量各占一个符号。固定统计量时令 γ=√(σ²+ε)、β=μ，读者可以把变换还原成恒等。"
+    },
+    "figure_craft": {
+      "key_location": "p. 6 Fig. 1, p. 7 Figs. 2–3",
+      "first_focal_point": "图 1(a) 画测试精度，(b)(c) 并列同一类 sigmoid 输入的第 15、50、85 百分位。到图 3，读者可以竖着读达到 72.2% 的步数，再横着查各模型的最高精度。",
+      "if_removed": "删掉固定门槛那列，较快到达旧成绩和最终能超过旧成绩就容易混作同一种改进。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "scale and shift",
+      "phrase_page": 4,
+      "why_it_works": "四个行尾注释里，最后一条让人看到网络仍可选择尺度和中心。",
+      "rhythm_note": "先用两层网络引出问题，再把整个变换收在一个标量和一个批次内，最后另列推理阶段的处理。"
+    },
+    "limitations_and_honesty": "第 7 页图 3 中 Inception 与 BN-Baseline 达到 72.2% 分别用 31.0 和 13.3 百万步。BN-x5 用 2.1 百万步，同时提高学习率并采用 §4.2.1 的其他改动，包括移除 Dropout。后一个差距不能全部归给单独插入 BN。",
+    "transferable_move": "先画一张性能图，再给一张机制代理量的图。把只改变一个因素的行放在联合调参之前，给每个倍率写明分母和停止条件。 How many steps does normalization alone save at the same target accuracy, before the learning rate changes?",
+    "when_it_fails": "分位数更平稳和训练更快同时出现，无法识别前者是否导致后者。Santurkar et al. 在 How Does Batch Normalization Help Optimization?（NeurIPS 2018, §2, https://papers.nips.cc/paper/7515-how-does-batch-normalization-help-optimization.pdf）通过人为扰动分布挑战了 internal covariate shift 解释。迁移时应把该解释作为待检验假说。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  },
+  {
+    "id": "M13",
+    "code": "M13_ShannonCommunication",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "A Mathematical Theory of Communication",
+    "authors": "Claude E. Shannon",
+    "venue": "Bell System Technical Journal 1948",
+    "year": 1948,
+    "award_status": "No award claim",
+    "paper_types": [
+      "theory"
+    ],
+    "domains": [
+      "information_theory",
+      "probability",
+      "mathematics"
+    ],
+    "source_url": "https://people.tamu.edu/~jml/entropy.pdf",
+    "pdf_sha256": "6e4e3411984f3edf99dbfe8b941cb5e8a321379ff0cae6ae5c1f592ad8882ca8",
+    "pdf_pages": 55,
+    "version_note": "Bell System Technical Journal 27，1948 年 7 月和 10 月两部分。Texas A&M 保存的勘误合印版。复核此前下载的原始 PDF，首页计为第 1 页。",
+    "bottleneck_tags": [
+      "unmotivated_definition",
+      "concrete_example_opening",
+      "quiet_theoretical_clarity",
+      "clear_pipeline_diagram",
+      "proof_intuition_sketch"
+    ],
+    "title_dissection": {
+      "core_objects": [
+        "Mathematical Theory",
+        "Communication"
+      ],
+      "promise_and_scope": "A Mathematical Theory 给一个宽泛词划出可度量的切面。开篇随即说明工程系统得完成什么。",
+      "qualifier_check": "这里的信息量刻画选择的不确定性。消息对听者的意义和价值不在这个量的定义里。"
+    },
+    "abstract_anatomy": {
+      "opening_role": "该合印版直接进入 Introduction。首段交代已有技术、噪声和消息统计结构，把读者带到系统设计者的位置。",
+      "first_answer_position": "第 1 页第二段给出异地复现消息的任务，随后从可能消息的集合引出等概率计数和对数。",
+      "non_droppable_boundary": "先谈等概率选择，第 10 页再放开概率。不能把 log n 直接套到任意 n 个结果上。"
+    },
+    "intro_arc": {
+      "opening_hook": "发送者已经知道这次要发什么，工程师设计系统时却还不知道。第 1 页把时间拨回选择发生之前，读者于是必须考虑所有可能的消息。",
+      "reader_prior_expectation": "若选项等可能，数一数有多少种就够了。可同样三种结果，概率极偏与均匀时的选择难度显然不同。",
+      "turning_point": "第 10 页图 6 把一次三选改画成两次二选。要求两种组织方式算出同一个量，就能先确定第二次选择该乘的权重，随后再读定理 2 的一般形式。",
+      "verified_quote": "These semantic aspects of communication are irrelevant to the engineering problem.",
+      "quote_page": 1
+    },
+    "formula_craft": {
+      "key_location": "pp. 10–11, §6, Theorem 2 and Appendix 2",
+      "pre_formula_question": "如果第二道选择只有一半机会发生，计算总不确定性时怎么计入它？",
+      "post_formula_insight": "先算 H(1/2,1/3,1/6)=H(1/2,1/2)+(1/2)H(2/3,1/3)。乘数直接来自树上抵达第二个分叉的概率。再合并概率连续性、等概率时随选项数递增、分组加权三条条件，得到 H=−KΣᵢpᵢ log pᵢ，K>0 只定单位。"
+    },
+    "figure_craft": {
+      "key_location": "p. 2 Fig. 1, p. 10 Fig. 6",
+      "first_focal_point": "图 1 两端都标 message，中段改标 signal 和 received signal，噪声从下方进入信道。图 6 则让读者沿两条边相乘，核对 1/2×2/3=1/3，终点概率没变。",
+      "if_removed": "第一张图使消息和波形分家。第二张图给加权和里的系数一个可指认的位置，否则分组公理容易看成专为对数凑出的条件。"
+    },
+    "diction_and_rhythm": {
+      "key_phrase": "this second choice only occurs half the time",
+      "phrase_page": 10,
+      "why_it_works": "这几个词把式子前的 1/2 读成事件发生频率。读者可以先说出这句话，再补上系数。",
+      "rhythm_note": "正文先问如何度量选择，列条件、画树、代数验算，跨页才揭示通式。证明留到附录，定理之后立刻讨论它能说明多少。"
+    },
+    "limitations_and_honesty": "第 11 页在唯一性定理之后立即降低这一定理的论证地位。作者说明理论的展开并不依赖这套公理化证明，定义的价值还要由它带来的推论检验。唯一性也只到一个正常数因子为止。",
+    "transferable_move": "先让读者对同一个随机过程做两次记账。保持叶子概率不变，改变选择的分组，用必须一致的结果逼出一个系数，再给一般定理和剩余自由度。 Draw two trees with the same leaf probabilities. How often does a message reach the second fork?",
+    "when_it_fails": "若问题关心误判代价、语义或效用，保持结果概率相同未必保持任务价值。若不接受分组加权这条要求，也不能用定理 2 排除其他不确定性度量。",
+    "review_provenance": {
+      "primary_reader": "codex",
+      "primary_checked_at": "2026-12-30",
+      "peer_reviewer": "antigravity",
+      "peer_review_applied": true,
+      "peer_checked_at": "2026-12-30"
+    }
+  }
+]

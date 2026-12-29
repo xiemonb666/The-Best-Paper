@@ -1,83 +1,147 @@
 import type { Proposal } from '../types';
 
-export type FrameTone = 'red' | 'blue' | 'violet' | 'green' | 'amber' | 'muted';
+export type LeftFrameTone =
+  | 'crimson'
+  | 'orange'
+  | 'violet'
+  | 'blue'
+  | 'rose'
+  | 'amber'
+  | 'teal'
+  | 'rust'
+  | 'green'
+  | 'muted';
+
+export type RightOutcomeTone = 'emerald' | 'sage' | 'gap_dashed' | 'muted';
+
+/** Backward-compatible alias */
+export type FrameTone = LeftFrameTone;
 
 export type CanonicalDimension =
   | 'curiosity_tension'
-  | 'formula_intuition'
-  | 'memory_anchor'
+  | 'formula_clarity'
   | 'figure_visual'
+  | 'memory_anchor'
+  | 'over_defense'
+  | 'repetition_bloat'
   | 'prose_clarity'
-  | 'scientific_rigor'
+  | 'citation_rigor'
   | 'keep_strength';
 
 export interface IssueMeta {
   dimension: CanonicalDimension;
-  label: string;       // Full clear human label, e.g. "科学趣味与好奇心"
-  shortLabel: string;  // Concise tag for hover header / card, e.g. "好奇心张力"
-  subtitle: string;    // Plain-language explanation of what this category addresses
-  tone: FrameTone;     // Subtle editorial frame accent
+  label: string;       // Full human label
+  shortLabel: string;  // Concise pill/filter label
+  subtitle: string;    // Plain-language explanation
+  tone: LeftFrameTone; // Left PDF (Original) diagnostic frame color
+  outcomeGainLabel: string; // Concise gain label for Right PDF (Revised)
 }
 
-const DIMENSION_META: Record<CanonicalDimension, IssueMeta> = {
+export interface RightOutcomeMeta {
+  tone: RightOutcomeTone;
+  badgeText: string;
+  heading: string;
+}
+
+export const ALL_DIMENSIONS: CanonicalDimension[] = [
+  'curiosity_tension',
+  'formula_clarity',
+  'figure_visual',
+  'memory_anchor',
+  'over_defense',
+  'repetition_bloat',
+  'prose_clarity',
+  'citation_rigor',
+  'keep_strength',
+];
+
+export const DIMENSION_META: Record<CanonicalDimension, IssueMeta> = {
   curiosity_tension: {
     dimension: 'curiosity_tension',
-    label: '科学趣味与好奇心',
-    shortLabel: '好奇心张力',
-    subtitle: '把藏在文中的反直觉冲突与真实科学悬念推到台前，让同行忍不住往下读',
-    tone: 'red',
+    label: '科学趣味与悬念',
+    shortLabel: '好奇心悬念',
+    subtitle: '把藏在文中的 ResNet 式反直觉冲突或真实追问推到台前，缩短拖沓铺垫',
+    tone: 'crimson',
+    outcomeGainLabel: '增强悬念与追问感',
   },
-  formula_intuition: {
-    dimension: 'formula_intuition',
-    label: '公式直觉与落位',
-    shortLabel: '公式与直觉',
-    subtitle: '先唤起读者的疑问再落公式或定义，让读者觉得作者正好回答了自己刚想问的问题',
-    tone: 'red',
-  },
-  memory_anchor: {
-    dimension: 'memory_anchor',
-    label: '科学记忆点与类比',
-    shortLabel: '类比与记忆点',
-    subtitle: '提炼类似 GAN 假钞团伙与警察的精准心智画面或反例，并标明类比边界',
-    tone: 'blue',
+  formula_clarity: {
+    dimension: 'formula_clarity',
+    label: '公式主次与符号',
+    shortLabel: '公式主次',
+    subtitle: '简化冗余符号与重度嵌套上下标，突出公式主项并补足式前动机与式后直觉',
+    tone: 'orange',
+    outcomeGainLabel: '明晰公式主次与直觉',
   },
   figure_visual: {
     dimension: 'figure_visual',
-    label: '配图与视觉叙事',
-    shortLabel: '配图与图注',
-    subtitle: '检查配图/表格的视觉主次、脱离正文图注自洽性、符号一致与数据可追溯',
+    label: '配图合理性与视觉',
+    shortLabel: '配图与图表',
+    subtitle: '评估图表存在必要性、出现位置是否合理、视觉主次、脱离正文图注自洽与数据可追溯',
     tone: 'violet',
+    outcomeGainLabel: '强化图表叙事与自洽性',
+  },
+  memory_anchor: {
+    dimension: 'memory_anchor',
+    label: '类比与科学记忆点',
+    shortLabel: '类比与记忆',
+    subtitle: '提炼类似 GAN 假钞团伙与警察的精准心智画面或反例（并严守类比失效边界）',
+    tone: 'blue',
+    outcomeGainLabel: '建立长久科学记忆点',
+  },
+  over_defense: {
+    dimension: 'over_defense',
+    label: '过度表达与过度防御',
+    shortLabel: '过度表达',
+    subtitle: '剔除无对照空泛吹捧（novel/SOTA）与防御性免责套话，回归克制有力的学术腔调',
+    tone: 'rose',
+    outcomeGainLabel: '去防御/去浮夸腔调',
+  },
+  repetition_bloat: {
+    dimension: 'repetition_bloat',
+    label: '反复重复与冗余',
+    shortLabel: '反复冗余',
+    subtitle: '消除前文解释一遍后文又重复解释的啰嗦段落与机械过渡，加快阅读节奏',
+    tone: 'amber',
+    outcomeGainLabel: '消除重复、收紧节奏',
   },
   prose_clarity: {
     dimension: 'prose_clarity',
-    label: '表达优化与节奏',
-    shortLabel: '表达优化',
-    subtitle: '疏通长难句、消除术语堆砌与防御性空话，让段落衔接更顺滑耐读',
-    tone: 'blue',
+    label: '表达流畅与结构衔接',
+    shortLabel: '表达衔接',
+    subtitle: '疏通超长难句、消除术语堆积与段落断层，优化相关工作主轴对比',
+    tone: 'teal',
+    outcomeGainLabel: '提升行文流畅与衔接',
   },
-  scientific_rigor: {
-    dimension: 'scientific_rigor',
-    label: '科学严谨与缺口',
-    shortLabel: '科学缺口',
-    subtitle: '厘清量词/适用边界或诚实指出缺失的证明与实验，绝不靠包装掩盖问题',
-    tone: 'amber',
+  citation_rigor: {
+    dimension: 'citation_rigor',
+    label: '引用核查与科学严谨',
+    shortLabel: '引用与严谨',
+    subtitle: '核查疑似幻觉引用/元数据偏差、量词边界与缺失的实验或证明缺口',
+    tone: 'rust',
+    outcomeGainLabel: '校准严谨边界与引用',
   },
   keep_strength: {
     dimension: 'keep_strength',
-    label: '原文已佳 · 建议保留',
-    shortLabel: '原文已佳',
-    subtitle: '这段原本就写得具体有力，保留原貌、避免过度修改',
+    label: '原文佳段 · 建议保留',
+    shortLabel: '原文佳段',
+    subtitle: '全文点评中已具顶级清晰度与说服力的段落或图表，保留原貌、避免过度修改',
     tone: 'green',
+    outcomeGainLabel: '原文已佳 · 完整保留',
   },
 };
 
-/** Classify any proposal (new canonical `issue_dimension` or legacy free-text `category`) into clean human taxonomy. */
+const LEGACY_DIMENSION_MAP: Record<string, CanonicalDimension> = {
+  formula_intuition: 'formula_clarity',
+  scientific_rigor: 'citation_rigor',
+};
+
+/** Classify any proposal (v5 canonical, v4.2/v4.3 legacy, or free-text) into the 9-color Left diagnostic taxonomy. */
 export function classifyProposal(p: Proposal): IssueMeta {
-  const rawDim = (p.issue_dimension || '').trim() as CanonicalDimension;
-  if (rawDim && rawDim in DIMENSION_META) {
-    const base = DIMENSION_META[rawDim];
+  const raw = (p.issue_dimension || '').trim();
+  const mapped = LEGACY_DIMENSION_MAP[raw] ?? (raw as CanonicalDimension);
+  if (mapped && mapped in DIMENSION_META) {
+    const base = DIMENSION_META[mapped];
     if (p.status === 'reject') return { ...base, tone: 'muted' };
-    if (p.status === 'accept' || p.status === 'custom') return { ...base, tone: 'green' };
     return base;
   }
 
@@ -87,46 +151,62 @@ export function classifyProposal(p: Proposal): IssueMeta {
   if (p.kind === 'keep') {
     dim = 'keep_strength';
   } else if (p.kind === 'scientific_gap') {
-    dim = 'scientific_rigor';
-  } else if (
-    /(配图|图注|图表|视觉|示意|tikz|figure|caption|table|diagram|plot|legend|visual|chart)/.test(hay)
-  ) {
+    dim = 'citation_rigor';
+  } else if (/(引用|文献|幻觉|bibtex|\\cite|citation|reference|hallucinat)/.test(hay)) {
+    dim = 'citation_rigor';
+  } else if (/(配图|图注|图表|视觉|示意|tikz|figure|caption|table|diagram|plot|legend|visual|chart)/.test(hay)) {
     dim = 'figure_visual';
+  } else if (/(重复|反复|啰嗦|冗余|过长|冗长|repetition|redundant|repeat|bloat)/.test(hay)) {
+    dim = 'repetition_bloat';
+  } else if (/(过度防御|过度表达|防御|空泛|吹捧|浮夸|hedg|defensive|overclaim|hype|superlative|novel|sota)/.test(hay)) {
+    dim = 'over_defense';
   } else if (
-    /(公式|方程|定理|引理|定义|符号|不变量|equation|formula|symbol|notation|theorem|lemma|definition|matrix)/.test(hay)
+    /(公式|方程|定理|引理|定义|符号|不变量|主次|上下标|equation|formula|symbol|notation|theorem|lemma|definition|matrix)/.test(hay)
   ) {
-    dim = 'formula_intuition';
+    dim = 'formula_clarity';
   } else if (
-    /(反例|类比|例子|比喻|画面|记忆|故事|环|counterexample|analogy|mental image|example|ring)/.test(hay)
+    /(反例|类比|例子|比喻|画面|记忆|故事|环|假钞|counterexample|analogy|mental image|example|ring)/.test(hay)
   ) {
     dim = 'memory_anchor';
   } else if (
-    /(悬念|好奇|反直觉|悖论|冲突|预期|缺口|动机|引言|开篇|摘要|paradox|curiosity|hook|opening|tension|expectation)/.test(
-      hay,
-    )
+    /(悬念|好奇|反直觉|悖论|冲突|预期|缺口|动机|引言|开篇|摘要|paradox|curiosity|hook|opening|tension|expectation)/.test(hay)
   ) {
     dim = 'curiosity_tension';
   } else if (
     /(量词|边界|局限|负结果|严谨|范围|证明|quantifier|boundary|limitation|proof|rigor|claim|scope)/.test(hay)
   ) {
-    dim = 'scientific_rigor';
+    dim = 'citation_rigor';
   } else {
     dim = 'prose_clarity';
   }
 
   const base = DIMENSION_META[dim];
   if (p.status === 'reject') return { ...base, tone: 'muted' };
-  if (p.status === 'accept' || p.status === 'custom') return { ...base, tone: 'green' };
-  if (dim === 'prose_clarity' && (p.severity === 'high' || p.guard_status === 'BLOCK')) {
-    return { ...base, tone: 'red' };
-  }
   return base;
+}
+
+/** Distinct Right-PDF (Revised) outcome styling — NEVER reuses the Left-PDF problem color! */
+export function getRightSideOutcome(p: Proposal): RightOutcomeMeta {
+  const meta = classifyProposal(p);
+  if (p.kind === 'keep') {
+    return { tone: 'sage', badgeText: '佳段保留', heading: '原文已佳 · 保持原貌' };
+  }
+  if (p.kind === 'scientific_gap') {
+    return { tone: 'gap_dashed', badgeText: '待补证据', heading: '科学/引用缺口 · 未擅自改写' };
+  }
+  if (p.status === 'reject') {
+    return { tone: 'muted', badgeText: '保留原文', heading: '已标记保留原文' };
+  }
+  return {
+    tone: 'emerald',
+    badgeText: '已优化',
+    heading: `改后强化 · ${meta.outcomeGainLabel}`,
+  };
 }
 
 /**
  * Collapse raw line-level PDF rects into sleek OUTER BOUNDING BOXES (one frame per contiguous passage block,
- * never line-by-line jail bars!). Column-aware: if a passage wraps from left column to right column on a
- * two-column paper, produces one crisp outer box per column instead of stretching across the page gutter.
+ * never line-by-line jail bars!). Column-aware for two-column papers.
  */
 export function buildOuterPassageFrames(rects: number[][]): number[][] {
   if (!rects || rects.length === 0) return [];
@@ -134,7 +214,6 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
   const valid = rects.filter((r) => r.length >= 4 && r[2] > r[0] && r[3] > r[1]);
   if (valid.length === 0) return [];
 
-  // Detect true two-column wrap (no rect crossing center gutter, pieces strictly on left & strictly on right)
   const crossesCenter = valid.some((r) => r[0] < 0.45 && r[2] > 0.55);
   const leftCol = valid.filter((r) => r[2] <= 0.53);
   const rightCol = valid.filter((r) => r[0] >= 0.47);
@@ -146,7 +225,6 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
   const out: number[][] = [];
   const PAD_X = 0.007;
   const PAD_Y = 0.0045;
-  // Only split vertically if two fragments are separated by a large gap (~5+ blank lines)
   const MAX_CONTIGUOUS_VGAP = 0.055;
 
   for (const group of colGroups) {

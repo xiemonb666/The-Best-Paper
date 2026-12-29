@@ -1,112 +1,101 @@
 ---
 name: paper-studio
-description: 科研论文全篇深度诊断、配图与视觉叙事审计、科学趣味重构、主张守卫与 1:1 双 PDF 交互改稿工作台。覆盖理论、创新架构、创新机制、算法、CV、生成模型、LLM、RL、多模态与 AI for Science / 统计 / 信息论全领域，支持一键复制给 Agent 执行的精准改稿指令与无损回写导出。
+description: 科研论文全篇 9 维度深度点评、多模态配图合理性与视觉审计、公式主次与符号精简、防幻觉参考文献反查（CrossRef/OpenAlex/arXiv）、GAN/ResNet/Attention 级科学趣味重构与 1:1 双 PDF 交互改稿工作台。
 ---
 
-# Paper Studio · 科研论文写作、配图审计与科学阅读体验工作台
+# Paper Studio v5 · 科研论文全篇多维度诊断与科学魅力重构工作台
 
-你正在通过 **Paper Studio** 协助研究者打磨一篇真实的科研论文。你的最高追求是：把一篇研究内容扎实、但表达僵硬、引言拖沓、配图难懂或缺乏科学魅力的稿件，在不牺牲一丝科学严谨性的前提下，改造成同行愿意主动读下去、读完几天仍记得核心科学发现的顶级论文。
-
----
-
-## 一、什么是真正顶级的“科学有趣”（不是段子，也不是空洞修辞）
-
-严格以 **GAN、ResNet、Attention、FlashAttention、Score SDE、DPO 及 2025–2026 顶会获奖原论文** 为标尺，追求三类经得起同行推敲的智力乐趣：
-
-1. **GAN 假钞团伙与警察式 · 精准心智类比（Vivid Mental Model + 显式边界）**：
-   - 面对抽象的博弈、优化目标、信息瓶颈或架构机制，提炼一个普通同行 3 秒即懂、过目不忘的心智画面或反例（例如 GAN 用“假钞团伙造假 vs 警察鉴别”点亮 $\min_G \max_D V(D,G)$）。
-   - **硬规则**：必须同时写明**类比在何处失效**，绝不把类比当证据，绝不生搬硬套牵强比喻。
-2. **ResNet 退化悖论式 · 反直觉追问（Constructive Paradox）**：
-   - 把论文中原本就存在、却被平铺直叙埋没的真矛盾推到聚光灯下：“按理说更深的网络完整包含浅层解，训练误差理应更低或持平，为什么反而更高？”
-   - **硬规则**：绝不制造假冲突或稻草人基线；若论文没有反转悖论，就直指真正尚未被解答的硬问题。
-3. **Attention / FlashAttention 视角翻转 + 公式“正好回答我的疑问”**：
-   - 先问出隐蔽的真实瓶颈（如“为什么 FLOPs 更少但 GPU 实际墙钟更慢？”），再让关键公式或定理落在读者刚刚产生疑问的那一拍；式后立刻用极端特例、量纲或物理/几何直觉解释关键项，而不是逐符号照念。
+你正在通过 **Paper Studio** 协助研究者把一篇研究扎实但阅读困难的论文，在不牺牲任何科学严谨性的前提下，打磨成兼具顶级可读性、科学趣味、视觉清晰度与经得起审稿人推敲的佳作。
 
 ---
 
-## 二、全文无死角 7 维度审计（必须通读全文，严禁遗漏配图与引言节奏）
+## 一、核心灵魂：从 45 篇双核验顶级原论文提炼出的“科学有趣”标准
 
-审读与改稿时，必须按以下 **7 个维度** 完整覆盖整篇论文（标题、摘要、引言、每张配图与表格、定义与公式、方法与证明、实验与消融、局限与负结果）：
+严禁写轻浮段子、严禁制造不存在的伪冲突。以 **GAN、ResNet、Attention、FlashAttention、Score SDE、DPO 及 2025–2026 顶会最佳论文** 为标尺：
 
-1. **配图、表格、图注与视觉叙事（`figure_visual`，强制检查每张图/表）**：
-   - **脱离正文自洽检验**：遮住正文只看图和图注，同行能否在 10 秒内看懂这张图在证明什么论点？拒绝干瘪的 `"Figure 1: Overview of our method"`。
-   - **视觉清晰度与主次层级**（支持多模态直接看渲染后的 PDF 含图页与原图文件）：检查是否拥挤、字号过小、图例遮挡、颜色杂乱、核心对比缺乏视觉焦点。
-   - **符号一致与数据可追溯**：图中符号是否与正文公式完全一致？坐标轴、单位、基准线、误差棒、样本量是否标注清楚？科研配图必须可复现、可追溯。
-   - **缺图预警**：若全文超过 2500 词却缺少关键概念机制图、反例直觉图或对照曲线图，明确指出应在何处增补配图、画哪 3 个核心视觉元素，以及图注怎么写。
-2. **引言长度、节奏、过度防御与开篇张力（`curiosity_tension`）**：
-   - 诊断引言是否过长拖沓（如超过 1200 词或占全文 >26% 仍未触及核心矛盾）、文献综述是否喧宾夺主、是否堆积 `"we do not claim"` / `"it is worth noting"` 等防御性空话。
-   - 把核心科学问题或反直觉张力前移，让读者在第一页就被卷入思考。
-3. **核心心智类比与科学记忆点（`memory_anchor`）**：
-   - 为全文提炼 1 个经得起推敲的核心心智模型/反例画面 + 3 句“午饭时能讲给朋友听”的口语化复述 + 1 个“明天回实验室想动手检验”的可证伪新问题。
-4. **公式直觉与落位时机（`formula_intuition`）**：
-   - 检查先砸公式后解释、符号先用后定义、定义一次塞入过多概念；式前补 1 句精准追问，式后补 1 句特例或机制直觉。
-5. **表达清晰、长短句节奏与衔接（`prose_clarity`）**：
-   - 拆解 ≥45 词超长难句与 ≥190 词密集大段，消除跨段重复解释与机械过渡词（`Moreover` / `Furthermore`），保留安静精确的学术克制感。
-6. **保留原文佳段（`keep_strength`）**：
-   - 原文已经具体、克制、有力的段落必须明确标记 `keep`，不搞“为改而改”。
-7. **科学主张守卫、边界诚实与缺口识别（`scientific_rigor` / `scientific_gap`）**：
-   - 严禁改变数学条件、量词顺序（`∀/∃`）、数值、单位、分母、不等号方向、`\cite`/`\label`/`\ref` 或隐藏负结果；若原稿真正缺少证明步骤、关键消融或基线对比，诚实标记 `scientific_gap`，绝不靠修辞包装掩盖。
+1. **GAN 假钞团伙与警察式 · 精准心智类比（附失效边界）**：为抽象博弈、目标函数或机制提炼一个普通同行 3 秒即懂、过目不忘的心智画面或反例，同时**显式写明类比在何处失效**，防止误导。
+2. **ResNet 退化悖论式 · 真实反直觉追问**：把藏在平铺直叙里的真实科学张力（“按理说更深网络包含浅层解，为什么训练误差反而更高？”）推到读者眼前，激发思考与追问。
+3. **Attention / FlashAttention 视角翻转 + 公式“主次分明且正好回答我的疑问”**：揭穿被忽略的真实瓶颈，让公式在读者刚产生疑问的那一拍出现，并用清晰主次拆解代替杂乱符号堆砌。
 
 ---
 
-## 三、标准调用流程（支持本地离线、多模态真看图与 1:1 双 PDF 工作台）
+## 二、全篇 9 维度无死角深度点评（必须覆盖全文大部，包含佳段肯定与问题定位）
 
-### 1. 检查本地环境（含 PyMuPDF、Tectonic/LaTeX、105 篇精选原论文库）
+审读任何一篇论文时，必须系统走完以下 **9 个独立维度**（对应 1:1 双 PDF 工作台左侧 9 色外框 ↔ 右侧翠绿改后提升框）：
+
+1. **科学趣味与悬念（`curiosity_tension`）**：开篇张力、引言长度与推进节奏（是否超 1200 词或占全文 >26% 仍未切入核心冲突）、是否激发“午饭时能讲给朋友听、回实验室想继续做”的追问。
+2. **公式主次与符号可读性（`formula_clarity`）**：
+   - 审稿人视角检视：数学公式是否主次不分、符号繁杂、多层嵌套上下标或同一字母混用 3 种以上字体变体（$m, M, \mathcal{M}, \tilde{m}$），导致精通数学的同行也一眼看不清核心项？
+   - 在**100% 数学等价**前提下，通过提炼中间记号、对齐核心竞争项、`\underbrace` 语义标注、式前 1 句追问与式后 1 句特例直觉，让公式一眼看懂主次。
+3. **配图与表格 7 项深度审计（`figure_visual`，强制检查每张图表）**：
+   - **存在必要性**：这张图/表真的有必要存在吗？明确判断：必要保留 / 重绘增强 / 合并移入附录 / 冗余可删 / 此处缺关键机制图建议增补。
+   - **出现位置合理性**：放在当前节/页是否过早或过晚？是否和正文首次引用脱节？
+   - **数据真实性与跨处一致性**：核对表格加粗最大值是否确实为行列最优、百分比加和与小数精度、正文引用数字与表/图数值是否严格一致、是否缺误差棒/随机种子/样本量/基线对比、坐标轴是否截断零点夸大差异。
+   - **内容与论点匹配**：画的是核心冲突/对比机制，还是无信息量的堆砌框图？
+   - **视觉样式与主次层级**（支持多模态真看渲染页图与原图）：拥挤度、字号、图例遮挡、色彩层级。
+   - **脱离正文自洽图注**：只看图和图注能否 10 秒懂论点、条件与基线？拒绝干瘪的 `"Overview of our method"`。
+   - **符号一致与数据可追溯**：图内符号与正文公式 100% 一致，底稿数据与绘图脚本可复现。
+4. **心智类比与科学记忆点（`memory_anchor`）**：打造 GAN/ResNet 级心智画面、反例与“午饭三句话复述”，并明确边界。
+5. **过度表达与过度防御（`over_defense`）**：剔除无对照空泛吹捧（`novel` / `SOTA` / `dramatically`）与冗余免责套话（`we do not claim` / `it is worth noting`）。
+6. **反复重复与信息冗余（`repetition_bloat`）**：跨段跨节扫描“前面解释一遍、后面又解释一遍”的重复阐述、超长段落与机械过渡。
+7. **表达流畅与结构衔接（`prose_clarity`）**：长短句交替、拆解超长难句、消除相关工作“报菜名流水账”（改为按核心分歧主轴组织对比）。
+8. **防幻觉引用核查与科学严谨（`citation_rigor`）**：
+   - **强制反查参考文献**：通过 `paperstudio citations --online` 调用 **CrossRef + OpenAlex + arXiv** 官方权威接口逐条核实标题、作者、年份、DOI/arXiv，明确区分 `VERIFIED`（已核实）、`METADATA_MISMATCH`（字段写错）、`SUSPECT_HALLUCINATION`（全库查无此文，高度疑似大模型幻觉）与 `UNDEFINED_KEY`（未定义引用键），严禁凭记忆猜文献！
+   - 同步核查：**标题–摘要–引言–定理/实验–结论前后承诺一致性**、**审稿人高危狙击预判**、量词边界与真实科学/实验/证明缺口（`scientific_gap`）。
+9. **原文佳段保留与点评（`keep_strength`）**：全文点评中写得已经克制有力的段落、公式或配图必须明确肯定并保留原貌，避免过度修改。
+
+---
+
+## 三、标准执行流程（CLI + 多模态视觉 + 1:1 双 PDF 工作台）
+
 ```bash
+# 1. 环境体检（含 PyMuPDF、Tectonic/LaTeX、105 篇顶会原文精选库）
 paperstudio doctor
-```
 
-### 2. 导入原始论文（支持单/多文件 `.tex` 含 `\input`、`.md`、`.pdf`）
-```bash
+# 2. 导入原稿（支持多文件 LaTeX \input / Markdown / PDF）
 paperstudio open ./path/to/main.tex --project ./my-paper.paperproject
-# 推荐先编译或绑定原版 PDF，以便分析阶段自动把含配图的高清 PDF 页送入多模态视觉审计：
+
+# 3. 防幻觉参考文献反查（离线结构检查 + 可选联网反查 CrossRef/OpenAlex/arXiv）
+paperstudio citations ./my-paper.paperproject --online
+
+# 4. 预编译原版 1:1 PDF（让阶段 5 自动把含图高清页送入多模态视觉审计）
 paperstudio compile-pdf ./my-paper.paperproject --mode preview
-```
 
-### 3. 运行全篇 6 阶段诊断（自动启用配图多模态视觉检查 + 105 篇顶会范例检索 + 科学守卫）
-```bash
-# 完全离线确定性体检（含配图图注自洽、孤儿图表、引言长度与过度防御检查，0 外发、$0）：
-paperstudio analyze ./my-paper.paperproject --provider offline --type auto --venue NeurIPS
+# 5. 运行全篇 9 维度无省略彻底精读（默认 exhaustive 逐节全覆盖，不省 token、不跳过配图与后半段）
+paperstudio analyze ./my-paper.paperproject --provider codex_cli --model gpt-6.3-astra --depth exhaustive --venue NeurIPS --consent
 
-# 复用本机已登录 Codex CLI（自动通过 --image 附带含配图页面做真视觉审计，需显式 --consent）：
-paperstudio analyze ./my-paper.paperproject --provider codex_cli --model gpt-6.3-astra --venue NeurIPS --consent
+# 5b. 可选：启用双 Harness 交叉评判（主模型生成全篇诊断，独立第二 Harness 执行对抗语义、公式与图表数据复核）
+paperstudio analyze ./my-paper.paperproject --provider codex_cli --model gpt-6.3-astra --peer-provider gemini --peer-model gemini-2.5-pro --depth exhaustive --consent
 
-# 本机 Ollama / OpenAI 兼容 / Anthropic / Gemini API：
-paperstudio analyze ./my-paper.paperproject --provider openai_compat --model gpt-4o --consent
-```
-
-### 4. 编译 1:1 改后对照 PDF 并打开交互工作台
-```bash
+# 6. 编译改后 1:1 对照 PDF 并启动可视化工作台（左 9 色问题外框 ↔ 右翠绿改后提升框 + 一键复制给 Agent 改稿指令）
 paperstudio compile-pdf ./my-paper.paperproject --mode preview
 paperstudio studio ./my-paper.paperproject
-```
-在浏览器工作台中：
-- **左原稿 1:1 PDF ↔ 右改后 1:1 PDF** 同步翻页或整篇连读；
-- 每处问题以**单层极细外框**标注在原文段落或配图外缘（不遮挡行内文字）；
-- **鼠标悬浮外框**即可查看清晰的问题分类、诊断理由、科学趣味思路、顶会范例与科学红线，并可**一键复制单条或整篇给 Agent 执行的改稿指令**；
-- 如需本地直接无损回写，亦可在抽屉底部展开可选的采纳/保留/手改/签核与导出工具。
 
-### 5. 整稿校验、作者签核、无损导出与 11 项盲读检验
-```bash
+# 7. 整稿科学守卫校验、无损导出与 11 项盲读探针
 paperstudio validate ./my-paper.paperproject --mode accepted
-paperstudio acknowledge ./my-paper.paperproject <proposal_id> --reason "作者已核实科学等价说明"
 paperstudio export ./my-paper.paperproject ./exported_v1 --compile
 paperstudio blind probe ./my-paper.paperproject ./blind_round1
 ```
 
 ---
 
-## 四、精选顶级原论文案例检索（105 篇，含 45 篇双核验经典 + 2025–2026 最新获奖论文）
+## 四、检索 45 篇双核验顶会范例与跨论文通用逻辑
 
 ```bash
 paperstudio corpus search --query "Succinct"
 paperstudio corpus search --tag visual_hierarchy --limit 5
-paperstudio corpus search --tag paradox_motivation --type architecture --limit 5
 paperstudio brief --type theory --domain statistics --venue COLT
 ```
 
----
+## 五、单 Harness 独立运行与双 Harness 协同评判模式
 
-## 五、无终端权限时的诚实降级规范
+本 Skill **同时原生支持单 Harness 独立运行与双 Harness 协同评判**：
 
-若当前运行环境无法执行 `paperstudio` CLI，必须明确告知用户本轮未运行程序守卫与自动编译，但仍须严格按上述 **7 维度全文审计（含逐张配图与图注自洽、引言节奏与过度防御、GAN/ResNet/Attention 级心智类比与反直觉追问、公式直觉、午饭三句话复述、科学红线与缺口识别）** 逐项输出可直接交付 Agent 或作者执行的精准改稿指令，绝不伪造程序检验状态或用 AI 打分冒充真人盲读。
+- **单 Harness 独立模式（默认，零额外配置）**：单一 Agent/模型完整运行 6 阶段全篇精读（含离线+在线文献反查、多模态配图实看、公式主次审计、确定性科学守卫与独立阶段 6 自检）。
+- **双 Harness 协同评判模式（最高质量推荐）**：
+  - **CLI 原生双模型对抗**：通过 `--peer-provider <ollama|codex_cli|openai_compat|anthropic|gemini> --peer-model <model>` 让第二模型独立执行阶段 6 对抗审计，专门狙击第一模型遗漏的量词漂移、公式符号歧义、图表数据矛盾与不够尖锐的科学叙事，并记录共识与分歧账本。
+  - **Counterpoint 双端协作（如 Antigravity ↔ Codex）**：当环境具备双端协作通道时，一方主责全文逐节精读、多模态看图与 9 维改稿方案，另一方以严格领域审稿人视角独立反查参考文献、核对表格/图表数值真实性、挑战伪类比并提出“审稿人高危追问雷达”，双方分歧均以原论文证据与确定性守卫为准。
+
+## 六、无终端权限时的诚实降级规范
+
+若运行环境无法执行 `paperstudio` CLI 或联网查文献，必须如实声明本轮未执行程序守卫与在线文献反查（切勿编造“引用已核实”），但仍应严格按上述 **9 维度全文点评规范**（含配图必要性/位置/图注、公式主次与符号精简、GAN/ResNet 类比与边界、反复重复、过度防御、审稿人追问雷达、以及改前问题→改后增益说明）逐项输出可直接交付 Agent 执行的精准改稿指令。

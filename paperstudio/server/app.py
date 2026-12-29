@@ -13,18 +13,22 @@ Serves:
 from __future__ import annotations
 
 import asyncio
+import difflib
 import html
+import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -104,6 +108,11 @@ class ExportReq(BaseModel):
 class ProbeReq(BaseModel):
     target_node_id: str | None = None
     out_dir: str | None = None
+
+
+class CitationVerifyReq(BaseModel):
+    online: bool = False
+    max_online: int = 50
 
 
 def _find_companion_pdf(source_path: Path) -> Path | None:
@@ -213,6 +222,177 @@ def _find_tex_entrypoint(extract_dir: Path) -> Path:
         except Exception:
             continue
     return tex_files[0]
+
+
+def render_review_markdown(
+    state_dict: dict[str, Any],
+    merged_dict: dict[str, Any],
+    analysis: dict[str, Any] | None,
+    exemplars_map: dict[str, dict[str, Any]],
+    citation_audit: dict[str, Any] | None = None,
+) -> str:
+    """Generate a self-contained, ChatGPT & human-peer-ready Markdown review brief."""
+    proj = state_dict["project"]
+    proposals = state_dict.get("proposals", [])
+    val = state_dict.get("validation") or {}
+    files_by_id = {f["id"]: f["path"] for f in state_dict.get("files", [])}
+    blocks_by_node = {b["node_id"]: b for b in merged_dict.get("blocks", [])}
+
+    dim_labels = {
+        "curiosity_tension": "科学趣味与悬念",
+        "formula_clarity": "公式主次与符号",
+        "formula_intuition": "公式主次与符号",
+        "figure_visual": "配图合理性与视觉",
+        "memory_anchor": "类比与科学记忆点",
+        "over_defense": "过度表达与过度防御",
+        "repetition_bloat": "反复重复与冗余",
+        "prose_clarity": "表达流畅与结构衔接",
+        "citation_rigor": "引用核查与科学严谨",
+        "scientific_rigor": "引用核查与科学严谨",
+        "keep_strength": "原文佳段 · 建议保留",
+    }
+
+    lines: list[str] = []
+    lines.append(f"# Paper Studio 论文审阅与改稿完整报告：{proj['name']}")
+    lines.append("")
+    lines.append(
+        f"- **项目格式**：`{proj['format']}` · 主入口 `{proj['entrypoint']}` · 版本 `v{proj['version']}`"
+    )
+    lines.append(f"- **整稿科学守卫状态**：`{val.get('status', 'N/A')}` · 共 **{len(proposals)}** 处审阅与改稿记录")
+    if analysis:
+        lines.append(
+            f"- **分析后端**：`{analysis.get('provider', '')}/{analysis.get('model', '')}`（证据通道严格分离）"
+        )
+    lines.append("")
+
+    if analysis and analysis.get("narrative"):
+        nar = analysis["narrative"]
+        lines.append("## 一、全文科学叙事与审稿人视角总览")
+        if nar.get("core_scientific_question"):
+            lines.append(f"- **核心科学问题**：{nar['core_scientific_question']}")
+        if nar.get("signature_analogy_or_paradox"):
+            lines.append(f"- **核心心智类比 / 反直觉张力（含边界）**：{nar['signature_analogy_or_paradox']}")
+        if nar.get("intro_pacing_diagnosis"):
+            lines.append(f"- **引言节奏与过度防御体检**：{nar['intro_pacing_diagnosis']}")
+        if nar.get("figure_audit_summary"):
+            lines.append(f"- **全篇配图与表格体检**：{nar['figure_audit_summary']}")
+        if nar.get("promise_consistency_check"):
+            lines.append(f"- **标题–摘要–引言–结论承诺一致性**：{nar['promise_consistency_check']}")
+        if nar.get("lunch_retell_three_sentences"):
+            lines.append("- **午饭三句话复述**：")
+            for i, s in enumerate(nar["lunch_retell_three_sentences"], 1):
+                lines.append(f"  {i}. {s}")
+        if nar.get("next_day_lab_question"):
+            lines.append(f"- **回实验室可检验的新问题**：{nar['next_day_lab_question']}")
+        if nar.get("reviewer_objection_radar"):
+            lines.append("- **审稿人高危狙击预判**：")
+            for i, obj in enumerate(nar["reviewer_objection_radar"], 1):
+                lines.append(f"  {i}. {obj}")
+        if nar.get("scientific_gaps"):
+            lines.append("- **诚实科学缺口（不可用润色掩盖）**：")
+            for g in nar["scientific_gaps"]:
+                lines.append(f"  - {g}")
+        lines.append("")
+
+    if citation_audit:
+        lines.append("## 二、防幻觉参考文献核查摘要")
+        lines.append(
+            f"- 核查模式：`{citation_audit.get('mode', 'offline')}` · BibTeX 条目 `{citation_audit.get('total_bib_entries', 0)}` · "
+            f"正文引用 `{citation_audit.get('total_cited_keys', 0)}` · 权威已核实 `{citation_audit.get('verified_count', 0)}` · "
+            f"字段偏差 `{citation_audit.get('mismatch_count', 0)}` · 疑似幻觉 `{citation_audit.get('suspect_hallucination_count', 0)}` · "
+            f"未定义引用键 `{len(citation_audit.get('undefined_keys', []))}`"
+        )
+        flagged_cits = [
+            e
+            for e in citation_audit.get("entries", [])
+            if e.get("verification_status") in ("SUSPECT_HALLUCINATION", "METADATA_MISMATCH", "UNDEFINED_KEY")
+            or e.get("local_issues")
+        ]
+        for e in flagged_cits[:25]:
+            lines.append(
+                f"  - `{e.get('key')}` [{e.get('verification_status')}]: {e.get('raw_title') or '（缺标题）'} "
+                f"— {'; '.join(e.get('mismatches') or e.get('local_issues') or [e.get('explanation', '')])}"
+            )
+        lines.append("")
+
+    lines.append("## 三、逐项修改结果、修改思路与科学原因")
+    lines.append("")
+    sem_map = ((analysis or {}).get("pipeline_trace") or {}).get("semantic_audit_by_proposal") or {}
+
+    for idx, p in enumerate(proposals, 1):
+        dim_key = p.get("issue_dimension") or ""
+        dim_zh = dim_labels.get(dim_key, p.get("category") or p.get("kind") or "诊断")
+        ancs = p.get("source_anchors") or []
+        loc_parts = []
+        orig_text = ""
+        if ancs:
+            a0 = ancs[0]
+            fpath = files_by_id.get(a0.get("source_file_id", ""), proj["entrypoint"])
+            loc_parts.append(fpath)
+            if a0.get("line_start"):
+                loc_parts.append(f"L{a0['line_start']}-L{a0.get('line_end', a0['line_start'])}")
+            if a0.get("pdf_page"):
+                loc_parts.append(f"原 PDF 第 {a0['pdf_page']} 页")
+            blk = blocks_by_node.get(a0.get("node_id"))
+            if blk:
+                lo = max(0, int(a0.get("char_start", 0)) - int(blk["anchor"]["char_start"]))
+                hi = min(len(blk["original_text"]), max(lo, int(a0.get("char_end", 0)) - int(blk["anchor"]["char_start"])))
+                orig_text = (blk["original_text"][lo:hi] or blk["original_text"]).strip()
+
+        ops = p.get("custom_ops") or p.get("suggested_ops") or []
+        rev_text = "\n".join(o.get("new_text", "") for o in ops).strip() if ops else orig_text
+
+        lines.append(f"### #{idx:02d} [{dim_zh}] {p.get('title') or p.get('category') or 'Proposal'}")
+        lines.append(
+            f"- **位置**：`{' · '.join(loc_parts) or proj['entrypoint']}` | **动作**：`{p.get('kind')}` | "
+            f"**审阅决定**：`{p.get('status')}` | **科学守卫**：`{p.get('guard_status')}`"
+        )
+        if p.get("why_hard_to_read"):
+            lines.append(f"- **原稿问题所在**：{p['why_hard_to_read']}")
+        if p.get("reader_misconception"):
+            lines.append(f"- **审稿人 / 读者痛点与误解**：{p['reader_misconception']}")
+        if p.get("what_changed_summary"):
+            lines.append(f"- **改后具体变化与增益**：{p['what_changed_summary']}")
+        if p.get("scientific_charm_hook"):
+            lines.append(f"- **科学趣味与记忆点钩子**：{p['scientific_charm_hook']}")
+        if p.get("how_revised"):
+            lines.append(f"- **完整修改思路**：{p['how_revised']}")
+        if p.get("tradeoff_cost"):
+            lines.append(f"- **修改代价与权衡**：{p['tradeoff_cost']}")
+        if p.get("guard_conditions"):
+            lines.append(f"- **不可动科学条件**：{'；'.join(p['guard_conditions'])}")
+        ex_list = [exemplars_map[eid] for eid in (p.get("exemplar_ids") or []) if eid in exemplars_map]
+        if ex_list:
+            lines.append(
+                "- **参考顶会原论文范例**："
+                + "；".join(f"{ex['id']}《{ex['title']}》({ex['venue']}): {ex['transferable_move']}" for ex in ex_list)
+            )
+        sem = sem_map.get(p.get("id"))
+        if sem:
+            lines.append(f"- **阶段 6 独立对抗语义复核 (`{sem.get('verdict')}`)**：{sem.get('explanation', '')}")
+
+        if orig_text:
+            lines.append("")
+            lines.append("**原稿片段：**")
+            lines.append("```latex" if proj["format"] == "latex" else "```text")
+            lines.append(orig_text)
+            lines.append("```")
+        if rev_text and rev_text != orig_text and p.get("kind") not in ("keep", "scientific_gap"):
+            lines.append("")
+            lines.append("**修改后片段：**")
+            lines.append("```latex" if proj["format"] == "latex" else "```text")
+            lines.append(rev_text)
+            lines.append("```")
+        lines.append("")
+
+    lines.append("---")
+    lines.append("## 四、给 ChatGPT / 合作者审阅讨论的引导问题")
+    lines.append("请以严格的顶会审稿人与领域同行视角，帮我逐条把关上述修改方案：")
+    lines.append("1. 哪些修改真正提升了科学趣味、公式主次清晰度或配图说服力，值得直接采用？")
+    lines.append("2. 哪些修改可能无意间扩大/收窄了定理假设、改变了量词或引入了不必要的修辞？")
+    lines.append("3. 还有哪些隐藏的论证漏洞、图表数据问题或参考文献风险尚未被指出？")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def render_standalone_html_report(
@@ -588,10 +768,22 @@ def create_app(
                         "url": f"/api/projects/{project_id}/render/{img.name}?v={v_tag}",
                     })
 
+        citation_audit_dict: dict[str, Any] | None = None
+        try:
+            from paperstudio.citation.verifier import load_citation_audit, verify_project_citations
+
+            cached_cit = load_citation_audit(Path(st.project.project_dir))
+            if cached_cit is None:
+                cached_cit = verify_project_citations(st, online=False)
+            citation_audit_dict = cached_cit.model_dump(mode="json")
+        except Exception:
+            citation_audit_dict = None
+
         return {
             "state": st.model_dump(mode="json"),
             "metrics": metrics,
             "analysis": analysis,
+            "citation_audit": citation_audit_dict,
             "exemplars": exemplars_map,
             "pdf_renders": pdf_pages,
             "latex_macros": _extract_latex_macros(st),
@@ -879,9 +1071,143 @@ def create_app(
         content = render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis)
         return HTMLResponse(content=content)
 
+    def _build_review_payload(project_id: str, mode: Literal["preview", "accepted"] = "preview"):
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        mv = svc.get_merged_view(project_id, mode=mode)
+        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+        ex_map = {}
+        for p in st.proposals:
+            for eid in p.exemplar_ids:
+                if eid not in ex_map:
+                    rec = corpus.get(eid)
+                    if rec:
+                        ex_map[eid] = rec.model_dump(mode="json")
+        cit_dict = None
+        try:
+            from paperstudio.citation.verifier import load_citation_audit, verify_project_citations
+
+            cit = load_citation_audit(Path(st.project.project_dir)) or verify_project_citations(st, online=False)
+            cit_dict = cit.model_dump(mode="json")
+        except Exception:
+            cit_dict = None
+        st_dict = st.model_dump(mode="json")
+        mv_dict = mv.model_dump(mode="json")
+        md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict)
+        html_doc = render_standalone_html_report(st_dict, mv_dict, analysis)
+        return st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc
+
+    @app.get("/api/projects/{project_id}/review-brief.md")
+    def download_review_markdown(project_id: str, mode: Literal["preview", "accepted"] = "preview") -> Response:
+        st, _, _, _, _, _, md, _ = _build_review_payload(project_id, mode=mode)
+        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
+        fname = f"{safe_stem}_review_for_chatgpt.md"
+        return Response(
+            content=md.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=\"{fname}\"; filename*=UTF-8''{quote(fname)}"},
+        )
+
+    @app.get("/api/projects/{project_id}/review-bundle.zip")
+    def download_review_bundle_zip(project_id: str, mode: Literal["preview", "accepted"] = "preview") -> Response:
+        st, mv, st_dict, _, analysis, cit_dict, md, html_doc = _build_review_payload(project_id, mode=mode)
+        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
+        zip_name = f"{safe_stem}_review_bundle.zip"
+        buf = io.BytesIO()
+        pdir = Path(st.project.project_dir)
+
+        # Build unified diff between original files and merged preview/accepted files
+        diff_chunks: list[str] = []
+        orig_by_path: dict[str, str] = {}
+        for sf in st.files:
+            for obj_p in (pdir / "objects" / "sha256" / sf.sha256, pdir / "objects" / sf.sha256):
+                if obj_p.is_file():
+                    try:
+                        orig_by_path[sf.path] = obj_p.read_bytes().decode("utf-8", errors="replace")
+                    except OSError:
+                        pass
+                    break
+        for rel_path, new_text in sorted(mv.files.items()):
+            old_text = orig_by_path.get(rel_path, "")
+            if old_text != new_text:
+                ud = difflib.unified_diff(
+                    old_text.splitlines(keepends=True),
+                    new_text.splitlines(keepends=True),
+                    fromfile=f"original/{rel_path}",
+                    tofile=f"revised/{rel_path}",
+                )
+                diff_chunks.append("".join(ud))
+
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("REVIEW_FOR_CHATGPT_AND_PEERS.md", md.encode("utf-8"))
+            zf.writestr("review_report.html", html_doc.encode("utf-8"))
+            zf.writestr("changes.diff", ("\n".join(diff_chunks) or "# No textual changes yet.\n").encode("utf-8"))
+            zf.writestr(
+                "review_data.json",
+                json.dumps(
+                    {
+                        "project": st_dict["project"],
+                        "validation": st_dict.get("validation"),
+                        "claims": st_dict.get("claims", []),
+                        "proposals": st_dict.get("proposals", []),
+                        "dependencies": st_dict.get("dependencies", []),
+                        "analysis": analysis,
+                        "citation_audit": cit_dict,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8"),
+            )
+            for rel_path, new_text in sorted(mv.files.items()):
+                clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
+                if ".." not in Path(clean_rel).parts:
+                    zf.writestr(f"revised_manuscript/{clean_rel}", new_text.encode("utf-8"))
+            for pdf_rel, arc_name in (
+                (pdir / "artifacts" / "pdf" / "before.pdf", "pdfs/original.pdf"),
+                (pdir / "artifacts" / "pdf" / "original.pdf", "pdfs/original.pdf"),
+                (pdir / "artifacts" / "pdf" / f"after_{mode}.pdf", f"pdfs/revised_{mode}.pdf"),
+                (pdir / "artifacts" / "pdf" / "after_preview.pdf", "pdfs/revised_preview.pdf"),
+            ):
+                if pdf_rel.is_file() and arc_name not in zf.namelist():
+                    zf.write(pdf_rel, arc_name)
+
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f"attachment; filename=\"{zip_name}\"; filename*=UTF-8''{quote(zip_name)}"},
+        )
+
+    @app.get("/api/projects/{project_id}/citations")
+    def get_project_citations(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        from paperstudio.citation.verifier import load_citation_audit, save_citation_audit, verify_project_citations
+
+        rep = load_citation_audit(Path(st.project.project_dir))
+        if rep is None:
+            rep = verify_project_citations(st, online=False)
+            save_citation_audit(Path(st.project.project_dir), rep)
+        return rep.model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/citations/verify")
+    def verify_project_citations_route(project_id: str, req: CitationVerifyReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        from paperstudio.citation.verifier import save_citation_audit, verify_project_citations
+
+        rep = verify_project_citations(st, online=req.online, max_online=req.max_online)
+        save_citation_audit(Path(st.project.project_dir), rep)
+        return rep.model_dump(mode="json")
+
     # ------------------------------------------------------------------
     # Exemplar Corpus, Profiles, and Blind Reader Probe Lab
     # ------------------------------------------------------------------
+
+    @app.get("/api/corpus/synthesis")
+    def corpus_synthesis() -> dict[str, Any]:
+        from paperstudio.corpus.synthesis import synthesize_corpus_principles
+
+        return synthesize_corpus_principles(corpus)
 
     @app.get("/api/corpus/stats")
     def corpus_stats() -> dict[str, Any]:

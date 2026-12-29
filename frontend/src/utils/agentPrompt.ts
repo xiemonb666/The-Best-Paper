@@ -1,5 +1,5 @@
 import { describeGuardCheck } from '../components/GuardGlossary';
-import type { AnalysisArtifact, ExemplarRecord, MergedBlock, ProjectState, Proposal } from '../types';
+import type { AnalysisArtifact, CitationAuditReport, ExemplarRecord, MergedBlock, ProjectState, Proposal } from '../types';
 import { classifyProposal } from './issueTaxonomy';
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -127,7 +127,10 @@ export function buildSingleAgentPrompt(params: {
   }
   lines.push('');
 
-  lines.push('## 2. 改稿思路与科学趣味目标');
+  lines.push('## 2. 改稿思路、具体变化与科学趣味目标');
+  if (proposal.what_changed_summary) {
+    lines.push(`- **改后核心变化与增益**：${proposal.what_changed_summary}`);
+  }
   if (proposal.scientific_charm_hook) {
     lines.push(`- **科学趣味与记忆点目标**：${proposal.scientific_charm_hook}`);
   }
@@ -187,7 +190,11 @@ export function buildSingleAgentPrompt(params: {
   lines.push('## 执行要求');
   if (meta.dimension === 'figure_visual') {
     lines.push(
-      '请定位上述图表或图注位置：若问题在图注，请将其改写为“脱离正文也能在 10 秒内看懂核心论点、变量符号与对比基线”的自洽图注；若涉及 TikZ 源码或绘图脚本，请优化视觉层次、字体大小、图例与主次对比，并确保所有数值、误差棒与正文公式符号 100% 一致、可复现。',
+      '请定位上述图表或图注位置：首先审视该图表存在是否必要、出现位置是否合理；若问题在图注，请将其改写为“脱离正文也能在 10 秒内看懂核心论点、变量符号与对比基线”的自洽图注；若涉及 TikZ 源码或绘图脚本，请优化视觉层次、字体大小、图例与主次对比，并确保所有数值、误差棒与正文公式符号 100% 一致、可复现。',
+    );
+  } else if (meta.dimension === 'formula_clarity') {
+    lines.push(
+      '请定位上述公式或符号段落：在 100% 保持数学等价的前提下，优化公式主次层次（例如提炼中间记号、用对齐或 \\underbrace 凸显核心项、消除无必要的多重上下标或同字母多变体冲突），并在式前补 1 句追问、式后补 1 句直觉或特例说明，保证精通数学的审稿人也能一眼看清主次。',
     );
   } else {
     lines.push(
@@ -305,5 +312,39 @@ export function buildWholePaperAgentPrompt(params: {
 
   lines.push('');
   lines.push('请逐项完成修改，每改完一组即检查 LaTeX 语法与引用完整性，并在完成后给出修改汇总。');
+  return lines.join('\n');
+}
+
+/** Build an Agent prompt to verify & fix problematic or hallucinated BibTeX citations. */
+export function buildCitationFixAgentPrompt(audit: CitationAuditReport, state: ProjectState): string {
+  const flagged = audit.entries.filter(
+    (e) =>
+      e.verification_status === 'SUSPECT_HALLUCINATION' ||
+      e.verification_status === 'METADATA_MISMATCH' ||
+      e.verification_status === 'UNDEFINED_KEY' ||
+      e.local_issues.length > 0,
+  );
+  const lines: string[] = [];
+  lines.push(`# 论文参考文献核查与修复指令：${state.project.name}`);
+  lines.push('');
+  lines.push(`- **核查模式**：${audit.mode === 'online' ? 'CrossRef + OpenAlex + arXiv 权威在线反查' : '本地 BibTeX 结构核查（尚未联网反查）'}`);
+  lines.push(`- **统计**：总条目 ${audit.total_bib_entries} · 正文引用 ${audit.total_cited_keys} · 已核实 ${audit.verified_count} · 字段偏差 ${audit.mismatch_count} · 疑似幻觉 ${audit.suspect_hallucination_count} · 未定义引用键 ${audit.undefined_keys.length}`);
+  lines.push('');
+  lines.push('## 待核实与修复条目');
+  for (const e of flagged) {
+    lines.push(`### \`${e.key}\` [${e.verification_status}]`);
+    if (e.raw_title) lines.push(`- **原 BibTeX 标题**：${e.raw_title} (${e.raw_year || '缺年份'})`);
+    if (e.raw_authors) lines.push(`- **原 BibTeX 作者**：${e.raw_authors}`);
+    if (e.local_issues.length) lines.push(`- **本地结构问题**：${e.local_issues.join('、')}`);
+    if (e.mismatches.length) lines.push(`- **权威库比对差异**：${e.mismatches.join('；')}`);
+    if (e.matched_title) {
+      lines.push(`- **权威检索命中 (${e.matched_source})**：${e.matched_title} (${e.matched_year}) ${e.matched_url}`);
+    }
+    if (e.explanation) lines.push(`- **说明**：${e.explanation}`);
+    lines.push('');
+  }
+  lines.push('## 严格红线');
+  lines.push('1. 对 `SUSPECT_HALLUCINATION` 条目，严禁凭记忆瞎编替换文献；请通过权威数据库核实真实文献或提醒作者删除/替换。');
+  lines.push('2. 对 `METADATA_MISMATCH` 条目，请按权威链接更新 `.bib` 中的作者、标题、年份、会议或 DOI，保持原有 `\\cite{key}` 不破坏正文引用。');
   return lines.join('\n');
 }

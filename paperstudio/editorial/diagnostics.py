@@ -11,6 +11,7 @@ import math
 import re
 from typing import Any
 
+from paperstudio.citation.verifier import citation_spans
 from paperstudio.models import StructuralNode
 
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
@@ -169,7 +170,196 @@ def _orphan(node: StructuralNode, refs: set[str]) -> bool:
     return not any(label in refs for label in labels)
 
 
+_MATH = re.compile(r"(?<!\\)\$\$(.+?)\$\$|(?<!\\)\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
+_SYMBOL = re.compile(
+    r"(?:\\(?:mathcal|mathbf|mathbb|mathsf|mathrm|mathfrak|boldsymbol|tilde|hat|bar|vec)\s*\{\s*"
+    r"([A-Za-z])\s*\})|(?<![A-Za-z\\])([A-Za-z])(?![A-Za-z])|"
+    r"\\(alpha|beta|gamma|delta|epsilon|theta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|psi|omega)(?![A-Za-z])", re.I
+)
+_CLUTTER = re.compile(
+    r"[_^]\s*\{[^{}]*[_^]\s*\{|[_^]\s*\{[^{}]*,[^{}]*\}\s*[_^]\s*\{[^{}]*,[^{}]*\}"
+    r"|\\(?:tilde|bar|hat|vec|widehat|widetilde)\s*\{\s*\\(?:tilde|bar|hat|vec|widehat|widetilde)\b"
+)
+_STOP = set("a an the of in on and or as for at by to from with is are has have been be was were that this these "
+            "those we our it its can may which when each than then also using use not do both into such".split())
+_RELATED = re.compile(r"^(?:related work|background|prior work)\b|^(?:相关工作|背景)", re.I)
+_SYNTHESIS = re.compile(r"\b(?:unlike|in contrast|whereas|however|differ\w*|orthogonal|gaps?|ax[ie]s|categor\w+)\b"
+                        r"|不同|然而|相比|区别|差异|类别|不足", re.I)
+_REF = re.compile(r"\\(?:[cC]|auto)?ref\*?\s*\{([^{}]+)\}")
+_NUMBER = re.compile(r"(?<![\w:])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?!\w)")
+_BOLD = re.compile(r"\\(?:textbf|mathbf)\s*\{\s*\$?\s*([-+]?(?:\d+(?:\.\d+)?|\.\d+))")
+
+
+def _table_checks(node, flag):
+    text = re.sub(r"(?<!\\)%[^\n]*", "", node.text)
+    body = re.search(r"\\begin\{tabular\*?\}(.*?)\\end\{tabular\*?\}", text, re.S)
+    raw = body[1] if body else text
+    raw = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)\b", " ", raw)
+    rows = [row.split("&") for row in re.split(r"\\\\", raw) if "&" in row]
+    if not rows:
+        return
+    numeric = {}
+    for i, row in enumerate(rows):
+        for j, cell in enumerate(row):
+            cleaned = re.sub(r"\\(?:textbf|mathbf|emph|underline)\s*\{", "", cell)
+            value = _NUMBER.search(cleaned)
+            if value and not re.search(r"[A-Za-z]", cleaned[:value.start()]):
+                numeric[i, j] = float(value[0])
+    if not numeric:
+        return
+    for (i, j), val in numeric.items():
+        match = _BOLD.search(rows[i][j])
+        if not match or float(match[1]) != val:
+            continue
+        col = [v for (r, c), v in numeric.items() if c == j]
+        row = [v for (r, c), v in numeric.items() if r == i]
+        header = rows[0][j] if j < len(rows[0]) else ""
+        direction = re.search(r"\\(?:up|down)arrow|[↑↓]", header)
+        lower = re.search(r"\b(?:error|latency|loss|perplexity|rmse|mae|lower is better)\b", header, re.I)
+        higher = re.search(r"\b(?:accuracy|acc|auc|throughput|higher is better)\b", header, re.I)
+        if (direction or lower or higher) and len(col) >= 2:
+            minimize = direction[0] in (r"\downarrow", "↓") if direction else bool(lower)
+            target = min(col) if minimize else max(col)
+            inconsistent = val != target
+        else:
+            axes = [values for values in (col, row) if len(values) >= 2]
+            inconsistent = axes and all(min(values) < val < max(values) for values in axes)
+        if inconsistent:
+            flag(node, "citation_rigor", "honest_baseline_comparison", "表格加粗值与极值不符",
+                 f"第 {i+1} 行第 {j+1} 列的加粗值 {val:g} 与可见极值或优化方向不一致。",
+                 "读者可能误判最优方法。", "核对比较组、优化方向和并列规则，再调整加粗。", quote=match[0])
+    checks = {
+        "单位": r"%|\b(?:ms|sec|s|hz|gb|mb|kb|fps|flops|units?|unitless|seconds?|points?)\b|单位",
+        "标准差或误差范围": r"\\pm(?![a-zA-Z])|±|\b(?:std|sd|se|ci|variance|confidence|error bars?|standard deviation)\b|标准差",
+        "样本量或种子数": r"\bn\s*=\s*\d|\d+\s*(?:runs?|samples?|seeds?|trials?)\b|样本量",
+        "基线对照": r"\b(?:baseline\w*|control|reference|vs)\b|\\[a-z]*cite|基线|对照",
+    }
+    missing = [name for name, pattern in checks.items() if not re.search(pattern, text, re.I)]
+    if missing:
+        flag(node, "citation_rigor", "honest_baseline_comparison", "表格比较条件待核对",
+             "表中未识别到" + "、".join(missing) + "。", "读者可能无法判断差异是否可靠。",
+             "检查正文是否已给出这些信息。仅补充适用且有原始记录支持的条件。")
+
+
+def _additional_checks(nodes, flag):
+    previous = []
+    variants = {}
+    section_id = ""
+    related = False
+    references = {}
+    totals = dict(overloaded_symbols=0, repetition_pairs=0, complex_formula_count=0)
+    for index, node in enumerate(nodes):
+        if node.type in ("comment", "code"):
+            continue
+        if node.type in ("section", "heading"):
+            section_id = node.id
+            variants = {}
+            related = bool(_RELATED.match(_heading(node)))
+        text = node.text
+        if node.type in _PROSE:
+            for ref in _REF.finditer(re.sub(r"(?<!\\)%[^\n]*", lambda m: " " * len(m[0]), text)):
+                for key in ref[1].split(","):
+                    references.setdefault(key.strip(), []).append((index, section_id, node, ref))
+        if node.type == "paragraph" and related and not _SYNTHESIS.search(text):
+            keys = {key for _, _, group in citation_spans(text) for key in group}
+            if len(keys) >= 4:
+                flag(node, "prose_clarity", "unify_prior_methods", "相关工作逐篇罗列",
+                     f"本段引用 {len(keys)} 项工作，未见对比或归类提示。", "读者难以看出研究缺口。",
+                     "按共同假设、比较轴和分歧归类，说明本研究解决的具体缺口。")
+        if node.type in ("paragraph", "abstract"):
+            words = re.findall(r"[a-zA-Z]+|[\u4e00-\u9fff]", text.lower())
+            if len(words) >= 25:
+                grams = set(zip(words, words[1:], words[2:], words[3:]))
+                content = set(words) - _STOP
+                best = None
+                for other, size, old_grams, old_content in previous:
+                    overlap = len(grams & old_grams) / min(len(grams), len(old_grams))
+                    common = len(content & old_content)
+                    jaccard = common / max(1, len(content) + len(old_content) - common)
+                    if overlap >= .30 or (min(size, len(words)) >= 30 and jaccard >= .42):
+                        totals["repetition_pairs"] += 1
+                        if best is None or max(overlap, jaccard) > best[0]:
+                            best = max(overlap, jaccard), other, overlap, jaccard
+                if best:
+                    _, other, overlap, jaccard = best
+                    flag(node, "repetition_bloat", "concept_reduction", "跨段重复解释",
+                         f"与前文节点 {other} 的连续四词重合率为 {overlap:.0%}，实词 Jaccard 相似度为 {jaccard:.0%}。",
+                         "读者可能反复读到同一前提。", "合并同义铺垫，保留此处新增的条件、引用和结果。")
+                previous.append((node.id, len(words), grams, content))
+        if node.type != "equation" and node.type not in _PROSE:
+            continue
+        fragments = [m[0] for m in _MATH.finditer(text)]
+        math = text if node.type == "equation" else " ".join(fragments)
+        math = re.sub(r"\\(?:begin|end|label|text|operatorname|ref)\{[^{}]*\}", " ", math)
+        symbols = set()
+        for match in _SYMBOL.finditer(math):
+            base = next(v for v in match.groups() if v).lower()
+            symbol = re.sub(r"\s", "", match[0])
+            symbols.add(symbol)
+            seen = variants.setdefault(base, set())
+            if len(seen) == 2 and symbol not in seen:
+                totals["overloaded_symbols"] += 1
+                flag(node, "formula_clarity", "notation_alignment", "同节符号字形过载",
+                     "同一字母出现多种写法 " + "、".join(sorted(seen | {symbol})) + "。",
+                     "读者容易混淆变量、向量和集合。", "明示字形约定，核对作用域后再考虑简化符号。", quote=match[0])
+            seen.add(symbol)
+        operators = len(re.findall(r"\\(?:sum|prod|int)(?![a-zA-Z])", math))
+        reasons = []
+        if len(symbols) >= 9:
+            reasons.append(f"{len(symbols)} 种变量写法")
+        if _CLUTTER.search(math):
+            reasons.append("嵌套上下标或叠加重音")
+        if operators >= 3 and r"\underbrace" not in math:
+            reasons.append(f"{operators} 个求和、乘积或积分算子缺少显式分组")
+        if reasons:
+            totals["complex_formula_count"] += 1
+            flag(node, "formula_clarity", "equation_decomposition", "公式视觉层次与符号负担",
+                 "检测到" + "、".join(reasons) + "。",
+                 "即使数学专家也可能难以从重复因子中看出主导项。",
+                 "用语义分组、局部记号或分行突出主导项，保持全部指标和运算顺序。",
+                 quote=max(fragments, key=len, default="") if node.type != "equation" else "")
+    section_id = ""
+    for index, node in enumerate(nodes):
+        if node.type in ("section", "heading"):
+            section_id = node.id
+        if node.type not in ("figure", "table"):
+            continue
+        if node.type == "table":
+            _table_checks(node, flag)
+        labels = node.metadata.get("labels") or [node.label]
+        refs = sorted((r for label in labels for r in references.get(label, [])), key=lambda r: r[0])
+        if refs and (refs[0][1] != section_id or refs[0][0] - index >= 6):
+            flag(node, "figure_visual", "figure_placement", "图表与首次引用位置脱节",
+                 "首次引用位于另一节或晚于图表至少六个节点。", "读者必须翻页寻找证据。",
+                 "复核图表必要性，将其靠近首次需要该证据的主张。")
+        source = node.text if node.type == "table" else node.metadata.get("caption") or ""
+        source = re.sub(r"\\label\{[^}]*\}", "", source)
+        values = {float(x) for x in _NUMBER.findall(source)}
+        for _, _, prose, ref in refs:
+            sentence = next((s for a, b, s in _sentence_spans(prose.text) if a <= ref.start() < b), "")
+            if len(ref[1].split(",")) > 1 or len(_REF.findall(sentence)) > 1:
+                continue
+            clean = re.sub(r"\\(?:[a-zA-Z]*ref|[a-zA-Z]*cite\w*|label)\*?\s*\{[^{}]*\}", "", sentence)
+            numbers = [m[0] for m in _NUMBER.finditer(clean) if float(m[0]) not in values]
+            if numbers:
+                flag(prose, "citation_rigor", "proxy_vs_real_metric", "正文与图表数值待核对",
+                     f"引用 {ref[1]} 的句中数值 {', '.join(numbers)} 未在对应表格或图注中找到。",
+                     "可能涉及舍入、派生差值或仅在图像中可见的读数。", "逐项核对单位、分母、计算过程和原始数据。", quote=sentence)
+    return totals
+
+
+def _unqualified_superlatives(text: str):
+    for match in EMPTY_SUPERLATIVE_RE.finditer(text):
+        window = text[max(0, match.start() - 60):match.end() + 80]
+        if not re.search(r"\d|%|O\(|\\Omega|\\Theta|vs\.|compared to|than ", window, re.I):
+            yield match
+
+
 def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
+    return {**_prose_metrics(nodes), **_additional_checks(nodes, lambda *a, **kw: None)}
+
+
+def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     """Compute transparent, reproducible structural and prose metrics."""
     first_body = _first_body_index(nodes)
     prose_nodes = [
@@ -197,7 +387,7 @@ def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
             if sw > 0:
                 sentence_lengths.append(sw)
         hedge_hits += len(HEDGE_RE.findall(n.text))
-        vague_hits += len(EMPTY_SUPERLATIVE_RE.findall(n.text))
+        vague_hits += sum(1 for _ in _unqualified_superlatives(n.text))
         passive_hits += len(PASSIVE_RE.findall(n.text))
         nominal_hits += len(NOMINALIZATION_RE.findall(n.text))
         mechanical_hits += len(MECHANICAL_TRANSITION_RE.findall(n.text))
@@ -240,6 +430,7 @@ def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
         "figure_count": len(figure_nodes),
         "table_count": len(table_nodes),
         "hedge_or_filler_count": hedge_hits,
+        "over_defense_count": hedge_hits + vague_hits,
         "vague_superlative_count": vague_hits,
         "passive_voice_count": passive_hits,
         "nominalization_density_per_100w": round(100.0 * nominal_hits / max(1, total_words), 2),
@@ -261,12 +452,19 @@ def _structural_findings(nodes: list[StructuralNode], metrics: dict[str, Any]) -
         else:
             start, end = 0, _snap_span_end(node.text, 180)
         findings.append({
-            "node_id": node.id, "section_title": section, "category": category,
+            "node_id": node.id, "section_title": sections[node.id], "category": category,
             "bottleneck_tag": tag, "issue_dimension": dimension, "scientific_charm_hook": "",
             "severity": severity, "char_start": start, "char_end": end, "matched_text": node.text[start:end],
             "why": why, "misconception": risk, "suggestion_hint": hint,
             "guard_hint": "保留标签、交叉引用、证据边界和必要假设，不补造数据或冲突。",
         })
+
+    sections = {}
+    for n in nodes:
+        if n.type in ("section", "heading"):
+            section = _heading(n)
+        sections[n.id] = section
+    metrics.update(_additional_checks(nodes, flag))
 
     if heading and intro:
         section = _heading(heading)
@@ -316,6 +514,13 @@ def _structural_findings(nodes: list[StructuralNode], metrics: dict[str, Any]) -
     return findings
 
 
+def analyze_document(nodes: list[StructuralNode]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Produce metrics and annotations in one pass over all paragraph pairs."""
+    metrics = _prose_metrics(nodes)
+    findings = detect_computed_findings(nodes, metrics=metrics)
+    return metrics, findings
+
+
 def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Produce deterministic, span-anchored reading-friction candidates.
 
@@ -324,12 +529,11 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
     """
     findings: list[dict[str, Any]] = []
     seen_symbols: set[str] = set()
-    prev_ngrams: list[tuple[str, set[str]]] = []
 
     first_body = _first_body_index(nodes)
     section_name = ""
     for idx, node in enumerate(nodes):
-        if _is_preamble_node(node, idx, first_body):
+        if node.type in ("code", "comment") or _is_preamble_node(node, idx, first_body):
             continue
         if node.type in ("section", "heading") and node.title:
             section_name = node.title
@@ -347,7 +551,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                 "section_title": section_name,
                 "category": "过度防御 / 冗余过渡",
                 "bottleneck_tag": "defensive_hedging",
-                "issue_dimension": "prose_clarity",
+                "issue_dimension": "over_defense",
                 "scientific_charm_hook": "",
                 "severity": "medium",
                 "char_start": m.start(),
@@ -360,27 +564,24 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
             })
 
         # 2. Unqualified superlatives / vague claims
-        for m in EMPTY_SUPERLATIVE_RE.finditer(text):
+        for m in _unqualified_superlatives(text):
             phrase = m.group(0)
-            # Check if a number or concrete comparator appears nearby (+/- 80 chars)
-            window = text[max(0, m.start() - 60): min(len(text), m.end() + 80)]
-            if not re.search(r"\d|%|O\(|\\Omega|\\Theta|vs\.|compared to|than ", window, re.I):
-                findings.append({
-                    "node_id": node.id,
-                    "section_title": section_name,
-                    "category": "空泛评价 / 缺少比较对象",
-                    "bottleneck_tag": "honest_baseline_comparison",
-                    "issue_dimension": "scientific_rigor",
-                    "scientific_charm_hook": "",
-                    "severity": "medium",
-                    "char_start": m.start(),
-                    "char_end": m.end(),
-                    "matched_text": phrase,
-                    "why": f"评价词“{phrase}”邻近未见具体基线、指标、量级或可核查对象。",
-                    "misconception": "同行读者无法判断改进发生在哪个基准、以何种资源为分母、改变了哪个具体量。",
-                    "suggestion_hint": "删去空泛形容词，替换为可独立判真的具体变化量、基线和条件（或若无对应证据则主动收窄）。",
-                    "guard_hint": "严禁编造原稿没有的数值、加速比或基线对比。",
-                })
+            findings.append({
+                "node_id": node.id,
+                "section_title": section_name,
+                "category": "空泛评价 / 缺少比较对象",
+                "bottleneck_tag": "honest_baseline_comparison",
+                "issue_dimension": "over_defense",
+                "scientific_charm_hook": "",
+                "severity": "medium",
+                "char_start": m.start(),
+                "char_end": m.end(),
+                "matched_text": phrase,
+                "why": f"评价词“{phrase}”邻近未见具体基线、指标、量级或可核查对象。",
+                "misconception": "同行读者无法判断改进发生在哪个基准、以何种资源为分母、改变了哪个具体量。",
+                "suggestion_hint": "删去空泛形容词，替换为可独立判真的具体变化量、基线和条件（或若无对应证据则主动收窄）。",
+                "guard_hint": "严禁编造原稿没有的数值、加速比或基线对比。",
+            })
 
         # 3. Equation motivation check (display equation without explicit pre-question / post-check)
         if node.type == "equation":
@@ -412,7 +613,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                     "section_title": section_name,
                     "category": "公式缺少动机 / 缺少式后解读",
                     "bottleneck_tag": "unmotivated_equation",
-                    "issue_dimension": "formula_intuition",
+                    "issue_dimension": "formula_clarity",
                     "scientific_charm_hook": "让读者带着一个具体问题读公式，再用原稿允许的特例看清关键项的作用。",
                     "severity": "high",
                     "char_start": 0,
@@ -484,7 +685,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                         "section_title": section_name,
                         "category": "符号未先定义 / 回查摩擦",
                         "bottleneck_tag": "unmotivated_definition",
-                        "issue_dimension": "formula_intuition",
+                        "issue_dimension": "formula_clarity",
                         "scientific_charm_hook": "先说清这个量代表什么，让读者第一次看到符号就能把它和研究对象联系起来。",
                         "severity": "low",
                         "char_start": mm.start(),
@@ -497,35 +698,5 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                     })
                 seen_symbols.update(vars_in_expr)
 
-        # 6. Cross-paragraph repetition detector (high 4-gram overlap)
-        if node.type == "paragraph" and count_words(text) >= 25:
-            words = [w.lower() for w in EN_WORD_RE.findall(text)]
-            if len(words) >= 10:
-                ngrams = {" ".join(words[i: i + 4]) for i in range(len(words) - 3)}
-                for prev_id, p_ngrams in prev_ngrams[-8:]:
-                    if not p_ngrams:
-                        continue
-                    overlap = len(ngrams & p_ngrams) / max(1, min(len(ngrams), len(p_ngrams)))
-                    if overlap >= 0.35:
-                        span_end = _snap_span_end(text, 180)
-                        findings.append({
-                            "node_id": node.id,
-                            "section_title": section_name,
-                            "category": "跨段重复解释",
-                            "bottleneck_tag": "jargon_pileup",
-                            "issue_dimension": "prose_clarity",
-                            "scientific_charm_hook": "",
-                            "severity": "medium",
-                            "char_start": 0,
-                            "char_end": span_end,
-                            "matched_text": text[:span_end],
-                            "why": f"本段与前文节点 {prev_id} 存在较高措辞重复（4-gram 重合率约 {overlap:.0%}），可能重复解释了同一前提或结论。",
-                            "misconception": "重复解释会让读者误以为作者试图掩饰论证薄弱，同时拖慢到达真正科学转折的节奏。",
-                            "suggestion_hint": "检查是否可以删除重复铺垫，或将两处合并为一处更精炼的表述。",
-                            "guard_hint": "删除重复句时确认不丢失首次出现的限定条件或引用。",
-                        })
-                        break
-                prev_ngrams.append((node.id, ngrams))
-
-    findings.extend(_structural_findings(nodes, metrics or compute_document_metrics(nodes)))
+    findings.extend(_structural_findings(nodes, metrics if metrics is not None else _prose_metrics(nodes)))
     return findings

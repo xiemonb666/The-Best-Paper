@@ -13,13 +13,14 @@ import {
 import { describeGuardCheck } from './GuardGlossary';
 import { buildOuterPassageFrames, classifyProposal } from '../utils/issueTaxonomy';
 import { MathText } from './MathText';
-import type { ExemplarRecord, PdfPageRender, Proposal } from '../types';
+import type { ExemplarRecord, MergedBlock, PdfPageRender, Proposal } from '../types';
 
 interface PdfProofCanvasProps {
   pages: PdfPageRender[];
   proposals: Proposal[];
   activeProposalId: string | null;
   proposalIndexMap: Map<string, number>;
+  nodeMap?: Map<string, MergedBlock>;
   exemplars: Record<string, ExemplarRecord>;
   semanticAuditByPid: Record<string, { verdict: string; explanation: string; missing_condition: string }>;
   onSelectProposal: (pid: string) => void;

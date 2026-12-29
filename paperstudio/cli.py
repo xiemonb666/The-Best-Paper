@@ -103,27 +103,37 @@ def analyze(
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
     model: str = typer.Option("offline", "--model", help="模型名称"),
     base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
+    depth: str = typer.Option("exhaustive", "--depth", help="exhaustive（彻底逐节全篇，默认） | standard"),
+    peer_provider: str = typer.Option("none", "--peer-provider", help="可选第二独立 Harness 复核：none | ollama | codex_cli | openai_compat | anthropic | gemini"),
+    peer_model: str = typer.Option("", "--peer-model", help="可选第二独立 Harness 模型名称"),
     paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems"),
     domain: str = typer.Option("auto", "--domain", help="auto | optimization | statistics | vision | generative | language | rl | multimodal | ai_for_science | systems | general"),
     venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
     consent: bool = typer.Option(False, "--consent", help="显式同意将该稿件发送至所选本地或外部模型"),
     no_semantic_audit: bool = typer.Option(False, "--no-semantic-audit", help="跳过阶段 6 的模型语义复核（仍运行确定性科学守卫）"),
-    timeout: float = typer.Option(180.0, "--timeout", help="单阶段超时时间（秒）"),
+    timeout: float = typer.Option(240.0, "--timeout", help="单阶段超时时间（秒）"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """运行真实 7 阶段分析流水线（支持完全离线确定性模式或真实本地/云端模型）。"""
+    """运行全篇 9 维度诊断与改稿流水线（默认 exhaustive 彻底逐节全篇，支持单/双 Harness）。"""
     svc, pid = _load_service_and_project(project_dir)
-    cfg = AnalysisConfig(
-        provider=provider,  # type: ignore[arg-type]
-        model=model,
-        base_url=base_url,
-        paper_type=paper_type,
-        domain=domain,
-        venue=venue,
-        consent_granted=consent,
-        run_semantic_audit=not no_semantic_audit,
-        timeout_seconds=timeout,
-    )
+    cfg_kwargs: dict[str, object] = {
+        "provider": provider,
+        "model": model,
+        "base_url": base_url,
+        "paper_type": paper_type,
+        "domain": domain,
+        "venue": venue,
+        "consent_granted": consent,
+        "run_semantic_audit": not no_semantic_audit,
+        "timeout_seconds": timeout,
+    }
+    if "analysis_depth" in AnalysisConfig.model_fields:
+        cfg_kwargs["analysis_depth"] = depth
+    if "peer_provider" in AnalysisConfig.model_fields:
+        cfg_kwargs["peer_provider"] = peer_provider
+    if "peer_model" in AnalysisConfig.model_fields:
+        cfg_kwargs["peer_model"] = peer_model
+    cfg = AnalysisConfig(**cfg_kwargs)  # type: ignore[arg-type]
     pipe = PaperAnalysisPipeline()
     try:
         outcome = pipe.run(
@@ -297,6 +307,33 @@ def redo(project_dir: Path = typer.Argument(..., exists=True)) -> None:
     svc, pid = _load_service_and_project(project_dir)
     st = svc.redo(pid)
     console.print(f"[green]✓ 已重做[/green] -> 当前版本 v{st.project.version}")
+
+
+@app.command()
+def citations(
+    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    online: bool = typer.Option(False, "--online", help="联网反查 CrossRef + OpenAlex + arXiv（防止大模型引用幻觉）"),
+    max_online: int = typer.Option(50, "--max-online", help="在线核查最大条目数"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """核查论文中所有 \\cite 引用键与 .bib 参考文献的完整性与真实性。"""
+    from paperstudio.citation.verifier import save_citation_audit, verify_project_citations
+
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    rep = verify_project_citations(st, online=online, max_online=max_online)
+    save_citation_audit(Path(st.project.project_dir), rep)
+    if json_out:
+        typer.echo(rep.model_dump_json(indent=2))
+        return
+    console.print(
+        f"参考文献核查完成 ({rep.mode})：共 {rep.total_bib_entries} 条 BibTeX · 正文引用 {rep.total_cited_keys} · "
+        f"[green]已核实 {rep.verified_count}[/green] · [yellow]字段偏差 {rep.mismatch_count}[/yellow] · "
+        f"[red]疑似幻觉 {rep.suspect_hallucination_count}[/red] · 未定义键 {len(rep.undefined_keys)}"
+    )
+    for e in rep.entries:
+        if e.verification_status in ("SUSPECT_HALLUCINATION", "METADATA_MISMATCH", "UNDEFINED_KEY") or e.local_issues:
+            console.print(f"  [{e.verification_status}] {e.key}: {e.raw_title or '(missing)'} — {'; '.join(e.mismatches or e.local_issues)}")
 
 
 @app.command()

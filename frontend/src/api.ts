@@ -1,4 +1,5 @@
 import type {
+  CitationAuditReport,
   FullProjectPayload,
   MergedView,
   ProjectSummary,
@@ -117,6 +118,14 @@ export const api = {
     );
   },
   corpusStats: () => apiFetch<Record<string, unknown>>('/api/corpus/stats'),
+  corpusSynthesis: () => apiFetch<Record<string, unknown>>('/api/corpus/synthesis'),
+  getCitations: (id: string) => apiFetch<CitationAuditReport>(`/api/projects/${id}/citations`),
+  verifyCitations: (id: string, online = true) =>
+    apiFetch<CitationAuditReport>(`/api/projects/${id}/citations/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ online }),
+    }),
   generateProbe: (id: string, targetNodeId?: string) =>
     apiFetch<{ probes: Record<string, string>; rubric: Array<Record<string, unknown>>; warnings: string[]; saved_dir: string }>(
       `/api/projects/${id}/probe`,

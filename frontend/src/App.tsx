@@ -32,14 +32,20 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
-import { DiffText } from './components/DiffText';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
 import { LatexMacroContext, MathText } from './components/MathText';
 import { PdfProofCanvas } from './components/PdfProofCanvas';
-import { buildSingleAgentPrompt, buildWholePaperAgentPrompt, copyTextToClipboard } from './utils/agentPrompt';
+import { SemanticFocusDiff } from './components/SemanticFocusDiff';
+import {
+  buildCitationFixAgentPrompt,
+  buildSingleAgentPrompt,
+  buildWholePaperAgentPrompt,
+  copyTextToClipboard,
+} from './utils/agentPrompt';
 import { classifyProposal } from './utils/issueTaxonomy';
 import type {
+  CitationAuditReport,
   ExemplarRecord,
   FullProjectPayload,
   MergedBlock,
@@ -48,7 +54,7 @@ import type {
   Proposal,
 } from './types';
 
-type TabKey = 'workbench' | 'claims' | 'overview' | 'corpus' | 'blind';
+type TabKey = 'workbench' | 'claims' | 'citations' | 'overview' | 'corpus' | 'blind';
 type WorkbenchLayout = 'dual_pdf' | 'pdf' | 'split';
 
 const STATUS_LABELS: Record<string, string> = {
@@ -127,6 +133,7 @@ export default function App() {
   const [showInnerLogic, setShowInnerLogic] = useState<boolean>(false);
   const [showIssueList, setShowIssueList] = useState<boolean>(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
   const [localToolsOpen, setLocalToolsOpen] = useState<boolean>(false);
   const [copiedWhole, setCopiedWhole] = useState<boolean>(false);
   const [copiedItemPid, setCopiedItemPid] = useState<string | null>(null);
@@ -156,12 +163,18 @@ export default function App() {
     model: 'offline',
     base_url: '',
     api_key: '',
+    analysis_depth: 'exhaustive',
+    peer_provider: 'none',
+    peer_model: '',
     paper_type: 'auto',
     domain: 'auto',
     venue: 'GENERAL',
     consent_granted: false,
     run_semantic_audit: true,
   });
+  const [citationAudit, setCitationAudit] = useState<CitationAuditReport | null>(null);
+  const [verifyingCitations, setVerifyingCitations] = useState<boolean>(false);
+  const [citationFilter, setCitationFilter] = useState<'all' | 'flagged' | 'verified'>('all');
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [analyzeProgress, setAnalyzeProgress] = useState<{ msg: string; pct: number } | null>(null);
 
@@ -210,6 +223,9 @@ export default function App() {
       const [st, mv] = await Promise.all([api.getState(id), api.getMerged(id, mode)]);
       setPayload(st);
       setMerged(mv);
+      if (st.citation_audit !== undefined) {
+        setCitationAudit(st.citation_audit ?? null);
+      }
       setProjects((prev) =>
         prev.map((p) =>
           p.id === id
@@ -269,6 +285,40 @@ export default function App() {
   useEffect(() => {
     if (tab === 'corpus') loadCorpus();
   }, [tab, loadCorpus]);
+
+  useEffect(() => {
+    if (tab === 'citations' && activeId && !citationAudit) {
+      api
+        .getCitations(activeId)
+        .then((rep) => setCitationAudit(rep))
+        .catch(() => {});
+    }
+  }, [tab, activeId, citationAudit]);
+
+  async function handleVerifyCitations(online: boolean) {
+    if (!activeId) return;
+    setVerifyingCitations(true);
+    try {
+      const rep = await api.verifyCitations(activeId, online);
+      setCitationAudit(rep);
+      notify(
+        online
+          ? `权威文献反查完成：已核实 ${rep.verified_count} 篇 · 字段偏差 ${rep.mismatch_count} · 疑似幻觉 ${rep.suspect_hallucination_count}`
+          : `本地 BibTeX 结构核查完成：共 ${rep.total_bib_entries} 条，未定义引用键 ${rep.undefined_keys.length} 处`,
+      );
+    } catch (e: unknown) {
+      notify(`参考文献核查失败: ${(e as Error).message}`, true);
+    } finally {
+      setVerifyingCitations(false);
+    }
+  }
+
+  async function handleCopyCitationFixPrompt() {
+    if (!payload || !citationAudit) return;
+    const text = buildCitationFixAgentPrompt(citationAudit, payload.state);
+    const ok = await copyTextToClipboard(text);
+    notify(ok ? '已复制参考文献核查修复 Agent 指令' : '复制失败', !ok);
+  }
 
   const proposals = payload?.state.proposals ?? [];
   const dependencies = payload?.state.dependencies ?? [];
@@ -826,7 +876,7 @@ export default function App() {
           </div>
         )}
         {changed && showDiff ? (
-          <DiffText original={blk.original_text} revised={blk.text} renderMath={renderMath} />
+          <SemanticFocusDiff original={blk.original_text} revised={blk.text} renderMath={renderMath} variant="accordion" />
         ) : (
           <MathText text={blk.text} renderMath={renderMath} displayBlock={isEquation} />
         )}
@@ -980,6 +1030,15 @@ export default function App() {
                 </button>
               </div>
 
+              {activeProposal.what_changed_summary && (
+                <div className="hover-outcome-box" style={{ marginBottom: 10 }}>
+                  <div className="hover-kicker" style={{ color: 'var(--emerald)' }}>改后核心变化与科学趣味增益</div>
+                  <div className="hover-prose" style={{ color: 'var(--ink)' }}>
+                    <MathText text={activeProposal.what_changed_summary} renderMath={true} />
+                  </div>
+                </div>
+              )}
+
               {activeProposal.scientific_charm_hook && (
                 <div className="hover-charm-line" style={{ marginBottom: 10 }}>
                   <div className="hover-kicker">科学趣味与记忆点目标</div>
@@ -1018,14 +1077,14 @@ export default function App() {
                 </div>
               )}
 
-              {/* CLEAN BEFORE / AFTER COMPARISON CARD (human-readable typography first!) */}
+              {/* SEMANTIC FOCUS DIFF COMPARE CARD (Red original -> Green revised, compact accordion!) */}
               {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && activeSpanTexts.revised && (
                 <div className="compare-card">
                   <div className="compare-card-head">
-                    <span>改写前后纯净预览（去 LaTeX 杂讯）</span>
+                    <span>语义逐句对照（红原句 → 绿改后）</span>
                     <div style={{ display: 'flex', gap: 4 }}>
                       {([
-                        ['diff', '词级对比'],
+                        ['diff', '逐句对照'],
                         ['clean', '改后纯净'],
                         ['raw', 'LaTeX源码'],
                       ] as const).map(([mKey, mLbl]) => (
@@ -1041,7 +1100,13 @@ export default function App() {
                   </div>
                   <div className="compare-card-body">
                     {compareMode === 'diff' ? (
-                      <DiffText original={activeSpanTexts.original} revised={activeSpanTexts.revised} renderMath={true} />
+                      <SemanticFocusDiff
+                        key={activeProposal.id}
+                        original={activeSpanTexts.original}
+                        revised={activeSpanTexts.revised}
+                        renderMath={true}
+                        variant="accordion"
+                      />
                     ) : compareMode === 'clean' ? (
                       <MathText text={activeSpanTexts.revised} renderMath={true} />
                     ) : (
@@ -1416,7 +1481,7 @@ export default function App() {
                 <MathText text={analysis.narrative.next_day_lab_question} renderMath={true} />
               </div>
             )}
-            <div style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
               <button
                 type="button"
                 className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
@@ -1426,6 +1491,28 @@ export default function App() {
                 {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
                 <span>{copiedWhole ? '已复制整篇改稿任务包' : '复制整篇给 Agent 的改稿任务包'}</span>
               </button>
+              {activeId && (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <a
+                    href={`/api/projects/${activeId}/review-bundle.zip`}
+                    download
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', textDecoration: 'none' }}
+                    title="包含全部修改结果、思路、原因、diff、改后源码与 PDF，可直接发给合作者或上传给 ChatGPT 讨论"
+                  >
+                    <Download size={12} /> 导出审阅包 (.zip)
+                  </a>
+                  <a
+                    href={`/api/projects/${activeId}/review-brief.md`}
+                    download
+                    className="btn btn-sm"
+                    style={{ flex: 1, justifyContent: 'center', textDecoration: 'none' }}
+                    title="单文件纯 Markdown 审阅稿，最适合直接丢给 ChatGPT 逐条讨论合理性"
+                  >
+                    <FileText size={12} /> 审阅文档 (.md)
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1464,9 +1551,12 @@ export default function App() {
                 <span style={{ color: 'var(--ink-soft)' }}>问题：</span>
                 <MathText text={p.why_hard_to_read.slice(0, 105) + (p.why_hard_to_read.length > 105 ? '…' : '')} renderMath={true} />
               </div>
-              <div className="rationale-card-row">
-                <span style={{ color: 'var(--ink-soft)' }}>思路：</span>
-                <MathText text={p.how_revised.slice(0, 115) + (p.how_revised.length > 115 ? '…' : '')} renderMath={true} />
+              <div className="rationale-card-row" style={{ color: 'var(--emerald)' }}>
+                <span style={{ fontWeight: 600 }}>改后：</span>
+                <MathText
+                  text={((p.what_changed_summary || p.how_revised).slice(0, 118)) + ((p.what_changed_summary || p.how_revised).length > 118 ? '…' : '')}
+                  renderMath={true}
+                />
               </div>
               <div className="rationale-card-foot">
                 <button
@@ -1506,7 +1596,13 @@ export default function App() {
 
   return (
     <LatexMacroContext.Provider value={payload?.latex_macros ?? {}}>
-      <div className="app-shell" onClick={() => moreMenuOpen && setMoreMenuOpen(false)}>
+      <div
+        className="app-shell"
+        onClick={() => {
+          if (moreMenuOpen) setMoreMenuOpen(false);
+          if (exportMenuOpen) setExportMenuOpen(false);
+        }}
+      >
         {/* SINGLE 46px CALM EDITORIAL TOP BAR */}
         <header className="topbar">
           <div className="brand">
@@ -1536,6 +1632,14 @@ export default function App() {
             </button>
             <button className={`nav-link ${tab === 'claims' ? 'active' : ''}`} onClick={() => setTab('claims')}>
               主张守卫 <span className="nav-count">{claims.length}</span>
+            </button>
+            <button className={`nav-link ${tab === 'citations' ? 'active' : ''}`} onClick={() => setTab('citations')}>
+              引用核查
+              {citationAudit && (citationAudit.suspect_hallucination_count + citationAudit.mismatch_count + citationAudit.undefined_keys.length) > 0 && (
+                <span className="nav-count" style={{ color: 'var(--crimson)', fontWeight: 700 }}>
+                  {citationAudit.suspect_hallucination_count + citationAudit.mismatch_count + citationAudit.undefined_keys.length}
+                </span>
+              )}
             </button>
             <button className={`nav-link ${tab === 'corpus' ? 'active' : ''}`} onClick={() => setTab('corpus')}>
               顶会范例库
@@ -1578,15 +1682,76 @@ export default function App() {
           </button>
 
           {activeId && proposals.length > 0 && (
-            <button
-              type="button"
-              className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
-              onClick={handleCopyWholePaperPrompt}
-              title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
-            >
-              {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copiedWhole ? '已复制整篇指令' : '复制整篇 Agent 指令'}</span>
-            </button>
+            <>
+              <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setExportMenuOpen((v) => !v);
+                    setMoreMenuOpen(false);
+                  }}
+                  title="一键导出包含全部修改结果、思路和原因的文档或压缩包（可直接发给 ChatGPT 或同行审阅）"
+                >
+                  <Download size={13} />
+                  <span>导出审阅包</span>
+                </button>
+                {exportMenuOpen && (
+                  <div className="more-dropdown" style={{ width: 256 }}>
+                    <div className="more-section-label">交给 ChatGPT / 同行讨论审阅</div>
+                    <a
+                      href={`/api/projects/${activeId}/review-bundle.zip`}
+                      download
+                      className="more-item"
+                      style={{ textDecoration: 'none' }}
+                      onClick={() => setExportMenuOpen(false)}
+                    >
+                      <Download size={13} /> 完整审阅压缩包 (.zip)
+                    </a>
+                    <a
+                      href={`/api/projects/${activeId}/review-brief.md`}
+                      download
+                      className="more-item"
+                      style={{ textDecoration: 'none' }}
+                      onClick={() => setExportMenuOpen(false)}
+                    >
+                      <FileText size={13} /> 单文件 Markdown 审阅稿 (.md)
+                    </a>
+                    <a
+                      href={`/api/projects/${activeId}/report.html`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="more-item"
+                      style={{ textDecoration: 'none' }}
+                      onClick={() => setExportMenuOpen(false)}
+                    >
+                      <BookOpen size={13} /> 离线 HTML 审阅报告 ↗
+                    </a>
+                    <div className="more-divider" />
+                    <button
+                      className="more-item"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setExportResult(null);
+                        setShowExport(true);
+                      }}
+                    >
+                      <FolderOpen size={13} /> 导出无损 LaTeX 源码到本地目录
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
+                onClick={handleCopyWholePaperPrompt}
+                title="一键复制整篇论文的问题诊断、科学趣味思路与红线约束，直接发给 AI Agent 改稿"
+              >
+                {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedWhole ? '已复制整篇指令' : '复制整篇 Agent 指令'}</span>
+              </button>
+            </>
           )}
 
           <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
@@ -1717,6 +1882,7 @@ export default function App() {
               proposals={proposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
+              nodeMap={nodeMap}
               exemplars={payload.exemplars}
               semanticAuditByPid={semanticAuditByPid}
               drawerOpen={drawerOpen}
@@ -1768,6 +1934,7 @@ export default function App() {
               proposals={proposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
+              nodeMap={nodeMap}
               exemplars={payload.exemplars}
               semanticAuditByPid={semanticAuditByPid}
               onSelectProposal={(pid) => scrollToProposal(pid)}
@@ -1989,6 +2156,191 @@ export default function App() {
           </div>
         )}
 
+        {/* TAB 2B: Anti-Hallucination Citation & Bibliography Verification */}
+        {activeId && payload && tab === 'citations' && (
+          <div className="page-scroll">
+            <div className="card" style={{ marginBottom: 16 }}>
+              <div className="card-header">
+                <strong>防幻觉参考文献核查（本地 BibTeX + CrossRef / OpenAlex / arXiv 权威反查）</strong>
+                <div className="spacer" />
+                <button
+                  className="btn btn-sm"
+                  disabled={verifyingCitations}
+                  onClick={() => handleVerifyCitations(false)}
+                >
+                  <RefreshCw size={12} className={verifyingCitations ? 'spin-icon' : ''} /> 本地结构体检
+                </button>
+                <button
+                  className="btn btn-ink btn-sm"
+                  disabled={verifyingCitations}
+                  onClick={() => handleVerifyCitations(true)}
+                >
+                  <Search size={12} /> {verifyingCitations ? '正在联网反查 CrossRef / OpenAlex / arXiv…' : '联网反查全部引用（防大模型幻觉）'}
+                </button>
+                {citationAudit && (
+                  <button className="btn btn-sm" onClick={handleCopyCitationFixPrompt}>
+                    <Copy size={12} /> 复制引用修复 Agent 指令
+                  </button>
+                )}
+              </div>
+
+              {citationAudit ? (
+                <>
+                  <div className="grid-4" style={{ marginTop: 10 }}>
+                    {[
+                      ['BibTeX 条目总数', citationAudit.total_bib_entries],
+                      ['正文引用文献数', citationAudit.total_cited_keys],
+                      ['权威库已核实', citationAudit.verified_count],
+                      ['字段偏差 (作者/年/刊)', citationAudit.mismatch_count],
+                      ['高度疑似幻觉', citationAudit.suspect_hallucination_count],
+                      ['未定义引用键', citationAudit.undefined_keys.length],
+                    ].map(([lbl, val]) => (
+                      <div key={String(lbl)} className="metric-tile">
+                        <small>{lbl}</small>
+                        <strong
+                          style={{
+                            color:
+                              (lbl === '高度疑似幻觉' || lbl === '未定义引用键') && Number(val) > 0
+                                ? 'var(--crimson)'
+                                : lbl === '权威库已核实' && Number(val) > 0
+                                  ? 'var(--emerald)'
+                                  : undefined,
+                          }}
+                        >
+                          {String(val)}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="filter-row" style={{ marginBottom: 10 }}>
+                    {(
+                      [
+                        ['all', `全部 (${citationAudit.entries.length})`],
+                        [
+                          'flagged',
+                          `存在风险 / 待修 (${citationAudit.entries.filter((e) => e.verification_status !== 'VERIFIED' && e.verification_status !== 'UNVERIFIED_OFFLINE' || e.local_issues.length > 0).length})`,
+                        ],
+                        ['verified', `已权威核实 (${citationAudit.verified_count})`],
+                      ] as const
+                    ).map(([fk, fl]) => (
+                      <button
+                        key={fk}
+                        className={`filter-pill ${citationFilter === fk ? 'active' : ''}`}
+                        onClick={() => setCitationFilter(fk)}
+                      >
+                        {fl}
+                      </button>
+                    ))}
+                    <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                      当前核查模式：{citationAudit.mode === 'online' ? 'CrossRef + OpenAlex + arXiv 在线反查' : '离线结构检查（点击上方按钮即可联网反查）'}
+                    </span>
+                  </div>
+
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 130 }}>引用键 & 次数</th>
+                        <th style={{ width: 120 }}>核查结论</th>
+                        <th>BibTeX 原记录（标题 / 作者 / 年份）</th>
+                        <th>权威库比对与差异说明</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {citationAudit.entries
+                        .filter((e) => {
+                          if (citationFilter === 'verified') return e.verification_status === 'VERIFIED';
+                          if (citationFilter === 'flagged') {
+                            return (
+                              e.verification_status === 'SUSPECT_HALLUCINATION' ||
+                              e.verification_status === 'METADATA_MISMATCH' ||
+                              e.verification_status === 'UNDEFINED_KEY' ||
+                              e.local_issues.length > 0
+                            );
+                          }
+                          return true;
+                        })
+                        .map((e) => (
+                          <tr key={e.key}>
+                            <td>
+                              <code>{e.key}</code>
+                              <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+                                {e.cited_in_body ? `正文引用 ${e.cite_count} 次` : '未在正文引用'}
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className={`pill ${
+                                  e.verification_status === 'VERIFIED'
+                                    ? 'pill-ok'
+                                    : e.verification_status === 'SUSPECT_HALLUCINATION' || e.verification_status === 'UNDEFINED_KEY'
+                                      ? 'pill-red'
+                                      : e.verification_status === 'METADATA_MISMATCH'
+                                        ? 'pill-warn'
+                                        : ''
+                                }`}
+                              >
+                                {e.verification_status === 'VERIFIED'
+                                  ? '权威已核实'
+                                  : e.verification_status === 'METADATA_MISMATCH'
+                                    ? '字段偏差'
+                                    : e.verification_status === 'SUSPECT_HALLUCINATION'
+                                      ? '疑似幻觉'
+                                      : e.verification_status === 'UNDEFINED_KEY'
+                                        ? '未定义键'
+                                        : e.verification_status === 'LOOKUP_ERROR'
+                                          ? '网络异常'
+                                          : '待联网核查'}
+                              </span>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{e.raw_title || '（无标题记录）'}</div>
+                              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                                {e.raw_authors} {e.raw_year ? `(${e.raw_year})` : ''} {e.raw_venue ? `· ${e.raw_venue}` : ''}
+                              </div>
+                              {e.local_issues.length > 0 && (
+                                <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 2 }}>
+                                  本地提醒：{e.local_issues.join(' · ')}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              {e.matched_title && (
+                                <div style={{ fontSize: 12 }}>
+                                  <b>{e.matched_source.toUpperCase()}</b>：{e.matched_title} ({e.matched_year})
+                                  {e.matched_url && (
+                                    <>
+                                      {' '}
+                                      <a href={e.matched_url} target="_blank" rel="noreferrer" style={{ color: 'var(--link)' }}>
+                                        官方记录 ↗
+                                      </a>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                              {e.mismatches.length > 0 && (
+                                <div style={{ fontSize: 11.5, color: 'var(--crimson)', marginTop: 2 }}>
+                                  {e.mismatches.join('；')}
+                                </div>
+                              )}
+                              {e.explanation && (
+                                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{e.explanation}</div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </>
+              ) : (
+                <p className="diag-body">
+                  点击右上角「本地结构体检」或「联网反查全部引用」，逐条核查论文中每一条 <code>\cite</code> 与 <code>.bib</code> 文献的真实性，防止大模型引用幻觉与年份/作者错漏。
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* TAB 3: Narrative Arc, Curiosity Timeline & Full Inner-Logic Trace */}
         {activeId && payload && tab === 'overview' && (
           <div className="page-scroll">
@@ -2005,6 +2357,8 @@ export default function App() {
                 ['引言词数 / 占比', metrics.intro_word_count ? `${metrics.intro_word_count} (${metrics.intro_share_pct ?? 0}%)` : '—'],
                 ['过度防御/空转词', metrics.hedge_or_filler_count],
                 ['无对照空泛评价', metrics.vague_superlative_count],
+                ['高复杂度公式数', metrics.complex_formula_count ?? 0],
+                ['跨段反复重复对', metrics.repetition_pairs ?? 0],
               ].map(([label, val]) => (
                 <div key={String(label)} className="metric-tile">
                   <small>{label}</small>
@@ -2082,6 +2436,26 @@ export default function App() {
                         <p className="diag-body">
                           <MathText text={analysis.narrative.next_day_lab_question} renderMath={true} />
                         </p>
+                      </div>
+                    )}
+                    {analysis.narrative.promise_consistency_check && (
+                      <div className="diag-section">
+                        <div className="diag-label">标题–摘要–引言–结论 前后承诺一致性审计</div>
+                        <p className="diag-body">
+                          <MathText text={analysis.narrative.promise_consistency_check} renderMath={true} />
+                        </p>
+                      </div>
+                    )}
+                    {analysis.narrative.reviewer_objection_radar && analysis.narrative.reviewer_objection_radar.length > 0 && (
+                      <div className="diag-section">
+                        <div className="diag-label">审稿人高危狙击预判雷达</div>
+                        <ol style={{ margin: '4px 0', paddingLeft: 20, lineHeight: 1.6, fontSize: 12.5 }}>
+                          {analysis.narrative.reviewer_objection_radar.map((obj, oi) => (
+                            <li key={oi} style={{ marginBottom: 4 }}>
+                              <MathText text={obj} renderMath={true} />
+                            </li>
+                          ))}
+                        </ol>
                       </div>
                     )}
                     {analysis.narrative.scientific_gaps.length > 0 && (
@@ -2483,6 +2857,45 @@ export default function App() {
                     value={analyzeCfg.api_key}
                     onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, api_key: e.target.value })}
                     placeholder="sk-..."
+                  />
+                </div>
+              )}
+
+              <div className="grid-2" style={{ gap: 10 }}>
+                <div className="field">
+                  <label>审读深度（质量优先，不省 token）</label>
+                  <select
+                    value={analyzeCfg.analysis_depth}
+                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, analysis_depth: e.target.value })}
+                  >
+                    <option value="exhaustive">彻底逐节全篇精读 (exhaustive · 默认 · 全文+配图+公式无省略)</option>
+                    <option value="standard">标准精读 (standard · 适合短稿快速浏览)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>双 Harness 协同评判（可选第二独立模型对抗复核）</label>
+                  <select
+                    value={analyzeCfg.peer_provider}
+                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_provider: e.target.value })}
+                  >
+                    <option value="none">单 Harness 独立模式 (solo)</option>
+                    <option value="codex_cli">第二 Harness · Codex CLI</option>
+                    <option value="gemini">第二 Harness · Gemini API</option>
+                    <option value="anthropic">第二 Harness · Anthropic API</option>
+                    <option value="openai_compat">第二 Harness · OpenAI 兼容 API</option>
+                    <option value="ollama">第二 Harness · 本机 Ollama</option>
+                  </select>
+                </div>
+              </div>
+
+              {analyzeCfg.peer_provider !== 'none' && (
+                <div className="field">
+                  <label>第二 Harness 模型名称（例如 gemini-2.5-pro / gpt-6.3-astra / claude-sonnet-4-20250514）</label>
+                  <input
+                    type="text"
+                    value={analyzeCfg.peer_model}
+                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_model: e.target.value })}
+                    placeholder="留空则使用该后端默认强模型"
                   />
                 </div>
               )}
