@@ -57,6 +57,19 @@ import type {
 type TabKey = 'workbench' | 'claims' | 'citations' | 'overview' | 'corpus' | 'blind';
 type WorkbenchLayout = 'dual_pdf' | 'pdf' | 'split';
 
+/** Strip raw internal 32-hex block IDs (e.g. MD5 hashes echoed by LLMs) for clean human reading. */
+function cleanNarrativeDisplay(raw: string): string {
+  return raw
+    .replace(/\s*\([0-9a-f]{24,40}\)/gi, '')
+    .replace(/（[0-9a-f]{24,40}）/gi, '')
+    .replace(/在\s*[0-9a-f]{24,40}\s*的/gi, '在')
+    .replace(/到\s*[0-9a-f]{24,40}\s*与\s*[0-9a-f]{24,40}\s*/gi, '到后续动机段')
+    .replace(/直到\s*[0-9a-f]{24,40}\s*/gi, '直到后文关键段')
+    .replace(/\b[0-9a-f]{24,40}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const STATUS_LABELS: Record<string, string> = {
   pending: '待确认',
   accept: '已采纳',
@@ -1454,13 +1467,13 @@ export default function App() {
             {analysis.narrative.intro_pacing_diagnosis && (
               <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginBottom: 6 }}>
                 <span style={{ fontWeight: 600, color: 'var(--ink)' }}>引言节奏体检：</span>
-                <MathText text={analysis.narrative.intro_pacing_diagnosis} renderMath={true} />
+                <MathText text={cleanNarrativeDisplay(analysis.narrative.intro_pacing_diagnosis)} renderMath={true} />
               </div>
             )}
             {analysis.narrative.figure_audit_summary && (
               <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.55, marginBottom: 6 }}>
                 <span style={{ fontWeight: 600, color: 'var(--violet)' }}>配图与视觉体检：</span>
-                <MathText text={analysis.narrative.figure_audit_summary} renderMath={true} />
+                <MathText text={cleanNarrativeDisplay(analysis.narrative.figure_audit_summary)} renderMath={true} />
               </div>
             )}
             {analysis.narrative.lunch_retell_three_sentences.length > 0 && (
@@ -2398,7 +2411,7 @@ export default function App() {
                       <div className="diag-section">
                         <div className="diag-label">引言长度、推进节奏与过度防御体检</div>
                         <p className="diag-body">
-                          <MathText text={analysis.narrative.intro_pacing_diagnosis} renderMath={true} />
+                          <MathText text={cleanNarrativeDisplay(analysis.narrative.intro_pacing_diagnosis)} renderMath={true} />
                         </p>
                       </div>
                     )}
@@ -2414,7 +2427,7 @@ export default function App() {
                             )}
                         </div>
                         <p className="diag-body">
-                          <MathText text={analysis.narrative.figure_audit_summary} renderMath={true} />
+                          <MathText text={cleanNarrativeDisplay(analysis.narrative.figure_audit_summary)} renderMath={true} />
                         </p>
                       </div>
                     )}
@@ -2713,9 +2726,18 @@ export default function App() {
           {payload && (
             <>
               <span>{payload.state.project.name}</span>
-              <span>{proposals.length} 处外框诊断</span>
+              <span>{proposals.length} 处全文诊断</span>
               <span>科学守卫 {validation?.status ?? '—'}</span>
-              <span>{hasPdfPages ? `1:1 双 PDF (${payload.pdf_renders.before.length} 页)` : '源码模式'}</span>
+              <span>
+                {hasPdfPages
+                  ? `1:1 双 PDF (${payload.pdf_renders.before.length}${
+                      payload.pdf_renders.after.length &&
+                      payload.pdf_renders.after.length !== payload.pdf_renders.before.length
+                        ? `/${payload.pdf_renders.after.length}`
+                        : ''
+                    } 页)`
+                  : '源码模式'}
+              </span>
             </>
           )}
           <div className="spacer" />

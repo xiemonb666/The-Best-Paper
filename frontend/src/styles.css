@@ -288,18 +288,15 @@ html, body, #root {
 }
 .quiet-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
-/* ---------------- 1:1 Full-Paper Side-by-Side Spread ---------------- */
-.dual-spread-grid {
-  flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; overflow: hidden;
+/* ---------------- UNIFIED PAGE-ROW BOOK SPREAD (100% Pixel-Aligned Left Page N == Right Page N!) ---------------- */
+.dual-headers-row {
+  display: grid; grid-template-columns: 1fr 1fr; flex-shrink: 0;
+  border-bottom: 1px solid var(--border); background: var(--desk-soft);
 }
-.dual-half-col {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--desk);
-}
-.dual-half-right { border-left: 1px solid var(--border); }
+.dual-header-right { border-left: 1px solid var(--border); }
 
 .sheet-caption-bar {
   display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 16px;
-  background: var(--desk-soft); border-bottom: 1px solid var(--border);
   font-size: 11.5px; white-space: nowrap; overflow: hidden;
 }
 .sheet-caption-title { font-weight: 600; color: var(--ink-secondary); letter-spacing: 0.01em; }
@@ -310,28 +307,130 @@ html, body, #root {
 }
 .caption-inline-select:hover { color: var(--ink); }
 
-.dual-half-scroll {
-  flex: 1; overflow: auto; padding: 18px 20px 44px;
-  display: flex; flex-direction: column; align-items: center; gap: 22px;
+.dual-unified-scroll {
+  flex: 1; overflow-y: auto; overflow-x: auto; background: var(--desk);
+  padding: 18px 0 48px;
 }
+.dual-page-row {
+  display: grid; grid-template-columns: 1fr 1fr; align-items: start;
+  margin-bottom: 24px;
+}
+.dual-page-cell {
+  padding: 0 18px 0 38px; display: flex; justify-content: center; min-width: 0;
+}
+.dual-page-cell-right {
+  border-left: 1px solid rgba(24, 24, 27, 0.08);
+}
+
 .dual-pdf-sheet-wrap { display: flex; flex-direction: column; align-items: center; transition: width 0.15s ease; }
 .dual-pdf-sheet {
   position: relative; width: 100%; background: #fff; border-radius: 2px;
   box-shadow: var(--shadow-paper); border: 1px solid rgba(24, 24, 27, 0.07);
+  isolation: isolate;
 }
 .pdf-page-img { display: block; width: 100%; height: auto; border-radius: 2px; user-select: none; }
 .dual-pdf-page-foot {
   margin-top: 8px; font-size: 11px; color: var(--ink-soft); font-family: var(--font-mono);
 }
 .dual-pdf-empty-page {
-  width: 100%; max-width: 520px; min-height: 480px; display: flex; align-items: center; justify-content: center;
-  background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 8px; padding: 28px;
+  box-sizing: border-box; width: 100%; display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.55); border: 1px dashed var(--border-strong); border-radius: 4px; padding: 28px;
 }
 .dual-pdf-compile-cta {
   text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
 .dual-pdf-compile-cta h3 { margin: 0; font-size: 15px; color: var(--ink); font-weight: 600; }
 .dual-pdf-compile-cta p { margin: 0; font-size: 12.5px; color: var(--ink-muted); line-height: 1.6; }
+
+/* ---------------- COLORED-TEXT INK MODE (mix-blend-mode: screen recolors black PDF ink, keeps white paper pure white!) ---------------- */
+.pdf-ink-blend-layer {
+  position: absolute; inset: 0; pointer-events: none;
+  mix-blend-mode: screen; z-index: 2;
+}
+.ink-tint {
+  position: absolute; display: block; border-radius: 1px;
+}
+.ink-tone-red, .ink-tone-crimson { background: #c81e3a; }
+.ink-tone-orange { background: #c2410c; }
+.ink-tone-violet { background: #7c3aed; }
+.ink-tone-blue { background: #1d4ed8; }
+.ink-tone-rose { background: #be185d; }
+.ink-tone-amber { background: #b45309; }
+.ink-tone-teal { background: #0f766e; }
+.ink-tone-rust { background: #9a3412; }
+.ink-tone-green { background: #15803d; }
+.ink-tone-muted { background: #71717a; }
+.ink-outcome-emerald { background: #047857; }
+.ink-outcome-sage { background: #15803d; }
+.ink-outcome-gap_dashed { background: #9a3412; }
+.ink-outcome-muted { background: #71717a; }
+
+/* Transparent hit overlay in Ink mode — zero visible clutter at rest, delicate hairline halo ONLY when hovered/active! */
+.ink-hit {
+  position: absolute; pointer-events: auto; cursor: pointer; padding: 0; border-radius: 3px;
+  border: 1px solid transparent; background: transparent;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.ink-hit.is-hovered, .ink-hit.is-active { border-width: 1.25px; }
+.ink-hit.hit-tone-crimson.is-hovered, .ink-hit.hit-tone-crimson.is-active,
+.ink-hit.hit-tone-red.is-hovered, .ink-hit.hit-tone-red.is-active {
+  border-color: rgba(190, 18, 60, 0.55); background: rgba(190, 18, 60, 0.045);
+}
+.ink-hit.hit-tone-orange.is-hovered, .ink-hit.hit-tone-orange.is-active {
+  border-color: rgba(194, 65, 12, 0.55); background: rgba(194, 65, 12, 0.045);
+}
+.ink-hit.hit-tone-violet.is-hovered, .ink-hit.hit-tone-violet.is-active {
+  border-color: rgba(124, 58, 237, 0.55); background: rgba(124, 58, 237, 0.045);
+}
+.ink-hit.hit-tone-blue.is-hovered, .ink-hit.hit-tone-blue.is-active {
+  border-color: rgba(29, 78, 216, 0.55); background: rgba(29, 78, 216, 0.045);
+}
+.ink-hit.hit-tone-rose.is-hovered, .ink-hit.hit-tone-rose.is-active {
+  border-color: rgba(190, 24, 93, 0.55); background: rgba(190, 24, 93, 0.045);
+}
+.ink-hit.hit-tone-amber.is-hovered, .ink-hit.hit-tone-amber.is-active {
+  border-color: rgba(180, 83, 9, 0.55); background: rgba(180, 83, 9, 0.045);
+}
+.ink-hit.hit-tone-teal.is-hovered, .ink-hit.hit-tone-teal.is-active {
+  border-color: rgba(15, 118, 110, 0.55); background: rgba(15, 118, 110, 0.045);
+}
+.ink-hit.hit-tone-rust.is-hovered, .ink-hit.hit-tone-rust.is-active {
+  border-color: rgba(154, 52, 18, 0.55); background: rgba(154, 52, 18, 0.045);
+}
+.ink-hit.hit-tone-green.is-hovered, .ink-hit.hit-tone-green.is-active {
+  border-color: rgba(21, 128, 61, 0.5); background: rgba(21, 128, 61, 0.04);
+}
+.ink-hit.hit-outcome-emerald.is-hovered, .ink-hit.hit-outcome-emerald.is-active {
+  border-color: rgba(4, 120, 87, 0.6); background: rgba(4, 120, 87, 0.055);
+}
+.ink-hit.hit-outcome-sage.is-hovered, .ink-hit.hit-outcome-sage.is-active {
+  border-color: rgba(21, 128, 61, 0.5); background: rgba(21, 128, 61, 0.04);
+}
+.ink-hit.hit-outcome-gap_dashed.is-hovered, .ink-hit.hit-outcome-gap_dashed.is-active {
+  border-color: rgba(154, 52, 18, 0.55); background: rgba(154, 52, 18, 0.045);
+}
+
+/* Staggered Collision-Free Left-Margin Index Pill */
+.margin-idx {
+  position: absolute; left: -26px; min-width: 21px; height: 15px; padding: 0 3px;
+  pointer-events: auto; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--font-mono); font-size: 9px; font-weight: 600; line-height: 1;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.07); white-space: nowrap;
+  transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.margin-idx:hover, .margin-idx.is-hovered, .margin-idx.is-active { transform: scale(1.08); }
+.margin-idx.frame-tag-crimson.is-hovered, .margin-idx.frame-tag-crimson.is-active { background: var(--crimson); color: #fff; border-color: var(--crimson); }
+.margin-idx.frame-tag-orange.is-hovered, .margin-idx.frame-tag-orange.is-active { background: var(--orange); color: #fff; border-color: var(--orange); }
+.margin-idx.frame-tag-violet.is-hovered, .margin-idx.frame-tag-violet.is-active { background: var(--violet); color: #fff; border-color: var(--violet); }
+.margin-idx.frame-tag-blue.is-hovered, .margin-idx.frame-tag-blue.is-active { background: var(--cobalt); color: #fff; border-color: var(--cobalt); }
+.margin-idx.frame-tag-rose.is-hovered, .margin-idx.frame-tag-rose.is-active { background: var(--rose); color: #fff; border-color: var(--rose); }
+.margin-idx.frame-tag-amber.is-hovered, .margin-idx.frame-tag-amber.is-active { background: var(--warn); color: #fff; border-color: var(--warn); }
+.margin-idx.frame-tag-teal.is-hovered, .margin-idx.frame-tag-teal.is-active { background: var(--teal); color: #fff; border-color: var(--teal); }
+.margin-idx.frame-tag-rust.is-hovered, .margin-idx.frame-tag-rust.is-active { background: var(--rust); color: #fff; border-color: var(--rust); }
+.margin-idx.frame-tag-green.is-hovered, .margin-idx.frame-tag-green.is-active { background: var(--ok); color: #fff; border-color: var(--ok); }
+.margin-idx.outcome-tag-emerald.is-hovered, .margin-idx.outcome-tag-emerald.is-active { background: var(--emerald); color: #fff; border-color: var(--emerald); }
 
 /* ---------------- SLEEK HAIRLINE OUTER PASSAGE FRAMES (Zero Zebra Bars!) ---------------- */
 .pdf-boxes-layer { position: absolute; inset: 0; pointer-events: none; }

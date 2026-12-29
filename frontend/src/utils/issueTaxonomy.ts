@@ -205,8 +205,41 @@ export function getRightSideOutcome(p: Proposal): RightOutcomeMeta {
 }
 
 /**
+ * Merge same-line fragments into tight per-line spans (for Colored-Text Ink mode via `mix-blend-mode: screen`,
+ * so ONLY the actual lines of text change ink color with zero bleed into adjacent paragraphs!).
+ */
+export function buildTightLineRects(rects: number[][]): number[][] {
+  if (!rects || rects.length === 0) return [];
+  const valid = rects.filter((r) => r.length >= 4 && r[2] > r[0] && r[3] > r[1]);
+  if (valid.length === 0) return [];
+  const sorted = [...valid].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const lines: number[][] = [];
+  for (const r of sorted) {
+    const prev = lines[lines.length - 1];
+    if (prev) {
+      const yOverlap = Math.min(prev[3], r[3]) - Math.max(prev[1], r[1]);
+      const minH = Math.max(0.001, Math.min(prev[3] - prev[1], r[3] - r[1]));
+      if (yOverlap / minH >= 0.45 && r[0] <= prev[2] + 0.045) {
+        prev[0] = Math.min(prev[0], r[0]);
+        prev[1] = Math.min(prev[1], r[1]);
+        prev[2] = Math.max(prev[2], r[2]);
+        prev[3] = Math.max(prev[3], r[3]);
+        continue;
+      }
+    }
+    lines.push([
+      Math.max(0.004, r[0] - 0.002),
+      Math.max(0.002, r[1] - 0.001),
+      Math.min(0.996, r[2] + 0.002),
+      Math.min(0.998, r[3] + 0.001),
+    ]);
+  }
+  return lines;
+}
+
+/**
  * Collapse raw line-level PDF rects into sleek OUTER BOUNDING BOXES (one frame per contiguous passage block,
- * never line-by-line jail bars!). Column-aware for two-column papers.
+ * never line-by-line jail bars!). Tight vertical padding prevents adjacent paragraphs from colliding.
  */
 export function buildOuterPassageFrames(rects: number[][]): number[][] {
   if (!rects || rects.length === 0) return [];
@@ -223,8 +256,8 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
       : [valid];
 
   const out: number[][] = [];
-  const PAD_X = 0.007;
-  const PAD_Y = 0.0045;
+  const PAD_X = 0.005;
+  const PAD_Y = 0.0015;
   const MAX_CONTIGUOUS_VGAP = 0.055;
 
   for (const group of colGroups) {
@@ -243,11 +276,113 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
     }
     for (const cl of clusters) {
       const minX = Math.max(0.008, Math.min(...cl.map((r) => r[0])) - PAD_X);
-      const minY = Math.max(0.005, Math.min(...cl.map((r) => r[1])) - PAD_Y);
+      const minY = Math.max(0.004, Math.min(...cl.map((r) => r[1])) - PAD_Y);
       const maxX = Math.min(0.992, Math.max(...cl.map((r) => r[2])) + PAD_X);
-      const maxY = Math.min(0.995, Math.max(...cl.map((r) => r[3])) + PAD_Y);
+      const maxY = Math.min(0.996, Math.max(...cl.map((r) => r[3])) + PAD_Y);
       out.push([minX, minY, maxX, maxY]);
     }
   }
   return out;
+}
+
+/**
+ * Prevent adjacent outer frames on the same PDF page from overlapping along Y, and stagger margin badge Y
+ * positions so consecutive numbers (#20, #21, #22) NEVER collide or stack on top of each other.
+ */
+export function deoverlapPageAnnotations<T extends { outerRects: number[][] }>(
+  items: T[],
+): Array<T & { resolvedOuter: number[][]; badgeTop: number; zOrder: number }> {
+  const cloned = items.map((it) => {
+    const boxes = it.outerRects.map((r) => [...r]);
+    const area = boxes.reduce((acc, r) => acc + Math.max(0, r[2] - r[0]) * Math.max(0, r[3] - r[1]), 0);
+    const topY = boxes.length ? Math.min(...boxes.map((r) => r[1])) : 0;
+    return { item: it, boxes, area, topY };
+  });
+
+  // Sort top-to-bottom so adjacent paragraphs cleanly yield a crisp visual seam instead of colliding
+  cloned.sort((a, b) => a.topY - b.topY);
+
+  const GAP = 0.004;
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < cloned.length; i++) {
+      for (let j = i + 1; j < cloned.length; j++) {
+        for (const a of cloned[i].boxes) {
+          for (const b of cloned[j].boxes) {
+            const xOverlap = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+            if (xOverlap <= 0.03) continue;
+            const yOverlap = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+            if (yOverlap <= 0) continue;
+
+            const aH = a[3] - a[1];
+            const bH = b[3] - b[1];
+            // Case 1: Slight boundary graze between adjacent paragraphs -> split cleanly at midpoint!
+            if (yOverlap < Math.min(aH, bH) * 0.38 && a[1] < b[1] && a[3] < b[3]) {
+              const mid = (b[1] + a[3]) / 2;
+              a[3] = Math.max(a[1] + 0.008, mid - GAP / 2);
+              b[1] = Math.min(b[3] - 0.008, mid + GAP / 2);
+            } else if (aH >= bH) {
+              // Case 2a: Smaller box `b` overlaps the top or bottom portion of taller box `a` -> carve `a` disjoint!
+              if (b[1] <= a[1] + aH * 0.35 && b[3] + GAP + 0.012 < a[3]) {
+                a[1] = b[3] + GAP;
+              } else if (b[3] >= a[3] - aH * 0.35 && b[1] - GAP - 0.012 > a[1]) {
+                a[3] = b[1] - GAP;
+              } else {
+                // Strictly middle-nested -> inset horizontally so borders stay distinct
+                b[0] = Math.min(b[2] - 0.012, b[0] + 0.006);
+                b[2] = Math.max(b[0] + 0.012, b[2] - 0.006);
+                b[1] = Math.min(b[3] - 0.008, b[1] + 0.003);
+                b[3] = Math.max(b[1] + 0.008, b[3] - 0.003);
+              }
+            } else {
+              // Case 2b: Smaller box `a` overlaps top or bottom of taller box `b` -> carve `b` disjoint!
+              if (a[1] <= b[1] + bH * 0.35 && a[3] + GAP + 0.012 < b[3]) {
+                b[1] = a[3] + GAP;
+              } else if (a[3] >= b[3] - bH * 0.35 && a[1] - GAP - 0.012 > b[1]) {
+                b[3] = a[1] - GAP;
+              } else {
+                a[0] = Math.min(a[2] - 0.012, a[0] + 0.006);
+                a[2] = Math.max(a[0] + 0.012, a[2] - 0.006);
+                a[1] = Math.min(a[3] - 0.008, a[1] + 0.003);
+                a[3] = Math.max(a[1] + 0.008, a[3] - 0.003);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Re-sort by resolved topY so margin badges stay in visual top-to-bottom order after carving
+  for (const c of cloned) {
+    c.topY = c.boxes.length ? Math.min(...c.boxes.map((r) => r[1])) : 0;
+  }
+  cloned.sort((a, b) => a.topY - b.topY);
+
+  // Compute collision-free staggered badgeTop values (0.048 >= 18px at 380px sheet height > 15px badge height!)
+  const MIN_BADGE_GAP = cloned.length > 1 ? Math.min(0.048, 0.90 / (cloned.length - 1)) : 0.048;
+  const badgeYs = cloned.map((c) => Math.max(0.008, Math.min(0.955, c.topY)));
+  for (let i = 1; i < badgeYs.length; i++) {
+    if (badgeYs[i] < badgeYs[i - 1] + MIN_BADGE_GAP) {
+      badgeYs[i] = badgeYs[i - 1] + MIN_BADGE_GAP;
+    }
+  }
+  if (badgeYs.length > 0 && badgeYs[badgeYs.length - 1] > 0.96) {
+    badgeYs[badgeYs.length - 1] = 0.96;
+    for (let i = badgeYs.length - 2; i >= 0; i--) {
+      if (badgeYs[i] > badgeYs[i + 1] - MIN_BADGE_GAP) {
+        badgeYs[i] = Math.max(0.006, badgeYs[i + 1] - MIN_BADGE_GAP);
+      }
+    }
+  }
+
+  // Smaller area boxes get higher zOrder so nested spans stay 100% clickable!
+  const byAreaDesc = [...cloned].sort((a, b) => b.area - a.area);
+  const zMap = new Map(byAreaDesc.map((c, idx) => [c, idx + 2]));
+
+  return cloned.map((c, idx) => ({
+    ...c.item,
+    resolvedOuter: c.boxes,
+    badgeTop: badgeYs[idx],
+    zOrder: zMap.get(c) ?? 2,
+  }));
 }
