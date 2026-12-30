@@ -24,7 +24,9 @@ from paperstudio.citation.verifier import citation_spans
 from paperstudio.editorial.pdf_metrics import (
     DEFENSIVE_PHRASE_RE,
     EMPTY_SUPERLATIVE_RE as _UNIFIED_EMPTY_SUPERLATIVE_RE,
+    REF_SECTION_RE,
     detect_min_body_heading_level,
+    is_top_level_heading,
 )
 from paperstudio.models import StructuralNode
 
@@ -73,6 +75,9 @@ _PROSE = {
     "definition", "assumption", "proof",
 }
 _INTRO = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
+_FIRST_SECTION = re.compile(r"^(?:#+\s*)?(?:1|I)[.)、]?\s+")
+_TEX_SECTION = re.compile(r"^\\section\s*[\[{]")
+_RUN_IN = re.compile(r"^\\(?:sub)?paragraph\b")
 _METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
 _TENSION = re.compile(
     r"[?？]|\b(?:however|yet|surprisingly|paradox\w*|why|despite|contrary|challenge\w*|gaps?|fail\w*|degrad\w*)\b"
@@ -239,14 +244,31 @@ def _heading(node: StructuralNode) -> str:
     return _HEADING_PREFIX_RE.sub("", title.strip()).rstrip("}").strip()
 
 
+def _is_run_in_heading(node: StructuralNode) -> bool:
+    # Older saved projects predate the run_in metadata.
+    return bool(node.metadata.get("run_in") or _RUN_IN.match(node.text.lstrip()))
+
+
 def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, list[StructuralNode]]:
     top_lvl = detect_min_body_heading_level(nodes)
     heading = None
     prose = []
     for node in nodes:
         if node.type in ("heading", "section"):
+            if _is_run_in_heading(node):
+                continue
             if heading is None:
-                if _INTRO.match(_heading(node)):
+                title = _heading(node)
+                if REF_SECTION_RE.match(title) or node.metadata.get("zone") == "appendix":
+                    break
+                number = node.section_number or node.metadata.get("section_number")
+                if (
+                    _INTRO.match(title)
+                    or str(number).rstrip(".") in {"1", "I"}
+                    or _FIRST_SECTION.match(node.text.lstrip())
+                    or _FIRST_SECTION.match((node.title or "").lstrip())
+                    or (is_top_level_heading(node, top_lvl) and _TEX_SECTION.match(node.text.lstrip()))
+                ):
                     heading = node
             elif node.metadata.get("level", top_lvl) <= heading.metadata.get("level", top_lvl):
                 break
@@ -909,8 +931,8 @@ def _structural_findings(
             )
 
     if metrics["word_count"] >= 2500 and not metrics["figure_count"]:
-        target = next(
-            (n for n in nodes if n.type in ("section", "heading") and (_INTRO.match(_heading(n)) or _METHOD.match(_heading(n)))),
+        target = heading or next(
+            (n for n in nodes if n.type in ("section", "heading") and _METHOD.match(_heading(n))),
             None,
         ) or next((n for n in nodes if n.type in _PROSE), None)
         if target:

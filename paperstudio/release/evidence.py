@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -312,6 +313,27 @@ _UNRESOLVED_PLACEHOLDER_RE = re.compile(
     r"PLACEHOLDER|INSERT\b[^\]]*)\s*\]|\b(?:TO\s+BE\s+FILLED|PENDING\s+AUTHOR)\b",
     re.I,
 )
+_INTERNAL_TEXT_RE = re.compile(
+    r"\b(?:Paper\s+Studio(?:\s+v\d+(?:\.\d+)*)?|benchmark\s+test\s+revision|"
+    r"(?:Antigravity\s+(?:and|&)\s+Codex|Codex\s+(?:and|&)\s+Antigravity)"
+    r"(?:\s+agents?)?)\b",
+    re.I,
+)
+
+
+def _submission_text_issues(lines: Sequence[str]) -> tuple[str, ...]:
+    """Scan every section, including optional disclosures and repeated headings."""
+    prose = " ".join(line for line in lines if not re.fullmatch(r"\d{3,4}", line))
+    text = unicodedata.normalize("NFKC", prose).replace("\u00ad", "")
+    # Preserve a marker's hyphen across line wraps, but join soft word breaks
+    # in ordinary prose such as "bench-\nmark test revision".
+    markers = re.sub(r"\s*[-\u2010\u2011]\s*", "-", text)
+    issues = []
+    if match := _UNRESOLVED_PLACEHOLDER_RE.search(markers):
+        issues.append(f"unresolved placeholder marker ({match[0]})")
+    if match := _INTERNAL_TEXT_RE.search(re.sub(r"(?<=\w)[-\u2010]\s+(?=\w)", "", text)):
+        issues.append(f"internal benchmark/tooling text ({match[0]})")
+    return tuple(issues)
 
 
 def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> GateEvidence:
@@ -332,7 +354,10 @@ def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> G
             if any(re.fullmatch(pattern, line, re.I) for pattern in spec.section_patterns):
                 headings[index] = spec.name.upper()
 
-    failures = []
+    scan_issues = _submission_text_issues(lines)
+    failures = list(scan_issues)
+    if not any(lines):
+        failures.append("No extractable submission text")
     counts = {}
     for spec in venue_policy.required_sections:
         if not spec.required:
@@ -347,14 +372,6 @@ def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> G
         counts[spec.name] = len(words)
         if len(words) < max(1, spec.min_words):
             failures.append(f"{spec.name}: insufficient body text ({len(words)} words)")
-        dehyphenated = re.sub(r"-\s+", "-", body_text)
-        placeholder_hit = _UNRESOLVED_PLACEHOLDER_RE.search(body_text) or _UNRESOLVED_PLACEHOLDER_RE.search(
-            dehyphenated
-        )
-        if placeholder_hit:
-            failures.append(
-                f"{spec.name}: unresolved placeholder marker ({placeholder_hit.group(0)})"
-            )
         for n, name in headings.items():
             if (name == spec.must_appear_before and n < start) or (
                 name == spec.must_appear_after and n > start
@@ -364,7 +381,12 @@ def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> G
         gate_id="G8",
         artifact_sha256=sha256_bytes(pdf_bytes),
         status="FAIL" if failures else "PASS",
-        measurements={"policy_id": venue_policy.policy_id, "section_words": counts},
+        measurements={
+            "policy_id": venue_policy.policy_id,
+            "section_words": counts,
+            "submission_text_sha256": sha256_bytes(canonical_json(lines)),
+            "submission_text_issues": scan_issues,
+        },
         provenance="paperstudio.release.required_sections_evidence",
         failure_reasons=tuple(failures),
     )

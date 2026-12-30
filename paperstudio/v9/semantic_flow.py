@@ -24,6 +24,7 @@ from paperstudio.models import Schema
 ValidityStatus = Literal["valid", "insufficient_evidence", "unsupported_language", "low_entropy_repetition"]
 
 _TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
+_TEX_LABEL_RE = re.compile(r"\\label\s*\{[^{}]*\}")
 _DISPLAY_MATH_RE = re.compile(
     r"\\begin\s*\{(?:equation|align|gather|multline|eqnarray|alignat)\*?\}.*?\\end\s*\{(?:equation|align|gather|multline|eqnarray|alignat)\*?\}"
     r"|\\\[.*?\\\]|\$\$.*?\$\$",
@@ -518,7 +519,7 @@ def audit_subtraction_and_voice(
         )
 
     # 3. Title-Duplicate Rhetorical Question check
-    cleaned_tex = _TEX_COMMENT_RE.sub("", source_tex)
+    cleaned_tex = _TEX_LABEL_RE.sub(" ", _TEX_COMMENT_RE.sub("", source_tex))
     for m in _HEADING_RE.finditer(cleaned_tex):
         heading_txt = m.group(1).strip()
         after = cleaned_tex[m.end() : m.end() + 260].lstrip()

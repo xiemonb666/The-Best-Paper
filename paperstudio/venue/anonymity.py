@@ -8,9 +8,11 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.latex import _argument
 from paperstudio.models import Schema
 
 from .policy import VenuePolicy
+from .typography import _pages_with_references
 
 _ANON_PLACEHOLDER_RE = re.compile(r"\b(?:anonymous|blind|hidden\s+for\s+review|redacted)\b", re.I)
 _ANON_EMAIL_RE = re.compile(
@@ -37,8 +39,9 @@ _SELF_CITE_FIRST_PERSON_RE = re.compile(
     r"our\s+earlier\s+work)\b[^.\n]{0,60}(?:\\[a-zA-Z]*cite\w*\{|\[\d+\]|\([A-Z][a-z]+)",
     re.I,
 )
-_AUTHOR_CMD_RE = re.compile(r"\\(?:author|icmlauthor|affil)\s*\{([^{}]{1,400})\}", re.S)
-_THANKS_CMD_RE = re.compile(r"\\thanks\s*\{([^{}]{1,400})\}", re.S)
+_AUTHOR_CMD_RE = re.compile(r"\\(author|icmlauthor|affil|icmlaffiliation|icmlcorrespondingauthor|thanks)\b")
+_TOOLING_RE = re.compile(r"\b(?:Paper\s+Studio|Antigravity|Codex)\b", re.I)
+_BIBLIOGRAPHIC_URL_RE = re.compile(r"^https?://(?:www\.)?(?:github\.com|huggingface\.co)/", re.I)
 _SAFE_URL_OWNERS = {"anonymous", "anon", "anonymous-submission"}
 
 
@@ -60,6 +63,49 @@ class AnonymityAuditReport(Schema):
     @property
     def blocking_count(self) -> int:
         return sum(1 for lk in self.leaks if lk.severity == "BLOCK")
+
+
+def pdf_ghost_text_leaks(pdf_path: str | Path) -> list[dict[str, int]]:
+    """Compare unbounded PDF extraction to the visible crop, one page at a time.
+
+    A clipped Form XObject can retain its entire source page. Compare non-space
+    counts so differently inferred line breaks and spaces do not inflate the gap.
+    Propagate extraction failures to the caller rather than certifying a clean PDF.
+    """
+    from pypdf import PdfReader
+
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
+
+    findings = []
+    with Path(pdf_path).open("rb") as stream, fitz.open(str(pdf_path)) as doc:
+        reader = PdfReader(stream)
+        if len(reader.pages) != len(doc):
+            raise ValueError("PDF extractors disagree on page count")
+        for i, page in enumerate(doc):
+            visible = len("".join(page.get_text("text").split()))
+            extracted = len("".join((reader.pages[i].extract_text() or "").split()))
+            if extracted > 2.5 * visible or extracted - visible > 1500:
+                findings.append({
+                    "page": i + 1, "visible_chars": visible,
+                    "extracted_chars": extracted, "unexpected_chars": extracted - visible,
+                })
+    return findings
+
+
+def _tooling_leaks(text: str, location: str) -> list[AnonymityLeak]:
+    return [
+        AnonymityLeak(
+            code="INTERNAL_TOOLING_LEAK",
+            severity="BLOCK",
+            location=location,
+            snippet=match.group(),
+            remediation="Remove internal drafting and benchmark identifiers from the submission.",
+        )
+        for match in _TOOLING_RE.finditer(text)
+    ]
 
 
 def audit_double_blind_anonymity(
@@ -88,30 +134,29 @@ def audit_double_blind_anonymity(
     for rel_path, raw in (source_texts or {}).items():
         checked.append(rel_path)
         text = re.sub(r"(?<!\\)%[^\n]*", "", raw)
+        leaks.extend(_tooling_leaks(text, rel_path))
 
         for m in _AUTHOR_CMD_RE.finditer(text):
-            inner = re.sub(r"\s+", " ", m.group(1)).strip()
+            arg = _argument(text, m.end())
+            if not arg:
+                continue
+            # ICML's first affiliation argument is a label, not the institution.
+            # Corresponding authors have a name and a separately scanned email.
+            if m.group(1) == "icmlaffiliation":
+                arg = _argument(text, arg[1]) or arg
+            inner = re.sub(r"\s+", " ", arg[0]).strip()
+            thanks = m.group(1) == "thanks"
             if inner and not _ANON_PLACEHOLDER_RE.search(inner):
                 leaks.append(
                     AnonymityLeak(
-                        code="NON_ANONYMOUS_AUTHOR_COMMAND",
+                        code="IDENTIFYING_THANKS_FOOTNOTE" if thanks else "NON_ANONYMOUS_AUTHOR_COMMAND",
                         severity="BLOCK",
                         location=rel_path,
                         snippet=inner[:120],
-                        remediation="Replace author/affiliation block with Anonymous Author(s) for double-blind review.",
-                    )
-                )
-
-        for m in _THANKS_CMD_RE.finditer(text):
-            inner = re.sub(r"\s+", " ", m.group(1)).strip()
-            if inner and not _ANON_PLACEHOLDER_RE.search(inner):
-                leaks.append(
-                    AnonymityLeak(
-                        code="IDENTIFYING_THANKS_FOOTNOTE",
-                        severity="BLOCK",
-                        location=rel_path,
-                        snippet=inner[:120],
-                        remediation="Remove or anonymize \\thanks{...} funding/affiliation disclosures.",
+                        remediation=(
+                            "Remove or anonymize \\thanks{...} funding/affiliation disclosures."
+                            if thanks else "Replace author/affiliation block with anonymous placeholders for review."
+                        ),
                     )
                 )
 
@@ -208,6 +253,9 @@ def audit_double_blind_anonymity(
             doc = fitz.open(str(target))
             try:
                 meta = doc.metadata or {}
+                for key, value in meta.items():
+                    if value:
+                        leaks.extend(_tooling_leaks(value, f"{target.name}:metadata/{key}"))
                 author_meta = (meta.get("author") or "").strip()
                 if author_meta and not _ANON_PLACEHOLDER_RE.search(author_meta):
                     leaks.append(
@@ -221,6 +269,7 @@ def audit_double_blind_anonymity(
                     )
                 xmp = doc.get_xml_metadata() or ""
                 if xmp:
+                    leaks.extend(_tooling_leaks(xmp, f"{target.name}:xmp"))
                     m_xmp = re.search(r"<dc:creator>.*?<rdf:li[^>]*>([^<]+)</rdf:li>", xmp, re.S | re.I)
                     if m_xmp and m_xmp.group(1).strip() and not _ANON_PLACEHOLDER_RE.search(m_xmp.group(1)):
                         leaks.append(
@@ -233,10 +282,19 @@ def audit_double_blind_anonymity(
                             )
                         )
                 # Scan PDF links, annotations, and page text (catches author leaks in preserved appendices!)
-                for pno in range(len(doc)):
-                    page = doc[pno]
+                for pno, (page, blocks, refs, in_refs) in enumerate(_pages_with_references(doc)):
                     for link in page.get_links() or []:
                         uri = str(link.get("uri") or "")
+                        if _BIBLIOGRAPHIC_URL_RE.match(uri) and (in_refs or refs):
+                            # Use the link position on mixed pages. A link in main
+                            # prose above References must still be checked.
+                            rect = link.get("from")
+                            nearby = [
+                                line for block in blocks for line in block["lines"]
+                                if rect is not None and rect.intersects(line["bbox"])
+                            ]
+                            if any(line in refs for line in nearby) or (not nearby and in_refs):
+                                continue
                         if uri and _IDENTIFYING_URL_RE.search(uri):
                             owner = _IDENTIFYING_URL_RE.search(uri).group(1).split("/")[0].lower()  # type: ignore[union-attr]
                             if owner not in _SAFE_URL_OWNERS and "anonymous" not in uri.lower():
@@ -263,6 +321,7 @@ def audit_double_blind_anonymity(
                                 )
                             )
                     ptxt = page.get_text("text") or ""
+                    leaks.extend(_tooling_leaks(ptxt, f"{target.name}:p.{pno + 1}"))
                     for m in _EMAIL_RE.finditer(ptxt):
                         email_val = m.group(0)
                         if not _ANON_PLACEHOLDER_RE.search(email_val) and not _ANON_EMAIL_RE.search(email_val):
@@ -287,6 +346,25 @@ def audit_double_blind_anonymity(
                         )
             finally:
                 doc.close()
+            try:
+                ghost_pages = pdf_ghost_text_leaks(target)
+            except Exception as exc:
+                leaks.append(AnonymityLeak(
+                    code="PDF_GHOST_TEXT_UNVERIFIED",
+                    severity="BLOCK",
+                    location=target.name,
+                    snippet=str(exc)[:120],
+                    remediation="Verify clipped content with both PDF extractors before submission.",
+                ))
+            else:
+                for finding in ghost_pages:
+                    leaks.append(AnonymityLeak(
+                        code="PDF_GHOST_XOBJECT_LEAK",
+                        severity="BLOCK",
+                        location=f"{target.name}:p.{finding['page']}",
+                        snippet=f"{finding['unexpected_chars']} extra characters in unclipped extraction",
+                        remediation="Remove hidden source text from the embedded PDF before placing or clipping it.",
+                    ))
 
     # Deduplicate identical leaks
     dedup: list[AnonymityLeak] = []

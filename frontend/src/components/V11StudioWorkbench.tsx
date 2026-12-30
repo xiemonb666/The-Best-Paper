@@ -134,18 +134,43 @@ export interface V11SnapshotPayload {
     stale_gates?: string[];
     gates?: Record<string, V11GateEvidenceItem>;
   } | null;
+  v12_forensics?: {
+    physical_pages?: number;
+    math_text_layer_trusted?: boolean;
+    silent_math_erasure_suspected?: boolean;
+    missing_operator_tounicode_fonts?: string[];
+    ghost_xobject_pages?: number[];
+    legend_overflow_count?: number;
+    color_polarity_conflicts?: string[];
+    reading_order_breaks?: number;
+  } | null;
+  v12_four_channels?: {
+    composite_total_score_banned?: boolean;
+    engineering_usability_status?: string;
+    simulated_eval_status?: string;
+    human_effect_status?: string;
+    non_compensable_blockers?: string[];
+    recommendation?: string;
+  } | null;
+  v12_venue_layers?: {
+    official_url?: string;
+    verified_date?: string;
+    template_status?: string;
+    literature_counterexample_note?: string;
+    author_preference_note?: string;
+  } | null;
 }
 
 interface Props {
   data: V11SnapshotPayload | null | undefined;
-  initialTab?: 'budget' | 'title' | 'appendix' | 'visuals' | 'release';
+  initialTab?: 'budget' | 'title' | 'appendix' | 'visuals' | 'release' | 'v12';
   onJumpPage?: (page: number) => void;
 }
 
 export const V11StudioWorkbench: React.FC<Props> = ({ data, initialTab = 'budget', onJumpPage }) => {
   const { lang } = useI18n();
   const isEn = lang === 'en';
-  const [tab, setTab] = useState<'budget' | 'title' | 'appendix' | 'visuals' | 'release'>(initialTab);
+  const [tab, setTab] = useState<'budget' | 'title' | 'appendix' | 'visuals' | 'release' | 'v12'>(initialTab);
 
   if (!data) {
     return (
@@ -230,6 +255,9 @@ export const V11StudioWorkbench: React.FC<Props> = ({ data, initialTab = 'budget
           </button>
           <button type="button" className={tab === 'release' ? 'active' : ''} onClick={() => setTab('release')}>
             <FileCheck2 size={12} /> {isEn ? 'G0–G12 Release' : 'G0–G12 发布门禁'}
+          </button>
+          <button type="button" className={tab === 'v12' ? 'active' : ''} onClick={() => setTab('v12')}>
+            <ShieldCheck size={12} /> {isEn ? 'v12 Forensics & 4-Channel' : 'v12 取证与四通道评测'}
           </button>
         </div>
       </section>
@@ -448,6 +476,92 @@ export const V11StudioWorkbench: React.FC<Props> = ({ data, initialTab = 'budget
             <div style={{ marginTop: 6, fontSize: 12 }}>
               <strong>{isEn ? 'PDF Typography:' : 'PDF 排版质量：'}</strong> {data.typography.status}
               {data.typography.median_body_font_pt ? ` · Body ${data.typography.median_body_font_pt}pt` : ''}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === 'v12' && (
+        <section className="card bpl-section" data-testid="v12-forensics-4channel-panel">
+          <h3 style={{ marginTop: 0 }}>
+            {isEn
+              ? 'v12.0 Extraction Coverage, Embedded Forensics & Anti-Goodhart 4-Channel Board'
+              : 'v12.0 抽取覆盖、嵌入版面取证与反刷分四通道评测'}
+          </h3>
+          <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-subtle)', marginBottom: 12, fontSize: 12 }}>
+            <strong>
+              {isEn
+                ? 'Anti-Goodhart Governance Active: Composite total-score auto-acceptance is disabled.'
+                : '反刷分治理生效：已禁用综合总分自动采纳与高分抵消科学/样式错误。'}
+            </strong>{' '}
+            {isEn
+              ? 'Mechanical checks, dev diagnostics, isolated held-out tests, and real human first-read outcomes are reported strictly separately.'
+              : '机械核验、开发诊断、隔离保留评测与真人首读结论严格分通道独立展示。'}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 12 }}>
+            <div style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+              <strong>{isEn ? '1. Mechanical Integrity' : '1. 机械核验'}</strong>
+              <div style={{ fontSize: 12, marginTop: 4 }}>
+                {data.v12_four_channels?.engineering_usability_status ?? 'PENDING'} ·{' '}
+                {isEn ? 'Ghost XObjects:' : '幽灵全页对象：'} {data.v12_forensics?.ghost_xobject_pages?.length ?? 0} ·{' '}
+                {isEn ? 'Legend Overflows:' : '图例越界：'} {data.v12_forensics?.legend_overflow_count ?? 0}
+              </div>
+              <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4 }}>
+                {isEn ? 'Math CMap Trusted:' : '数学字库映射可信：'}{' '}
+                {data.v12_forensics?.math_text_layer_trusted === false ? 'NO (Isolated)' : 'YES'} ·{' '}
+                {isEn ? 'Color Conflicts:' : '配色反转：'} {data.v12_forensics?.color_polarity_conflicts?.length ?? 0} ·{' '}
+                {isEn ? 'Reading Breaks:' : '跨栏断句：'} {data.v12_forensics?.reading_order_breaks ?? 0}
+              </div>
+            </div>
+
+            <div style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+              <strong>{isEn ? '2. Isolated Held-Out Eval' : '2. 隔离保留评测'}</strong>
+              <div style={{ fontSize: 12, marginTop: 4 }}>
+                {data.v12_four_channels?.simulated_eval_status ?? 'INTERNAL_SIMULATION_ONLY'}
+              </div>
+              <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4 }}>
+                {isEn
+                  ? 'Original manuscript is always permitted to win; tuned cases downgrade automatically.'
+                  : '明确允许原稿胜出；凡经调试/查看的样本自动降级为公开回归例。'}
+              </div>
+            </div>
+
+            <div style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+              <strong>{isEn ? '3. Real Human Reader' : '3. 真实读者首读'}</strong>
+              <div style={{ fontSize: 12, marginTop: 4 }}>
+                <span className="pill pill-warn">
+                  {data.v12_four_channels?.human_effect_status ?? 'HUMAN_UNVERIFIED'} ·{' '}
+                  {isEn ? 'Awaiting Enrolled Human Readers' : '真人效果待验证'}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, opacity: 0.85, marginTop: 4 }}>
+                {isEn
+                  ? 'Use the bundled Offline Blind-Read Kit for real human transfer & delayed recall.'
+                  : '请使用随附离线盲读工具包收集真实读者迁移与隔日记忆。'}
+              </div>
+            </div>
+          </div>
+
+          {data.v12_venue_layers && (
+            <div style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 }}>
+              <strong>{isEn ? '3-Layer Venue Separation (Official vs. Literature vs. Author)' : '会刊三层分离（官方规定 / 文献观察 / 作者选择）'}</strong>
+              <div style={{ marginTop: 4 }}>
+                <strong>{isEn ? 'Official:' : '官方规定：'}</strong> {data.v12_venue_layers.template_status ?? 'UNKNOWN'}
+                {data.v12_venue_layers.verified_date ? ` (${data.v12_venue_layers.verified_date})` : ''}{' '}
+                {data.v12_venue_layers.official_url ? `· ${data.v12_venue_layers.official_url}` : ''}
+              </div>
+              {data.v12_venue_layers.literature_counterexample_note && (
+                <div style={{ marginTop: 3 }}>
+                  <strong>{isEn ? 'Literature (Advisory):' : '文献观察（仅供参考）：'}</strong>{' '}
+                  {data.v12_venue_layers.literature_counterexample_note}
+                </div>
+              )}
+              {data.v12_venue_layers.author_preference_note && (
+                <div style={{ marginTop: 3 }}>
+                  <strong>{isEn ? 'Author Choice:' : '作者选择：'}</strong> {data.v12_venue_layers.author_preference_note}
+                </div>
+              )}
             </div>
           )}
         </section>

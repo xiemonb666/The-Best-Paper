@@ -4,17 +4,37 @@ from __future__ import annotations
 
 import re
 import statistics
+from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
 from paperstudio.models import Schema
 
+from .page_budget import (
+    _APPENDIX_HEAD_RE,
+    _BIB_ENTRY_START_RE,
+    _LETTER_SEC_HEAD_RE,
+    _REF_HEAD_RE,
+    _STANDALONE_LETTER_RE,
+    _bookmark_zone_hints,
+    _reading_order_blocks,
+)
 from .policy import VenuePolicy
 
 _OVERFULL_HBOX_RE = re.compile(r"Overfull \\hbox \(([0-9.]+)pt too wide\)")
 _OVERFULL_VBOX_RE = re.compile(r"Overfull \\vbox \(([0-9.]+)pt too high\)")
+_UNDERFULL_VBOX_RE = re.compile(r"Underfull\s+\\vbox\s*\(badness\s+10000\)", re.I)
+_URL_COLLISION_RE = re.compile(r"\bURL(?:\\url\s*\{)?https?://", re.I)
+_SMALL_BIB_RE = re.compile(
+    r"\\(?:small|footnotesize|scriptsize|tiny)\b\s*"
+    r"(?:\\bibliographystyle\s*\{[^{}]*\}\s*)?"
+    r"(?:\\(?:bibliography|printbibliography)\b|\\begin\s*\{thebibliography\})"
+    r"|\\begin\s*\{thebibliography\}\s*\{[^{}]*\}\s*\\(?:small|footnotesize|scriptsize|tiny)\b"
+    r"|\\(?:renewcommand|def)\s*\{?\\bibfont\}?\s*\{\s*\\(?:small|footnotesize|scriptsize|tiny)\b"
+)
 _UNDEF_REF_RE = re.compile(r"LaTeX Warning: Reference `([^']+)' on page \d+ undefined")
 _UNDEF_CITE_RE = re.compile(r"LaTeX Warning: Citation `([^']+)' on page \d+ undefined")
 _MULTI_LABEL_RE = re.compile(r"LaTeX Warning: Label `([^']+)' multiply defined")
@@ -49,20 +69,76 @@ class TypographyAuditReport(Schema):
         return sum(1 for i in self.issues if i.severity == "BLOCK")
 
 
-def _detect_submission_line_numbers(doc) -> tuple[bool, int]:
-    """Detect sequential conference submission line numbers (e.g. ICML 000..431, NeurIPS/ICLR/CVPR/ACL).
+def _text_blocks(page) -> list[dict]:
+    # Keep the normal text clipping flags. flags=0 also exposes the off-crop
+    # source of a Form XObject to the typography and bibliography checks.
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
 
-    Inspects margin/gutter short integer tokens on the first 2 pages to verify
-    that an initial-submission PDF actually carries submission line numbers.
-    """
-    margin_ints: set[int] = set()
-    body_lines = 0
-    for pno in range(min(2, len(doc))):
-        page = doc[pno]
+    return [b for b in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"] if b["type"] == 0]
+
+
+def _pages_with_references(doc) -> Iterator[tuple[Any, list[dict], list[dict], bool]]:
+    """Track bibliography text through continuation pages and mixed-page boundaries."""
+    toc = doc.get_toc()
+    hints = _bookmark_zone_hints(toc)
+    in_refs = False
+    for page_no, page in enumerate(doc, 1):
+        blocks = _text_blocks(page)
+        ordered = _reading_order_blocks(blocks, page.rect.width, "double")
+        lines = [
+            (line, "".join(sp["text"] for sp in line["spans"]).strip())
+            for block in ordered for line in block["lines"]
+        ]
+        hint = hints.get(page_no)
+        if hint == "REFERENCES":
+            # A bookmark can point halfway down a page of main prose.
+            in_refs = not any(_REF_HEAD_RE.fullmatch(text) for _, text in lines)
+        elif hint:
+            in_refs = False
+        refs = []
+        prev_letter = False
+        for line, text in lines:
+            if _REF_HEAD_RE.fullmatch(text):
+                if not in_refs:
+                    # Some outlines omit the unnumbered References heading.
+                    hints = _bookmark_zone_hints(toc, first_ref_page=page_no)
+                in_refs = True
+            elif in_refs:
+                styled = any(sp.get("flags", 0) & 16 or sp["size"] >= 11 for sp in line["spans"])
+                # Uppercase initials such as "N. C.," and "G. O." are common
+                # wrapped bibliography lines, even in the middle of a page.
+                lettered = (_LETTER_SEC_HEAD_RE.fullmatch(text) and not _BIB_ENTRY_START_RE.match(text)
+                            and not re.fullmatch(r"(?:[A-Z]\.\s*)+[,;]?", text))
+                if _APPENDIX_HEAD_RE.fullmatch(text) or (
+                    (lettered or prev_letter) and (styled or (text.isupper() and re.search(r"[A-Z]{3}", text)))
+                ):
+                    in_refs = False
+                elif text and not text.isdigit():
+                    refs.append(line)
+            prev_letter = bool(_STANDALONE_LETTER_RE.fullmatch(text) and not text.endswith("."))
+        yield page, blocks, refs, in_refs
+
+
+def _url_collision(location: str, evidence: str) -> TypographyIssue:
+    return TypographyIssue(
+        code="URL_SPACING_COLLISION", severity="WARN", location=location,
+        message="Add a space between the URL label and the web address.", evidence=evidence,
+    )
+
+
+def _detect_submission_line_numbers(
+    doc, *, issues: list[TypographyIssue] | None = None,
+) -> tuple[bool, int]:
+    """Check per-page ruler runs and transitions, ignoring isolated table/page numbers."""
+    pages = []
+    for page in doc:
+        aligned: dict[tuple[int, int], list[tuple[float, int]]] = defaultdict(list)
+        body_lines = 0
         pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
-        for blk in page.get_text("dict").get("blocks", []):
-            if blk.get("type") != 0:
-                continue
+        for blk in _text_blocks(page):
             for ln in blk.get("lines", []):
                 txt = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
                 bb = ln.get("bbox", [0, 0, 0, 0])
@@ -77,13 +153,52 @@ def _detect_submission_line_numbers(doc) -> tuple[bool, int]:
                     or (pw * 0.44 <= bb[0] and bb[2] <= pw * 0.56)
                 )
                 if in_margin and re.fullmatch(r"\d{1,4}", txt):
-                    margin_ints.add(int(txt))
-    # Require >= 15 distinct margin/gutter line numbers forming sequential runs
-    if len(margin_ints) < 15:
-        return (False, body_lines)
-    ordered = sorted(margin_ints)
-    step_one = sum(1 for a, b in zip(ordered, ordered[1:]) if b - a == 1)
-    return (step_one >= 12, body_lines)
+                    # A ruler may be left- or right-aligned when 999 becomes 1000.
+                    # Never combine different columns of figure labels and page numbers.
+                    for edge in (0, 2):
+                        aligned[edge, round(bb[edge])].append((bb[1], int(txt)))
+        candidates = [[n for _, n in sorted(column)] for column in aligned.values()]
+        pages.append((body_lines, candidates))
+
+    total_body = sum(count for count, _ in pages)
+    previous = None
+    missing = []
+    gaps = []
+    detected = 0
+    for page_no, (count, candidates) in enumerate(pages, 1):
+        def score(values):
+            adjacent = sum(b == a + 1 for a, b in zip(values, values[1:]))
+            continues = previous is not None and values[0] == previous + 1
+            return adjacent, continues, len(values)
+
+        # Retain vertical order and duplicates so that swaps and repeats are visible.
+        run = max(candidates, key=score, default=[])
+        if not run or (score(run)[0] < 2 and not (count <= 2 and score(run)[1])):
+            if count:
+                missing.append(page_no)
+            continue
+        for n in run:
+            if previous is not None and n != previous + 1:
+                gaps.append((page_no, previous, n))
+            previous = n
+        detected += len(run)
+    if issues is not None:
+        if total_body >= 15 and (missing or detected < 15):
+            issues.append(TypographyIssue(
+                code="MISSING_SUBMISSION_LINE_NUMBERS",
+                severity="BLOCK",
+                location=f"pages {missing}" if missing else "compiled PDF",
+                message="Required submission line numbers are missing or insufficient in the margins or gutter.",
+            ))
+        if gaps and detected >= 15:
+            issues.append(TypographyIssue(
+                code="SUBMISSION_LINE_NUMBER_DISCONTINUITY",
+                severity="BLOCK",
+                location=f"pages {sorted({p for p, _, _ in gaps})}",
+                message="Submission line numbers skip or restart in the compiled PDF.",
+                evidence=", ".join(f"p.{p}: {a} -> {b}" for p, a, b in gaps[:10]),
+            ))
+    return detected >= 15 and not missing and not gaps, total_body
 
 
 def _to_pt(val: float, unit: str) -> float:
@@ -153,6 +268,14 @@ def audit_pdf_typography(
                         evidence=m.group(0),
                     )
                 )
+        if m := _UNDERFULL_VBOX_RE.search(compile_log):
+            issues.append(TypographyIssue(
+                code="UNDERFULL_VBOX",
+                severity="WARN",
+                location="compile_log",
+                message="LaTeX could not fill a vertical box. Inspect the affected page for excessive white space.",
+                evidence=m.group(),
+            ))
         undef_refs = sorted(set(_UNDEF_REF_RE.findall(compile_log)))
         undef_cites = sorted(set(_UNDEF_CITE_RE.findall(compile_log)))
         multi_labels = sorted(set(_MULTI_LABEL_RE.findall(compile_log)))
@@ -188,6 +311,16 @@ def audit_pdf_typography(
     strict_venue = policy is not None and policy.main_page_limit is not None
     for rel, raw in (source_texts or {}).items():
         clean = re.sub(r"(?<!\\)%[^\n]*", "", raw)
+        if m := _SMALL_BIB_RE.search(clean):
+            issues.append(TypographyIssue(
+                code="BIBLIOGRAPHY_FONT_SHRINK",
+                severity="WARN",
+                location=rel,
+                message="Check that the venue template permits reducing the bibliography font.",
+                evidence=m.group(),
+            ))
+        if m := _URL_COLLISION_RE.search(clean):
+            issues.append(_url_collision(rel, m.group()))
         neg_hits = [_to_pt(float(m.group(1)), m.group(2)) for m in _NEG_VSPACE_RE.finditer(clean)]
         severe_neg = [pt for pt in neg_hits if pt >= 12.0]
         if severe_neg or len(neg_hits) >= 4:
@@ -265,24 +398,9 @@ def audit_pdf_typography(
         doc = fitz.open(str(pdf_path))
         try:
             if policy is not None and policy.requires_line_numbers:
-                has_ln, body_lines = _detect_submission_line_numbers(doc)
-                submission_line_numbers_detected = has_ln
-                # Enforce hard block on full manuscripts (>= 15 body lines on pp. 1-2)
-                if not has_ln and body_lines >= 15:
-                    issues.append(
-                        TypographyIssue(
-                            code="MISSING_SUBMISSION_LINE_NUMBERS",
-                            severity="BLOCK",
-                            location=str(pdf_path),
-                            message=(
-                                f"Policy '{policy.policy_id}' requires official submission line numbers, "
-                                "but none were detected in the compiled PDF margins/gutter."
-                            ),
-                        )
-                    )
+                submission_line_numbers_detected, _ = _detect_submission_line_numbers(doc, issues=issues)
             body_sizes: list[float] = []
-            for pno in range(len(doc)):
-                page = doc[pno]
+            for pno, (page, blocks, refs, _) in enumerate(_pages_with_references(doc)):
                 pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
                 # Check vector drawings bleeding within 10pt of physical page edge
                 for dr in page.get_drawings():
@@ -296,10 +414,21 @@ def audit_pdf_typography(
                         if (pno + 1) not in margin_bleed_pages:
                             margin_bleed_pages.append(pno + 1)
                         break
-                d = page.get_text("dict")
-                for blk in d.get("blocks", []):
-                    if blk.get("type") != 0:
-                        continue
+                ref_sizes = [
+                    round(sp["size"], 2) for line in refs for sp in line["spans"]
+                    if len(sp["text"].strip()) >= 8 and sp["size"] > 4
+                ]
+                if ref_sizes and (median_ref := statistics.median(ref_sizes)) < 9.3:
+                    issues.append(TypographyIssue(
+                        code="COMPILED_BIBLIOGRAPHY_FONT_TOO_SMALL",
+                        severity="WARN",
+                        location=f"p.{pno + 1}",
+                        message=f"Median bibliography font is {median_ref:.2f}pt (< 9.3pt). Check venue requirements.",
+                    ))
+                for blk in blocks:
+                    for line in blk["lines"]:
+                        if m := _URL_COLLISION_RE.search("".join(s["text"] for s in line["spans"])):
+                            issues.append(_url_collision(f"p.{pno + 1}", m.group()))
                     bb = blk.get("bbox", [0, 0, 0, 0])
                     # Margin bleed outside physical printable boundary (<12pt from edge)
                     if bb[0] < 10.0 or bb[2] > pw - 10.0 or bb[1] < 10.0 or bb[3] > ph - 10.0:
@@ -311,6 +440,8 @@ def audit_pdf_typography(
                                 margin_bleed_pages.append(pno + 1)
                     if pno < 6 and ph * 0.12 <= bb[1] <= ph * 0.88:
                         for ln in blk.get("lines", []):
+                            if ln in refs:
+                                continue
                             for sp in ln.get("spans", []):
                                 t = sp.get("text", "").strip()
                                 sz = float(sp.get("size", 0.0))

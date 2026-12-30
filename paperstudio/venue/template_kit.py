@@ -80,6 +80,34 @@ _KIT_SPECS: dict[str, tuple[str, str, str, bool, str]] = {
         True,
         r"\documentclass[11pt]{article} + \usepackage[review]{acl}",
     ),
+    "jmlr2e": (
+        "JMLR",
+        "jmlr",
+        "jmlr2e",
+        False,
+        r"\documentclass[twoside,11pt]{article} + \usepackage{jmlr2e} (official JMLR style; do not modify jmlr2e.sty)",
+    ),
+    "jmlr": (
+        "JMLR",
+        "jmlr",
+        "jmlr2e",
+        False,
+        r"\documentclass[twoside,11pt]{article} + \usepackage{jmlr2e} (official JMLR style)",
+    ),
+    "jmlr_submission": (
+        "JMLR",
+        "jmlr",
+        "jmlr2e",
+        False,
+        r"\documentclass[twoside,11pt]{article} + \usepackage{jmlr2e} (official JMLR style)",
+    ),
+    "jmlr_article": (
+        "JMLR",
+        "jmlr",
+        "jmlr2e",
+        False,
+        r"\documentclass[twoside,11pt]{article} + \usepackage{jmlr2e} (official JMLR style)",
+    ),
 }
 
 
@@ -88,10 +116,16 @@ def resolve_venue_template_kit(policy_or_id: VenuePolicy | str) -> VenueTemplate
     if isinstance(policy_or_id, VenuePolicy):
         tid = policy_or_id.template_id
         req_ln = policy_or_id.requires_line_numbers
+    elif policy_or_id in _KIT_SPECS:
+        tid = policy_or_id
+        req_ln = _KIT_SPECS[tid][3]
     else:
         resolved = resolve_venue_policy(policy_or_id)
-        if resolved is not None:
+        if resolved is not None and resolved.template_id in _KIT_SPECS:
             tid = resolved.template_id
+            req_ln = resolved.requires_line_numbers
+        elif resolved is not None and resolved.venue.lower() in _KIT_SPECS:
+            tid = resolved.venue.lower()
             req_ln = resolved.requires_line_numbers
         else:
             tid = policy_or_id

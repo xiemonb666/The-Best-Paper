@@ -10,6 +10,16 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from paperstudio.ingest.pdf import (
+    _lettered_appendix,
+    _margin_key,
+    _math_fragment,
+    _page_lines,
+    _reading_order,
+    _repeated_margins,
+    _submission_numbers,
+)
+
 from .regions import RegionKind, iter_node_regions, node_field, node_kind, node_text
 
 AtomKind = Literal[
@@ -159,11 +169,11 @@ _APPENDIX_PROSE_FILTER = re.compile(
     r"details?|analy[sz]es?|is|are|was|were|has|have|can|will|may|also|further)\b)",
     re.I,
 )
-_FIRST_LETTER_APPENDIX_HEAD = re.compile(
-    r"^A(?:\.\s+|\s+)[A-Z][A-Za-z0-9 ,:\-–—'/()]{3,110}$"
-)
 _LETTER_APPENDIX_HEAD = re.compile(
-    r"^[A-Z](?:[A-Z0-9]{0,3})?(?:\.\s+|\s+)[A-Z][A-Za-z0-9 ,:\-–—'/()]{3,110}$"
+    r"^[A-Z]\s+[A-Z][A-Za-z0-9 ,:\-–—'/()&?]{3,110}$"
+)
+_NUMBERED_SECTION = re.compile(
+    r"^[1-9]\d?(?:\.\d+)*(?:\.\s+(?=\S)|\s+(?=[A-Z]))(?!.*[.;]$).{1,130}$"
 )
 _DANGLING_PROSE_END = re.compile(
     r"(?:\b(?:and|or|of|for|with|in|to|on|by|from|the|a|an|as|at)|[:,;])$", re.I
@@ -223,9 +233,10 @@ def _is_appendix_heading(
         if len(stripped) > 65 and stripped.endswith("."):
             return False
         return True
+    if _lettered_appendix(stripped):
+        return after_backmatter or already_in_appendix or stripped[0] not in "IVXLCDM"
     if after_backmatter or already_in_appendix:
-        pat = _LETTER_APPENDIX_HEAD if already_in_appendix else _FIRST_LETTER_APPENDIX_HEAD
-        if pat.match(stripped):
+        if _LETTER_APPENDIX_HEAD.match(stripped):
             if (
                 stripped.endswith(".")
                 or _DANGLING_PROSE_END.search(stripped)
@@ -247,28 +258,30 @@ def _line_kind(
     if m := _STATEMENT.match(text):
         name = m[1].lower()
         return _ALIASES.get(name, name)
-    if _EQUATION.search(text) and len(re.findall(r"[a-zA-Z]{4,}", text)) <= 3:
-        return "equation"
-    if re.match(r"^\d+(?:\.\d+)*\.?\s+[A-Z][^.!?]{1,90}$", text):
+    if not already_in_appendix and _NUMBERED_SECTION.fullmatch(text):
         return "section"
+    if (
+        _EQUATION.search(text)
+        and not _math_fragment(text)
+        and len(re.findall(r"[a-zA-Z]{4,}", text)) <= 3
+    ):
+        return "equation"
     if text.casefold().rstrip(":") in _HEADING:
         return "section"
     return None
 
 
-def _read_page(page, digest, titles, context, pdf, repeated_margins: frozenset[str] = frozenset()):
+def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset()):
     number = page.number + 1
     # Skip image bytes in the text dictionary. The rendered digest covers graphics.
-    blocks = page.get_text("dict", flags=pdf.TEXTFLAGS_DICT & ~pdf.TEXT_PRESERVE_IMAGES, sort=True)[
-        "blocks"
-    ]
-    lines = [
-        (tuple(line["bbox"]), "".join(s["text"] for s in line["spans"]).strip())
-        for block in blocks
-        if block["type"] == 0
-        for line in block["lines"]
-    ]
-    lines = [(box, text) for box, text in lines if text]
+    info = page.get_text("dict", flags=pdf.TEXTFLAGS_DICT & ~pdf.TEXT_PRESERVE_IMAGES)
+    blocks = info["blocks"]
+    raw = _page_lines(info)
+    labels = _submission_numbers(raw, info["width"])
+    # Keep marginalia in the physical ledger without breaking column flow.
+    ordered = _reading_order([line for line in raw if id(line) not in labels], info["width"])
+    ordered.extend(line for line in raw if id(line) in labels)
+    lines = [(tuple(line.box), line.text) for line in ordered]
     hints: list[RegionHint] = []
     after_backmatter = context in {
         RegionKind.REFERENCES,
@@ -280,13 +293,16 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins: frozenset[s
     ):
         context = RegionKind.APPENDIX
     math_count = 0
-    for box, text in lines:
+    for line in ordered:
+        box, text = tuple(line.box), line.text
         in_margin = box[1] < page.cropbox.height * 0.085 or box[3] > page.cropbox.height * 0.915
-        norm_text = " ".join(text.casefold().split())
-        is_header_footer = in_margin and (
-            re.fullmatch(r"(?:page\s*)?(?:\d+|[ivxlcdm]+)", text, re.I)
-            or re.match(r"(?:running (?:title|head(?:er)?)|header|footer)\s*[:\-]", text, re.I)
-            or norm_text in repeated_margins
+        is_header_footer = (
+            id(line) in labels
+            or _margin_key(line, info["height"]) in repeated_margins
+            or in_margin and (
+                re.fullmatch(r"(?:page\s*)?(?:\d+|[ivxlcdm]+)", text, re.I)
+                or re.match(r"(?:running (?:title|head(?:er)?)|header|footer)\s*[:\-]", text, re.I)
+            )
         )
         if is_header_footer:
             hints.append(RegionHint(RegionKind.HEADER_FOOTER, box, text))
@@ -307,6 +323,8 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins: frozenset[s
             context = RegionKind.APPENDIX
         elif context != RegionKind.APPENDIX and heading in _HEADING:
             context = _HEADING[heading]
+        elif context == RegionKind.ABSTRACT and _NUMBERED_SECTION.fullmatch(text):
+            context = RegionKind.MAIN_PROSE
         zone = context
         if context != RegionKind.APPENDIX and kind in _MAIN_KIND:
             zone = _MAIN_KIND[kind]
@@ -360,28 +378,7 @@ def build_pdf_page_inventory(pdf_path: str | Path | bytes) -> PageInventory:
             raise ValueError("Cannot inventory an encrypted or empty manuscript")
         for _, title, page in doc.get_toc():
             bookmarks[page].append(title)
-        repeated_margins: frozenset[str] = frozenset()
-        if doc.page_count >= 4:
-            margin_page_counts: Counter[str] = Counter()
-            for page in doc:
-                seen_on_page: set[str] = set()
-                p_blocks = page.get_text(
-                    "dict", flags=pdf.TEXTFLAGS_DICT & ~pdf.TEXT_PRESERVE_IMAGES
-                )["blocks"]
-                h = page.cropbox.height or 1.0
-                for b in p_blocks:
-                    if b["type"] != 0:
-                        continue
-                    for ln in b["lines"]:
-                        bbox = ln["bbox"]
-                        if bbox[1] < h * 0.085 or bbox[3] > h * 0.915:
-                            txt = "".join(s["text"] for s in ln["spans"]).strip()
-                            norm = " ".join(txt.casefold().split())
-                            if norm and len(norm) >= 4:
-                                seen_on_page.add(norm)
-                for norm in seen_on_page:
-                    margin_page_counts[norm] += 1
-            repeated_margins = frozenset(k for k, v in margin_page_counts.items() if v >= 3)
+        repeated_margins = _repeated_margins(doc, pdf)
         context = RegionKind.MAIN_PROSE
         for page in doc:
             record, context = _read_page(
@@ -432,15 +429,19 @@ def _pdf_atoms(pages: Iterable[PageRecord]) -> tuple[ScientificAtom, ...]:
     builder = _AtomBuilder()
     for page in pages:
         hints = [h for h in page.region_hints if h.kind != RegionKind.HEADER_FOOTER]
+        kinds = [
+            _line_kind(h.text, already_in_appendix=h.kind == RegionKind.APPENDIX)
+            for h in hints
+        ]
         for i, hint in enumerate(hints):
-            kind = _line_kind(hint.text)
+            kind = kinds[i]
             if not kind:
                 continue
             end = i + 1
             # A heading alone is not evidence for the text of the proof below
             # it. Keep wrapped statement lines until the next independent atom.
             if kind in {"theorem", "lemma", "proposition", "proof", "assumption", "limitation"}:
-                while end < len(hints) and not _line_kind(hints[end].text):
+                while end < len(hints) and not kinds[end] and hints[end].kind == hint.kind:
                     end += 1
             text = "\n".join(h.text for h in hints[i:end])
             builder.add(

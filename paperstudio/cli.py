@@ -195,10 +195,40 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
         }
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         v11_health = {"ready": False, "error": str(exc)}
+    try:
+        import shutil as _shutil
+        from paperstudio.evaluation.redteam import build_six_family_redteam_cases
+        from paperstudio.venue.adapters_v12 import list_v12_venue_adapters
+
+        data_dir = Path(__file__).resolve().parent / "corpus" / "data"
+        audit_v12_path = data_dir / "corpus_v12_forensic_audit.json"
+        stats_v12_path = data_dir / "corpus_v12_deconfounded_stats.json"
+        v12_ready = audit_v12_path.is_file() and stats_v12_path.is_file()
+        trusted_n = 0
+        if stats_v12_path.is_file():
+            stats_v12 = json.loads(stats_v12_path.read_text(encoding="utf-8"))
+            trusted_n = int((stats_v12.get("trusted") or stats_v12.get("trusted_subset") or {}).get("n") or 0)
+        v12_health = {
+            "schema_version": "12.0",
+            "pdftotext_available": bool(_shutil.which("pdftotext")),
+            "degraded_mode_supported": True,
+            "corpus_v12_forensic_audit_ready": audit_v12_path.is_file(),
+            "corpus_v12_deconfounded_stats_ready": stats_v12_path.is_file(),
+            "corpus_v12_trusted_math_subset_n": trusted_n,
+            "suspended_v9_metrics": ["math_symbols_1k", "contaminated_punctuation_densities"],
+            "venue_adapters_v12_n": len(list_v12_venue_adapters()),
+            "redteam_attack_cases_n": len(build_six_family_redteam_cases()),
+            "human_blind_read_kit_supported": True,
+            "composite_total_score_auto_pass_banned": True,
+            "ready": v12_ready,
+        }
+    except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+        v12_health = {"ready": False, "error": str(exc)}
     payload = {
         "environment": env, "corpus": cstats, "benchmark_standard": benchmark,
         "semantic_symbol_laws_v9": semantic, "transferable_operators_v8": operators,
         "first_principles_v10": principles, "v11_space_and_release": v11_health,
+        "v12_forensics_and_anti_goodhart": v12_health,
     }
     if json_out:
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -1523,6 +1553,42 @@ def package_skill(
 
     zip_sha = hashlib.sha256(out_zip.read_bytes()).hexdigest()
     typer.echo(json.dumps({"zip": str(out_zip), "files": len(manifest), "sha256": zip_sha}, ensure_ascii=False, indent=2))
+
+
+@app.command("v12-forensics")
+@_cli_errors()
+def v12_forensics(
+    pdf_path: Path = typer.Argument(..., exists=True, help="待审计的 PDF 路径"),
+    max_layout_pages: int = typer.Option(10, "--max-layout-pages", help="几何与阅读顺序检查页数上限"),
+    json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON"),
+) -> None:
+    """运行 Paper Studio v12.0 异构 PDF 取证、Type-1 /ToUnicode 数学字体审计、嵌入几何与阅读顺序检查。"""
+    from paperstudio.forensics import audit_pdf_forensics
+    from paperstudio.layout import audit_embedded_pdf_layout, audit_pdf_reading_order
+
+    forensics = audit_pdf_forensics(pdf_path, run_secondary_engines=True)
+    n_pages = min(forensics.physical_pages, max(1, max_layout_pages))
+    layout = audit_embedded_pdf_layout(pdf_path, pages=list(range(1, n_pages + 1)))
+    reading = audit_pdf_reading_order(pdf_path, max_pages=n_pages)
+    result = {
+        "schema_version": "12.0",
+        "pdf_path": str(pdf_path),
+        "forensics": forensics.model_dump(mode="json"),
+        "layout": layout.model_dump(mode="json"),
+        "reading_order": reading.model_dump(mode="json"),
+    }
+    if json_out:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        typer.echo(
+            f"v12.0 Forensics · pages={forensics.physical_pages} · "
+            f"math_trusted={forensics.math_text_layer_trusted} · "
+            f"silent_erasure={forensics.silent_math_erasure_suspected} · "
+            f"ghost_xobjects={len(forensics.ghost_xobject_pages)} · "
+            f"legend_overflows={len(layout.legend_overflows)} · "
+            f"color_conflicts={len(layout.color_conflicts)} · "
+            f"reading_breaks={len(reading.reading_breaks)}"
+        )
 
 
 def main() -> None:

@@ -55,7 +55,7 @@ _CAPTION = re.compile(
     r"^(?P<kind>fig(?:ure)?|tab(?:le)?)\.?\s*(?P<number>[A-Z]?\d+(?:\.\d+)*[a-z]?|[IVXLCDM]+)"
     r"(?:\s*(?P<separator>[.:|–—-])\s*|\s+(?=(?-i:[A-Z]))|$)", re.I
 )
-_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z](?:\.\d+)+)[.)]?\s+(.+)$")
+_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z](?:\.\d+)+|[A-Z](?=\.))[.)]?\s+(.+)$")
 _ABSTRACT = re.compile(r"^(?:abstract|摘要)(?:$|\s*[:.：–—-])", re.I)
 _TOP = re.compile(
     r"(?:introduction|background|related work|prior work|preliminaries|overview|motivation|"
@@ -68,14 +68,39 @@ _TOP = re.compile(
 _REFERENCES = re.compile(r"references|bibliography|literature cited|参考文献", re.I)
 _APPENDIX = re.compile(
     r"append(?:ix|ices)(?:\s+[A-Z0-9]+)?(?:\s*[:.–—-]\s*.+|\s+[A-Z].*)?"
-    r"|supplementary (?:material|information)|附录.*", re.I
+    r"|supplementary (?:material|information)|附录.*"
+    r"|(?-i:[A-Z]\.\s+[A-Z0-9“‘\"'(].{0,119})", re.I
+)
+_BIB_LINE = re.compile(
+    r"^[A-Z]\.\s+(?:[A-Z][\w’-]+,|[A-Z]\.|[A-Z][\w’-]+\s+(?:and|&)\s+[A-Z]\.)"
+    r"|\b(?:pp\.|vol\.|volume\b|proceedings\b|arxiv:|doi:|https?://|in\s+(?-i:[A-Z]{3,})\b)"
+    r"|\b(?:and|or|of|for|with|in|to|on|by|from|the|a|an|as|at)$|[.,:;]$", re.I
 )
 _TAG = re.compile(r"\(([A-Z]?\d+(?:\.\d+)*[a-z]?)\)\s*$")
+
+
+def _lettered_appendix(text: str) -> bool:
+    # A wrapped citation can begin with the last author's initial and a title.
+    if text[1:2] != "." or not _APPENDIX.fullmatch(text) or _BIB_LINE.search(text):
+        return False
+    # A sentence or a formula split after a capital can mimic a heading.
+    return not re.search(r"\.\s+[A-Z]|[=≤≥→].*,\s+[a-z]", text[2:])
+
+
+def _math_fragment(text: str) -> bool:
+    # MuPDF emits large operators and their lower limits on separate baselines.
+    return (
+        len(text) < 2
+        or bool(re.fullmatch(r"[ijklmnrst]\s*=\s*[01]|[^\w]+|[∫∑∏][\ufe00-\ufe0f]?\w{0,2}", text))
+        or bool(re.search(r"^[=≈≠≤≥∝⇒⇔]|[=≈≠≤≥∝⇒⇔]$", text))
+    )
 
 
 def _equation(text: str) -> bool:
     if text.startswith(("$$", r"\[")):
         return True
+    if _math_fragment(text):
+        return False
     # Avoid treating an inline relation embedded in prose as a display.
     if not (re.search(r"[=≈≠≤≥<>∑∏∫∝±√∞∈→∼≡^]|(?<=\w)\s*[+*/−]\s*(?=\w)", text)
             or re.fullmatch(r"[\w.]+\([^()]+\)\s*\([A-Z]?\d+(?:\.\d+)*[a-z]?\)", text)):
@@ -95,7 +120,8 @@ def _classify(line: _Line, body_size: float) -> _Block:
         ):
             kind = "figure" if match["kind"].lower().startswith("fig") else "table"
             return _Block(text, kind, metadata={"caption": caption, "number": match["number"]})
-    if _equation(text):
+    lettered = _lettered_appendix(text)
+    if not lettered and _equation(text):
         tag = _TAG.search(text)
         return _Block(text, "equation", metadata={"number": tag[1]} if tag else {})
 
@@ -107,11 +133,19 @@ def _classify(line: _Line, body_size: float) -> _Block:
     if (numbered and numbered[1] == "I" and text[1].isspace() and not styled
             and not (_TOP.fullmatch(title) or _REFERENCES.fullmatch(title))):
         return _Block(text)
-    short = len(title) <= 120 and len(title.split()) <= 16 and not text.endswith((".", "?", "!", ";", "。"))
+    if numbered and text[1:2] == "." and numbered[1].isalpha() and not lettered and not styled:
+        return _Block(text)
+    short = (
+        len(title) <= 120 and len(title.split()) <= 16
+        and not text.endswith((".", "!", ";", "。"))
+        and (not text.endswith("?") or numbered is not None)
+    )
     boundary = None
-    if _REFERENCES.fullmatch(title):
+    if lettered:
+        boundary = "appendix"
+    elif _REFERENCES.fullmatch(title):
         boundary = "references"
-    elif short and _APPENDIX.fullmatch(title):
+    elif short and _APPENDIX.fullmatch(title) and title[1:2] != ".":
         boundary = "appendix"
     if boundary or _TOP.fullmatch(title) or (
         short and (styled or (numbered and title[0:1].isupper()) or
@@ -221,8 +255,7 @@ def _pair_tags(lines: list[_Line], width: float) -> list[_Line]:
     return ordered
 
 
-def _layout(page, fitz):
-    info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
+def _page_lines(info) -> list[_Line]:
     lines = []
     for i, block in enumerate(info["blocks"]):
         for line in block.get("lines", []):
@@ -231,6 +264,61 @@ def _layout(page, fitz):
                 span = max(line["spans"], key=lambda s: len(s["text"]))
                 lines.append(_Line(i, text, line["bbox"], round(span["size"], 1),
                                    bool(span["flags"] & 16)))
+    return lines
+
+
+def _margin_key(line: _Line, height: float) -> tuple[int, str] | None:
+    y = (line.box[1] + line.box[3]) / (2 * height)
+    if y <= .09 or y >= .91:
+        text = " ".join(line.text.casefold().split())
+        if len(text) >= 4 and not text.isdecimal():
+            return round(100 * y), text
+    return None
+
+
+def _repeated_margins(doc, fitz) -> frozenset[tuple[int, str]]:
+    """Count a running line at most once per page and only at the same height."""
+    counts = Counter()
+    if len(doc) >= 2:
+        for page in doc:
+            info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
+            counts.update({
+                key for line in _page_lines(info) if (key := _margin_key(line, info["height"]))
+            })
+    return frozenset(key for key, count in counts.items() if count >= 2)
+
+
+def _submission_numbers(lines: list[_Line], width: float) -> set[int]:
+    """Identify margin labels before a gutter label can split a two-column band."""
+    labels = set()
+    gutter = []
+    for line in lines:
+        if not re.fullmatch(r"[0-9]{3,4}", line.text):
+            continue
+        x = (line.box[0] + line.box[2]) / (2 * width)
+        if x <= .105 or x >= .895:
+            labels.add(id(line))
+        elif abs(x - .5) <= .04:
+            gutter.append(line)
+    # A lone year or table cell can be centred. Look for zero padding or a
+    # sequence of aligned labels before removing numbers inside the page.
+    for line in gutter:
+        if line.text.startswith("0") or any(
+            abs(other.box[0] - line.box[0]) < 6 and abs(int(other.text) - int(line.text)) == 1
+            for other in gutter
+        ):
+            labels.add(id(line))
+    return labels
+
+
+def _layout(page, fitz, repeated_margins=frozenset()):
+    info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
+    lines = _page_lines(info)
+    labels = _submission_numbers(lines, info["width"])
+    lines = [
+        line for line in lines if id(line) not in labels
+        and _margin_key(line, info["height"]) not in repeated_margins
+    ]
 
     # Extracted coordinates are unrotated. Overlays must follow the rendered PNG.
     bounds, rotation = page.rect, page.rotation_matrix
@@ -270,6 +358,39 @@ def _plain_blocks(text: str):
     yield from _structure(lines, 0, lambda line: None)
 
 
+def _plain_pages(reader):
+    """Use pypdf's text origins as hints, retaining its reconstructed line breaks."""
+    pages = []
+    counts = Counter()
+    for page in reader.pages:
+        box = page.cropbox
+        width, height = float(box.width), float(box.height)
+        fragments = []
+
+        def visit(text, cm, tm, font, size):
+            # Transform the text origin into unrotated, crop-relative coordinates.
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4] - float(box.left)
+            y = float(box.top) - (tm[4] * cm[1] + tm[5] * cm[3] + cm[5])
+            if text.strip() and (y < height * .08 or re.fullmatch(r"\s*\d{3,4}\s*", text)):
+                fragments.append(_Line(0, text.strip(), (x, y, x, y)))
+
+        text = page.extract_text(visitor_text=visit) or ""
+        labels = _submission_numbers(fragments, width)
+        numbers = Counter(f.text for f in fragments if id(f) in labels)
+        headers = {f.text: key for f in fragments if (key := _margin_key(f, height))}
+        counts.update(set(headers.values()))
+        pages.append((text, numbers, headers))
+    for text, numbers, headers in pages:
+        keep = []
+        for raw in text.splitlines():
+            value = raw.strip()
+            if numbers[value]:
+                numbers[value] -= 1
+            elif counts[headers.pop(value, None)] < 2:
+                keep.append(raw)
+        yield list(_plain_blocks("\n".join(keep)))
+
+
 def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResult):
     from .pdf_locator import _render_page
 
@@ -285,16 +406,16 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
         reader = PdfReader(BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise ValueError(f"{source.path}: password-protected PDF")
-        for page in reader.pages:
-            text = (page.extract_text() or "").strip()
-            yield list(_plain_blocks(text)), None
+        for blocks in _plain_pages(reader):
+            yield blocks, None
         return
 
     with fitz.open(stream=data, filetype="pdf") as doc:
         if doc.needs_pass:
             raise ValueError(f"{source.path}: password-protected PDF")
+        repeated_margins = _repeated_margins(doc, fitz)
         for number, page in enumerate(doc, 1):
-            blocks = list(_layout(page, fitz))
+            blocks = list(_layout(page, fitz, repeated_margins))
             side = "after" if source.path.startswith("comparison/") else "before"
             try:
                 info = _render_page(page, render_dir, side, 2.0, fitz)
@@ -380,10 +501,17 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
         anchor = offsets.anchor(draft.id, start, start + len(text), occurrence_id=occurrence)
         anchor.pdf_page = page
         anchor.pdf_rects = block.rects
+        # "I. Introduction" is Roman numbering in the main body, whereas
+        # "I. More proofs" after the bibliography is an appendix letter.
+        if (region is None and block.metadata.get("boundary") == "appendix"
+                and re.match(r"^[IVXLCDM]\.\s", text)):
+            del block.metadata["boundary"]
         if boundary := block.metadata.get("boundary"):
             region = boundary
         if region:
             block.metadata[f"in_{region}"] = True
+            if region == "appendix":
+                block.metadata["zone"] = "appendix"
         if block.kind == "section":
             level = block.metadata["level"]
             sections = {k: v for k, v in sections.items() if k < level}

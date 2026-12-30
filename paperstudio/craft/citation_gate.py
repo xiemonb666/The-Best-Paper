@@ -3,18 +3,77 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.guard._syntax import visible
+from paperstudio.ingest.common import Manuscript, bib_keys as parse_bib_keys
 from paperstudio.models import Schema
 
 L2Status = Literal["VERIFIED_REAL", "CONFIRMED_FABRICATED", "METADATA_CONFLICT", "NETWORK_UNAVAILABLE", "NOT_CHECKED"]
 L3SupportStatus = Literal["SUPPORTED", "CONTRADICTED", "DISTORTED_SCOPE", "UNVERIFIED_FULLTEXT", "NOT_CHECKED"]
 
-_CITE_CMD_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{([^{}]+)\}")
-_BIB_ENTRY_RE = re.compile(r"@\w+\s*\{\s*([^,\s]+)\s*,")
-_BIBITEM_RE = re.compile(r"\\bibitem(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+_CITE_CMD_RE = re.compile(r"\\(?!nocite\b)[a-zA-Z]*cite[a-zA-Z]*\*?(?:\s*\[[^\]]*\])*\s*\{([^{}]+)\}", re.I)
+_BIBITEM_RE = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+_INPUT_RE = re.compile(r"\\(input|include|bibliography|addbibresource)\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}")
+_INPUT_EXTENSIONS = (".tex", ".bbl", ".bib", ".ltx")
+
+
+def _expand_inputs(
+    text: str, project_root: str | Path, bib_keys: set[str], warnings: list[str],
+) -> str:
+    """Read literal dependencies under an explicitly supplied manuscript root."""
+    entry = Path(project_root) / "main.tex"
+    project = Manuscript(entry, "latex")
+    # Bound both deeply nested inputs and repeated expansion of a shallow tree.
+    remaining = 32_000_000
+    count = 0
+
+    def expand(source: Path, clean: str, chain: tuple[Path, ...]) -> str:
+        def include(match: re.Match[str]) -> str:
+            nonlocal remaining, count
+            command, argument = match.groups()
+            resource = command in {"bibliography", "addbibresource"}
+            extensions = (".bib",) if resource else _INPUT_EXTENSIONS
+            for raw_name in argument.split(",") if resource else [argument]:
+                count += 1
+                if count > 1000 or len(chain) >= 32 or remaining <= 0:
+                    raise ValueError("local input scan limit reached")
+                name = raw_name.strip()
+                suffix = Path(name).suffix.lower()
+                target = None
+                if name and "\\" not in name and (not suffix or suffix in extensions):
+                    target = project.resolve(source, name, ("",) if suffix else extensions)
+                if target is None:
+                    warnings.append(f"Unresolved local {command} file {name!r}.")
+                    continue
+                try:
+                    path = target.resolve(strict=True)
+                    if not path.is_relative_to(project.root) or path.suffix.lower() not in extensions:
+                        warnings.append(f"Unsafe local {command} file {name!r}.")
+                        continue
+                    if path in chain:
+                        warnings.append(f"Circular input {name!r}.")
+                        continue
+                    with path.open("rb") as stream:
+                        data = stream.read(remaining + 1)
+                    remaining -= len(data)
+                    if remaining < 0:
+                        raise ValueError("local input scan limit reached")
+                    if path.suffix.lower() == ".bib":
+                        bib_keys.update(parse_bib_keys(data))
+                    else:
+                        body, _ = visible(data.decode("utf-8-sig"), markdown=False)
+                        return "\n" + expand(path, body, (*chain, path)) + "\n"
+                except (OSError, UnicodeError, RuntimeError):
+                    warnings.append(f"Unreadable local {command} file {name!r}.")
+            return "\n"
+
+        return _INPUT_RE.sub(include, clean)
+
+    return expand(entry, text, ())
 
 
 class CitationSupportRecord(Schema):
@@ -50,9 +109,28 @@ def evaluate_citation_gate_l1_l5(
     support_results: dict[str, L3SupportStatus] | None = None,
     load_bearing_keys: set[str] | None = None,
     required_baseline_keys: set[str] | None = None,
+    project_root: str | Path | None = None,
+    offline_local_only: bool = False,
 ) -> CitationGateReport:
-    """Evaluate L1-L5 citation integrity while distinguishing real fabrications from offline outages."""
-    clean = re.sub(r"(?<!\\)%[^\n]*", "", tex_source)
+    """Evaluate supplied evidence without issuing network requests.
+
+    Pass project_root to read static TeX and bibliography inputs. Unchecked
+    metadata prevents PASS unless offline_local_only is explicitly enabled.
+    """
+    clean, _ = visible(tex_source, markdown=False)
+    warnings: list[str] = []
+    bib_keys = set(explicit_bib_keys or ())
+    if bib_text:
+        bib_keys.update(parse_bib_keys(bib_text.encode("utf-8")))
+    if project_root is not None:
+        try:
+            clean = _expand_inputs(clean, project_root, bib_keys, warnings)
+        except (OSError, RuntimeError, ValueError) as exc:
+            warnings.append(f"Could not complete local input scan ({exc}).")
+    elif re.search(r"\\(?:input|include)\s*\{", clean):
+        warnings.append("Local inputs were not checked. Supply project_root to resolve them.")
+    incomplete_inputs = bool(warnings)
+    bib_keys.update(m.group(1).strip() for m in _BIBITEM_RE.finditer(clean))
     cited_order: list[str] = []
     cited_set: set[str] = set()
     cite_contexts: dict[str, str] = {}
@@ -68,11 +146,6 @@ def evaluate_citation_gate_l1_l5(
                 cited_order.append(k)
                 cite_contexts[k] = ctx
 
-    bib_keys: set[str] = set(explicit_bib_keys or ())
-    if bib_text:
-        bib_keys.update(m.group(1).strip() for m in _BIB_ENTRY_RE.finditer(bib_text))
-    bib_keys.update(m.group(1).strip() for m in _BIBITEM_RE.finditer(clean))
-
     undefined = sorted(cited_set - bib_keys)
     uncited = sorted(bib_keys - cited_set)
     lb_keys = load_bearing_keys or set()
@@ -84,7 +157,7 @@ def evaluate_citation_gate_l1_l5(
     contradicted: list[str] = []
     net_unavail: list[str] = []
     failure_reasons: list[str] = []
-    warnings: list[str] = []
+    unchecked: list[str] = []
 
     if undefined:
         failure_reasons.append(f"L1 closure failure: undefined citation keys {undefined[:10]}.")
@@ -101,6 +174,8 @@ def evaluate_citation_gate_l1_l5(
         elif l2 == "NETWORK_UNAVAILABLE":
             net_unavail.append(key)
             warnings.append(f"L2 online verification temporarily unavailable for '{key}' (not flagged as fabricated).")
+        elif l2 == "NOT_CHECKED":
+            unchecked.append(key)
         if l3 in {"CONTRADICTED", "DISTORTED_SCOPE"}:
             contradicted.append(key)
             failure_reasons.append(f"L3/L4 scientific support failure ({l3}) for citation '{key}'.")
@@ -121,9 +196,13 @@ def evaluate_citation_gate_l1_l5(
     if missing_baselines:
         failure_reasons.append(f"L5 missing required competitive baseline citations: {missing_baselines}.")
 
+    if unchecked:
+        scope = " (offline-local-only mode)" if offline_local_only is True else ""
+        warnings.append(f"L2 metadata NOT_CHECKED for {len(unchecked)} cited keys{scope}: {unchecked[:10]}.")
+
     if failure_reasons:
         status: Literal["PASS", "FAIL", "UNKNOWN"] = "FAIL"
-    elif cited_set and all(r.l2_metadata_status == "NOT_CHECKED" for r in records) and not bib_keys:
+    elif incomplete_inputs or (unchecked and offline_local_only is not True):
         status = "UNKNOWN"
     else:
         status = "PASS"

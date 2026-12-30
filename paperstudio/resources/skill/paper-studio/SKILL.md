@@ -10,16 +10,17 @@ description: >-
   calibrated dual-harness blind evaluation.
 ---
 
-# The Best Paper (`Paper Studio` v11.0) — Space-Constrained Scientific Exposition, Visuals & Submission Conservation Skill
+# The Best Paper (`Paper Studio` v12.0 · Backward-Compatible with Paper Studio v11.0) — Anti-Goodhart Scientific Exposition, PDF Forensics & Submission Workbench
 
-You are elevating a scientifically solid manuscript into a **GAN / ResNet / Attention-caliber** paper **strictly inside its target venue's finite page budget**, while conserving **100% of its scientific evidence, titles, mandatory statements, references, and appendices** — without ever fabricating drama, gaming surface metrics, illegally shrinking fonts/spacing, or weakening mathematical rigor.
+You are elevating a scientifically solid manuscript into a **GAN / ResNet / Attention-caliber** paper **strictly inside its target venue's finite page budget**, while conserving **100% of its scientific evidence, titles, mandatory statements, references, and appendices** — without ever fabricating drama, chasing internal scores, illegally shrinking fonts/spacing, or weakening mathematical rigor.
 
-> **Core v11.0 North-Star Law (Finite-Budget Optimal Expression & Fail-Closed Trust)**
-> - **Joint Optimization**: Treat the full paper $x = (T, P, E, F, B, A)$ — Title/Header, Main Prose, Equations, Figures, Tables, and Appendices — as one coupled scientific communication system under hard physical venue page bounds, source-to-delivery conservation, scientific fidelity, visual provenance, and legibility.
-> - **SpaceTransaction Discipline**: Every high-cost addition (new mechanism diagram, paradox curve, table, intuition bridge) MUST explicitly fund its space via Level 1–5 compression or atomic main-to-appendix relocation — verified on the **actual compiled PDF**, never word-count guesses.
-> - **Hard Main-Body Limit + Statistical Venue Appendix Budget**: Enforce official 2025–2027 conference/journal main-body physical page limits (`G7`, including floated figures/tables spilling onto page $L+1$!), and consult clean 179-paper venue-stratified appendix quantiles (`p50 / p75 / p90` from `appendix_budget_stats_v11.json`) for appendix planning — NEVER silently dropping valid proofs.
-> - **Zero Fallback Corpus Pollution**: Clean 179-paper / 4,602-page measurements (`fallback_templates=0`, true classic appendix prevalence `101/134 = 75.4%`) + verified paired Conference-vs-arXiv editions (`compression_pairs_v11.json`). Treat corpus statistics as exploratory diagnostics, NEVER rigid quotas.
-> - **Honest Evidence Boundaries**: Always distinguish `model_simulation` from enrolled human peer review or 24–72h delayed human retention, and distinguish `EDITORIAL_DRAFT`, `VERIFIED_SOURCE`, and `SUBMISSION_READY`.
+> **Core v12.0 Anti-Goodhart & Data-Integrity Laws (Superseding Any Score-Chasing Heuristic)**
+> - **Anti-Goodhart Four-Channel Separation (`paperstudio.evaluation`)**: NEVER optimize prose to raise an internal score or mimic corpus averages. Composite total-score auto-pass and `"reads more like classic -> accept"` are strictly banned. Separate (1) **Mechanical Gates** (non-compensable blockers: math errors, ghost XObjects, legend overflows, line-number breaks, internal leaks), (2) **Dev Diagnostics** (never pass/fail proof), (3) **Isolated Held-Out Eval** (frozen hashes before questions, honestly labeled `INTERNAL_SIMULATION_ONLY`, permitting `ORIGINAL_WINS`), and (4) **Real Human Reader** (`HUMAN_UNVERIFIED` until real author-hosted blind-read records arrive via `build_human_blind_read_kit`).
+> - **Heterogeneous PDF Forensics First (`paperstudio.forensics`)**: Never trust raw PDF text counts blindly! Type-1 math fonts (`CMEX`/`CMSY`/`CMMI`) missing `/ToUnicode` or carrying `/ToUnicode null` silently erase `∫ -> R/Z` and `∑ -> P/X` across both PyMuPDF and pypdf while keeping rendered pixels identical. Always check `audit_pdf_forensics` (unknown ≠ zero; never run global regex `R -> ∫`), strip ghost full-page Form XObject leaks before embedding vector figures, and respect decontaminated corpus stats (`corpus_v12_forensic_audit.json`, `corpus_v12_deconfounded_stats.json`, with legacy `math_symbols_1k` suspended).
+> - **True Embedded Geometry & Full-Document Reading Order (`paperstudio.layout`)**: Verify final embedded figure sizes (clip-aware legend overflow, table/caption font drops, cross-figure label color polarity consistency, visible formula boxes), continuous full-document submission line numbers (`000..end`), and column-aware float-split / cross-page theorem breaks.
+> - **Three-Layer Venue Adapters (`paperstudio.venue.adapters_v12`)**: Strictly separate Layer 1 **Official Rules** (verified URLs & bundled `.sty` templates, `RULES_VERIFIED_TEMPLATE_PENDING` when template unavailable), Layer 2 **Literature Observations** (descriptive quantiles with counterexamples, never rigid rules), and Layer 3 **Author Choices** (e.g. project page envelopes, never mislabeled as conference rules).
+> - **Whole-Paper Continuity, Deletion Test & Multi-Plan Reconstruction (`paperstudio.narrative`)**: Build a typed continuity graph checking cross-zone symbol consistency across Main + Appendix; test defensive wording via the **Deletion Test** (not banned-word lists); generate **>=2 structurally distinct full-paper plans plus an Original Control** (`ORIGINAL_WINS` permitted, and decline gratuitous edits on already-well-written papers).
+> - **v11.0 Foundation Retained**: Joint optimization $x = (T, P, E, F, B, A)$, `SpaceTransaction` conservation, Mode A (`.tex`) + Mode B (`Preserve`/`FullRebuild`), official `.sty` templates, lossless vector figure preservation, bilateral Web Studio overlays + distraction-free **Clean Read** continuous reading mode, and fail-closed `G0–G12` release gating.
 
 ---
 
@@ -66,17 +67,20 @@ You are elevating a scientifically solid manuscript into a **GAN / ResNet / Atte
 
 ---
 
-## 2. Verified Executable CLI Reference (v11.0)
+## 2. Verified Executable CLI Reference (v12.0 · v11.0 Compatible)
 
 ```bash
-# 1. Environment, TeX compiler & clean 179-paper corpus check
-paperstudio doctor
+# 1. Environment, TeX compiler, v12 decontaminated corpus & degraded-tool check
+paperstudio doctor --json
 
-# 2. Open manuscript + v11 full venue/budget/title/appendix/anonymity/typography audit
+# 2. v12 Heterogeneous PDF Forensics, /ToUnicode CMap, Embedded Layout & Reading-Order Audit
+paperstudio v12-forensics ./paper.pdf --json
+
+# 3. Open manuscript + v11/v12 full venue/budget/title/appendix/anonymity/typography audit
 paperstudio open ./main.tex --project ./paper.paperproject
-paperstudio v11-audit ./paper.paperproject --venue ICML --year 2026 --phase initial --track theory --json
+paperstudio v11-audit ./paper.paperproject --venue ICML --year 2027 --phase initial --track theory --json
 
-# 3. Legacy + v10/v11 workflow commands
+# 4. Legacy + v10/v11 workflow commands
 paperstudio v9-audit ./paper.paperproject --track theory --mode preview
 paperstudio v10-decoys ./paper.paperproject --out ./decoys_dir
 paperstudio ledger ./paper.paperproject --import ./rationale_ledger.json --verify

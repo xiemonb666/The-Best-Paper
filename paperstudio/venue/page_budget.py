@@ -23,13 +23,13 @@ from .policy import VenuePolicy
 BudgetStatus = Literal["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE", "STALE"]
 
 _REF_HEAD_RE = re.compile(
-    r"^\s*(?:\d+\.?\s*)?(?:References|Bibliography|R\s*EFERENCES|Literature\s+Cited)\s*$",
+    r"^\s*(?:\d+\.?\s*)?(?:References|Bibliography|Bibliographical\s+References|R\s*EFERENCES|Literature\s+Cited)\s*$",
     re.I,
 )
 _MANDATORY_HEAD_RE = re.compile(
     r"^\s*(?:\d+\.?\s*)?(?:Impact\s+Statement|Broader\s+Impact|Ethics\s+Statement|"
     r"Reproducibility\s+Statement|NeurIPS\s+Paper\s+Checklist|Limitations|"
-    r"AI\s+(?:Disclosure|Use|Usage)\s+Statement|LLM\s+Usage\s+Statement|"
+    r"AI\s+(?:Disclosure(?:\s+Statement)?|(?:Use|Usage)\s+Statement)|LLM\s+Usage\s+Statement|"
     r"Social\s+Responsibility|Societal\s+Impact)\s*$",
     re.I,
 )
@@ -38,18 +38,21 @@ _METHODS_HEAD_RE = re.compile(r"^\s*(?:Online\s+)?Methods\s*$", re.I)
 _EXTENDED_DATA_RE = re.compile(r"^\s*Extended\s+Data\s+(?:Fig(?:ure)?\.?|Table)\b", re.I)
 _REPORTING_SUMMARY_RE = re.compile(r"^\s*(?:nature\s+portfolio\s+)?reporting\s+summary\b", re.I)
 _APPENDIX_HEAD_RE = re.compile(
-    r"^\s*(?:Appendix|Appendices|APPENDIX|APPENDICES|"
+    r"^\s*(?:\d+\.?\s+)?(?:Appendix|Appendices|"
     r"Supplementary\s+(?:Material|Materials|Information|Methods|Note|Notes|Text)|"
-    r"Extra\s+information|Technical\s+Appendices)(?:\s+[A-Z0-9]+)?(?:\s*[:.\-—]\s*.{1,80})?\s*$",
+    r"Extra\s+information|Technical\s+Appendices)(?:\s+[A-Z0-9]+)?(?:\s*[:.\-—](?!\d)\s*.{1,80})?\s*$",
     re.I,
 )
-_LETTER_SEC_HEAD_RE = re.compile(r"^\s*([A-Z](?:\.\d+)*)(?:\.\s+|\s+)([A-Z][A-Za-z0-9 ,:\-()/]{2,72})\s*$")
-_STANDALONE_LETTER_RE = re.compile(r"^\s*([A-Z])\s*$")
+_LETTER_SEC_HEAD_RE = re.compile(
+    r"""^\s*([A-Z](?:\.\d+)*)\.?\s+(["'“‘(]?[A-Z0-9][^\r\n]{1,119})\s*$"""
+)
+_STANDALONE_LETTER_RE = re.compile(r"^\s*([A-Z])\.?\s*$")
+_MAIN_SEC_HEAD_RE = re.compile(r"^[1-9]\d?\.?\s+\S.{1,119}$")
 _BIB_ENTRY_START_RE = re.compile(r"^(?:\[\d+\]|\d+\.\s+[A-Z]|[A-Z][a-z]+,\s+[A-Z]\.|[A-Z]\.\s+[A-Z][a-z]+(?:,|\s+and\s+))")
 _CAPTION_FIG_RE = re.compile(r"^\s*(?:Figure|Fig\.?)\s+(?:[A-Z]?\d+|[IVX]{1,4})\s*[.:|—–\-]", re.I)
 _CAPTION_TAB_RE = re.compile(r"^\s*(?:Table|TABLE)\s+(?:[A-Z]?\d+|[IVX]{1,4})\s*[.:|—–\-]", re.I)
 _ABSTRACT_RE = re.compile(r"^\s*Abstract\s*[:.]?\s*$", re.I)
-_TOC_DOTS_RE = re.compile(r"(?:\.\s*){3,}\d+\s*$")
+_TOC_DOTS_RE = re.compile(r"(?:\.\s*){4,}\d*\s*$")
 
 
 class CompiledPageRegion(Schema):
@@ -150,7 +153,7 @@ def _is_toc_page(text: str) -> bool:
     return dots >= 3
 
 
-def _bookmark_zone_hints(toc: list[list[Any]]) -> dict[int, str]:
+def _bookmark_zone_hints(toc: list[list[Any]], *, first_ref_page: int | None = None) -> dict[int, str]:
     """Use PDF outline bookmarks as supporting (never sole) zone hints."""
     hints: dict[int, str] = {}
     for entry in toc:
@@ -162,13 +165,26 @@ def _bookmark_zone_hints(toc: list[list[Any]]) -> dict[int, str]:
             continue
         if _REF_HEAD_RE.match(title):
             hints.setdefault(page, "REFERENCES")
+            if first_ref_page is None:
+                first_ref_page = page
         elif _MANDATORY_HEAD_RE.match(title):
             hints.setdefault(page, "MANDATORY_STATEMENT")
         elif _METHODS_HEAD_RE.match(title):
             hints.setdefault(page, "METHODS")
         elif _EXTENDED_DATA_RE.match(title):
             hints.setdefault(page, "EXTENDED_DATA")
-        elif _APPENDIX_HEAD_RE.match(title) or re.match(r"^[A-Z](?:\.\d+)?\s+[A-Za-z]", title):
+        elif _APPENDIX_HEAD_RE.match(title) or (
+            _LETTER_SEC_HEAD_RE.match(title)
+            and not re.match(r"^I\.?\s+Introduction\b", title, re.I)
+            and (entry[0] == 1 or title[1] == "." or first_ref_page is not None)
+        ):
+            # A nested heading like "A Simplified SSM Architecture" is ambiguous before References.
+            hints.setdefault(page, "APPENDIX")
+        elif (
+            entry[0] == 1 and title and first_ref_page is not None and page > first_ref_page
+            and not _ACK_HEAD_RE.match(title) and not _REPORTING_SUMMARY_RE.match(title)
+        ):
+            # Hyperref commonly omits appendix letters and the unnumbered References bookmark.
             hints.setdefault(page, "APPENDIX")
     return hints
 
@@ -278,6 +294,13 @@ def measure_compiled_page_budget(
 
         toc = doc.get_toc() or []
         bm_hints = _bookmark_zone_hints(toc)
+        top_level_titles: dict[int, set[str]] = {}
+        roman_sections = any(
+            level == 1 and re.match(r"^II\.?\s+", title.strip()) for level, title, _ in toc
+        )
+        for level, title, page_number in toc:
+            if level == 1:
+                top_level_titles.setdefault(page_number, set()).add(" ".join(title.casefold().split()))
         layout = _detect_columns(doc)
         counted_set = set(policy.counted_regions) if policy else {
             "TITLE", "ABSTRACT", "MAIN_PROSE", "MAIN_EQUATION",
@@ -307,7 +330,7 @@ def measure_compiled_page_budget(
                 if blk.get("type") != 0:
                     continue
                 bb_p = blk.get("bbox", [0, 0, 0, 0])
-                if bb_p[3] <= ph_p * 0.085 or bb_p[1] >= ph_p * 0.915:
+                if bb_p[3] <= ph_p * 0.10 or bb_p[1] >= ph_p * 0.915:
                     ltxt = " ".join(
                         "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
                         for ln in blk.get("lines", [])
@@ -379,7 +402,10 @@ def measure_compiled_page_budget(
 
             # Check page-level bookmark transition if PDF outline explicitly marks APPENDIX/METHODS/EXTENDED_DATA
             bm_hint = bm_hints.get(page_num)
-            if bm_hint in {"APPENDIX", "METHODS", "EXTENDED_DATA"} and page_num >= 4:
+            if page_num >= 4 and (
+                bm_hint in {"METHODS", "EXTENDED_DATA"}
+                or (bm_hint == "APPENDIX" and not seen_references and not roman_sections)
+            ):
                 first_lines = [ln.strip() for ln in raw_text.splitlines()[:6] if ln.strip()]
                 if first_lines and not _BIB_ENTRY_START_RE.match(first_lines[0]):
                     current_zone = bm_hint
@@ -395,7 +421,7 @@ def measure_compiled_page_budget(
                     "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
                     for ln in blk.get("lines", [])
                 ).strip()
-                if (bb[3] <= ph * 0.085 or bb[1] >= ph * 0.915) and raw_blk_joined in repeated_headers:
+                if (bb[3] <= ph * 0.10 or bb[1] >= ph * 0.915) and raw_blk_joined in repeated_headers:
                     continue
 
                 lines_info: list[tuple[str, float, bool]] = []
@@ -412,6 +438,10 @@ def measure_compiled_page_budget(
                 first_line, first_sz, first_bold = lines_info[0]
                 full_blk_txt = "\n".join(x[0] for x in lines_info)
                 styled_heading = first_bold or (first_sz >= body_font_pt * 1.07)
+                # TeX can position a section label and its title on separate PDF lines in one block.
+                if len(lines_info) >= 2 and re.fullmatch(r"(?:[A-Z]|[1-9]\d?)\.?", first_line):
+                    first_line += " " + lines_info[1][0]
+                    styled_heading = styled_heading or lines_info[1][2] or lines_info[1][1] >= body_font_pt * 1.07
 
                 # Skip bare line-number columns (ICML review templates print 000..054 along margins)
                 if all(re.fullmatch(r"\d{3,4}", x[0]) for x in lines_info):
@@ -439,13 +469,25 @@ def measure_compiled_page_budget(
                     current_zone = "ACKNOWLEDGEMENTS"
                     region_kind = "ACKNOWLEDGEMENTS"
                     evidence = "acknowledgements_heading"
-                elif page_num >= 2 and _REF_HEAD_RE.match(first_line):
+                elif page_num >= 2 and (
+                    _REF_HEAD_RE.match(first_line)
+                    or (bm_hint == "REFERENCES" and re.match(r"^\[1\]\s+", first_line))
+                ):
                     current_zone = "REFERENCES"
                     seen_references = True
                     if first_ref_page is None:
                         first_ref_page = page_num
+                        bm_hints = _bookmark_zone_hints(toc, first_ref_page=first_ref_page)
                     region_kind = "REFERENCES"
                     evidence = "references_heading"
+                elif (
+                    current_zone == "MANDATORY_STATEMENT" and not seen_references
+                    and _MAIN_SEC_HEAD_RE.match(first_line)
+                    and (styled_heading or (len(lines_info) <= 2 and not first_line.endswith(".")))
+                ):
+                    current_zone = "MAIN_PROSE"
+                    region_kind = "MAIN_PROSE"
+                    evidence = f"numbered_main_heading:{first_line[:40]}"
                 elif page_num >= 3 and _METHODS_HEAD_RE.match(first_line) and styled_heading:
                     current_zone = "METHODS"
                     region_kind = "METHODS"
@@ -459,11 +501,22 @@ def measure_compiled_page_budget(
                     region_kind = "APPENDIX"
                     evidence = f"appendix_heading:{first_line[:40]}"
                 elif (
-                    (seen_references or bm_hint == "APPENDIX" or page_num >= 8)
+                    seen_references and (bm_hint == "APPENDIX" or page_num == first_ref_page)
+                    and " ".join(first_line.casefold().split()) in top_level_titles.get(page_num, ())
+                    and not _ACK_HEAD_RE.match(first_line)
+                ):
+                    # Preserve reference entries above a mid-page appendix heading.
+                    current_zone = "APPENDIX"
+                    region_kind = "APPENDIX"
+                    evidence = f"appendix_bookmark_heading:{first_line[:40]}"
+                elif (
+                    (seen_references or (not roman_sections and (bm_hint == "APPENDIX" or page_num >= 8)))
                     and len(lines_info) >= 1
                     and _LETTER_SEC_HEAD_RE.match(first_line)
                     and styled_heading
-                    and not _BIB_ENTRY_START_RE.match(first_line)
+                    and (not _BIB_ENTRY_START_RE.match(first_line) or (
+                        first_sz >= body_font_pt * 1.07 and "," not in first_line and not first_line.endswith(".")
+                    ))
                 ):
                     current_zone = "APPENDIX"
                     region_kind = "APPENDIX"

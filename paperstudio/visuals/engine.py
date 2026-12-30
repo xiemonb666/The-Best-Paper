@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.latex import _argument
 from paperstudio.models import Schema
 from paperstudio.v9.claim_graph import ClaimGraph
 from paperstudio.v9.visual_spec import (
@@ -257,12 +258,24 @@ def discover_visual_opportunities(
 ) -> list[VisualOpportunity]:
     """Identify ClaimGraph & prose locations where a compact visual or table beats dense text."""
     clean = re.sub(r"(?<!\\)%[^\n]*", "", tex_source)
+    # Count floats, not individual subpanels. At six figures, prefer reusing
+    # existing panels over proposing another plot on keyword evidence alone.
+    without_tables = re.sub(r"\\begin\s*\{(table\*?)\}.*?\\end\s*\{\1\}", "", clean, flags=re.S)
+    figure_count = len(re.findall(
+        r"\\(?:begin\s*\{(?:wrap|sideways)?figure\*?\}|captionof\*?\s*\{figure\})", without_tables
+    ))
+    caption_texts = [
+        arg[0] for m in re.finditer(r"\\caption(?:of\*?\s*\{figure\}|\b\*?)", without_tables)
+        if (arg := _argument(without_tables, m.end()))
+    ]
+    captions = "\n".join(caption_texts)
+    plot_space = (figure_count or len(caption_texts)) < 6
     opps: list[VisualOpportunity] = []
     oid = 0
 
     # 1. Paradox/counter-intuitive claim lacking a paradox visual
-    if re.search(r"\b(?:paradox|degradation|counter-?intuitive|fails?\s+despite|revers(?:es?|al)|worse\s+than)\b", clean, re.I):
-        if not re.search(r"\\caption\{[^}]*(?:paradox|degradation|reversal|why\s+waiting|fails?)", clean, re.I):
+    if plot_space and re.search(r"\b(?:paradox|degradation|counter-?intuitive|fails?\s+despite|revers(?:es?|al)|worse\s+than)\b", clean, re.I):
+        if not re.search(r"paradox|degradation|counter-?intuitive|revers(?:es?|al)|why\s+waiting|fails?|worse\s+than", captions, re.I):
             oid += 1
             opps.append(
                 VisualOpportunity(
@@ -280,8 +293,8 @@ def discover_visual_opportunities(
             )
 
     # 2. Multi-regime theorem/phase transition lacking a regime map
-    if re.search(r"\b(?:low-price|high-price|regime|phase\s+transition|threshold|interpolat(?:es?|ing)\s+between)\b", clean, re.I):
-        if not re.search(r"\\caption\{[^}]*(?:regime|exponent|timeline|phase|trade-?off)", clean, re.I):
+    if plot_space and re.search(r"\b(?:low-price|high-price|regime|phase\s+transition|threshold|interpolat(?:es?|ing)\s+between)\b", clean, re.I):
+        if not re.search(r"regime|exponent|timeline|phase|trade-?off|threshold|(?:low|high)-price|interpolat", captions, re.I):
             oid += 1
             opps.append(
                 VisualOpportunity(
@@ -322,6 +335,41 @@ def discover_visual_opportunities(
             break
 
     return opps
+
+
+def _audit_visual_pdf(path: Path, backend: VisualBackend, blocking: list[str], warnings: list[str]) -> bool:
+    """Check the final embedded geometry and any unintended text outside a vector crop."""
+    from paperstudio.layout.geometry import audit_embedded_pdf_layout
+
+    with path.open("rb") as stream:
+        if b"%PDF-" not in stream.read(1024):
+            raise ValueError("Missing PDF header")
+    report = audit_embedded_pdf_layout(path)
+    initial_blocks = len(blocking)
+    for overflow in report.legend_overflows:
+        blocking.append(
+            f"Legend overflow in {overflow.figure_label} on p.{overflow.page} "
+            f"({overflow.overflow_side}, {overflow.overflow_pt:g} pt)."
+        )
+    for font in report.font_findings:
+        issues = blocking if font.severity == "BLOCK" else warnings
+        issues.append(
+            f"Small font in {font.region_label} on p.{font.page} "
+            f"(minimum {font.min_pt:g} pt, median {font.median_pt:g} pt, threshold {font.threshold_pt:g} pt)."
+        )
+    blocking.extend(f"Color conflict: {conflict.message}" for conflict in report.color_conflicts)
+    if not report.passed and len(blocking) == initial_blocks:
+        blocking.append("Embedded PDF geometry audit failed.")
+
+    if backend == "matplotlib_pdf":
+        from paperstudio.venue.anonymity import pdf_ghost_text_leaks
+
+        for leak in pdf_ghost_text_leaks(path):
+            blocking.append(
+                f"M1 suspected ghost XObject on p.{leak['page']}: pypdf extracted {leak['extracted_chars']} "
+                f"characters vs {leak['visible_chars']} visible in PyMuPDF. Redact the source before embedding."
+            )
+    return len(blocking) == initial_blocks
 
 
 def verify_visual_v11(
@@ -376,14 +424,14 @@ def verify_visual_v11(
     # 1. Syntax & scientific boundary checks
     syntax_ok = False
     scientific_ok = False
-    compiled_ok = False
+    compile_requested = compile_tikz and spec.backend in {"tikz", "pgfplots"}
+    compile_failed = False
 
     if spec.backend == "latex_booktabs":
         syntax_ok = bool(spec.latex_table_source.strip()) and "\\begin{tabular" in spec.latex_table_source
         if not syntax_ok:
             blocking.append("Missing or malformed LaTeX tabular source for booktabs table.")
         scientific_ok = provenance_ok
-        compiled_ok = out_pdf_path is not None and out_pdf_path.is_file()
     else:
         legacy_spec = MathVisualSpec(
             figure_id=spec.figure_id,
@@ -399,7 +447,7 @@ def verify_visual_v11(
         )
         v9_rep = verify_visual_spec(
             legacy_spec,
-            compile_tikz=compile_tikz and spec.backend in {"tikz", "pgfplots"},
+            compile_tikz=compile_requested,
             out_pdf_path=out_pdf_path,
             valid_claim_ids=valid_claim_ids,
             require_assertions=(lin.evidence_type == "ANALYTICAL"),
@@ -422,9 +470,9 @@ def verify_visual_v11(
         )
         if lin.evidence_type == "ANALYTICAL" and not v9_rep.passed_assertions:
             blocking.append("ANALYTICAL visual requires at least one verified non-tautological boundary assertion.")
-        compiled_ok = v9_rep.compile_status == "compiled" or (
-            out_pdf_path is not None and out_pdf_path.is_file() and out_pdf_path.stat().st_size > 0
-        )
+        compile_failed = compile_requested and v9_rep.compile_status != "compiled"
+        if compile_failed:
+            blocking.append(f"TikZ compilation did not succeed ({v9_rep.compile_status}).")
 
     # 2. Palette accessibility check
     cb_ratio, cb_warns = check_palette_accessibility(spec.palette_hex)
@@ -441,8 +489,18 @@ def verify_visual_v11(
                 f"Stale visual asset review: rendered crop hash {crop_hash[:12]} != lineage hash {lin.rendered_crop_sha256[:12]}."
             )
 
-    compiled_render_ok = compiled_ok and bool(crop_hash) and vision_render_inspected
-    geometry_ok = syntax_ok and compiled_render_ok
+    geometry_ok = False
+    compiled_ok = False
+    if not compile_failed and out_pdf_path is not None and out_pdf_path.is_file():
+        try:
+            geometry_ok = _audit_visual_pdf(out_pdf_path, spec.backend, blocking, warnings)
+            compiled_ok = True
+        except Exception as exc:
+            # An unavailable extractor or unreadable PDF cannot certify a visual.
+            blocking.append(f"Embedded PDF verification failed ({type(exc).__name__}): {exc}")
+
+    crop_current = bool(crop_hash) and (not lin.rendered_crop_sha256 or crop_hash == lin.rendered_crop_sha256)
+    compiled_render_ok = compiled_ok and crop_current and vision_render_inspected
 
     if require_compiled_render and not compiled_render_ok:
         blocking.append(
@@ -457,6 +515,9 @@ def verify_visual_v11(
         compiled_render_verified=compiled_render_ok,
         reader_ablation_verified=reader_ablation_passed,
     )
+    if not require_compiled_render and not compiled_render_ok:
+        unverified = [name for name, verified in axes.model_dump().items() if not verified]
+        warnings.append("Partial visual verification. Unverified axes: " + ", ".join(unverified) + ".")
 
     status: Literal["PASS", "FAIL", "UNKNOWN"] = "FAIL" if blocking else "PASS"
     return VisualAuditReportV11(

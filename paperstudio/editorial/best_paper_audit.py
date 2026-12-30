@@ -27,6 +27,7 @@ from paperstudio.editorial.diagnostics import (
     _heading,
     _introduction,
     _is_preamble_node,
+    _is_run_in_heading,
     _sentence_spans,
     count_words,
     split_sentences,
@@ -211,10 +212,30 @@ def _main_body_nodes(nodes: list[StructuralNode]) -> list[StructuralNode]:
             continue
         if n.type in ("comment", "code"):
             continue
-        if n.type in ("section", "heading") and _REF_SECTION_RE.match(_heading(n)):
+        if n.type in ("section", "heading") and not _is_run_in_heading(n) and _REF_SECTION_RE.match(_heading(n)):
             break
         out.append(n)
     return out
+
+
+def _section_openers(body: list[StructuralNode]) -> list[StructuralNode]:
+    """Only direct prose openings of top-level sections can bridge two sections."""
+    top_level = detect_min_body_heading_level(body)
+    openers = []
+    seen_first = False
+    for idx, node in enumerate(body):
+        if not is_top_level_heading(node, top_level) or _is_run_in_heading(node):
+            continue
+        if not seen_first:
+            seen_first = True
+            continue
+        for following in body[idx + 1 : idx + 6]:
+            if following.type in ("section", "heading"):
+                break
+            if following.type in ("paragraph", "list", "theorem", "definition"):
+                openers.append(following)
+                break
+    return openers
 
 
 def _classify_intro_sentence_slot(sent: str) -> str:
@@ -303,24 +324,13 @@ def measure_manuscript_full_profile(
             eq_motivated += 1
     eq_pre_mot_pct = round(100.0 * eq_motivated / len(ast_eqs), 1) if ast_eqs else None
 
-    top_lvl = detect_min_body_heading_level(body)
-    sec_bridges_checked = 0
+    openers = _section_openers(body)
+    sec_bridges_checked = len(openers)
     sec_bridges_hit = 0
-    seen_first_sec = False
-    for idx, n in enumerate(body):
-        if is_top_level_heading(n, top_lvl):
-            if not seen_first_sec:
-                seen_first_sec = True
-                continue
-            for nxt in body[idx + 1 : idx + 6]:
-                if is_top_level_heading(nxt, top_lvl):
-                    break
-                if nxt.type in ("paragraph", "list", "theorem", "definition"):
-                    sec_bridges_checked += 1
-                    first_two = " ".join(split_sentences(nxt.text)[:2])
-                    if _BRIDGE_CUE_RE.search(first_two) or _TENSION_RE.search(first_two):
-                        sec_bridges_hit += 1
-                    break
+    for opener in openers:
+        first_two = " ".join(split_sentences(opener.text)[:2])
+        if _BRIDGE_CUE_RE.search(first_two) or _TENSION_RE.search(first_two):
+            sec_bridges_hit += 1
     section_bridge_rate_pct = (
         round(100.0 * sec_bridges_hit / sec_bridges_checked, 1) if sec_bridges_checked else None
     )
@@ -337,7 +347,8 @@ def measure_manuscript_full_profile(
 
     for n in body:
         if n.type in ("section", "heading"):
-            current_sec = _heading(n) or current_sec
+            if not _is_run_in_heading(n):
+                current_sec = _heading(n) or current_sec
             continue
         if n.type not in _PROSE_TYPES:
             continue
@@ -474,15 +485,7 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
     _, intro_nodes = _introduction(body)
     intro_ids = {n.id for n in intro_nodes}
 
-    bridge_node_ids: set[str] = set()
-    for idx, n in enumerate(body):
-        if n.type in ("section", "heading"):
-            for nxt in body[idx + 1 : idx + 5]:
-                if nxt.type in ("section", "heading"):
-                    break
-                if nxt.type in ("paragraph", "theorem", "definition"):
-                    bridge_node_ids.add(nxt.id)
-                    break
+    bridge_node_ids = {n.id for n in _section_openers(body)}
 
     entries: list[dict[str, Any]] = []
     cur_section = "Abstract"
@@ -492,7 +495,8 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
         if len(entries) >= max_sentences:
             break
         if n.type in ("section", "heading"):
-            cur_section = _heading(n) or cur_section
+            if not _is_run_in_heading(n):
+                cur_section = _heading(n) or cur_section
             continue
 
         if n.type == "figure":

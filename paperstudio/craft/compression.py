@@ -104,10 +104,29 @@ class CompressionAnalysisReport(Schema):
     estimated_total_words_reclaimable: int = 0
 
 
+def _document_body(text: str) -> str:
+    # Plain-text analysis also accepts unescaped percentages such as 99.94%.
+    comment = r"(?<!\\)%[^\n]*" if re.search(r"\\[A-Za-z]+", text) else r"(?<![\\\d])%[^\n]*"
+    s = re.sub(comment, "", text)
+    start = re.search(r"\\begin\s*\{document\}", s)
+    if start:
+        s = s[start.end():]
+    return re.split(r"\\end\s*\{document\}", s, maxsplit=1)[0]
+
+
 def _strip_tex_light(text: str) -> str:
-    s = re.sub(r"(?<!\\)%[^\n]*", "", text)
-    s = re.sub(r"\\(?:cite[a-z]*|ref|eqref|label)\*?\{[^{}]*\}", " ", s)
-    s = re.sub(r"\\(?:emph|textbf|textit|texttt)\{([^{}]*)\}", r"\1", s)
+    s = _document_body(text)
+    # Remove nonprinting arguments, keeping the visible text of formatting commands.
+    s = re.sub(
+        r"\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:eq|auto|c|C|page)?ref|label|begin|end|input|include|"
+        r"includegraphics|url|href|applink|bibliography(?:style)?|vspace|hspace|color|textcolor)"
+        r"\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}",
+        " ", s,
+    )
+    s = re.sub(r"\\pm\b", "±", s.replace(r"\%", "%"))
+    s = re.sub(r"\\[A-Za-z@]+\*?(?:\s*\[[^\]]*\])*", " ", s)
+    s = re.sub(r"[{}~]", " ", s)
+    s = re.sub(r"\s+([.,;:!?])", r"\1", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -210,6 +229,7 @@ def verify_compression_safety(before_text: str, after_text: str) -> CompressionS
 
 def analyze_compression_opportunities(text: str) -> CompressionAnalysisReport:
     """Analyze L1-L5 compression opportunities & functional punctuation profile on a manuscript section/body."""
+    text = _document_body(text)
     clean = _strip_tex_light(text)
     sents = split_sentences_safe(clean)
     sent_lens = [len(re.findall(r"[A-Za-z0-9]+", s)) for s in sents if s.strip()]

@@ -442,6 +442,9 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                     _asset(doc, path, cmd, name)
                 elif cmd in _SECTIONS:
                     title, level, kind, readonly = name, _SECTIONS[cmd], "section", False
+                    if cmd in {"paragraph", "subparagraph"}:
+                        # Preserve editable heading spans and parentage for run-in titles.
+                        info["run_in"] = True
                     if label := re.compile(r"\s*\\label\s*\{[^{}]*\}").match(text, pos):
                         pos = label.end()
                 elif cmd == "begin" and name == "appendices":

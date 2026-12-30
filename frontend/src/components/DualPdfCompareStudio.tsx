@@ -144,6 +144,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const [rightPageOffset, setRightPageOffset] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(100);
   const [markStyle, setMarkStyle] = useState<MarkStyle>('accent');
+  const [cleanContinuousRead, setCleanContinuousRead] = useState<boolean>(false);
+  const prevReadRef = useRef<{ mode: 'flip' | 'scroll'; mark: MarkStyle }>({ mode: 'flip', mark: 'accent' });
   const [localDimFilter, setLocalDimFilter] = useState<CanonicalDimension | 'all'>('all');
   const [hoveredPid, setHoveredPid] = useState<string | null>(null);
   const [pinnedPid, setPinnedPid] = useState<string | null>(null);
@@ -637,7 +639,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           )}
 
           {/* INTERACTIVE OVERLAY LAYER (Accent Bar [default], Hairline Outer Frame, or Ink Hitboxes) */}
-          {markStyle !== 'off' && items.length > 0 && (
+          {!cleanContinuousRead && markStyle !== 'off' && items.length > 0 && (
             <div className="pdf-boxes-layer">
               {items.map((item) => {
                 const p = item.proposal;
@@ -734,7 +736,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </div>
         <div className="dual-pdf-page-foot">
           {isEn ? `Page ${pg.page}` : `第 ${pg.page} 页`}
-          {items.length > 0 ? (isEn ? ` · ${items.length} mark(s)` : ` · ${items.length} 处标注`) : ''}
+          {!cleanContinuousRead && items.length > 0 ? (isEn ? ` · ${items.length} mark(s)` : ` · ${items.length} 处标注`) : ''}
         </div>
       </div>
     );
@@ -749,11 +751,52 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       <div className="reading-bar">
         <div className="reading-group">
           <div className="seg-control">
-            <button type="button" className={readMode === 'flip' ? 'active' : ''} onClick={() => setReadMode('flip')}>
+            <button
+              type="button"
+              className={!cleanContinuousRead && readMode === 'flip' ? 'active' : ''}
+              onClick={() => {
+                setCleanContinuousRead(false);
+                setReadMode('flip');
+              }}
+            >
               <BookOpen size={12} /> {t('pdfFlip')}
             </button>
-            <button type="button" className={readMode === 'scroll' ? 'active' : ''} onClick={() => setReadMode('scroll')}>
+            <button
+              type="button"
+              className={!cleanContinuousRead && readMode === 'scroll' ? 'active' : ''}
+              onClick={() => {
+                setCleanContinuousRead(false);
+                setReadMode('scroll');
+              }}
+            >
               <ScrollText size={12} /> {t('pdfScroll')}
+            </button>
+            <button
+              type="button"
+              data-testid="clean-continuous-read-btn"
+              className={cleanContinuousRead ? 'active' : ''}
+              title={
+                isEn
+                  ? 'Distraction-free continuous reading mode: hides all highlights, badges, and scores'
+                  : '无高亮、无评分的连续通读模式'
+              }
+              onClick={() => {
+                if (!cleanContinuousRead) {
+                  prevReadRef.current = { mode: readMode, mark: markStyle };
+                  setCleanContinuousRead(true);
+                  setReadMode('scroll');
+                  setMarkStyle('off');
+                  setHoveredPid(null);
+                  setPinnedPid(null);
+                  if (drawerOpen) onToggleDrawer();
+                } else {
+                  setCleanContinuousRead(false);
+                  setReadMode(prevReadRef.current.mode);
+                  setMarkStyle(prevReadRef.current.mark);
+                }
+              }}
+            >
+              {isEn ? 'Clean Read' : '无干扰通读'}
             </button>
           </div>
 

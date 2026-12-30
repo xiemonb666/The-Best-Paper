@@ -37,8 +37,9 @@ _PROSE_FIG_NUM_RE = re.compile(r"\b(?:Fig(?:ure)?\.?)[\s~]+(\d+)\b")
 _PROSE_TAB_NUM_RE = re.compile(r"\b(?:Tab(?:le)?\.?)[\s~]+(\d+)\b")
 _APPENDIX_TAG_RE = re.compile(
     r"\b(?:(?:AL|UL|DL|PL|CL)\d+(?:\.\d+)?|"
-    r"(?:A|B|C|D|E|L|P|U)\d+(?:[–-](?:A|B|C|D|E|L|P|U)?\d+)?|"
-    r"Appendix\s+[A-Z](?:\.\d+)?|Lemma\s+[A-Z]\.?\d+|Theorem\s+[A-Z]\.?\d+)\b"
+    # Bare C1–C4 denote local contracts. Keep explicit Appendix C1 / Lemma C1.
+    r"(?!C[1-4]\b)[ABCDELPU]\d+(?:[–-][ABCDELPU]?\d+)?|"
+    r"Appendix[\s~]+[A-Z](?:\.?\d+)?|(?:Lemma|Theorem)[\s~]+[A-Z]\.?\d+)\b"
 )
 _LAYOUT_HACK_RE = re.compile(
     r"\\vspace\*?\s*\{\s*-[0-9.]+\s*(?:pt|mm|cm|em|ex|in|baselineskip)\s*\}|"
@@ -72,7 +73,8 @@ _APPENDIX_SECTION_RE = re.compile(
 _REF_SECTION_RE = re.compile(
     r"\\(?:bibliography|printbibliography)\b|\\section\*?\s*\{\s*(?:References|Bibliography)\b", re.I
 )
-_UNRESOLVED_TODO_RE = re.compile(r"\b(?:TODO|FIXME|TBD|XXX)\b|\?\?+", re.I)
+_DISCLOSURE_MARKER_RE = re.compile(r"\[(?:AI-DISCLOSURE-PENDING|AUTHOR-RESEARCH-DISCLOSURE-REQUIRED)\]", re.I)
+_UNRESOLVED_TODO_RE = re.compile(r"\b(?:TODO|FIXME|TBD|XXX)\b|\?\?+|" + _DISCLOSURE_MARKER_RE.pattern, re.I)
 _GRAPHIC_EXTENSIONS = ("", ".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
 
 
@@ -623,12 +625,14 @@ def audit_manuscript_baseline(
 
     # 7. Unresolved TODO / FIXME / ?? placeholders in main body (AND included files!)
     todos = _UNRESOLVED_TODO_RE.findall(main_body)
+    # Disclosure statements can also follow the bibliography or appendix.
+    todos.extend(_DISCLOSURE_MARKER_RE.findall(cleaned[len(main_body):]))
     if todos:
         add_defect(
             code="unresolved_placeholder_marker",
             severity="BLOCK",
             category="unresolved_placeholder",
-            title=f"Unresolved placeholder marker(s) in main body ({len(todos)})",
+            title=f"Unresolved placeholder marker(s) in manuscript ({len(todos)})",
             detail=f"Detected unresolved markers: {', '.join(sorted(set(todos))[:8])}.",
             evidence={"markers": todos[:10]},
             key_material=",".join(sorted(set(todos))),

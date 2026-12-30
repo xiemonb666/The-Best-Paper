@@ -17,7 +17,10 @@ _THEOREM_RE = re.compile(
 )
 _PROOF_RE = re.compile(r"\\begin\s*\{proof\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\s*\{proof\}", re.I)
 _LABEL_RE = re.compile(r"\\label\s*\{([^{}]+)\}")
-_REF_RE = re.compile(r"\\(?:eq|auto|c|C)?ref\*?\s*\{([^{}]+)\}")
+_REF_RE = re.compile(r"\\(?:eq|auto|c|C|page|app)?ref\*?\s*\{([^{}]+)\}")
+_APPLINK_RE = re.compile(
+    r"\\applink\*?\s*(?:\[[^]]*\]\s*)?\{([^{}#]+)\}(?:\s*\{([^{}]*)\})?"
+)
 _PLAIN_APP_REF_RE = re.compile(r"\bAppend(?:ix|ices)\s+([A-Z][A-Za-z0-9\-]*)\b")
 _ASSUMPTION_RE = re.compile(r"\\begin\s*\{assumption\*?\}|\\paragraph\s*\{Assumptions?\b", re.I)
 
@@ -49,6 +52,7 @@ class TheoremProofLink(Schema):
 
 class AppendixNavigationMap(Schema):
     has_appendix: bool
+    applink_targets: list[str] = Field(default_factory=list)
     appendix_sections: list[AppendixSectionEntry] = Field(default_factory=list)
     theorem_links: list[TheoremProofLink] = Field(default_factory=list)
     orphan_appendix_sections: list[str] = Field(default_factory=list)
@@ -71,21 +75,38 @@ def _word_count(text: str) -> int:
     return len(re.findall(r"[A-Za-z]+(?:[-'][A-Za-z]+)*", plain))
 
 
+def _applink_targets(text: str) -> set[str]:
+    return {m[1].strip() for m in _APPLINK_RE.finditer(text) if m[1].strip()}
+
+
+def _reference_targets(text: str) -> set[str]:
+    return {
+        key.strip()
+        for group in _REF_RE.findall(text)
+        for key in group.split(",")
+        if key.strip()
+    } | _applink_targets(text)
+
+
 def build_appendix_navigation_map(tex_source: str) -> AppendixNavigationMap:
     """Analyze main↔appendix handoff, theorem-to-proof traceability, orphan appendices, and proof roadmaps."""
     main_tex, app_tex = _split_main_and_appendix(tex_source)
-    has_app = bool(app_tex.strip())
+    # A spliced PDF can have link destinations but no local TeX sections to inspect.
+    applinks = _applink_targets(main_tex)
+    has_app = bool(app_tex.strip() or applinks)
 
     # Collect all clickable \ref targets and plain-text "Appendix X" mentions from main body
-    main_refs = set(_REF_RE.findall(main_tex))
-    plain_app_mentions = sorted(set(_PLAIN_APP_REF_RE.findall(main_tex)))
+    main_refs = _reference_targets(main_tex)
+    plain_app_mentions = sorted(set(_PLAIN_APP_REF_RE.findall(_APPLINK_RE.sub(" ", main_tex))))
 
     # Parse main sections for provenance of references
-    main_sec_chunks: list[tuple[str, str]] = []
+    main_sec_chunks: list[tuple[str, set[str], set[str]]] = []
     sec_matches = list(_SECTION_RE.finditer(main_tex))
     for i, sm in enumerate(sec_matches):
         end = sec_matches[i + 1].start() if i + 1 < len(sec_matches) else len(main_tex)
-        main_sec_chunks.append((sm.group(1).strip(), main_tex[sm.start() : end]))
+        body = main_tex[sm.start() : end]
+        tags = _applink_targets(body) | set(_PLAIN_APP_REF_RE.findall(body))
+        main_sec_chunks.append((sm.group(1).strip(), _reference_targets(body), tags))
 
     # Parse appendix sections
     app_entries: list[AppendixSectionEntry] = []
@@ -102,9 +123,8 @@ def build_appendix_navigation_map(tex_source: str) -> AppendixNavigationMap:
             sec_labels.add(lbl)
 
         ref_main_secs: list[str] = []
-        for mtitle, mbody in main_sec_chunks:
-            mrefs = set(_REF_RE.findall(mbody))
-            if (mrefs & sec_labels) or re.search(rf"\bAppendix\s+{re.escape(letter)}\b", mbody):
+        for mtitle, mrefs, tags in main_sec_chunks:
+            if (mrefs & sec_labels) or letter in tags:
                 ref_main_secs.append(mtitle)
 
         proofs = list(_PROOF_RE.finditer(body))
@@ -124,7 +144,7 @@ def build_appendix_navigation_map(tex_source: str) -> AppendixNavigationMap:
                 lemma_count=len(re.findall(r"\\begin\s*\{lemma\*?\}", body, re.I)),
                 figure_count=len(re.findall(r"\\begin\s*\{figure\*?\}", body, re.I)),
                 table_count=len(re.findall(r"\\begin\s*\{table\*?\}", body, re.I)),
-                referenced_from_main=bool(ref_main_secs) or bool(main_refs & sec_labels),
+                referenced_from_main=bool(ref_main_secs) or bool(main_refs & sec_labels) or letter in applinks,
                 referencing_main_sections=ref_main_secs,
                 contains_new_assumptions=bool(_ASSUMPTION_RE.search(body)),
                 long_proofs_missing_roadmap=long_no_roadmap,
@@ -141,10 +161,16 @@ def build_appendix_navigation_map(tex_source: str) -> AppendixNavigationMap:
         lbl = lbl_m.group(1) if lbl_m else None
         # Inspect immediate neighborhood (next 600 chars) for inline \begin{proof} or appendix pointer
         after = main_tex[tm.end() : tm.end() + 650]
+        next_theorem = re.search(r"\\begin\s*\{(?:theorem[A-Z]?|lemma|proposition|corollary)\*?\}|\\section\b", after)
+        if next_theorem:
+            after = after[:next_theorem.start()]
         has_inline = bool(re.match(r"\s*\\begin\s*\{proof\}", after))
-        refs_in_scope = set(_REF_RE.findall(body + after[:400]))
-        plain_in_scope = _PLAIN_APP_REF_RE.findall(body + after[:400])
-        app_targets = sorted((refs_in_scope & app_labels) | {f"Appendix {x}" for x in plain_in_scope})
+        scope = body + after[:400]
+        refs_in_scope = _reference_targets(scope)
+        plain_in_scope = _PLAIN_APP_REF_RE.findall(_APPLINK_RE.sub(" ", scope))
+        app_targets = sorted(
+            (refs_in_scope & app_labels) | _applink_targets(scope) | {f"Appendix {x}" for x in plain_in_scope}
+        )
         # Also check if appendix explicitly proves \ref{lbl}
         proved_in_app = bool(lbl and re.search(rf"\\ref\s*\{{{re.escape(lbl)}\}}", app_tex))
         if proved_in_app and lbl:
@@ -189,6 +215,7 @@ def build_appendix_navigation_map(tex_source: str) -> AppendixNavigationMap:
 
     return AppendixNavigationMap(
         has_appendix=has_app,
+        applink_targets=sorted(applinks),
         appendix_sections=app_entries,
         theorem_links=theorem_links,
         orphan_appendix_sections=orphans,
