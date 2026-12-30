@@ -312,6 +312,8 @@ class ProviderConsent(Entity):
 
 
 class ModelRun(Entity):
+    evaluation_run_id: str | None = None
+    bypass_cache: bool = False
     provider: str
     tier: ProviderTier
     model: str
@@ -424,6 +426,8 @@ class ProjectState(Schema):
 
 
 class ExportResult(Schema):
+    export_kind: Literal["verified", "draft"] | None = None
+    candidate_hash: Digest | None = None
     compiled_pdf_path: str | None = None
     compiled_pdf_sha256: str | None = None
     changed_file_count: int = 0
@@ -484,3 +488,266 @@ class ReaderStudy(Entity):
 
 RevisionEvent = DecisionEvent
 ValidationResult = ValidationReport
+
+
+# v8 evidence belongs to a particular edition. PDF coordinates are points,
+# unlike the normalized rectangles used for preview overlays in Anchor.
+Identifier = Annotated[str, Field(min_length=1)]
+
+
+class WorkEditionRef(Schema):
+    work_id: Identifier
+    edition_id: Identifier
+    edition_kind: Literal["arxiv", "conference", "journal", "biorxiv", "supplement"]
+    pdf_sha256: Digest
+    source_url: str = ""
+    venue: str = ""
+    year: int | None = Field(default=None, ge=1)
+    page_count: int | None = Field(default=None, ge=1)
+
+
+class EvidenceSpan(Schema):
+    span_id: Identifier
+    work_id: Identifier
+    edition_id: Identifier
+    pdf_sha256: Digest
+    page: int = Field(ge=1)
+    bbox_pt: tuple[float, float, float, float]
+    quote: str
+    location_kind: str = "text"
+
+    @field_validator("bbox_pt")
+    @classmethod
+    def _rectangle(cls, box):
+        x0, y0, x1, y1 = box
+        if not (0 <= x0 < x1 and 0 <= y0 < y1):
+            raise ValueError("Expected a non-empty PDF rectangle in points")
+        return box
+
+    def matches_edition(self, edition: WorkEditionRef) -> bool:
+        return (self.work_id == edition.work_id and self.edition_id == edition.edition_id
+                and self.pdf_sha256 == edition.pdf_sha256
+                and (edition.page_count is None or self.page <= edition.page_count))
+
+
+class EvidenceAtom(Schema):
+    evidence_id: Identifier
+    evidence_kind: Identifier
+    source_anchors: list[EvidenceSpan | Anchor] = Field(default_factory=list)
+    exact_statement: Identifier
+    conditions: list[str] = Field(default_factory=list)
+    population_or_dataset: str = ""
+    intervention: str = ""
+    comparator: str = ""
+    metric: str = ""
+    value_and_unit: str = ""
+    uncertainty: str = ""
+    evidence_level: Literal["observed", "formally_proved", "theorem_statement",
+                            "experimental_measurement", "author_reported", "hypothesized"]
+    verification_state: Identifier = "unverified"
+
+
+class ScientificRelation(Schema):
+    source_id: Identifier
+    target_id: Identifier
+    relation_kind: Literal[
+        "REQUIRES", "DEFINES", "SUPPORTS", "CONTRADICTS", "WEAKENS", "RULES_OUT_UNDER",
+        "IS_CONSISTENT_WITH", "SPECIAL_CASE_OF", "MOTIVATES", "DOES_NOT_ESTABLISH",
+    ]
+    applicable_conditions: list[str] = Field(default_factory=list)
+    justification_anchors: list[EvidenceSpan | Anchor] = Field(default_factory=list)
+    verification_state: Identifier = "unverified"
+
+
+class CoverageItem(Schema):
+    item_id: Identifier
+    kind: Identifier = "artifact"
+    required: bool = True
+    status: Literal["available", "delivered", "inspected", "evidence_extracted",
+                    "independently_checked", "resolved", "unresolved"]
+    path: str | None = None
+    page: int | None = Field(default=None, ge=1)
+    note: str = ""
+
+
+class CoverageManifest(Schema):
+    items: list[CoverageItem] = Field(default_factory=list)
+    missing_required_count: Offset = 0
+    complete: bool = False
+
+    @model_validator(mode="after")
+    def _coverage(self) -> CoverageManifest:
+        if len({item.item_id for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate coverage item")
+        self.missing_required_count = sum(
+            item.required and item.status not in ("independently_checked", "resolved")
+            for item in self.items
+        )
+        self.complete = bool(self.items) and self.missing_required_count == 0
+        return self
+
+
+class TransferableOperator(Schema):
+    operator_id: Identifier
+    name: Identifier
+    reader_obstacle: str = ""
+    preconditions: list[str] = Field(default_factory=list)
+    editorial_action: str = ""
+    forbidden_inferences: list[str] = Field(default_factory=list)
+    failure_conditions: list[str] = Field(default_factory=list)
+    reader_test: str = ""
+    source_editions: list[WorkEditionRef] = Field(default_factory=list)
+    transfer_validation_status: str = "untested"
+
+
+class AdjudicatedDossier(Schema):
+    work: dict[str, Any]
+    edition: WorkEditionRef
+    observed: list[EvidenceAtom] = Field(default_factory=list)
+    scientifically_established: list[EvidenceAtom] = Field(default_factory=list)
+    hypothesized: list[EvidenceAtom] = Field(default_factory=list)
+    editorial_interpretation: list[str] = Field(default_factory=list)
+    transferable_operators: list[TransferableOperator] = Field(default_factory=list)
+    pass_a_model: str = ""
+    pass_b_model: str = ""
+    disputed_items: list[str] = Field(default_factory=list)
+    adjudication_status: str = "pending"
+
+    @model_validator(mode="after")
+    def _evidence_scope(self) -> AdjudicatedDossier:
+        if self.work.get("work_id", self.edition.work_id) != self.edition.work_id:
+            raise ValueError("Work and edition disagree")
+        for atom in (*self.observed, *self.scientifically_established, *self.hypothesized):
+            for span in atom.source_anchors:
+                if isinstance(span, EvidenceSpan) and not span.matches_edition(self.edition):
+                    raise ValueError(f"Evidence span {span.span_id} does not match this edition")
+        for atom in self.scientifically_established:
+            if atom.evidence_level in {"hypothesized", "theorem_statement", "author_reported"}:
+                raise ValueError("A hypothesis, statement or author report alone cannot establish a result")
+        return self
+
+
+class OutputBlock(Schema):
+    block_id: Identifier = Field(default_factory=new_id)
+    operation: Literal[
+        "KEEP", "MOVE_EXACT", "SPLIT_AT_SAFE_BOUNDARY", "MERGE_WITH_PROVENANCE", "REPHRASE",
+        "PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE", "RETAIN_PROTECTED_SOURCE",
+    ]
+    source_atom_ids: list[Identifier] = Field(default_factory=list)
+    claim_ids: list[Identifier] = Field(default_factory=list)
+    evidence_ids: list[Identifier] = Field(default_factory=list)
+    destination_anchor: Anchor | Identifier | None = None
+    position: Literal["before", "after"] = "before"
+    required_context_ids: list[Identifier] = Field(default_factory=list)
+    generated_prose: str | None = None
+
+
+class SectionPlan(Schema):
+    section_id: Identifier = Field(default_factory=new_id)
+    title: str = ""
+    blocks: list[OutputBlock] = Field(default_factory=list)
+
+
+class ExpositionPlan(Schema):
+    plan_id: Identifier = Field(default_factory=new_id)
+    sections: list[SectionPlan] = Field(default_factory=list)
+    blocks: list[OutputBlock] = Field(default_factory=list)
+    source_atoms: dict[Identifier, Anchor] = Field(default_factory=dict)
+
+
+class AlignmentEdge(Schema):
+    edge_id: Identifier = Field(default_factory=new_id)
+    source_anchors: list[Anchor] = Field(default_factory=list)
+    revised_file_id: Identifier
+    revised_char_start: Offset
+    revised_char_end: Offset
+    relation_type: Identifier
+    claim_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    original_pdf_page: int | None = Field(default=None, ge=1)
+    revised_pdf_page: int | None = Field(default=None, ge=1)
+    localization_confidence: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AlignmentEdge:
+        if self.revised_char_end < self.revised_char_start:
+            raise ValueError("Reversed alignment range")
+        return self
+
+
+class ClaimDisposition(Schema):
+    claim_id: Identifier
+    disposition: Literal[
+        "PRESERVED_EXACT", "PRESERVED_EQUIVALENT", "RELOCATED", "SPLIT", "MERGED",
+        "REDUNDANT_OCCURRENCE_REMOVED", "NARROWED", "EVIDENCE_CORRECTED",
+        "CONTRADICTION_UNRESOLVED", "UNVERIFIABLE", "UNSUPPORTED_ADDITION",
+    ]
+    source_anchors: list[Anchor] = Field(default_factory=list)
+    revised_anchors: list[Anchor] = Field(default_factory=list)
+    note: str = ""
+
+
+class BidirectionalClaimAudit(Schema):
+    original_claim_dispositions: list[ClaimDisposition] = Field(default_factory=list)
+    revised_assertion_support: list[ClaimDisposition] = Field(default_factory=list)
+    unresolved_count: Offset = 0
+    unsupported_addition_count: Offset = 0
+    certified: bool = False
+
+    @model_validator(mode="after")
+    def _fail_closed(self) -> BidirectionalClaimAudit:
+        rows = self.original_claim_dispositions + self.revised_assertion_support
+        self.unresolved_count = max(self.unresolved_count, sum(
+            row.disposition in {"CONTRADICTION_UNRESOLVED", "UNVERIFIABLE"} for row in rows
+        ))
+        self.unsupported_addition_count = max(self.unsupported_addition_count, sum(
+            row.disposition == "UNSUPPORTED_ADDITION" for row in rows
+        ))
+        if self.unresolved_count or self.unsupported_addition_count:
+            self.certified = False
+        return self
+
+
+class StoryboardPanel(Schema):
+    status: Literal["PROPOSED_NOT_MEASURED"] = "PROPOSED_NOT_MEASURED"
+    title: str = ""
+    description: str = ""
+    x_axis: str = ""
+    y_axis: str = ""
+    panel_id: str = ""
+
+
+class DiscoveryBlueprint(Schema):
+    unresolved_question: Identifier
+    competing_explanations: list[str] = Field(default_factory=list)
+    minimal_discriminating_intervention: str = ""
+    fixed_controls: list[str] = Field(default_factory=list)
+    measurement_requirements: list[str] = Field(default_factory=list)
+    outcome_decision_table: list[dict[str, str]] = Field(default_factory=list)
+    plausible_failure_modes: list[str] = Field(default_factory=list)
+    figure_storyboard_panels: list[StoryboardPanel] = Field(default_factory=list)
+    falsifies_preferred_hypothesis_possible: bool = False
+
+
+class CandidateFingerprint(Schema):
+    candidate_hash: Digest
+    source_manifest_hash: Digest
+    patch_ops_hash: Digest
+    anchors_hash: Digest
+    dependency_closure_hash: Digest
+    materialized_files_hash: Digest
+    build_config_hash: Digest
+    rendered_pdf_hash: Digest | None = None
+
+
+class ReleaseCertificate(Schema):
+    candidate_hash: Digest
+    export_kind: Literal["verified", "draft"]
+    guard_status: CheckStatus
+    semantic_verified: bool = False
+    claim_audit_certified: bool = False
+    gate3_fail_count: Offset = 0
+    gate3_stale_count: Offset = 0
+    blind_eval_run_id: str | None = None
+    issued_at: datetime = Field(default_factory=utcnow)
+    invalidated_reason: str | None = None

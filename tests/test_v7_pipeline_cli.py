@@ -280,9 +280,14 @@ def test_long_context_marks_omissions_and_excludes_preamble():
         ("other", "PREAMBLE"), ("comment", "HIDDEN"), ("section", "Opening"), ("paragraph", "x" * 125000),
         ("heading", "Conclusion"), ("paragraph", "Last complete sentence."),
     ]]
-    context = pl._score_context(SimpleNamespace(blocks=blocks))
-    assert "PREAMBLE" not in context and "HIDDEN" not in context and "blocks omitted" in context
-    assert "Opening" in context and context.endswith("Last complete sentence.") and len(context) < 120000
+    # v8.0 sends full uncompressed context by default (`max_chars=None`), excluding preamble/comments
+    full_ctx = pl._score_context(SimpleNamespace(blocks=blocks))
+    assert "PREAMBLE" not in full_ctx and "HIDDEN" not in full_ctx
+    assert "Opening" in full_ctx and full_ctx.endswith("Last complete sentence.") and len(full_ctx) > 125000
+    # Explicit max_chars still marks omissions cleanly when a caller requests bounded truncation
+    bounded = pl._score_context(SimpleNamespace(blocks=blocks), max_chars=120000)
+    assert "PREAMBLE" not in bounded and "HIDDEN" not in bounded and "blocks omitted" in bounded
+    assert "Opening" in bounded and bounded.endswith("Last complete sentence.") and len(bounded) < 120000
 
 
 def test_model_prompts_gate_stitch_and_reaudit(doc):
@@ -368,7 +373,7 @@ def test_offline_cli_refuses_peers(doc, command):
 
 def test_doctor_and_bidirectional_cli(doc, tmp_path):
     result = json.loads(cli("doctor", "--json"))
-    assert result["benchmark_standard"] == dict(ready=True, schema_version="2.1", classics_n=110, controls_n=43)
+    assert result["benchmark_standard"] == dict(ready=True, schema_version="2.2", classics_n=134, controls_n=43)
     assert result["environment"]["python_version"]
     revised = tmp_path / "rev.md"
     revised.write_text(TEXT.replace("premise", "hypothesis"), "utf8")

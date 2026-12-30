@@ -1,9 +1,9 @@
-# Paper Studio v7.1 Architecture & Joint Engineering Decisions
+# Paper Studio v8.0 Architecture & Joint Engineering Decisions
 
 ## High-Level System Architecture
 
 ```text
-  CLI (paperstudio · 30 cmds)    Local Web Studio (React+TS+KaTeX)      Agent Skill (SKILL.md)
+  CLI (paperstudio · 31 cmds)    Local Web Studio (React+TS+KaTeX)      Agent Skill (SKILL.md)
              │                                  │                                 │
              └──────────────────┬───────────────┴────────────────┬────────────────┘
                                 ▼                                ▼
@@ -13,42 +13,42 @@
                                 └───────────────┬────────────────┘
                                                 ▼
                                PaperStudioService (Single Source of Truth)
-       ┌────────────────────────┬───────────────┴──────────────┬────────────────────────┐
-       ▼                        ▼                              ▼                        ▼
- Ingest & Patch Engine   7-Stage Editorial & Corpus     Deterministic Claim Guard   3-Track Blind Lab
- (Byte/UTF-16/Line AST,  (Stage 1.5 Contradictions,     (Clause-level metric/dir,   (11-Point Probes,
-  occurrence_id, reverse  PaperEpistemicModel, Unified   quantifier/negation/latex,  Track 1 Soundness,
-  patch, sweep segments,  pdf_metrics.py Schema 2.1,     Gate 3 hard export veto,    Track 2 Delta-Fid,
-  normalized PDF bbox)    Coherence v7.1 & Stitcher)     Signoff & Export Preflight) Position-Swapped)
+  ┌─────────────────────────┬───────────────────┴──────────────────┬─────────────────────────┐
+  ▼                         ▼                                      ▼                         ▼
+v8.0 Compiler & P1       LLM-Led Editorial & 134-Classic        Deterministic Claim Guard  Air-Gapped Blind Lab
+(ExpositionPlan AST,     Corpus (4-Pass Dossiers, 612 Anon      (Clause-level metric/dir,  (Physically Isolated
+ 7-Part Fingerprint H_C, Operators, OP01-OP10 Primitives,        quantifier/negation/latex, Temp Trial Folders,
+ Materialized Re-Ingest, Stage 1.5 Contradictions, Schema 2.2    Gate 3 Hard Veto, Honest   Leakage Scanner,
+ Many-to-Many Provenance 134 Classics vs 43 Controls, 6 Nature   verified vs draft Export,  2-Model Swapped
+ & Reverse Restoration)  PDFs, Isolated Discovery Workbench)     Signoff Preflight)         Position Debiasing)
                                                 │
                                                 ▼
                      .paperproject/ (SQLite WAL + Immutable SHA-256 Object Store
-                                     + Independent Provider Consent/Budget Ledger)
+                                     + artifacts/v8/{tournament,discovery,materialized,certificate})
 ```
 
-## Core Engineering Decisions (Joint Codex × Antigravity v7.1)
+## Core Engineering Decisions (Joint Codex × Antigravity v8.0)
 
-1. **Byte-Exact 3-Layer Representation (`Source` / `Syntax` / `Semantic`) & Non-Destructive Custom Edits**:
-   - Unmodified bytes are never regenerated from an AST; edits apply strictly via byte/char/UTF-16 spans checked against `original_span_sha256` and `occurrence_id` (preventing silent multi-site mutation of repeated `\input{shared.tex}`).
-   - Author manual edits store into `custom_ops` (`status="custom"`); plain `decide("accept")` fails closed (`HTTP 400`) unless `revert_to_suggested=True` is explicitly confirmed, protecting author prose from accidental overwrite.
+1. **LLM-Led, Program-Assisted Split (Zero Artificial Quality Caps)**:
+   - Removed artificial context-truncation, image-count, and proposal-count caps in the native/direct editorial layers (`unlimited_compute` defaults), and removed surface-quantile auto-rewrite triggers.
+   - Creative scientific framing is governed by **Stage 1 Deep Archaeology**, **Stage 2 Multi-Route Architecture Tournament** (with **`R0_original` always eligible to win** and fidelity-unsafe routes eliminated before ranking), **10 Composable Scientific Reasoning Operations (`OP01–OP10`)**, and **612 anonymized obstacle-indexed operators** distilled from 134 classics (author/title identities stripped during drafting to prevent template mimicry).
 
-2. **Gate 1–4 Closed-Loop Governance & Gate 3 Hard Veto**:
-   - **Gate 1 (`diagnose` / `approve --skip`)**: Skipped issue spans are stored in `diagnosis_plan.json` and **enforced in code** at Gate 2 (`ingest-proposals` / `analyze`).
-   - **Gate 1.5 (`detect_internal_contradictions`)**: Deterministically catches pre-existing manuscript contradictions (e.g., `p = 2.2e-15` vs. `p < 10^{-15}`, parameter-count conflicts) before rewriting starts.
-   - **Gate 3 (`ingest-scores` / `select_safe_pass_proposals` / `get_export_preflight`)**: Isolated per-edit scores bind to the edited span hash; any `factual_pass=False` or stale Gate 3 score is **hard-blocked** from `batch-decide --accept-pass` and `export`.
+2. **P0 Reversible `ExpositionPlan` Structural Compiler & 7-Component Candidate Fingerprint ($H_C$)**:
+   - `paperstudio/v8/compiler.py` compiles macro structural operations (move, merge, split, replace, insert) safely over multi-file LaTeX/Markdown manuscripts with byte-exact reverse restoration (`reverse_ok=True`) and strict collision/overlap/non-editable guards.
+   - `paperstudio/v8/fingerprint.py` binds every candidate state to a deterministic 7-component SHA-256 fingerprint $H_C$ (source tree, structural plan, proposals, decisions, custom edits, materialization mode, compiler version).
 
-3. **Deterministic Scientific Claim Guard + Signoff Preflight**:
-   - Hard structural blockers (syntax, LaTeX command/env/delimiter integrity, `\ref`/`\cite` integrity, dependency/conflict violations, Gate 3 failures) can **never** be bypassed.
-   - Heuristic scientific alerts (`quantifier_drift`, `metric_relation_drift`, `number_removed`, `numbered_reference_change`, `latex_comment_inserted`, `toy_example`, etc.) support span-SHA-bound human sign-off validated through `GET /signoff-preflight` (checking bidirectional `co_required` dependency closures and ensuring zero hard blockers exist).
+3. **P1 Materialized Revised-Source Re-Ingestion & Many-to-Many Provenance**:
+   - `paperstudio/v8/materialize.py` eliminates the classic original-order overlay blind spot by materializing the actual revised files into a workspace, re-parsing the revised AST, running bidirectional claim verification (`original -> revised` and `revised -> original`), emitting `BlockAlignmentEdge` provenance links (with bilateral PDF page fallback in `/api/projects/{id}/state`), optionally compiling the revised Tectonic/LaTeX PDF, and binding a `ReleaseCertificate` to the exact $H_C$.
+   - **Certified `verified` vs. Honest `draft` Export:** `export_kind="verified"` fails closed unless `claim_audit.certified == True` and `ReleaseCertificate.candidate_fingerprint == H_C`. Conservative prose-rewrite checks emit `draft` bundles with an explicit `UNVERIFIED_DRAFT_WARNING.txt` under `export_kind="auto"`—never forging certification.
 
-4. **Unified Empirical Measurement Engine (`pdf_metrics.py`, Schema 2.1)**:
-   - One canonical engine powers both offline benchmark generation (`110` SHA-verified classics vs. `43` cleaned ordinary controls) and live manuscript auditing—using exact `statistics.median`, abbreviation-safe sentence segmentation, case-sensitive figure/table caption parsing with Roman numerals, single-pass cropped main-body text parity, and Holm–Bonferroni multiple-testing correction (`0/14` significant -> confirms surface lexical metrics are descriptive priors only).
+4. **Isolated Author Discovery Workbench (`PROPOSED_NOT_MEASURED`)**:
+   - Follow-up scientific hypotheses, diagnostic ablations, and storyboard panel proposals live strictly in `artifacts/v8/discovery_workbench.json` tagged `PROPOSED_NOT_MEASURED` and are structurally blocked from entering manuscript patches.
 
-5. **Whole-Manuscript Coherence v7.1 & 3-Track Bidirectional Blind Lab**:
-   - `coherence.py` wires `PaperEpistemicModel` into a cross-section charter and detects `dangling_anaphora`, `sibling_figure_caption_asymmetry`, `adjacent_register_seam`, `caption_body_duplication`, and cold section handoffs, separating `edit_introduced` from `pre_existing` seams.
-   - `blind_lab.py` v2 enforces strict boolean parsing and separates **Track 1 Absolute Soundness** (`NEITHER` when pre-existing errata exist) from **Track 2 Edit-Delta Fidelity** (`pre_existing` vs. `edit_introduced` drift).
+5. **134-Classic 4-Pass Dual-Model Corpus & Unified Schema 2.2 Measurement Engine**:
+   - All 134 verified classics (`3,864` PDF pages, including 24 new 2025–2026 award winners & AI4S landmarks and **6 published *Nature* PDFs**) were read independently by Antigravity (Pass A) and Blind Codex (Pass B) and deterministically adjudicated (`work_editions.json`, `deep_craft_dossiers_v8.json`, `transferable_operators_v8.json`).
+   - One canonical engine (`paperstudio/editorial/pdf_metrics.py`) benchmarks all 134 classics vs. 43 cleaned ordinary controls (`0/14` surface metrics survive Holm–Bonferroni correction, $p_{\text{adj}} \ge 0.2499$ — proving surface lexical counters are advisory priors only).
 
-6. **Wheel-Safe Packaging, Hardened Server & Zero-CDN Web Studio**:
-   - `paperstudio/resources.py` resolves `SKILL.md` and both empirical handbooks cleanly in both editable checkouts (`pip install -e .`) and isolated wheel installs (`pip install .`).
-   - FastAPI upload extraction rejects ZIP path traversal (`../`), symlinks, and zip bombs; `review-bundle.zip?mode=accepted` never mislabels a preview PDF as `revised_accepted.pdf`.
-   - Frontend assets (React, TypeScript, KaTeX, Inter, JetBrains Mono) bundle locally into `paperstudio/server/static/` with zero CDN calls, virtualized dual-PDF scrolling, balanced-brace `MathText`, modal focus traps, and full EN/中文 localization. Optional PyMuPDF (`AGPL-3.0`) remains cleanly isolated under `.[pdf]`.
+6. **Physically Isolated Air-Gapped Blind Lab, 14 Counterfactual Certification Tests & Wheel-Safe Packaging**:
+   - `paperstudio/eval/blind_lab.py` materializes isolated temporary evaluation directories containing only clean manuscript A/B pairs with automated leakage scanning (`leakage_warnings == []`), Forward + Swapped dual-model position debiasing, and strict `model_simulation` provenance tagging.
+   - `tests/test_v8_counterfactual_14.py` certifies 14 critical invariants (stale certificate rejection, uncertified verified-export failure, `PROPOSED_NOT_MEASURED` isolation, blind-lab leakage blocking, macro move/split reversibility, JHEP preamble `\abstract{...}` parsing, etc.).
+   - `paperstudio/resources.py` resolves `SKILL.md` and bilingual Schema 2.2 handbooks identically in editable checkouts (`pip install -e .`) and isolated non-editable wheel installs (`pip install .`), with zero-CDN local frontend bundling (`paperstudio/server/static/`).

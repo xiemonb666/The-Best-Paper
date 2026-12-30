@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import math
+import re
 import sqlite3
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from collections.abc import Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TypeVar
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -33,6 +35,12 @@ _PUBLIC_ERRORS = frozenset({
     "missing_api_key", "codex_unavailable", "codex_failed", "ollama_cloud_not_disabled",
     "local_model_unverified",
 })
+
+# The v7 editorial pipeline requests independent reviews without an explicit
+# evaluation ID. Keep the policy narrow so ordinary analysis stays cacheable.
+_INDEPENDENT_REVIEW = re.compile(
+    r"stage6_semantic_audit|stage4c_diagnosis_peer_review|isolated_per_edit_score_h[1-9][0-9]*"
+)
 
 
 def _sha(text: str) -> str:
@@ -286,7 +294,9 @@ class ProviderGateway:
                 if not consent or not consent.granted:
                     raise ConsentRequired(provider.disclosure)
                 run.consent = consent.id
-            cached = db.execute("SELECT result FROM cache WHERE key=?", (key,)).fetchone()
+            cached = None if run.bypass_cache else db.execute(
+                "SELECT result FROM cache WHERE key=?", (key,)
+            ).fetchone()
             if cached:
                 result = _parse(schema, cached[0])
                 run.status = "cached"
@@ -303,21 +313,33 @@ class ProviderGateway:
         with self._db(write=True) as db:
             db.execute("UPDATE runs SET data=?, tokens=?, cost=? WHERE id=?",
                        (run.model_dump_json(), run.usage["total_tokens"], run.usage.get("cost_usd"), run.id))
-            if output is not None:
+            if output is not None and not run.bypass_cache:
                 db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, output))
 
     def run(self, provider: ModelProvider, *, task: str, prompt: str, schema: type[T],
             prompt_version: str = "1", timeout: float = 60, retries: int = 0,
-            cancel: threading.Event | None = None, images: Sequence[str | Path] | None = None) -> T:
-        """Synchronous entry point. Inside an event loop use await run_async(...)."""
+            cancel: threading.Event | None = None, images: Sequence[str | Path] | None = None,
+            bypass_cache: bool = False, evaluation_run_id: str | None = None) -> T:
+        """Run synchronously. Either bypass_cache or an evaluation ID disables cache reads and writes."""
         return asyncio.run(self.run_async(provider, task=task, prompt=prompt, schema=schema,
                                           prompt_version=prompt_version, timeout=timeout,
-                                          retries=retries, cancel=cancel, images=images))
+                                          retries=retries, cancel=cancel, images=images,
+                                          bypass_cache=bypass_cache, evaluation_run_id=evaluation_run_id))
 
     async def run_async(self, provider: ModelProvider, *, task: str, prompt: str, schema: type[T],
                         prompt_version: str = "1", timeout: float = 60, retries: int = 0,
                         cancel: threading.Event | asyncio.Event | None = None,
-                        images: Sequence[str | Path] | None = None) -> T:
+                        images: Sequence[str | Path] | None = None,
+                        bypass_cache: bool = False, evaluation_run_id: str | None = None) -> T:
+        """Each evaluation dispatches afresh, even when another attempt shares its ID."""
+        if type(bypass_cache) is not bool:
+            raise TypeError("bypass_cache requires a boolean")
+        if evaluation_run_id is None and _INDEPENDENT_REVIEW.fullmatch(task):
+            evaluation_run_id = uuid4().hex
+        if evaluation_run_id is not None:
+            if not isinstance(evaluation_run_id, str) or not evaluation_run_id.strip():
+                raise ValueError("evaluation_run_id must be a nonempty string")
+            bypass_cache = True
         if not math.isfinite(timeout) or timeout <= 0 or type(retries) is not int or retries < 0:
             raise ValueError("invalid timeout or retries")
         _check_cancel(cancel)
@@ -328,10 +350,10 @@ class ProviderGateway:
                 payload = json.dumps([digest, fingerprints]).encode("ascii")
                 digest = hashlib.sha256(b"\xff" + payload).hexdigest()
             return await self._run_attempts(provider, task, prompt, schema, prompt_version, timeout,
-                                            retries, cancel, paths, digest)
+                                            retries, cancel, paths, digest, bypass_cache, evaluation_run_id)
 
     async def _run_attempts(self, provider, task, prompt, schema: type[T], prompt_version, timeout,
-                            retries, cancel, images, digest) -> T:
+                            retries, cancel, images, digest, bypass_cache, evaluation_run_id) -> T:
         layout = _schema(schema)
         key = _sha(json.dumps([_scope(provider), digest, task, provider.model, prompt_version, layout,
                                provider.max_output_tokens, getattr(provider, "response_format", None)],
@@ -344,7 +366,8 @@ class ProviderGateway:
         for attempt in range(retries + 1):
             _check_cancel(cancel)
             run = ModelRun(provider=provider.name, tier=provider.tier, model=provider.model,
-                           task=task, input_sha256=digest, prompt_version=prompt_version)
+                           task=task, input_sha256=digest, prompt_version=prompt_version,
+                           bypass_cache=bypass_cache, evaluation_run_id=evaluation_run_id)
             cached = self._reserve(provider, run, estimate, key, schema)
             if cached is not None:
                 return cached

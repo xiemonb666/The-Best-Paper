@@ -486,6 +486,11 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 kind, readonly = "paragraph", False
             else:
                 info["command"] = cmd
+        elif cmd == "abstract" and (arg := _argument(text, pos)):
+            # JHEP / physics / journal classes often declare \abstract{...} before \begin{document}.
+            pos = arg[1]
+            kind, readonly = "abstract", False
+            info["command"] = cmd
         elif cmd in {"maketitle", "tableofcontents", "appendix", "printbibliography",
                      "title", "author", "date", "thanks", "graphicspath", "hypersetup"}:
             if arg := _argument(text, pos):

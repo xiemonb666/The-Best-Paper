@@ -69,6 +69,7 @@ interface DualPdfCompareStudioProps {
   revisedPdfStale?: boolean;
   activeDimFilter?: CanonicalDimension | 'all';
   onChangeDimFilter?: (dim: CanonicalDimension | 'all') => void;
+  jumpTargetPage?: { origPage: number; revPage: number; seq: number } | null;
   onVisiblePageChange?: (page: number, rightPage: number) => void;
   drawerOpen: boolean;
   selectedRefineIds?: Set<string>;
@@ -116,6 +117,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   revisedPdfStale,
   activeDimFilter: externalDimFilter,
   onChangeDimFilter,
+  jumpTargetPage,
   onVisiblePageChange,
   drawerOpen,
   selectedRefineIds,
@@ -163,6 +165,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const suppressHoverUntil = useRef<number>(0);
   const proposalsRef = useRef<Proposal[]>(proposals);
   proposalsRef.current = proposals;
+  const handledJumpSeqRef = useRef<number>(0);
   const [fitPageWidth, setFitPageWidth] = useState<number>(580);
 
   // Cleanup pending hover timers on unmount
@@ -390,6 +393,22 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       });
     }
   }, [activeProposalId, readMode]);
+
+  // Explicit provenance/page jump (runs AFTER activeProposalId effect so page jumps win cleanly!)
+  useEffect(() => {
+    if (!jumpTargetPage || jumpTargetPage.seq === handledJumpSeqRef.current) return;
+    handledJumpSeqRef.current = jumpTargetPage.seq;
+    const left = Math.max(1, Math.min(totalPages, jumpTargetPage.origPage));
+    const right = Math.max(1, Math.min(totalPages, jumpTargetPage.revPage));
+    setPageNum(left);
+    setRightPageOffset(right - left);
+    if (readMode === 'scroll') {
+      requestAnimationFrame(() => {
+        const rowEl = unifiedScrollRef.current?.querySelector(`[data-spread-page="${left}"]`) as HTMLElement | null;
+        if (rowEl) rowEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [jumpTargetPage, totalPages, readMode]);
 
   function openHover(pid: string, side: 'before' | 'after', evt: React.MouseEvent | React.FocusEvent) {
     if (Date.now() < suppressHoverUntil.current) return;

@@ -161,7 +161,11 @@ Why does the baseline fail? See \cref{fig:a, tab:b} and \autoref{fig:c}.
         node.anchor.pdf_page = i
         (render / f"before_p{i:03d}.png").write_bytes(PNG + bytes([i]))
     (render / "after_p001.png").write_bytes(PNG + b"after")
-    assert _collect_figure_images(state, state.nodes) == [render / f"before_p{i:03d}.png" for i in range(1, 5)]
+    # v8.0 removes the hardcoded 4-image cap by default (`max_images=None`) — returns all 5 rendered pages + imported source PNG!
+    all_imgs = _collect_figure_images(state, state.nodes)
+    assert all_imgs[:5] == [render / f"before_p{i:03d}.png" for i in range(1, 6)]
+    assert len(all_imgs) == 6 and all_imgs[5].read_bytes() == PNG
+    assert _collect_figure_images(state, state.nodes, max_images=4) == [render / f"before_p{i:03d}.png" for i in range(1, 5)]
     for node in visuals:
         node.anchor.pdf_page = None
     (render.parent / "before.pdf").write_bytes(b"test companion")
@@ -402,7 +406,7 @@ def test_corpus_synthesis_counts_and_boundaries():
     corpus = PaperAnalysisPipeline().corpus
     result = synthesize_corpus_principles(corpus)
     assert result == synthesize_corpus_principles()
-    assert result["total_exemplars"] == 53
+    assert result["total_exemplars"] == 134
     assert len(result["dimensions"]) == 9
     for item in result["dimensions"].values():
         assert item["count"] == len(item["exemplar_ids"]) > 0

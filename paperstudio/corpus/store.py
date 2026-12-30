@@ -187,10 +187,36 @@ class ExemplarCorpus:
             except Exception:
                 peer_verdicts = {}
 
+        # Also read v8.0 dual-model adjudicated close-read dossiers & operators if present
+        v8_dossiers_by_id: dict[str, dict[str, Any]] = {}
+        v8_ops_by_id: dict[str, dict[str, Any]] = {}
+        v8_dossiers_path = self.data_dir / "deep_craft_dossiers_v8.json"
+        if v8_dossiers_path.is_file():
+            try:
+                v8_raw = json.loads(v8_dossiers_path.read_text(encoding="utf-8"))
+                for d_item in v8_raw.get("dossiers", []) if isinstance(v8_raw, dict) else []:
+                    if isinstance(d_item, dict) and d_item.get("adjudication_status") == "dual_model_independent_adjudicated":
+                        wid_k = str(d_item.get("work_id", ""))
+                        if wid_k:
+                            v8_dossiers_by_id[wid_k] = d_item
+            except Exception:
+                v8_dossiers_by_id = {}
+        v8_ops_path = self.data_dir / "transferable_operators_v8.json"
+        if v8_ops_path.is_file():
+            try:
+                ops_raw = json.loads(v8_ops_path.read_text(encoding="utf-8"))
+                for op_item in ops_raw.get("operators", []) if isinstance(ops_raw, dict) else []:
+                    if isinstance(op_item, dict) and op_item.get("operator_id"):
+                        v8_ops_by_id[str(op_item["operator_id"])] = op_item
+            except Exception:
+                v8_ops_by_id = {}
+        v8_dual_ids: set[str] = set(v8_dossiers_by_id)
+
         for fname in (
             "exemplars_v4.json",
             "exemplars_codex_v4.json",
             "exemplars_latest_2025_2026.json",
+            "exemplars_v8_awards_nature.json",
             "exemplars_landmarks_v5.json",
             "exemplars_batch100_v6.json",
         ):
@@ -209,16 +235,20 @@ class ExemplarCorpus:
                 formula = item.get("formula_craft", {})
                 fig = item.get("figure_craft", {})
                 # Honest verification provenance: batch100_v6 entries verified PDF SHA-256 & title page
-                # rather than dual independent close-reads, so never conflate them with dual_verified!
+                # unless upgraded by independent dual-model v8.0 close-reading adjudication!
                 if is_batch_catalog:
                     if item.get("status") not in ("dual_verified", "sha_identity_verified", "candidate_primary_verified"):
                         continue
-                    has_close_read = bool(item.get("transferable_move") or intro.get("verified_quote"))
-                    status = "candidate_primary_verified" if has_close_read else "sha_identity_verified"
-                    tier = "curated_v7_batch"
+                    if eid in v8_dual_ids:
+                        status = "dual_verified"
+                        tier = "curated_v4"
+                    else:
+                        has_close_read = bool(item.get("transferable_move") or intro.get("verified_quote"))
+                        status = "candidate_primary_verified" if has_close_read else "sha_identity_verified"
+                        tier = "curated_v7_batch"
                 else:
                     status = item.get("status", "candidate_primary_verified")
-                    if eid in peer_verdicts and peer_verdicts[eid].get("verdict") == "dual_verified":
+                    if eid in v8_dual_ids or (eid in peer_verdicts and peer_verdicts[eid].get("verdict") == "dual_verified"):
                         status = "dual_verified"
                     if status not in ("dual_verified", "candidate_primary_verified", "sha_identity_verified", "legacy_v3_unreviewed"):
                         status = "candidate_primary_verified"
@@ -226,12 +256,58 @@ class ExemplarCorpus:
                 group_slug = str(item.get("group") or "")
                 mapped_types = item.get("paper_types") or _TRACK_TO_TYPES.get(group_slug) or ([group_slug] if group_slug else [])
                 mapped_domains = item.get("domains") or _TRACK_TO_DOMAINS.get(group_slug) or ([group_slug] if group_slug else [])
-                f_loc = str(formula.get("key_location", "")).strip()
-                f_body = f"{formula.get('pre_formula_question', '')} {formula.get('post_formula_insight', '')}".strip()
-                formula_craft_str = f"{f_loc}: {f_body}".strip(": ") if (f_loc or f_body) else ""
-                fig_loc = str(fig.get("key_location", "")).strip()
-                fig_body = str(fig.get("first_focal_point", "")).strip()
-                figure_craft_str = f"{fig_loc}: {fig_body}".strip(": ") if (fig_loc or fig_body) else ""
+                if isinstance(formula, dict):
+                    f_loc = str(formula.get("key_location", "")).strip()
+                    f_body = f"{formula.get('pre_formula_question', '')} {formula.get('post_formula_insight', '')}".strip()
+                    formula_craft_str = f"{f_loc}: {f_body}".strip(": ") if (f_loc or f_body) else ""
+                else:
+                    formula_craft_str = str(formula or "").strip()
+                if isinstance(fig, dict):
+                    fig_loc = str(fig.get("key_location", "")).strip()
+                    fig_body = str(fig.get("first_focal_point", "")).strip()
+                    figure_craft_str = f"{fig_loc}: {fig_body}".strip(": ") if (fig_loc or fig_body) else ""
+                else:
+                    figure_craft_str = str(fig or "").strip()
+                intro_d = intro if isinstance(intro, dict) else {}
+                dos = v8_dossiers_by_id.get(eid) or {}
+                d_layers = dos.get("layers") if isinstance(dos.get("layers"), dict) else {}
+                d_obs = d_layers.get("1_observed") if isinstance(d_layers.get("1_observed"), dict) else {}
+                d_est = d_layers.get("2_scientifically_established") if isinstance(d_layers.get("2_scientifically_established"), dict) else {}
+                d_ed = d_layers.get("4_editorial_interpretation") if isinstance(d_layers.get("4_editorial_interpretation"), dict) else {}
+                d_op_ids = d_layers.get("5_transferable_operator_ids") or []
+                d_first_op = v8_ops_by_id.get(str(d_op_ids[0])) if d_op_ids else None
+                d_counter = dos.get("verified_counter_quote") if isinstance(dos.get("verified_counter_quote"), dict) else {}
+
+                v_quote = str(
+                    intro_d.get("verified_quote")
+                    or item.get("verified_quote")
+                    or d_obs.get("verified_verbatim_quote")
+                    or d_counter.get("quote")
+                    or ""
+                )
+                v_qpage = _parse_int(
+                    intro_d.get("quote_page")
+                    or item.get("quote_page")
+                    or d_obs.get("quote_page")
+                    or d_counter.get("page")
+                )
+                v_open = str(intro_d.get("opening_hook") or item.get("opening_move") or d_obs.get("opening_hook_with_page") or "")
+                v_turn = str(intro_d.get("turning_point") or item.get("turning_point") or d_ed.get("decisive_belief_update_moment") or "")
+                v_form = formula_craft_str or str(d_obs.get("first_key_equation_location_and_framing") or "")
+                v_fig = figure_craft_str or str(d_obs.get("figure1_location_visual_role_and_caption_craft") or "")
+                v_lim = str(item.get("limitations_and_honesty") or d_est.get("explicit_scope_and_limitations_with_pages") or "")
+                v_move = str(
+                    item.get("transferable_move")
+                    or ("; ".join(str(x) for x in (d_first_op.get("editorial_action") or [])[:3]) if isinstance(d_first_op, dict) else "")
+                )
+                v_fail = str(
+                    item.get("when_it_fails")
+                    or ("; ".join(str(x) for x in (d_first_op.get("failure_conditions") or [])[:2]) if isinstance(d_first_op, dict) else "")
+                )
+                v_tags = list(item.get("bottleneck_tags") or [])
+                if not v_tags and isinstance(d_first_op, dict):
+                    v_tags = list(d_first_op.get("bottleneck_tags") or [])[:5]
+
                 rec = ExemplarRecord(
                     id=eid,
                     code=item.get("code", eid),
@@ -244,20 +320,20 @@ class ExemplarCorpus:
                     award_status=item.get("award_status", ""),
                     paper_types=mapped_types,
                     domains=mapped_domains,
-                    bottleneck_tags=item.get("bottleneck_tags", []),
+                    bottleneck_tags=v_tags,
                     source_url=item.get("source_url", ""),
                     pdf_sha256=item.get("pdf_sha256", ""),
                     pdf_pages=_parse_int(item.get("pdf_pages")),
                     version_note=item.get("version_note", ""),
-                    verified_quote=intro.get("verified_quote", ""),
-                    quote_page=_parse_int(intro.get("quote_page")),
-                    opening_move=intro.get("opening_hook", ""),
-                    turning_point=intro.get("turning_point", ""),
-                    formula_craft=formula_craft_str,
-                    figure_craft=figure_craft_str,
-                    limitations_and_honesty=item.get("limitations_and_honesty", ""),
-                    transferable_move=item.get("transferable_move", ""),
-                    when_it_fails=item.get("when_it_fails", ""),
+                    verified_quote=v_quote,
+                    quote_page=v_qpage,
+                    opening_move=v_open,
+                    turning_point=v_turn,
+                    formula_craft=v_form,
+                    figure_craft=v_fig,
+                    limitations_and_honesty=v_lim,
+                    transferable_move=v_move,
+                    when_it_fails=v_fail,
                     details={**item, **({"peer_review": peer_verdicts[eid]} if eid in peer_verdicts else {})},
                 )
                 self._records[rec.id] = rec

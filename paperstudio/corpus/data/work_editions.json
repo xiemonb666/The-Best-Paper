@@ -1,0 +1,3209 @@
+{
+  "schema_version": "8.0",
+  "total_works": 134,
+  "total_verified_pdfs_ready": 134,
+  "total_pdf_pages": 3864,
+  "works": {
+    "A01": {
+      "work_id": "A01",
+      "code": "A01_ICLR2025_LearningDynamics",
+      "title": "Learning Dynamics of LLM Finetuning",
+      "authors": "Yi Ren, Danica J. Sutherland",
+      "track": "theory",
+      "year": 2025,
+      "venue": "ICLR 2025",
+      "award_status": "ICLR 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "mechanism",
+        "empirical"
+      ],
+      "domains": [
+        "language",
+        "optimization"
+      ],
+      "editions": [
+        {
+          "edition_id": "A01_arxiv_afd8029f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "afd8029fb167d4e666f8afb73e1260fd3e9317d22f2b282b3f89e83582c8259a",
+          "source_url": "https://arxiv.org/pdf/2407.10490.pdf",
+          "venue": "ICLR 2025",
+          "year": 2025,
+          "page_count": 41,
+          "primary_for_metrics": true,
+          "award_status": "ICLR 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A02": {
+      "work_id": "A02",
+      "code": "A02_ICLR2025_AlphaEdit",
+      "title": "AlphaEdit: Null-Space Constrained Model Editing for Language Models",
+      "authors": "Junfeng Fang, Houcheng Jiang, Kun Wang, Yunshan Ma, Jie Shi, Xiang Wang, Xiangnan He, Tat-Seng Chua",
+      "track": "architecture_mechanism",
+      "year": 2025,
+      "venue": "ICLR 2025",
+      "award_status": "ICLR 2025 Outstanding Paper",
+      "paper_types": [
+        "mechanism",
+        "algorithm"
+      ],
+      "domains": [
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "A02_arxiv_20a32617",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "20a32617138b497c7814c3a6a5bc76906e134e6377a5f65b8a778cd8283b0e25",
+          "source_url": "https://proceedings.iclr.cc/paper_files/paper/2025/file/29c8c615b3187ee995029284702d3f43-Paper-Conference.pdf",
+          "venue": "ICLR 2025",
+          "year": 2025,
+          "page_count": 31,
+          "primary_for_metrics": true,
+          "award_status": "ICLR 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A03": {
+      "work_id": "A03",
+      "code": "A03_NeurIPS2025_ArtificialHivemind",
+      "title": "Artificial Hivemind: The Open-Ended Homogeneity of Language Models (and Beyond)",
+      "authors": "Liwei Jiang, Yuanjun Chai, Margaret Li, Mickel Liu, Raymond Fok, Nouha Dziri, Yulia Tsvetkov, Maarten Sap, Alon Albalak, Yejin Choi",
+      "track": "llm_rl_empirical",
+      "year": 2025,
+      "venue": "NeurIPS 2025",
+      "award_status": "NeurIPS 2025 Best Paper (Datasets & Benchmarks)",
+      "paper_types": [
+        "empirical"
+      ],
+      "domains": [
+        "language",
+        "general"
+      ],
+      "editions": [
+        {
+          "edition_id": "A03_arxiv_c1ac8291",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c1ac82916d2f76aa501e96a50466030d432c67eec42fdb8ddc11344f83a152fe",
+          "source_url": "https://arxiv.org/pdf/2510.22954.pdf",
+          "venue": "NeurIPS 2025",
+          "year": 2025,
+          "page_count": 70,
+          "primary_for_metrics": true,
+          "award_status": "NeurIPS 2025 Best Paper (Datasets & Benchmarks)"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A04": {
+      "work_id": "A04",
+      "code": "A04_NeurIPS2025_1000LayerRL",
+      "title": "1000 Layer Networks for Self-Supervised RL: Scaling Depth Can Enable New Goal-Reaching Capabilities",
+      "authors": "Kevin Wang, Ishaan Javali, Michal Bortkiewicz, Tomasz Trzcinski, Benjamin Eysenbach",
+      "track": "llm_rl_empirical",
+      "year": 2025,
+      "venue": "NeurIPS 2025",
+      "award_status": "NeurIPS 2025 Best Paper",
+      "paper_types": [
+        "architecture",
+        "empirical"
+      ],
+      "domains": [
+        "rl",
+        "optimization"
+      ],
+      "editions": [
+        {
+          "edition_id": "A04_arxiv_94ba961e",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "94ba961e7379a143ceab773c4c5097289875d0d4679dd8e2259a6bef94a512f5",
+          "source_url": "https://arxiv.org/pdf/2503.14858.pdf",
+          "venue": "NeurIPS 2025",
+          "year": 2025,
+          "page_count": 28,
+          "primary_for_metrics": true,
+          "award_status": "NeurIPS 2025 Best Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A05": {
+      "work_id": "A05",
+      "code": "A05_ICML2025_ConformalBayesQuad",
+      "title": "Conformal Prediction as Bayesian Quadrature",
+      "authors": "Jake C. Snell, Thomas L. Griffiths",
+      "track": "theory",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "mechanism"
+      ],
+      "domains": [
+        "statistics",
+        "probability"
+      ],
+      "editions": [
+        {
+          "edition_id": "A05_arxiv_b3d13ea1",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b3d13ea188c3ebccec824247f087b578a2cb094a7258071813d4c844aa066102",
+          "source_url": "https://arxiv.org/pdf/2502.13228.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 16,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A06": {
+      "work_id": "A06",
+      "code": "A06_ICML2025_ValueOfPrediction",
+      "title": "The Value of Prediction in Identifying the Worst-Off",
+      "authors": "Unai Fischer-Abaigar, Christoph Kern, Juan Carlos Perdomo",
+      "track": "theory",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "empirical"
+      ],
+      "domains": [
+        "statistics",
+        "general"
+      ],
+      "editions": [
+        {
+          "edition_id": "A06_arxiv_c33c71bb",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c33c71bb41b6d15b767547088bfd07f0017d6464d635591317c5a654d57b90f8",
+          "source_url": "https://arxiv.org/pdf/2501.19334.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 31,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A07": {
+      "work_id": "A07",
+      "code": "A07_ICML2025_MaskedDiffusionOrder",
+      "title": "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions",
+      "authors": "Jaeyeon Kim, Kulin Shah, Vasilis Kontonis, Sham M. Kakade, Sitan Chen",
+      "track": "generative_vision",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "generative",
+        "algorithm"
+      ],
+      "domains": [
+        "generative",
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "A07_arxiv_622b56cf",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "622b56cf0efd627ec5dcf179ed907c4693b923e6affa34bd4dd01c9f0e8f6121",
+          "source_url": "https://arxiv.org/pdf/2502.06768.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 21,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A08": {
+      "work_id": "A08",
+      "code": "A08_ICML2025_ScoreMatchingMissing",
+      "title": "Score Matching with Missing Data",
+      "authors": "Josh Givens, Song Liu, Henry W. J. Reeve",
+      "track": "theory",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "algorithm"
+      ],
+      "domains": [
+        "statistics",
+        "generative"
+      ],
+      "editions": [
+        {
+          "edition_id": "A08_arxiv_fc8c56dd",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "fc8c56ddb5968f4a9f13eaf29e1696bb714ebc9c3c94816fb4a442b24f7671d7",
+          "source_url": "https://arxiv.org/pdf/2506.00557.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 39,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A09": {
+      "work_id": "A09",
+      "code": "A09_ICLR2026_LostInMultiTurn",
+      "title": "LLMs Get Lost In Multi-Turn Conversation",
+      "authors": "Philippe Laban, Hiroaki Hayashi, Yingbo Zhou, Jennifer Neville",
+      "track": "llm_rl_empirical",
+      "year": 2026,
+      "venue": "ICLR 2026",
+      "award_status": "ICLR 2026 Outstanding Paper",
+      "paper_types": [
+        "empirical",
+        "mechanism"
+      ],
+      "domains": [
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "A09_arxiv_3f0b0783",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "3f0b0783a92df6657b8707c41657869029429412a2aff50c7c1a85f6217c6b2e",
+          "source_url": "https://arxiv.org/pdf/2505.06120v1.pdf",
+          "venue": "ICLR 2026",
+          "year": 2026,
+          "page_count": 36,
+          "primary_for_metrics": true,
+          "award_status": "ICLR 2026 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A10": {
+      "work_id": "A10",
+      "code": "A10_ICLR2026_PolarExpress",
+      "title": "The Polar Express: Optimal Matrix Sign Methods and Their Application to the Muon Algorithm",
+      "authors": "Noah Amsel, David Persson, Christopher Musco, Robert Gower",
+      "track": "theory",
+      "year": 2026,
+      "venue": "ICLR 2026",
+      "award_status": "ICLR 2026 Outstanding Paper Honorable Mention",
+      "paper_types": [
+        "theory",
+        "algorithm"
+      ],
+      "domains": [
+        "optimization",
+        "mathematics"
+      ],
+      "editions": [
+        {
+          "edition_id": "A10_arxiv_9e7badb9",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "9e7badb9f4fd51cb87ba1fe1e49e6b8c3278f55496d014d5969743351e82eb3e",
+          "source_url": "https://arxiv.org/pdf/2505.16932.pdf",
+          "venue": "ICLR 2026",
+          "year": 2026,
+          "page_count": 38,
+          "primary_for_metrics": true,
+          "award_status": "ICLR 2026 Outstanding Paper Honorable Mention"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A11": {
+      "work_id": "A11",
+      "code": "A11_ICML2026_HighAccSampling",
+      "title": "High-Accuracy Sampling for Diffusion Models and Log-Concave Distributions",
+      "authors": "Fan Chen, Sinho Chewi, Constantinos Daskalakis, Alexander Rakhlin",
+      "track": "theory",
+      "year": 2026,
+      "venue": "ICML 2026",
+      "award_status": "ICML 2026 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "algorithm"
+      ],
+      "domains": [
+        "generative",
+        "probability",
+        "optimization"
+      ],
+      "editions": [
+        {
+          "edition_id": "A11_arxiv_3262376a",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "3262376a641f1305f0734d52e44787307bb4fadd25a50bee4608dabcfab16f82",
+          "source_url": "https://arxiv.org/pdf/2602.01338.pdf",
+          "venue": "ICML 2026",
+          "year": 2026,
+          "page_count": 43,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2026 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A12": {
+      "work_id": "A12",
+      "code": "A12_ICML2026_HowMuchMemorize",
+      "title": "How much do language models memorize?",
+      "authors": "John Xavier Morris, Chawin Sitawarin, Narine Kokhlikyan, Chuan Guo, G. Edward Suh, Alexander M Rush, Kamalika Chaudhuri, Saeed Mahloujifar",
+      "track": "llm_rl_empirical",
+      "year": 2026,
+      "venue": "ICML 2026",
+      "award_status": "ICML 2026 Outstanding Paper Honorable Mention",
+      "paper_types": [
+        "theory",
+        "empirical"
+      ],
+      "domains": [
+        "language",
+        "information_theory"
+      ],
+      "editions": [
+        {
+          "edition_id": "A12_arxiv_809e7a75",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "809e7a750d6f12265bd36983dd31fa2afa2322dc20a11ca6ed1c14bbc8f904b8",
+          "source_url": "https://arxiv.org/pdf/2505.24832v3.pdf",
+          "venue": "ICML 2026",
+          "year": 2026,
+          "page_count": 21,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2026 Outstanding Paper Honorable Mention"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A13": {
+      "work_id": "A13",
+      "code": "A13_ICML2026_ToGrokGrokking",
+      "title": "To Grok Grokking: Provable Grokking in Ridge Regression",
+      "authors": "Mingyue Xu, Gal Vardi, Itay Safran",
+      "track": "theory",
+      "year": 2026,
+      "venue": "ICML 2026",
+      "award_status": "ICML 2026 Outstanding Paper Honorable Mention",
+      "paper_types": [
+        "theory"
+      ],
+      "domains": [
+        "optimization",
+        "statistics"
+      ],
+      "editions": [
+        {
+          "edition_id": "A13_arxiv_49124546",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "49124546cb1c153b3aef2355bee9bb4185a3c82f8f3a23a5e6d1fe4cbf148d08",
+          "source_url": "https://arxiv.org/pdf/2601.19791v4.pdf",
+          "venue": "ICML 2026",
+          "year": 2026,
+          "page_count": 23,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2026 Outstanding Paper Honorable Mention"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A14": {
+      "work_id": "A14",
+      "code": "A14_ICML2025_CollabLLM",
+      "title": "CollabLLM: From Passive Responders to Active Collaborators",
+      "authors": "Shirley Wu, Michel Galley, Baolin Peng, Hao Cheng, Gavin Li, Yao Dou, Weixin Cai, James Zou, Jure Leskovec, Jianfeng Gao",
+      "track": "llm_rl_empirical",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "algorithm",
+        "empirical"
+      ],
+      "domains": [
+        "language",
+        "rl"
+      ],
+      "editions": [
+        {
+          "edition_id": "A14_arxiv_4ab60e94",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "4ab60e94f9d644efa742fed7ed977dba93beec4f35e1bf3ba432c3498c9ebe60",
+          "source_url": "https://arxiv.org/pdf/2502.00640.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 24,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "A15": {
+      "work_id": "A15",
+      "code": "A15_ICML2025_RollTheDice",
+      "title": "Roll the dice & look before you leap: Going beyond the creative limits of next-token prediction",
+      "authors": "Vaishnavh Nagarajan, Chen Henry Wu, Charles Ding, Aditi Raghunathan",
+      "track": "llm_rl_empirical",
+      "year": 2025,
+      "venue": "ICML 2025",
+      "award_status": "ICML 2025 Outstanding Paper",
+      "paper_types": [
+        "theory",
+        "empirical",
+        "mechanism"
+      ],
+      "domains": [
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "A15_arxiv_f7410e3b",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f7410e3b19cb331c020d70048f1cbfff516bdd8037b11683560221d31c0019a1",
+          "source_url": "https://arxiv.org/pdf/2504.15266.pdf",
+          "venue": "ICML 2025",
+          "year": 2025,
+          "page_count": 42,
+          "primary_for_metrics": true,
+          "award_status": "ICML 2025 Outstanding Paper"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C01": {
+      "work_id": "C01",
+      "code": "C01_DenseNet",
+      "title": "Densely Connected Convolutional Networks",
+      "track": "architecture_mechanism",
+      "year": 2018,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C01_arxiv_b55aa1ad",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b55aa1adbdf07f731daa84b94d23103d1eb22d1821a556b80212debee69b096d",
+          "source_url": "https://arxiv.org/pdf/1608.06993.pdf",
+          "source_version": "1608.06993v5",
+          "venue": "arXiv",
+          "year": 2018,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C02": {
+      "work_id": "C02",
+      "code": "C02_SwinTransformer",
+      "title": "Swin Transformer: Hierarchical Vision Transformer using Shifted Windows",
+      "track": "architecture_mechanism",
+      "year": 2021,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C02_arxiv_dfdc7631",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "dfdc7631fe2a35bb5892080b9c0eeadc4432d55cf1856f84bc88802efa877a7c",
+          "source_url": "https://arxiv.org/pdf/2103.14030.pdf",
+          "source_version": "2103.14030v2",
+          "venue": "arXiv",
+          "year": 2021,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C03": {
+      "work_id": "C03",
+      "code": "C03_DETR",
+      "title": "End-to-End Object Detection with Transformers",
+      "track": "architecture_mechanism",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C03_arxiv_d4b846bd",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d4b846bd44896e1d21527f48eddc422c263c9a4f8a3fa4be249750956882698d",
+          "source_url": "https://arxiv.org/pdf/2005.12872.pdf",
+          "source_version": "2005.12872v3",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 26,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C04": {
+      "work_id": "C04",
+      "code": "C04_VGG",
+      "title": "Very Deep Convolutional Networks for Large-Scale Image Recognition",
+      "track": "architecture_mechanism",
+      "year": 2015,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C04_arxiv_83728f9e",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "83728f9efc21081792902b4c17a4657022d1e4a92ec81655c2427f4ef0755e50",
+          "source_url": "https://arxiv.org/pdf/1409.1556.pdf",
+          "source_version": "1409.1556v6",
+          "venue": "arXiv",
+          "year": 2015,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C05": {
+      "work_id": "C05",
+      "code": "C05_LayerNorm",
+      "title": "Layer Normalization",
+      "track": "architecture_mechanism",
+      "year": 2016,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C05_arxiv_c464f839",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c464f839fb8d59f7fde92f9b4caa67c2d1f2f196b88f93fb60502249df0aaef7",
+          "source_url": "https://arxiv.org/pdf/1607.06450.pdf",
+          "source_version": "1607.06450v1",
+          "venue": "arXiv",
+          "year": 2016,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C06": {
+      "work_id": "C06",
+      "code": "C06_RoPE",
+      "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+      "track": "architecture_mechanism",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C06_arxiv_e9a481fb",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e9a481fbe1c8a20b7b1fa566b13102a1896c7829fa9a8b4c80528452a5ddaf79",
+          "source_url": "https://arxiv.org/pdf/2104.09864.pdf",
+          "source_version": "2104.09864v5",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C07": {
+      "work_id": "C07",
+      "code": "C07_ConvNeXt",
+      "title": "A ConvNet for the 2020s",
+      "track": "architecture_mechanism",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C07_arxiv_1fde2340",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "1fde2340370d0eb8045bda97fc94da7adb2a7abe8e6ded1a473d22475b945e1a",
+          "source_url": "https://arxiv.org/pdf/2201.03545.pdf",
+          "source_version": "2201.03545v2",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C08": {
+      "work_id": "C08",
+      "code": "C08_SwitchTransformer",
+      "title": "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity",
+      "track": "architecture_mechanism",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C08_arxiv_f340f6ac",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f340f6ace31abf7d0730ef461404279f40d3c890e9cc2daeb7068b3304afdbd6",
+          "source_url": "https://arxiv.org/pdf/2101.03961.pdf",
+          "source_version": "2101.03961v3",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 40,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C09": {
+      "work_id": "C09",
+      "code": "C09_S4",
+      "title": "Efficiently Modeling Long Sequences with Structured State Spaces",
+      "track": "architecture_mechanism",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C09_arxiv_872b4ef3",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "872b4ef302312d04ef4d55610613c0e59da32c443a2e38552d7cebb7dc3636fa",
+          "source_url": "https://arxiv.org/pdf/2111.00396.pdf",
+          "source_version": "2111.00396v3",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 32,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C10": {
+      "work_id": "C10",
+      "code": "C10_Mixtral",
+      "title": "Mixtral of Experts",
+      "track": "architecture_mechanism",
+      "year": 2024,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C10_arxiv_f8bbf0e9",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f8bbf0e9d979b7a8ce7be65119266545a229a85b57e077d8bd048e458bb642da",
+          "source_url": "https://arxiv.org/pdf/2401.04088.pdf",
+          "source_version": "2401.04088v1",
+          "venue": "arXiv",
+          "year": 2024,
+          "page_count": 13,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C11": {
+      "work_id": "C11",
+      "code": "C11_ControlNet",
+      "title": "Adding Conditional Control to Text-to-Image Diffusion Models",
+      "track": "generative_vision",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C11_arxiv_1539c841",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "1539c841018cea52b7f0d4a108e6e698d2a5ba2a26c0a665df81d5da79f88170",
+          "source_url": "https://arxiv.org/pdf/2302.05543.pdf",
+          "source_version": "2302.05543v3",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 12,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C12": {
+      "work_id": "C12",
+      "code": "C12_NeRF",
+      "title": "NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis",
+      "track": "generative_vision",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C12_arxiv_c7fc70b3",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c7fc70b38f84cb2e42890a69a7c9b9c26ded464b221e0355031004f24fb8e727",
+          "source_url": "https://arxiv.org/pdf/2003.08934.pdf",
+          "source_version": "2003.08934v2",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C13": {
+      "work_id": "C13",
+      "code": "C13_3DGS",
+      "title": "3D Gaussian Splatting for Real-Time Radiance Field Rendering",
+      "track": "generative_vision",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C13_arxiv_f4c0c9f2",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f4c0c9f27e2d02b0265017f66049d471eb66cb50203bc918f51ba07d20cbbe11",
+          "source_url": "https://arxiv.org/pdf/2308.04079.pdf",
+          "source_version": "2308.04079v1",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C14": {
+      "work_id": "C14",
+      "code": "C14_SAM",
+      "title": "Segment Anything",
+      "track": "generative_vision",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C14_arxiv_c6ca524e",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c6ca524e47200c3e542587ca76ac1dbc89cc67340f948c819250d16fdbd90cfb",
+          "source_url": "https://arxiv.org/pdf/2304.02643.pdf",
+          "source_version": "2304.02643v1",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 30,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C15": {
+      "work_id": "C15",
+      "code": "C15_DiT",
+      "title": "Scalable Diffusion Models with Transformers",
+      "track": "generative_vision",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C15_arxiv_5fbb0ec3",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5fbb0ec35e3ae76826240171ca63ed4c27de6cb43180367453019e9d28a8b076",
+          "source_url": "https://arxiv.org/pdf/2212.09748.pdf",
+          "source_version": "2212.09748v2",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C16": {
+      "work_id": "C16",
+      "code": "C16_LatentDiffusion",
+      "title": "High-Resolution Image Synthesis with Latent Diffusion Models",
+      "track": "generative_vision",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C16_arxiv_46ede043",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "46ede043a8dc07ca1f0f445620523fe1ad8b2436bd83856a3835612a47e9f79e",
+          "source_url": "https://arxiv.org/pdf/2112.10752.pdf",
+          "source_version": "2112.10752v2",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 45,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C17": {
+      "work_id": "C17",
+      "code": "C17_VAR",
+      "title": "Visual Autoregressive Modeling: Scalable Image Generation via Next-Scale Prediction",
+      "track": "generative_vision",
+      "year": 2024,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C17_arxiv_09bf8232",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "09bf82325072d173f99954cf971b5f748ddc8834dadd9afc135098410d6b5849",
+          "source_url": "https://arxiv.org/pdf/2404.02905.pdf",
+          "source_version": "2404.02905v2",
+          "venue": "arXiv",
+          "year": 2024,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C18": {
+      "work_id": "C18",
+      "code": "C18_WGAN",
+      "title": "Wasserstein GAN",
+      "track": "generative_vision",
+      "year": 2017,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C18_arxiv_dc103bd6",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "dc103bd6dd154f9d84f97d833a3e51257daa21e1c8a8852d6e32f04474bcc6ee",
+          "source_url": "https://arxiv.org/pdf/1701.07875.pdf",
+          "source_version": "1701.07875v3",
+          "venue": "arXiv",
+          "year": 2017,
+          "page_count": 32,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C19": {
+      "work_id": "C19",
+      "code": "C19_RectifiedFlow",
+      "title": "Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow",
+      "track": "generative_vision",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C19_arxiv_d81790cb",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d81790cb6988ef480002adcc84000d4f44855b11fb868001fd53aad133bc3a74",
+          "source_url": "https://arxiv.org/pdf/2209.03003.pdf",
+          "source_version": "2209.03003v1",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 41,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C20": {
+      "work_id": "C20",
+      "code": "C20_InfoNCE",
+      "title": "Representation Learning with Contrastive Predictive Coding",
+      "track": "generative_vision",
+      "year": 2019,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C20_arxiv_5ef5e1ab",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5ef5e1ab47d2273f418f01f66fb8eb1431ba9b185b7cba45e9955f0fee36427d",
+          "source_url": "https://arxiv.org/pdf/1807.03748.pdf",
+          "source_version": "1807.03748v2",
+          "venue": "arXiv",
+          "year": 2019,
+          "page_count": 13,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C21": {
+      "work_id": "C21",
+      "code": "C21_GPT3",
+      "title": "Language Models are Few-Shot Learners",
+      "track": "llm_rl_empirical",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C21_arxiv_97fd272f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "97fd272f1fdfc18677462d0292f5fbf26ca86b4d1b485c2dba03269b643a0e83",
+          "source_url": "https://arxiv.org/pdf/2005.14165.pdf",
+          "source_version": "2005.14165v4",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 75,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C22": {
+      "work_id": "C22",
+      "code": "C22_BERT",
+      "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "track": "llm_rl_empirical",
+      "year": 2019,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C22_arxiv_5692a551",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "source_url": "https://arxiv.org/pdf/1810.04805.pdf",
+          "source_version": "1810.04805v2",
+          "venue": "arXiv",
+          "year": 2019,
+          "page_count": 16,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C23": {
+      "work_id": "C23",
+      "code": "C23_InstructGPT",
+      "title": "Training language models to follow instructions with human feedback",
+      "track": "llm_rl_empirical",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C23_arxiv_c1984bb5",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c1984bb50a5b90fddb895fdc3a0f72e5bc977148c9f63ef6040cbe7a3e1f0d98",
+          "source_url": "https://arxiv.org/pdf/2203.02155.pdf",
+          "source_version": "2203.02155v1",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 68,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C24": {
+      "work_id": "C24",
+      "code": "C24_ScalingLaws",
+      "title": "Scaling Laws for Neural Language Models",
+      "track": "llm_rl_empirical",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C24_arxiv_a41bd787",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "a41bd7877fd1a6bcbba096b2619618bd2f90e02488f2365644903eb2f7c6a494",
+          "source_url": "https://arxiv.org/pdf/2001.08361.pdf",
+          "source_version": "2001.08361v1",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 30,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C25": {
+      "work_id": "C25",
+      "code": "C25_Word2Vec",
+      "title": "Distributed Representations of Words and Phrases and their Compositionality",
+      "track": "llm_rl_empirical",
+      "year": 2013,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C25_arxiv_b21848e7",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b21848e7b9b6ba1191f8283892a72b5529205bfdeca462403bd69ab6c6f8c6d1",
+          "source_url": "https://arxiv.org/pdf/1310.4546.pdf",
+          "source_version": "1310.4546v1",
+          "venue": "arXiv",
+          "year": 2013,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C26": {
+      "work_id": "C26",
+      "code": "C26_SAC",
+      "title": "Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor",
+      "track": "llm_rl_empirical",
+      "year": 2018,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C26_arxiv_5c33fae0",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5c33fae017d02f7025730f05198d4a6b103402822c8bbf48cbc5d8a0474c336a",
+          "source_url": "https://arxiv.org/pdf/1801.01290.pdf",
+          "source_version": "1801.01290v2",
+          "venue": "arXiv",
+          "year": 2018,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C27": {
+      "work_id": "C27",
+      "code": "C27_ReAct",
+      "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+      "track": "llm_rl_empirical",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C27_arxiv_f285b097",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f285b0971ae4a790e402fb93966bed3adde2cf0a04977d08b2b40d6ab0cace69",
+          "source_url": "https://arxiv.org/pdf/2210.03629.pdf",
+          "source_version": "2210.03629v3",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 33,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C28": {
+      "work_id": "C28",
+      "code": "C28_SHAP",
+      "title": "A Unified Approach to Interpreting Model Predictions",
+      "track": "llm_rl_empirical",
+      "year": 2017,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C28_arxiv_01c7aa8f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "01c7aa8f7d9edcf0cd185bf02e82363f743e441fcaf05b99e6054bfb470bf8ae",
+          "source_url": "https://arxiv.org/pdf/1705.07874.pdf",
+          "source_version": "1705.07874v2",
+          "venue": "arXiv",
+          "year": 2017,
+          "page_count": 10,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C29": {
+      "work_id": "C29",
+      "code": "C29_Mixup",
+      "title": "mixup: Beyond Empirical Risk Minimization",
+      "track": "llm_rl_empirical",
+      "year": 2018,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C29_arxiv_d477fc9b",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d477fc9b3c5232669126d84406f17ae8261d19db8ebddfcb25ad995ca09b47e3",
+          "source_url": "https://arxiv.org/pdf/1710.09412.pdf",
+          "source_version": "1710.09412v2",
+          "venue": "arXiv",
+          "year": 2018,
+          "page_count": 13,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C30": {
+      "work_id": "C30",
+      "code": "C30_Grokking",
+      "title": "Grokking: Generalization Beyond Overfitting on Small Algorithmic Datasets",
+      "track": "llm_rl_empirical",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C30_arxiv_305dbd12",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "305dbd1256e1ac198dde517dda42b4f0a7eb9a9d3f4c03527c125b03eb9c62fc",
+          "source_url": "https://arxiv.org/pdf/2201.02177.pdf",
+          "source_version": "2201.02177v1",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 10,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C31": {
+      "work_id": "C31",
+      "code": "C31_UMAP",
+      "title": "UMAP: Uniform Manifold Approximation and Projection for Dimension Reduction",
+      "track": "theory",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C31_arxiv_45ca6cfc",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "45ca6cfcd08d5808ab20b5cf53364d2b2d5ab19dca95a594f54af515a15421c3",
+          "source_url": "https://arxiv.org/pdf/1802.03426.pdf",
+          "source_version": "1802.03426v3",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 63,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C32": {
+      "work_id": "C32",
+      "code": "C32_IntegratedGradients",
+      "title": "Axiomatic Attribution for Deep Networks",
+      "track": "theory",
+      "year": 2017,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C32_arxiv_f7ebd6fe",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f7ebd6fea293c844b94c8ae86ad80e28f48b828d562a316841d4eab8fcd7dee1",
+          "source_url": "https://arxiv.org/pdf/1703.01365.pdf",
+          "source_version": "1703.01365v2",
+          "venue": "arXiv",
+          "year": 2017,
+          "page_count": 11,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C33": {
+      "work_id": "C33",
+      "code": "C33_VariationalIB",
+      "title": "Deep Variational Information Bottleneck",
+      "track": "theory",
+      "year": 2019,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C33_arxiv_fa263720",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "fa263720581a88a56961ec654ef54f757b4b13dce2e64f6d2158fc0d19e17496",
+          "source_url": "https://arxiv.org/pdf/1612.00410.pdf",
+          "source_version": "1612.00410v7",
+          "venue": "arXiv",
+          "year": 2019,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C34": {
+      "work_id": "C34",
+      "code": "C34_BenignOverfitting",
+      "title": "Benign overfitting in linear regression",
+      "track": "theory",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C34_arxiv_35d2afc0",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "35d2afc05831a270f2e6076112261cace56b43a495a6f6614dc00cf8aa5190db",
+          "source_url": "https://arxiv.org/pdf/1906.11300.pdf",
+          "source_version": "1906.11300v3",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 44,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C35": {
+      "work_id": "C35",
+      "code": "C35_MuP",
+      "title": "Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer",
+      "track": "theory",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C35_arxiv_62d1d70d",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "62d1d70dac7d66038505fa7eaa371c45e9c7d2242e62a5a240e43e8fab39134e",
+          "source_url": "https://arxiv.org/pdf/2203.03466.pdf",
+          "source_version": "2203.03466v2",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 48,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C36": {
+      "work_id": "C36",
+      "code": "C36_ExactMatrixCompletion",
+      "title": "Exact Matrix Completion via Convex Optimization",
+      "track": "theory",
+      "year": 2008,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C36_arxiv_4f770308",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "4f7703089d806a910bef3d2a306dc71fe5f51187d634e46a1a5f7099fed08d69",
+          "source_url": "https://arxiv.org/pdf/0805.4471.pdf",
+          "source_version": "0805.4471v1",
+          "venue": "arXiv",
+          "year": 2008,
+          "page_count": 49,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C37": {
+      "work_id": "C37",
+      "code": "C37_SVRG",
+      "title": "Accelerating Stochastic Gradient Descent using Predictive Variance Reduction",
+      "track": "theory",
+      "year": 2013,
+      "venue": "NeurIPS",
+      "editions": [
+        {
+          "edition_id": "C37_arxiv_ee20e502",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "ee20e502cf77490a1bf049bcc367684a17c9ef5945b86e1d6b4e09ed236ebdb5",
+          "source_url": "https://papers.nips.cc/paper/4937-accelerating-stochastic-gradient-descent-using-predictive-variance-reduction.pdf",
+          "source_version": "4937-accelerating-stochastic-gradient-descent-using-predictive-variance-reduction.pdf",
+          "venue": "NeurIPS",
+          "year": 2013,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C38": {
+      "work_id": "C38",
+      "code": "C38_ConformalPrediction",
+      "title": "A Gentle Introduction to Conformal Prediction and Distribution-Free Uncertainty Quantification",
+      "track": "theory",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C38_arxiv_c69aa191",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c69aa191d8363c25b36685db4adb7e6980e55ee39892fd3626206c16e1e0efa1",
+          "source_url": "https://arxiv.org/pdf/2107.07511.pdf",
+          "source_version": "2107.07511v6",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 51,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C39": {
+      "work_id": "C39",
+      "code": "C39_SinkhornDistances",
+      "title": "Sinkhorn Distances: Lightspeed Computation of Optimal Transportation Distances",
+      "track": "theory",
+      "year": 2013,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C39_arxiv_f666b9bc",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f666b9bce6bbe0111fbaa49d550c7c58a53da11f5e62bdb547b422b83414f20f",
+          "source_url": "https://arxiv.org/pdf/1306.0895.pdf",
+          "source_version": "1306.0895v1",
+          "venue": "arXiv",
+          "year": 2013,
+          "page_count": 13,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "C40": {
+      "work_id": "C40",
+      "code": "C40_InContextGD",
+      "title": "Transformers Learn In-Context by Gradient Descent",
+      "track": "theory",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "C40_arxiv_1d132920",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "1d132920d78f7680d13290d410671c8c6a14018d6c241717ef63338a44fb7c31",
+          "source_url": "https://arxiv.org/pdf/2212.07677.pdf",
+          "source_version": "2212.07677v2",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 24,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "E01": {
+      "work_id": "E01",
+      "code": "E01",
+      "title": "Neural Ordinary Differential Equations",
+      "track": "architecture_mechanism",
+      "year": 2018,
+      "venue": "NeurIPS 2018",
+      "editions": [
+        {
+          "edition_id": "E01_arxiv_435299cc",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "435299cc42b75f9ad43d9aa246c96d3d7bdcc3297aa57f419bdc571b9c25137c",
+          "source_url": "https://arxiv.org/pdf/1806.07366v5.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2018",
+          "year": 2018,
+          "page_count": 18,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E02": {
+      "work_id": "E02",
+      "code": "E02",
+      "title": "Score-Based Generative Modeling through Stochastic Differential Equations",
+      "track": "generative_vision",
+      "year": 2021,
+      "venue": "ICLR 2021",
+      "editions": [
+        {
+          "edition_id": "E02_arxiv_b244b740",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b244b740e60628d01bc3d4b98d721c2343be1fb9b67ad22593c8555e66f4d4a6",
+          "source_url": "https://arxiv.org/pdf/2011.13456v2.pdf",
+          "source_version": "",
+          "venue": "ICLR 2021",
+          "year": 2021,
+          "page_count": 36,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E03": {
+      "work_id": "E03",
+      "code": "E03",
+      "title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+      "track": "architecture_mechanism",
+      "year": 2022,
+      "venue": "NeurIPS 2022",
+      "editions": [
+        {
+          "edition_id": "E03_arxiv_ca7f9fda",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4",
+          "source_url": "https://arxiv.org/pdf/2205.14135v2.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2022",
+          "year": 2022,
+          "page_count": 34,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E04": {
+      "work_id": "E04",
+      "code": "E04",
+      "title": "How Powerful are Graph Neural Networks?",
+      "track": "theory",
+      "year": 2019,
+      "venue": "ICLR 2019",
+      "editions": [
+        {
+          "edition_id": "E04_arxiv_a6ebf80c",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "a6ebf80c2790b8bac1fa378902993eae26020cc6d0d95e3964eea42b0c66a974",
+          "source_url": "https://arxiv.org/pdf/1810.00826v3.pdf",
+          "source_version": "",
+          "venue": "ICLR 2019",
+          "year": 2019,
+          "page_count": 17,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E05": {
+      "work_id": "E05",
+      "code": "E05",
+      "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+      "track": "generative_vision",
+      "year": 2021,
+      "venue": "ICLR 2021",
+      "editions": [
+        {
+          "edition_id": "E05_arxiv_8ce7b839",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "8ce7b83971a14508ca711a27c875c9b6914c4f6767cf3150fb1ca6c07aa056d6",
+          "source_url": "https://arxiv.org/pdf/2010.11929v2.pdf",
+          "source_version": "",
+          "venue": "ICLR 2021",
+          "year": 2021,
+          "page_count": 22,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E06": {
+      "work_id": "E06",
+      "code": "E06",
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "track": "architecture_mechanism",
+      "year": 2022,
+      "venue": "ICLR 2022",
+      "editions": [
+        {
+          "edition_id": "E06_arxiv_e9a0d312",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e9a0d3128767db616085dc0f4e6e455e672e89af823e8ed1282793682787395a",
+          "source_url": "https://arxiv.org/pdf/2106.09685v2.pdf",
+          "source_version": "",
+          "venue": "ICLR 2022",
+          "year": 2022,
+          "page_count": 26,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E07": {
+      "work_id": "E07",
+      "code": "E07",
+      "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
+      "track": "llm_rl_empirical",
+      "year": 2023,
+      "venue": "NeurIPS 2023",
+      "editions": [
+        {
+          "edition_id": "E07_arxiv_92cb3a2b",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "92cb3a2b71362acda98a789b03d88688fd33cf5fcf13f81d2b1de30ee7d3b67a",
+          "source_url": "https://arxiv.org/pdf/2305.18290v3.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2023",
+          "year": 2023,
+          "page_count": 27,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E08": {
+      "work_id": "E08",
+      "code": "E08",
+      "title": "Training Compute-Optimal Large Language Models",
+      "track": "llm_rl_empirical",
+      "year": 2022,
+      "venue": "NeurIPS 2022",
+      "editions": [
+        {
+          "edition_id": "E08_arxiv_3fd3632a",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "3fd3632a8ef48171bd25282990221d49535d75356192f068b3b2ebe08f2aedd4",
+          "source_url": "https://arxiv.org/pdf/2203.15556v1.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2022",
+          "year": 2022,
+          "page_count": 36,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E09": {
+      "work_id": "E09",
+      "code": "E09",
+      "title": "Learning Transferable Visual Models From Natural Language Supervision",
+      "track": "generative_vision",
+      "year": 2021,
+      "venue": "ICML 2021",
+      "editions": [
+        {
+          "edition_id": "E09_arxiv_6478b6e5",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "6478b6e571a7d6fcd846d8ef77bfd60c285f1986abb8f475eedc43de403074f5",
+          "source_url": "https://arxiv.org/pdf/2103.00020v1.pdf",
+          "source_version": "",
+          "venue": "ICML 2021",
+          "year": 2021,
+          "page_count": 48,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E10": {
+      "work_id": "E10",
+      "code": "E10",
+      "title": "Proximal Policy Optimization Algorithms",
+      "track": "llm_rl_empirical",
+      "year": 2017,
+      "venue": "arXiv 2017 (Landmark RL Paper)",
+      "editions": [
+        {
+          "edition_id": "E10_arxiv_e78feada",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e78feadadbdbb0b601b3c2bcc81404722cd431a489b307545f9b7bea1e8c4f5b",
+          "source_url": "https://arxiv.org/pdf/1707.06347v2.pdf",
+          "source_version": "",
+          "venue": "arXiv 2017 (Landmark RL Paper)",
+          "year": 2017,
+          "page_count": 12,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E11": {
+      "work_id": "E11",
+      "code": "E11",
+      "title": "Mamba: Linear-Time Sequence Modeling with Selective State Spaces",
+      "track": "architecture_mechanism",
+      "year": 2024,
+      "venue": "COLM 2024 (arXiv 2023)",
+      "editions": [
+        {
+          "edition_id": "E11_arxiv_adf70ed1",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "adf70ed1803c85b1899dec3e21f3af0b124411439e8654b840ea65f7b9f52b2e",
+          "source_url": "https://arxiv.org/pdf/2312.00752v2.pdf",
+          "source_version": "",
+          "venue": "COLM 2024 (arXiv 2023)",
+          "year": 2024,
+          "page_count": 36,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E12": {
+      "work_id": "E12",
+      "code": "E12",
+      "title": "E(n) Equivariant Graph Neural Networks",
+      "track": "architecture_mechanism",
+      "year": 2021,
+      "venue": "ICML 2021",
+      "editions": [
+        {
+          "edition_id": "E12_arxiv_073594e0",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "073594e0bf8f8dee9a3a30cb580a15c8eb0823df7941337639d57e1e68e64c90",
+          "source_url": "https://arxiv.org/pdf/2102.09844v3.pdf",
+          "source_version": "",
+          "venue": "ICML 2021",
+          "year": 2021,
+          "page_count": 16,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E13": {
+      "work_id": "E13",
+      "code": "E13",
+      "title": "The Implicit Bias of Gradient Descent on Separable Data",
+      "track": "theory",
+      "year": 2018,
+      "venue": "JMLR 2018",
+      "editions": [
+        {
+          "edition_id": "E13_arxiv_53992430",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "539924301e767fb324f7c84c925c78f90a3876f31f968744987e0c9a37106e04",
+          "source_url": "https://arxiv.org/pdf/1710.10345v4.pdf",
+          "source_version": "",
+          "venue": "JMLR 2018",
+          "year": 2018,
+          "page_count": 57,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E14": {
+      "work_id": "E14",
+      "code": "E14",
+      "title": "Auto-Encoding Variational Bayes",
+      "track": "generative_vision",
+      "year": 2014,
+      "venue": "ICLR 2014",
+      "editions": [
+        {
+          "edition_id": "E14_arxiv_bdcb63b7",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "bdcb63b79ed88f64f8ee2d43a721930d01dde5441a4dba20ecaa2342b34e017c",
+          "source_url": "https://arxiv.org/pdf/1312.6114v11.pdf",
+          "source_version": "",
+          "venue": "ICLR 2014",
+          "year": 2014,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E15": {
+      "work_id": "E15",
+      "code": "E15",
+      "title": "Denoising Diffusion Probabilistic Models",
+      "track": "generative_vision",
+      "year": 2020,
+      "venue": "NeurIPS 2020",
+      "editions": [
+        {
+          "edition_id": "E15_arxiv_aee5e07a",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "aee5e07a802e8dfd2a386374c94fd61d1d056cb7e1e0fec4f28e8120ff5d8505",
+          "source_url": "https://arxiv.org/pdf/2006.11239v2.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2020",
+          "year": 2020,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E16": {
+      "work_id": "E16",
+      "code": "E16",
+      "title": "A Simple Framework for Contrastive Learning of Visual Representations",
+      "track": "generative_vision",
+      "year": 2020,
+      "venue": "ICML 2020",
+      "editions": [
+        {
+          "edition_id": "E16_arxiv_e1b10db7",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e1b10db76adeb0d21a014b9abcf42f6a6af928540c223f010fa1d8c293d9d105",
+          "source_url": "https://arxiv.org/pdf/2002.05709v3.pdf",
+          "source_version": "",
+          "venue": "ICML 2020",
+          "year": 2020,
+          "page_count": 20,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E18": {
+      "work_id": "E18",
+      "code": "E18",
+      "title": "Robust Uncertainty Principles: Exact Signal Reconstruction from Highly Incomplete Frequency Information",
+      "track": "theory",
+      "year": 2006,
+      "venue": "IEEE Transactions on Information Theory 2006",
+      "editions": [
+        {
+          "edition_id": "E18_arxiv_5ec71073",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5ec71073cf6b5e6c1b655308803036d22116cb7021df68dbae3db04cd6eaede2",
+          "source_url": "https://arxiv.org/pdf/math/0409186v1.pdf",
+          "source_version": "",
+          "venue": "IEEE Transactions on Information Theory 2006",
+          "year": 2006,
+          "page_count": 39,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E20": {
+      "work_id": "E20",
+      "code": "E20",
+      "title": "The information bottleneck method",
+      "track": "theory",
+      "year": 1999,
+      "venue": "Allerton 1999",
+      "editions": [
+        {
+          "edition_id": "E20_arxiv_afdbc453",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "afdbc45366b590086e34faef76ad0570885884489ed32233c8571912ef92ef47",
+          "source_url": "https://arxiv.org/pdf/physics/0004057v1.pdf",
+          "source_version": "",
+          "venue": "Allerton 1999",
+          "year": 1999,
+          "page_count": 16,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E22": {
+      "work_id": "E22",
+      "code": "E22",
+      "title": "Conformal prediction beyond exchangeability",
+      "track": "theory",
+      "year": 2023,
+      "venue": "The Annals of Statistics 2023",
+      "editions": [
+        {
+          "edition_id": "E22_arxiv_32f9cd16",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "32f9cd164577a9f365ca7e9bfdc6ea4f5b3f12227d4e48d780b8f05889071611",
+          "source_url": "https://arxiv.org/pdf/2202.13415v2.pdf",
+          "source_version": "",
+          "venue": "The Annals of Statistics 2023",
+          "year": 2023,
+          "page_count": 55,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E23": {
+      "work_id": "E23",
+      "code": "E23",
+      "title": "Double/Debiased Machine Learning for Treatment and Structural Parameters",
+      "track": "theory",
+      "year": 2018,
+      "venue": "The Econometrics Journal 2018",
+      "editions": [
+        {
+          "edition_id": "E23_arxiv_481f3391",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "481f3391d194762a48f2cb5e129367e50aa46d8f6fc40522378f47a3dd32bfa7",
+          "source_url": "https://arxiv.org/pdf/1608.00060v6.pdf",
+          "source_version": "",
+          "venue": "The Econometrics Journal 2018",
+          "year": 2018,
+          "page_count": 71,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E27": {
+      "work_id": "E27",
+      "code": "E27",
+      "title": "Random Features for Large-Scale Kernel Machines",
+      "track": "theory",
+      "year": 2007,
+      "venue": "NeurIPS 2007",
+      "editions": [
+        {
+          "edition_id": "E27_conference_c29d8a08",
+          "edition_kind": "conference",
+          "pdf_sha256": "c29d8a08451da883afaf5f4bb6e052e7554889407ae79b2cd50f6757527a0971",
+          "source_url": "https://proceedings.neurips.cc/paper_files/paper/2007/file/013a006f03dbc5392effeb8f18fda755-Paper.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2007",
+          "year": 2007,
+          "page_count": 8,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E28": {
+      "work_id": "E28",
+      "code": "E28",
+      "title": "Neural Tangent Kernel: Convergence and Generalization in Neural Networks",
+      "track": "theory",
+      "year": 2018,
+      "venue": "NeurIPS 2018",
+      "editions": [
+        {
+          "edition_id": "E28_arxiv_e052eb97",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e052eb972f646747ac4554a294eb62874077e59a5f585f459e2dbd5cb2a0975d",
+          "source_url": "https://arxiv.org/pdf/1806.07572v4.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2018",
+          "year": 2018,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E30": {
+      "work_id": "E30",
+      "code": "E30",
+      "title": "Hogwild!: A Lock-Free Approach to Parallelizing Stochastic Gradient Descent",
+      "track": "architecture_mechanism",
+      "year": 2011,
+      "venue": "NeurIPS 2011",
+      "editions": [
+        {
+          "edition_id": "E30_arxiv_b75d5708",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b75d570802bf596bc443e2ea396b28a4b7bcc0fc70a0e20267e290f8ad831969",
+          "source_url": "https://arxiv.org/pdf/1106.5730v2.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2011",
+          "year": 2011,
+          "page_count": 22,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E31": {
+      "work_id": "E31",
+      "code": "E31",
+      "title": "Decoupled Weight Decay Regularization",
+      "track": "architecture_mechanism",
+      "year": 2019,
+      "venue": "ICLR 2019",
+      "editions": [
+        {
+          "edition_id": "E31_arxiv_9d5af489",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "9d5af48931e773d6983d167e15c06ef594475b751c1f263827f5ed3c7a00d0d8",
+          "source_url": "https://arxiv.org/pdf/1711.05101v3.pdf",
+          "source_version": "",
+          "venue": "ICLR 2019",
+          "year": 2019,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E34": {
+      "work_id": "E34",
+      "code": "E34",
+      "title": "Flow Matching for Generative Modeling",
+      "track": "generative_vision",
+      "year": 2023,
+      "venue": "ICLR 2023",
+      "editions": [
+        {
+          "edition_id": "E34_arxiv_5eeb39ba",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5eeb39ba516396924aba4787452f9d0abdee88467a4d0c264d9f66cad0c5ee14",
+          "source_url": "https://arxiv.org/pdf/2210.02747v2.pdf",
+          "source_version": "",
+          "venue": "ICLR 2023",
+          "year": 2023,
+          "page_count": 28,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E36": {
+      "work_id": "E36",
+      "code": "E36",
+      "title": "Masked Autoencoders Are Scalable Vision Learners",
+      "track": "generative_vision",
+      "year": 2022,
+      "venue": "CVPR 2022",
+      "editions": [
+        {
+          "edition_id": "E36_arxiv_1b490443",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "1b490443925c72a2b7c770f90dd797e248729ae34a57e1abfe9ed36751c4cc5b",
+          "source_url": "https://arxiv.org/pdf/2111.06377v3.pdf",
+          "source_version": "",
+          "venue": "CVPR 2022",
+          "year": 2022,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E38": {
+      "work_id": "E38",
+      "code": "E38",
+      "title": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+      "track": "llm_rl_empirical",
+      "year": 2022,
+      "venue": "NeurIPS 2022",
+      "editions": [
+        {
+          "edition_id": "E38_arxiv_7d9f878c",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "7d9f878c23b460e4566aa4ec9201b1abfb3b8faefb2b1356e411cb90fef72a12",
+          "source_url": "https://arxiv.org/pdf/2201.11903v6.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2022",
+          "year": 2022,
+          "page_count": 43,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E39": {
+      "work_id": "E39",
+      "code": "E39",
+      "title": "Trust Region Policy Optimization",
+      "track": "llm_rl_empirical",
+      "year": 2015,
+      "venue": "ICML 2015",
+      "editions": [
+        {
+          "edition_id": "E39_arxiv_c228ad36",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "c228ad36d9d46972b898c96d58b5929c51b54cc43fd42f01d751b36f434bfa4a",
+          "source_url": "https://arxiv.org/pdf/1502.05477v5.pdf",
+          "source_version": "",
+          "venue": "ICML 2015",
+          "year": 2015,
+          "page_count": 16,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E40": {
+      "work_id": "E40",
+      "code": "E40",
+      "title": "Semi-Supervised Classification with Graph Convolutional Networks",
+      "track": "architecture_mechanism",
+      "year": 2017,
+      "venue": "ICLR 2017",
+      "editions": [
+        {
+          "edition_id": "E40_arxiv_a654f884",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "a654f884db04a317b0f2414a83f2ba32a9f8442d29bcf1cb5f73f7af78a98070",
+          "source_url": "https://arxiv.org/pdf/1609.02907v4.pdf",
+          "source_version": "",
+          "venue": "ICLR 2017",
+          "year": 2017,
+          "page_count": 14,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E41": {
+      "work_id": "E41",
+      "code": "E41",
+      "title": "U-Net: Convolutional Networks for Biomedical Image Segmentation",
+      "track": "generative_vision",
+      "year": 2015,
+      "venue": "MICCAI 2015",
+      "editions": [
+        {
+          "edition_id": "E41_arxiv_a3172b21",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "a3172b2124f38e260dc2c7ed968d87c31bc94dbc19a42a7ab3dcbd7534319c44",
+          "source_url": "https://arxiv.org/pdf/1505.04597v1.pdf",
+          "source_version": "",
+          "venue": "MICCAI 2015",
+          "year": 2015,
+          "page_count": 8,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E42": {
+      "work_id": "E42",
+      "code": "E42",
+      "title": "A Neural Probabilistic Language Model",
+      "track": "architecture_mechanism",
+      "year": 2003,
+      "venue": "JMLR 2003",
+      "editions": [
+        {
+          "edition_id": "E42_arxiv_0bddf9a6",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "0bddf9a608d62da449a6413d86cbf6e8b206212595efe0e0a14da0d79d5f4976",
+          "source_url": "https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf",
+          "source_version": "",
+          "venue": "JMLR 2003",
+          "year": 2003,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E44": {
+      "work_id": "E44",
+      "code": "E44",
+      "title": "Group Equivariant Convolutional Networks",
+      "track": "architecture_mechanism",
+      "year": 2016,
+      "venue": "ICML 2016",
+      "editions": [
+        {
+          "edition_id": "E44_arxiv_f99aa84f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f99aa84fcd750c5f99ce700c635a2128cd741142d3df96d9794645c9cb199570",
+          "source_url": "https://arxiv.org/pdf/1602.07576v3.pdf",
+          "source_version": "",
+          "venue": "ICML 2016",
+          "year": 2016,
+          "page_count": 12,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E47": {
+      "work_id": "E47",
+      "code": "E47",
+      "title": "Delving Deep into Rectifiers: Surpassing Human-Level Performance on ImageNet Classification",
+      "track": "architecture_mechanism",
+      "year": 2015,
+      "venue": "ICCV 2015",
+      "editions": [
+        {
+          "edition_id": "E47_arxiv_738cb88d",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "738cb88db1250d9bdbf51569c5ec3a87303c7e946167d58381003d2f93d4127d",
+          "source_url": "https://arxiv.org/pdf/1502.01852v1.pdf",
+          "source_version": "",
+          "venue": "ICCV 2015",
+          "year": 2015,
+          "page_count": 11,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E48": {
+      "work_id": "E48",
+      "code": "E48",
+      "title": "Neural Machine Translation by Jointly Learning to Align and Translate",
+      "track": "architecture_mechanism",
+      "year": 2015,
+      "venue": "ICLR 2015",
+      "editions": [
+        {
+          "edition_id": "E48_arxiv_84801c84",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "84801c8410da51b449d379d2fa4939a416123f2c93991077a680f863026022a7",
+          "source_url": "https://arxiv.org/pdf/1409.0473v7.pdf",
+          "source_version": "",
+          "venue": "ICLR 2015",
+          "year": 2015,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "E50": {
+      "work_id": "E50",
+      "code": "E50",
+      "title": "Physics Informed Deep Learning (Part I): Data-driven Solutions of Nonlinear Partial Differential Equations",
+      "track": "nature_science_ai4s",
+      "year": 2017,
+      "venue": "arXiv preprint",
+      "editions": [
+        {
+          "edition_id": "E50_arxiv_d56838ec",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d56838ec68794c7117dd673347fde6f9a617f3933f36b53b5631287da5eec651",
+          "source_url": "https://arxiv.org/pdf/1711.10561v1.pdf",
+          "source_version": "",
+          "venue": "arXiv preprint",
+          "year": 2017,
+          "page_count": 22,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L01": {
+      "work_id": "L01",
+      "code": "L01",
+      "title": "Transformers are Inherently Succinct",
+      "track": "theory",
+      "year": 2026,
+      "venue": "ICLR 2026",
+      "editions": [
+        {
+          "edition_id": "L01_arxiv_f4731fe6",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f4731fe6aef2926e8dcc30955ba77252201fed32a3d52389379255206b1d051b",
+          "source_url": "https://arxiv.org/pdf/2510.19315v3.pdf",
+          "source_version": "",
+          "venue": "ICLR 2026",
+          "year": 2026,
+          "page_count": 21,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L03": {
+      "work_id": "L03",
+      "code": "L03",
+      "title": "Safety Alignment Should Be Made More Than Just a Few Tokens Deep",
+      "track": "llm_rl_empirical",
+      "year": 2025,
+      "venue": "ICLR 2025",
+      "editions": [
+        {
+          "edition_id": "L03_arxiv_f5f7db84",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "f5f7db841a3a2ea14c27b4c95417c840739dfaf61cc5177ce44a25adf1d00863",
+          "source_url": "https://arxiv.org/pdf/2406.05946v1.pdf",
+          "source_version": "",
+          "venue": "ICLR 2025",
+          "year": 2025,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L07": {
+      "work_id": "L07",
+      "code": "L07",
+      "title": "The Flexibility Trap: Rethinking the Value of Arbitrary Order in Diffusion Language Models",
+      "track": "llm_rl_empirical",
+      "year": 2026,
+      "venue": "ICML 2026",
+      "editions": [
+        {
+          "edition_id": "L07_arxiv_9f64ebe1",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "9f64ebe1e0a353acf81bf0236ef6bc891b28f7365fed88745fd8936a6fb41cbe",
+          "source_url": "https://arxiv.org/pdf/2601.15165v4.pdf",
+          "source_version": "",
+          "venue": "ICML 2026",
+          "year": 2026,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L08": {
+      "work_id": "L08",
+      "code": "L08",
+      "title": "Gated Attention for Large Language Models: Non-linearity, Sparsity, and Attention-Sink-Free",
+      "track": "architecture_mechanism",
+      "year": 2025,
+      "venue": "NeurIPS 2025",
+      "editions": [
+        {
+          "edition_id": "L08_arxiv_e3f048a4",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e3f048a4e9640406a795e4068ac7382c3fa2b4a0e4edb395574ea559723ba7c4",
+          "source_url": "https://arxiv.org/pdf/2505.06708v1.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2025",
+          "year": 2025,
+          "page_count": 17,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L10": {
+      "work_id": "L10",
+      "code": "L10",
+      "title": "Why Diffusion Models Don’t Memorize: The Role of Implicit Dynamical Regularization in Training",
+      "track": "generative_vision",
+      "year": 2025,
+      "venue": "NeurIPS 2025",
+      "editions": [
+        {
+          "edition_id": "L10_arxiv_86767a6f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "86767a6fa0129b383638a3eb82e1c97e707118290f36ff195b1cdbd69e2b776f",
+          "source_url": "https://arxiv.org/pdf/2505.17638v2.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2025",
+          "year": 2025,
+          "page_count": 40,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L13": {
+      "work_id": "L13",
+      "code": "L13",
+      "title": "Optimal Mistake Bounds for Transductive Online Learning",
+      "track": "theory",
+      "year": 2025,
+      "venue": "NeurIPS 2025",
+      "editions": [
+        {
+          "edition_id": "L13_arxiv_6f6a1067",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "6f6a1067e1e38fc4b2d21996e60b119b27b3113ba7cda47fb0258a44e1293d15",
+          "source_url": "https://arxiv.org/pdf/2512.12567v1.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2025",
+          "year": 2025,
+          "page_count": 51,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L14": {
+      "work_id": "L14",
+      "code": "L14",
+      "title": "Scale-Sensitive Shattering: Learnability and Evaluability at Optimal Scale",
+      "track": "theory",
+      "year": 2026,
+      "venue": "NeurIPS 2026",
+      "editions": [
+        {
+          "edition_id": "L14_arxiv_b7952bf7",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b7952bf768d4e442beebe1d39951aea3510b932cfe09b2d356e644354afc88e0",
+          "source_url": "https://arxiv.org/pdf/2605.13684v2.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2026",
+          "year": 2026,
+          "page_count": 32,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L17": {
+      "work_id": "L17",
+      "code": "L17",
+      "title": "VGGT: Visual Geometry Grounded Transformer",
+      "track": "generative_vision",
+      "year": 2025,
+      "venue": "CVPR 2025",
+      "editions": [
+        {
+          "edition_id": "L17_arxiv_5d7ab44d",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "5d7ab44d129172f39ef5918feb0014c4d041fd0e92f995d4dbbd7327a6e91d52",
+          "source_url": "https://arxiv.org/pdf/2503.11651v1.pdf",
+          "source_version": "",
+          "venue": "CVPR 2025",
+          "year": 2025,
+          "page_count": 20,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L18": {
+      "work_id": "L18",
+      "code": "L18",
+      "title": "Efficiently Reconstructing Dynamic Scenes One D4RT at a Time",
+      "track": "generative_vision",
+      "year": 2026,
+      "venue": "CVPR 2026",
+      "editions": [
+        {
+          "edition_id": "L18_arxiv_b8bb0a66",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b8bb0a667a7c4e6d4206585adaca6711e1d900678e8fa0a80061e4c2535bc452",
+          "source_url": "https://arxiv.org/pdf/2512.08924v2.pdf",
+          "source_version": "",
+          "venue": "CVPR 2026",
+          "year": 2026,
+          "page_count": 17,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "L19": {
+      "work_id": "L19",
+      "code": "L19",
+      "title": "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention",
+      "track": "architecture_mechanism",
+      "year": 2025,
+      "venue": "ACL 2025",
+      "editions": [
+        {
+          "edition_id": "L19_arxiv_2314e53e",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "2314e53e3c122a839b14724e4a5096a208f0317d02cca21cc6962e52e070c74e",
+          "source_url": "https://arxiv.org/pdf/2502.11089v2.pdf",
+          "source_version": "",
+          "venue": "ACL 2025",
+          "year": 2025,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M01": {
+      "work_id": "M01",
+      "code": "M01",
+      "title": "Deep Residual Learning for Image Recognition",
+      "track": "architecture_mechanism",
+      "year": 2016,
+      "venue": "CVPR 2016",
+      "editions": [
+        {
+          "edition_id": "M01_arxiv_1e0651b6",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a",
+          "source_url": "https://arxiv.org/pdf/1512.03385v1",
+          "source_version": "",
+          "venue": "CVPR 2016",
+          "year": 2016,
+          "page_count": 12,
+          "primary_for_metrics": true
+        },
+        {
+          "edition_id": "M01_conference_51b5de45",
+          "edition_kind": "conference",
+          "pdf_sha256": "51b5de45eb0b558b19c3affe49503cff50cb170a32de602983d6e2ec286942a7",
+          "source_url": "https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf",
+          "source_version": "CVF 公开会议版，印刷页 770–778。复核此前下载的原始 PDF，首页计为第 1 页。",
+          "venue": "CVPR 2016",
+          "year": 2016,
+          "page_count": 9,
+          "primary_for_metrics": false,
+          "catalog_source": "exemplars_landmarks_v5.json"
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M02": {
+      "work_id": "M02",
+      "code": "M02",
+      "title": "Attention Is All You Need",
+      "track": "architecture_mechanism",
+      "year": 2017,
+      "venue": "NeurIPS 2017",
+      "editions": [
+        {
+          "edition_id": "M02_arxiv_d87d482d",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
+          "source_url": "https://papers.nips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2017",
+          "year": 2017,
+          "page_count": 11,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M03": {
+      "work_id": "M03",
+      "code": "M03",
+      "title": "Generative Adversarial Nets",
+      "track": "generative_vision",
+      "year": 2014,
+      "venue": "NeurIPS 2014",
+      "editions": [
+        {
+          "edition_id": "M03_arxiv_33196162",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "331961622a2f6588c48a34ecddc6a3d052ffe8fcfba333f233d5f27b2da5565d",
+          "source_url": "https://papers.nips.cc/paper_files/paper/2014/file/f033ed80deb0234979a61f95710dbe25-Paper.pdf",
+          "source_version": "",
+          "venue": "NeurIPS 2014",
+          "year": 2014,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M05": {
+      "work_id": "M05",
+      "code": "M05",
+      "title": "Understanding Deep Learning Requires Rethinking Generalization",
+      "track": "llm_rl_empirical",
+      "year": 2017,
+      "venue": "ICLR 2017",
+      "editions": [
+        {
+          "edition_id": "M05_arxiv_a71f1294",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "a71f1294a021cebc6939ec977fc073b6d7b4f183950eba761ec55364d30b729f",
+          "source_url": "https://arxiv.org/pdf/1611.03530v2",
+          "source_version": "",
+          "venue": "ICLR 2017",
+          "year": 2017,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M06": {
+      "work_id": "M06",
+      "code": "M06",
+      "title": "The Lottery Ticket Hypothesis: Finding Sparse, Trainable Neural Networks",
+      "track": "llm_rl_empirical",
+      "year": 2019,
+      "venue": "ICLR 2019",
+      "editions": [
+        {
+          "edition_id": "M06_arxiv_e5fe9482",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "e5fe9482538b6573b59382f058c6eaefd933a9941cf7c06baf5c7577c62f68ec",
+          "source_url": "https://arxiv.org/pdf/1803.03635v5",
+          "source_version": "",
+          "venue": "ICLR 2019",
+          "year": 2019,
+          "page_count": 42,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M08": {
+      "work_id": "M08",
+      "code": "M08",
+      "title": "Adam: A Method for Stochastic Optimization",
+      "track": "architecture_mechanism",
+      "year": 2015,
+      "venue": "ICLR 2015",
+      "editions": [
+        {
+          "edition_id": "M08_arxiv_eab9c73a",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "eab9c73ae2ceda884b94830bda99312254bac4806f6c9f045cbab90721ecda31",
+          "source_url": "https://arxiv.org/pdf/1412.6980v9",
+          "source_version": "",
+          "venue": "ICLR 2015",
+          "year": 2015,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M09": {
+      "work_id": "M09",
+      "code": "M09",
+      "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+      "track": "architecture_mechanism",
+      "year": 2015,
+      "venue": "ICML 2015",
+      "editions": [
+        {
+          "edition_id": "M09_conference_f2eb20b4",
+          "edition_kind": "conference",
+          "pdf_sha256": "f2eb20b4e97409aef516a6506ea76c7c051860eeded3006a6d9687c364847b27",
+          "source_url": "https://proceedings.mlr.press/v37/ioffe15.pdf",
+          "source_version": "",
+          "venue": "ICML 2015",
+          "year": 2015,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "M13": {
+      "work_id": "M13",
+      "code": "M13",
+      "title": "A Mathematical Theory of Communication",
+      "track": "theory",
+      "year": 1948,
+      "venue": "Bell System Technical Journal 1948",
+      "editions": [
+        {
+          "edition_id": "M13_arxiv_6e4e3411",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "6e4e3411984f3edf99dbfe8b941cb5e8a321379ff0cae6ae5c1f592ad8882ca8",
+          "source_url": "https://people.tamu.edu/~jml/entropy.pdf",
+          "source_version": "",
+          "venue": "Bell System Technical Journal 1948",
+          "year": 1948,
+          "page_count": 55,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": true
+    },
+    "N01": {
+      "work_id": "N01",
+      "code": "N01_AlphaFoldMultimer",
+      "title": "Protein complex prediction with AlphaFold-Multimer",
+      "track": "nature_science_ai4s",
+      "year": 2022,
+      "venue": "bioRxiv",
+      "editions": [
+        {
+          "edition_id": "N01_biorxiv_ec4c3b06",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "ec4c3b0671d8acf3dae0809a98bafc9969f1cd37ac0ebec16ac71de952f46b7d",
+          "source_url": "https://www.biorxiv.org/content/10.1101/2021.10.04.463034v2.full.pdf",
+          "source_version": "2021.10.04.463034v2",
+          "venue": "bioRxiv",
+          "year": 2022,
+          "page_count": 25,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N06": {
+      "work_id": "N06",
+      "code": "N06_GraphCast",
+      "title": "GraphCast: Learning skillful medium-range global weather forecasting",
+      "track": "nature_science_ai4s",
+      "year": 2023,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N06_arxiv_71ce5f63",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "71ce5f63fb0b67955d38df35b766d9cd4ef27b4cd6188c7cbe4f9307b0e758c3",
+          "source_url": "https://arxiv.org/pdf/2212.12794.pdf",
+          "source_version": "2212.12794v2",
+          "venue": "arXiv",
+          "year": 2023,
+          "page_count": 102,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N07": {
+      "work_id": "N07",
+      "code": "N07_NeuralGCM",
+      "title": "Neural general circulation models for weather and climate",
+      "track": "nature_science_ai4s",
+      "year": 2024,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N07_arxiv_999d7d27",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "999d7d2747fa3f4e35f0a4ca9b14de5de19305e6e5599d5cd5de334323683112",
+          "source_url": "https://arxiv.org/pdf/2311.07222.pdf",
+          "source_version": "2311.07222v3",
+          "venue": "arXiv",
+          "year": 2024,
+          "page_count": 92,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N08": {
+      "work_id": "N08",
+      "code": "N08_MuZero",
+      "title": "Mastering Atari, Go, chess and shogi by planning with a learned model",
+      "track": "llm_rl_empirical",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N08_arxiv_25588ee1",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "25588ee1d48690b33359a08a42fadfe86335aefefeee241d465b8bbd5eaa445c",
+          "source_url": "https://arxiv.org/pdf/1911.08265.pdf",
+          "source_version": "1911.08265v2",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 21,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N09": {
+      "work_id": "N09",
+      "code": "N09_DreamerV3",
+      "title": "Mastering Diverse Domains through World Models",
+      "track": "llm_rl_empirical",
+      "year": 2024,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N09_arxiv_d0385798",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "d0385798e8bada8e81b915c1743be81d9ce8776f12ed937e09351995e099ce37",
+          "source_url": "https://arxiv.org/pdf/2301.04104.pdf",
+          "source_version": "2301.04104v2",
+          "venue": "arXiv",
+          "year": 2024,
+          "page_count": 40,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N10": {
+      "work_id": "N10",
+      "code": "N10_DeepSeekR1",
+      "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+      "track": "llm_rl_empirical",
+      "year": 2026,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N10_arxiv_b191b0a3",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b191b0a365a64b4ab2791d117069ed17a2933d03554a662ced58b37df52018f4",
+          "source_url": "https://arxiv.org/pdf/2501.12948.pdf",
+          "source_version": "2501.12948v2",
+          "venue": "arXiv",
+          "year": 2026,
+          "page_count": 86,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N11": {
+      "work_id": "N11",
+      "code": "N11_RFdiffusion",
+      "title": "Broadly applicable and accurate protein design by integrating structure prediction networks and diffusion generative models",
+      "track": "nature_science_ai4s",
+      "year": 2022,
+      "venue": "bioRxiv",
+      "editions": [
+        {
+          "edition_id": "N11_biorxiv_f0bc7090",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "f0bc709067c6ac06511dbaa48b0ecb1f9856e5ce5d9e0a6e10f49b6f47f2bcbd",
+          "source_url": "https://www.biorxiv.org/content/10.1101/2022.12.09.519842v2.full.pdf",
+          "source_version": "2022.12.09.519842v2",
+          "venue": "bioRxiv",
+          "year": 2022,
+          "page_count": 54,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N13": {
+      "work_id": "N13",
+      "code": "N13_DQN",
+      "title": "Playing Atari with Deep Reinforcement Learning",
+      "track": "llm_rl_empirical",
+      "year": 2013,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N13_arxiv_8db04120",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "8db04120cace173151c77e0faa6f3eaa4207009da66b9417597dc70bfee56d9c",
+          "source_url": "https://arxiv.org/pdf/1312.5602.pdf",
+          "source_version": "1312.5602v1",
+          "venue": "arXiv",
+          "year": 2013,
+          "page_count": 9,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N14": {
+      "work_id": "N14",
+      "code": "N14_DoubleDescent",
+      "title": "Reconciling modern machine learning practice and the bias-variance trade-off",
+      "track": "theory",
+      "year": 2019,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N14_arxiv_aa968bc4",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "aa968bc49b5676254e5a4bb045435b9c508e2a1d3ce45f1b0cce645fcedfe79b",
+          "source_url": "https://arxiv.org/pdf/1812.11118.pdf",
+          "source_version": "1812.11118v2",
+          "venue": "arXiv",
+          "year": 2019,
+          "page_count": 23,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N15": {
+      "work_id": "N15",
+      "code": "N15_PanguWeather",
+      "title": "Pangu-Weather: A 3D High-Resolution System for Fast and Accurate Global Weather Forecast",
+      "track": "nature_science_ai4s",
+      "year": 2022,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N15_arxiv_b3d88357",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "b3d88357a66fd002be67baf9e9e0c63e646e013ff33d14ec514980007854d79a",
+          "source_url": "https://arxiv.org/pdf/2211.02556.pdf",
+          "source_version": "2211.02556v1",
+          "venue": "arXiv",
+          "year": 2022,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N16": {
+      "work_id": "N16",
+      "code": "N16_scVI",
+      "title": "Bayesian Inference for a Generative Model of Transcriptome Profiles from Single-cell RNA Sequencing",
+      "track": "nature_science_ai4s",
+      "year": 2018,
+      "venue": "bioRxiv",
+      "editions": [
+        {
+          "edition_id": "N16_biorxiv_860060dc",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "860060dce9205dda7301b8858e99ccd67f3c4cb885212e7fa02b57d53501dac0",
+          "source_url": "https://www.biorxiv.org/content/10.1101/292037v3.full.pdf",
+          "source_version": "292037v3",
+          "venue": "bioRxiv",
+          "year": 2018,
+          "page_count": 47,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N17": {
+      "work_id": "N17",
+      "code": "N17_ESM2",
+      "title": "Evolutionary-scale prediction of atomic-level protein structure with a language model",
+      "track": "nature_science_ai4s",
+      "year": 2022,
+      "venue": "bioRxiv",
+      "editions": [
+        {
+          "edition_id": "N17_biorxiv_b21d7bf1",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "b21d7bf13c4ad61b370bf8f455e4c431787462fedf2771aa99d1cf8b445134ef",
+          "source_url": "https://www.biorxiv.org/content/10.1101/2022.07.20.500902v3.full.pdf",
+          "source_version": "2022.07.20.500902v3",
+          "venue": "bioRxiv",
+          "year": 2022,
+          "page_count": 28,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N18": {
+      "work_id": "N18",
+      "code": "N18_AlphaChip",
+      "title": "Chip Placement with Deep Reinforcement Learning",
+      "track": "architecture_mechanism",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N18_arxiv_040c72a4",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "040c72a4bec5885c7b7fb5f5dfcb6d2d999d7385ab000b72dc4f15848347010a",
+          "source_url": "https://arxiv.org/pdf/2004.10746.pdf",
+          "source_version": "2004.10746v1",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N19": {
+      "work_id": "N19",
+      "code": "N19_AlphaZero",
+      "title": "Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm",
+      "track": "llm_rl_empirical",
+      "year": 2017,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N19_arxiv_26c43408",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "26c43408551c22f4fdc98e47f9b4592ab2161fac1ba5df27c897f46d8b6cec7f",
+          "source_url": "https://arxiv.org/pdf/1712.01815.pdf",
+          "source_version": "1712.01815v1",
+          "venue": "arXiv",
+          "year": 2017,
+          "page_count": 19,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N20": {
+      "work_id": "N20",
+      "code": "N20_AIFeynman",
+      "title": "AI Feynman: a Physics-Inspired Method for Symbolic Regression",
+      "track": "nature_science_ai4s",
+      "year": 2020,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N20_arxiv_bea0a57b",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "bea0a57b25041b2fab181efdf543279de6f7ac88ab3aca2fff92173c56cd801f",
+          "source_url": "https://arxiv.org/pdf/1905.11481.pdf",
+          "source_version": "1905.11481v2",
+          "venue": "arXiv",
+          "year": 2020,
+          "page_count": 15,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N23": {
+      "work_id": "N23",
+      "code": "N23_NequIP",
+      "title": "E(3)-equivariant graph neural networks for data-efficient and accurate interatomic potentials",
+      "track": "nature_science_ai4s",
+      "year": 2021,
+      "venue": "arXiv",
+      "editions": [
+        {
+          "edition_id": "N23_arxiv_12221983",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "12221983e56499631c0c3c6ac942a72c41e88d555f0d4c9d6f9ffc77da0b2c29",
+          "source_url": "https://arxiv.org/pdf/2101.03164.pdf",
+          "source_version": "2101.03164v3",
+          "venue": "arXiv",
+          "year": 2021,
+          "page_count": 22,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "N24": {
+      "work_id": "N24",
+      "code": "N24_AlphaFold2",
+      "title": "Highly accurate protein structure prediction with AlphaFold",
+      "track": "nature_science_ai4s",
+      "year": 2021,
+      "venue": "Nature",
+      "editions": [
+        {
+          "edition_id": "N24_journal_6eae057a",
+          "edition_kind": "journal",
+          "pdf_sha256": "6eae057a9faf4f671c3101e0745ed704460c6d3dec77243dfd3a9f2d2ab68970",
+          "source_url": "https://www.nature.com/articles/s41586-021-03819-2.pdf",
+          "source_version": "Nature 596, 583–589 (2021)",
+          "venue": "Nature",
+          "year": 2021,
+          "page_count": 12,
+          "primary_for_metrics": true
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S01": {
+      "work_id": "S01",
+      "code": "S01_Nature2024_AlphaFold3",
+      "title": "Accurate structure prediction of biomolecular interactions with AlphaFold 3",
+      "authors": "Josh Abramson, Jonas Adler, Jack Dunger, Richard Evans, Tim Green, Alexander Pritzel, Olaf Ronneberger, et al.",
+      "track": "nature_science_ai4s",
+      "year": 2024,
+      "venue": "Nature",
+      "award_status": "Nature 630, 493-500 (2024) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "architecture",
+        "generative"
+      ],
+      "domains": [
+        "ai_for_science",
+        "generative"
+      ],
+      "editions": [
+        {
+          "edition_id": "S01_journal_aba3109f",
+          "edition_kind": "journal",
+          "pdf_sha256": "aba3109f2892454c9512570001598a069aaf422adb5aa0f3879414cb29a258fb",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11168924/",
+          "venue": "Nature",
+          "year": 2024,
+          "page_count": 24,
+          "primary_for_metrics": true,
+          "award_status": "Nature 630, 493-500 (2024) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S02": {
+      "work_id": "S02",
+      "code": "S02_Nature2024_AlphaGeometry",
+      "title": "Solving olympiad geometry without human demonstrations",
+      "authors": "Trieu H. Trinh, Yuhuai Wu, Quoc V. Le, He He, Thang Luong",
+      "track": "nature_science_ai4s",
+      "year": 2024,
+      "venue": "Nature",
+      "award_status": "Nature 625, 476-482 (2024) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "algorithm"
+      ],
+      "domains": [
+        "ai_for_science",
+        "mathematics",
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "S02_journal_5aba09c6",
+          "edition_kind": "journal",
+          "pdf_sha256": "5aba09c646b220f960372cb0056ccb21c535432659cd4ad3daf88b55f0b45a53",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10794143/",
+          "venue": "Nature",
+          "year": 2024,
+          "page_count": 21,
+          "primary_for_metrics": true,
+          "award_status": "Nature 625, 476-482 (2024) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S03": {
+      "work_id": "S03",
+      "code": "S03_Nature2024_FunSearch",
+      "title": "Mathematical discoveries from program search with large language models",
+      "authors": "Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov, Matej Balog, M. Pawan Kumar, Emilien Dupont, Francisco J. R. Ruiz, Jordan S. Ellenberg, Pengming Wang, Omar Fawzi, Pushmeet Kohli, Alhussein Fawzi",
+      "track": "nature_science_ai4s",
+      "year": 2024,
+      "venue": "Nature",
+      "award_status": "Nature 625, 468-475 (2024) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "algorithm"
+      ],
+      "domains": [
+        "ai_for_science",
+        "mathematics",
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "S03_journal_ed64cc4a",
+          "edition_kind": "journal",
+          "pdf_sha256": "ed64cc4af49a8010ec0313c166b622e75a1c1d548b71d5a582f934d6ed0df635",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10794145/",
+          "venue": "Nature",
+          "year": 2024,
+          "page_count": 14,
+          "primary_for_metrics": true,
+          "award_status": "Nature 625, 468-475 (2024) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S04": {
+      "work_id": "S04",
+      "code": "S04_Nature2025_GenCast",
+      "title": "Probabilistic weather forecasting with machine learning",
+      "authors": "Ilan Price, Alvaro Sanchez-Gonzalez, Ferran Alet, Tom R. Andersson, Andrew El-Kadi, Dominic Masters, Timo Ewalds, Jacklynn Stott, Shakir Mohamed, Peter Battaglia, Remi Lam, Matthew Willson",
+      "track": "nature_science_ai4s",
+      "year": 2025,
+      "venue": "Nature",
+      "award_status": "Nature 637, 84-90 (2025) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "generative"
+      ],
+      "domains": [
+        "ai_for_science",
+        "generative"
+      ],
+      "editions": [
+        {
+          "edition_id": "S04_journal_2af6b149",
+          "edition_kind": "journal",
+          "pdf_sha256": "2af6b1493f3f357b68d5195bcae8d3c9578b8daed7dec02c1bb101c5f8eaedb7",
+          "source_url": "https://www.nature.com/articles/s41586-024-08252-9.pdf",
+          "venue": "Nature",
+          "year": 2025,
+          "page_count": 21,
+          "primary_for_metrics": true,
+          "award_status": "Nature 637, 84-90 (2025) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S05": {
+      "work_id": "S05",
+      "code": "S05_Nature2025_Aurora",
+      "title": "A foundation model for the Earth system",
+      "authors": "Cristian Bodnar, Wessel P. Bruinsma, Ana Lucic, Megan Stanley, Anna Allen, Johannes Brandstetter, Patrick Garvan, Maik Riechert, Jonathan A. Weyn, Haiyu Dong, Jayesh K. Gupta, Kit Thambiratnam, Alexander T. Archibald, Chun-Chieh Wu, Elizabeth Heider, Max Welling, Richard E. Turner, Paris Perdikaris",
+      "track": "nature_science_ai4s",
+      "year": 2025,
+      "venue": "Nature",
+      "award_status": "Nature 641, 1180-1187 (2025) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "architecture"
+      ],
+      "domains": [
+        "ai_for_science"
+      ],
+      "editions": [
+        {
+          "edition_id": "S05_arxiv_9351129f",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "9351129fa61cb978322fb2539544f7f6c3e2a6a3fac03e57edab73abc79fdf48",
+          "source_url": "https://arxiv.org/pdf/2405.13063.pdf",
+          "venue": "Nature",
+          "year": 2025,
+          "page_count": 82,
+          "primary_for_metrics": true,
+          "award_status": "Nature 641, 1180-1187 (2025) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S06": {
+      "work_id": "S06",
+      "code": "S06_Nature2025_MatterGen",
+      "title": "A generative model for inorganic materials design",
+      "authors": "Claudio Zeni, Robert Pinsler, Daniel Zugner, Andrew Fowler, Matthew Horton, Xiang Fu, Zilong Wang, Aliaksandra Shysheya, Jonathan Crabbe, Shoko Ueda, Roberto Sordillo, Lixin Sun, Jake Smith, Bichlien Nguyen, Hannes Schulz, Sarah Lewis, Chin-Wei Huang, Ziheng Lu, Yichi Zhou, Han Yang, Hongxia Hao, Jielan Li, Chunlei Yang, Wenjie Li, Ryota Tomioka, Tian Xie",
+      "track": "nature_science_ai4s",
+      "year": 2025,
+      "venue": "Nature",
+      "award_status": "Nature 639, 624-632 (2025) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "generative"
+      ],
+      "domains": [
+        "ai_for_science",
+        "generative"
+      ],
+      "editions": [
+        {
+          "edition_id": "S06_arxiv_891e691d",
+          "edition_kind": "arxiv",
+          "pdf_sha256": "891e691d87c7c3f63dffa043beb869ad5ed14759dcf3a07df7975906d5ec2030",
+          "source_url": "https://arxiv.org/pdf/2312.03687.pdf",
+          "venue": "Nature",
+          "year": 2025,
+          "page_count": 56,
+          "primary_for_metrics": true,
+          "award_status": "Nature 639, 624-632 (2025) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S07": {
+      "work_id": "S07",
+      "code": "S07_Nature2023_GNoME",
+      "title": "Scaling deep learning for materials discovery",
+      "authors": "Amil Merchant, Simon Batzner, Samuel S. Schoenholz, Muratahan Aykol, Gowoon Cheon, Ekin Dogus Cubuk",
+      "track": "nature_science_ai4s",
+      "year": 2023,
+      "venue": "Nature",
+      "award_status": "Nature 624, 80-85 (2023) Open Access",
+      "paper_types": [
+        "nature_science_ai4s",
+        "empirical"
+      ],
+      "domains": [
+        "ai_for_science"
+      ],
+      "editions": [
+        {
+          "edition_id": "S07_journal_f1af6c92",
+          "edition_kind": "journal",
+          "pdf_sha256": "f1af6c92eda54f5bd84eb5012f3010d7bb9167dca337414cffca81623b4a535a",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10700131/",
+          "venue": "Nature",
+          "year": 2023,
+          "page_count": 11,
+          "primary_for_metrics": true,
+          "award_status": "Nature 624, 80-85 (2023) Open Access"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S08": {
+      "work_id": "S08",
+      "code": "S08_Science2025_ESM3",
+      "title": "Simulating 500 million years of evolution with a language model",
+      "authors": "Thomas Hayes, Roshan Rao, Halil Akin, Nicholas J. Sofroniew, Deniz Oktay, Zeming Lin, et al.",
+      "track": "nature_science_ai4s",
+      "year": 2025,
+      "venue": "Science",
+      "award_status": "Science (2025) / bioRxiv Open Preprint",
+      "paper_types": [
+        "nature_science_ai4s",
+        "generative",
+        "architecture"
+      ],
+      "domains": [
+        "ai_for_science",
+        "generative"
+      ],
+      "editions": [
+        {
+          "edition_id": "S08_biorxiv_58373db8",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "58373db822a1b9f3ef658b39ce764a8f0e1b9aa159f0dcc7b71804872c6c2fca",
+          "source_url": "https://www.biorxiv.org/content/10.1101/2024.07.01.600583v1.full.pdf",
+          "venue": "Science",
+          "year": 2025,
+          "page_count": 68,
+          "primary_for_metrics": true,
+          "award_status": "Science (2025) / bioRxiv Open Preprint"
+        }
+      ],
+      "has_prior_close_read": false
+    },
+    "S09": {
+      "work_id": "S09",
+      "code": "S09_Science2024_Evo",
+      "title": "Sequence modeling and design from molecular to genome scale with Evo",
+      "authors": "Eric Nguyen, Michael Poli, Matthew G. Durrant, Brian Kang, Dhruva Katrekar, David B. Li, et al.",
+      "track": "nature_science_ai4s",
+      "year": 2024,
+      "venue": "Science",
+      "award_status": "Science 386, eado9336 (2024) / bioRxiv Open Preprint",
+      "paper_types": [
+        "nature_science_ai4s",
+        "architecture"
+      ],
+      "domains": [
+        "ai_for_science",
+        "language"
+      ],
+      "editions": [
+        {
+          "edition_id": "S09_biorxiv_73b60a5d",
+          "edition_kind": "biorxiv",
+          "pdf_sha256": "73b60a5d71063c9be4b3cf95e3c8e21310a05c9d3f80aee42f8f93ed7c9a5732",
+          "source_url": "https://www.biorxiv.org/content/10.1101/2024.02.27.582234v2.full.pdf",
+          "venue": "Science",
+          "year": 2024,
+          "page_count": 48,
+          "primary_for_metrics": true,
+          "award_status": "Science 386, eado9336 (2024) / bioRxiv Open Preprint"
+        }
+      ],
+      "has_prior_close_read": false
+    }
+  }
+}

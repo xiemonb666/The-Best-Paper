@@ -815,6 +815,68 @@ export interface ExportPreflight {
   validation_status: CheckStatus;
 }
 
+export interface AlignmentEdge {
+  edge_id: string;
+  source_anchors: Anchor[];
+  revised_file_id: string;
+  revised_char_start: number;
+  revised_char_end: number;
+  relation_type: string;
+  claim_ids: string[];
+  evidence_ids: string[];
+  original_pdf_page?: number | null;
+  revised_pdf_page?: number | null;
+  localization_confidence: string;
+}
+
+export interface TournamentRouteItem {
+  route_id: string;
+  label: string;
+  is_original?: boolean;
+  feasible: boolean;
+  infeasibility_reasons?: string[];
+  constrained_score?: number;
+  tradeoff_summary?: string;
+  disposable_preview?: string;
+  scores?: {
+    understanding?: number;
+    transfer?: number;
+    boundary_retention?: number;
+    lunch_retelling?: number;
+    curiosity_pull?: number;
+    author_voice?: number;
+    visual_clarity?: number;
+  };
+}
+
+export interface DiscoveryBlueprint {
+  discovery_id?: string;
+  unresolved_question: string;
+  competing_explanations: string[];
+  minimal_discriminating_intervention: string;
+  fixed_controls: string[];
+  measurement_requirements?: string[];
+  plausible_failure_modes?: string[];
+  falsifies_preferred_hypothesis_possible?: boolean;
+  figure_storyboard_panels?: Array<{
+    panel_label?: string;
+    purpose: string;
+    axes_or_encoding?: string;
+    data_status?: string;
+  }>;
+}
+
+export interface ReleaseCertificate {
+  candidate_hash: string;
+  export_kind: 'verified' | 'draft';
+  guard_status: CheckStatus;
+  semantic_verified?: boolean;
+  claim_audit_certified?: boolean;
+  blind_eval_run_id?: string | null;
+  issued_at?: string;
+  invalidated_reason?: string | null;
+}
+
 export interface FullProjectPayload {
   state: ProjectState;
   metrics: Record<string, number | string>;
@@ -825,6 +887,18 @@ export interface FullProjectPayload {
   diagnosis_plan?: DiagnosisPlan | null;
   per_edit_scores?: PerEditScoreReport | null;
   citation_audit?: CitationAuditReport | null;
+  v8_tournament?: {
+    recommended_route_id?: string | null;
+    selected_route_id?: string | null;
+    routes?: TournamentRouteItem[];
+    admissible_routes?: TournamentRouteItem[];
+    eliminated_routes?: TournamentRouteItem[];
+  } | null;
+  v8_discovery_workbench?: {
+    blueprints: DiscoveryBlueprint[];
+  } | null;
+  v8_alignment_edges?: AlignmentEdge[];
+  v8_release_certificate?: ReleaseCertificate | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {
     before: PdfPageRender[];

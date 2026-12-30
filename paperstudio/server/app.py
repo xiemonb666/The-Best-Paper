@@ -116,6 +116,17 @@ class ExportReq(BaseModel):
     output_dir: str | None = None
     compile_tex: bool = False
     shared_policy: Literal["reject", "all_occurrences"] = "reject"
+    export_kind: Literal["auto", "verified", "draft"] = "auto"
+
+
+class V8MaterializeReq(BaseModel):
+    mode: Literal["preview", "accepted"] = "preview"
+    compile_pdf: bool = False
+    shared_policy: Literal["reject", "all_occurrences"] = "reject"
+
+
+class V8SelectRouteReq(BaseModel):
+    route_id: str
 
 
 class ProbeReq(BaseModel):
@@ -1365,7 +1376,7 @@ def create_app(
         with audit_cache_lock:
             cached_audits = audit_cache.get(cache_key)
         if cached_audits is not None:
-            best_paper_audit_dict, coherence_audit_dict = cached_audits
+            best_paper_audit_dict, coherence_audit_dict, v8_mat_edges, v8_mat_fp, v8_mat_claim_cert = cached_audits
         else:
             best_paper_audit_dict = None
             mv_prev_for_audit = None
@@ -1388,7 +1399,19 @@ def create_app(
                         None,
                     )
                 revised_nodes = None
-                if mv_prev_for_audit and st.proposals:
+                v8_mat_edges: list[dict[str, Any]] = []
+                v8_mat_fp: dict[str, Any] | None = None
+                v8_mat_claim_cert: bool | None = None
+                if st.proposals:
+                    try:
+                        mat_rev = svc.materialize_and_reingest(project_id, mode="preview")
+                        revised_nodes = list(mat_rev.nodes)
+                        v8_mat_edges = [e.model_dump(mode="json") for e in mat_rev.alignment_edges]
+                        v8_mat_fp = mat_rev.fingerprint.model_dump(mode="json")
+                        v8_mat_claim_cert = bool(mat_rev.claim_audit.certified)
+                    except Exception:
+                        revised_nodes = None
+                if revised_nodes is None and mv_prev_for_audit and st.proposals:
                     by_id = {b.node_id: b.text for b in mv_prev_for_audit.blocks}
                     revised_nodes = []
                     for n in st.nodes:
@@ -1411,6 +1434,9 @@ def create_app(
                 )
             except Exception:
                 best_paper_audit_dict = (analysis or {}).get("best_paper_audit")
+                v8_mat_edges = []
+                v8_mat_fp = None
+                v8_mat_claim_cert = None
 
             coherence_audit_dict = None
             try:
@@ -1441,7 +1467,7 @@ def create_app(
             with audit_cache_lock:
                 if len(audit_cache) >= _STATE_AUDIT_CACHE_MAX:
                     audit_cache.pop(next(iter(audit_cache)))
-                audit_cache[cache_key] = (best_paper_audit_dict, coherence_audit_dict)
+                audit_cache[cache_key] = (best_paper_audit_dict, coherence_audit_dict, v8_mat_edges, v8_mat_fp, v8_mat_claim_cert)
 
         blind_report_dict: dict[str, Any] | None = None
         try:
@@ -1453,6 +1479,81 @@ def create_app(
 
         diagnosis_plan_dict = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
         per_edit_scores_dict = PaperAnalysisPipeline.load_per_edit_scores(pdir)
+
+        # Load persisted v8.0 sidecars (Tournament, Isolated Discovery Workbench, Release Certificate)
+        v8_dir = pdir / "artifacts" / "v8"
+        v8_tournament_dict: dict[str, Any] | None = None
+        v8_discovery_dict: dict[str, Any] | None = None
+        v8_cert_dict: dict[str, Any] | None = None
+        for fname, target_var in (
+            ("tournament.json", "tourn"),
+            ("discovery_workbench.json", "disc"),
+            ("release_certificate.json", "cert"),
+        ):
+            fpath = v8_dir / fname
+            if fpath.is_file():
+                try:
+                    loaded_v8 = json.loads(fpath.read_text(encoding="utf-8"))
+                    if target_var == "tourn":
+                        v8_tournament_dict = loaded_v8
+                    elif target_var == "disc":
+                        v8_discovery_dict = loaded_v8
+                    elif target_var == "cert":
+                        v8_cert_dict = loaded_v8
+                except Exception:
+                    pass
+        if v8_cert_dict is None and v8_mat_fp is not None:
+            guard_ok = bool(st.validation is None or st.validation.status != "BLOCK")
+            gate3_ok = bool(
+                per_edit_scores_dict
+                and all(
+                    it.get("scientific_fidelity_pass", True) is not False
+                    for it in (per_edit_scores_dict.get("items") or [])
+                )
+            )
+            v8_cert_dict = {
+                "export_kind": "verified" if (guard_ok and gate3_ok and v8_mat_claim_cert) else "draft",
+                "candidate_hash": str(v8_mat_fp.get("candidate_hash") or ""),
+                "guard_passed": guard_ok,
+                "coherence_passed": bool((coherence_audit_dict or {}).get("overall_status") != "BLOCK"),
+                "gate3_passed": gate3_ok,
+                "compiled_ok": bool(st.revised_pdf_sha256 and not st.revised_pdf_stale),
+                "warnings": [] if (guard_ok and gate3_ok and v8_mat_claim_cert) else ["Not yet certified for verified release."],
+            }
+
+        # Map AlignmentEdge records cleanly to frontend UI format (adding PDF page lookup)
+        node_page_before: dict[str, int | None] = {
+            n.id: n.anchor.pdf_page for n in st.nodes if n.anchor and n.anchor.pdf_page
+        }
+        v8_edges_ui: list[dict[str, Any]] = []
+        for idx_e, ed in enumerate(v8_mat_edges, 1):
+            orig_ids = [str(a.get("node_id") or "") for a in (ed.get("source_anchors") or []) if a.get("node_id")]
+            orig_pg = next((node_page_before.get(nid) for nid in orig_ids if node_page_before.get(nid)), None)
+            v8_edges_ui.append({
+                "edge_id": str(ed.get("edge_id") or f"E-{idx_e:02d}"),
+                "relation_type": str(ed.get("relation_type") or "REWRITE"),
+                "original_node_ids": orig_ids,
+                "revised_node_ids": [str(ed.get("revised_file_id") or "")],
+                "original_pdf_page": orig_pg,
+                "revised_pdf_page": ed.get("revised_pdf_page"),
+                "localization_confidence": str(ed.get("localization_confidence") or "exact"),
+            })
+        if not v8_edges_ui and st.proposals:
+            for idx_p, prop in enumerate(st.proposals, 1):
+                if prop.kind in ("keep", "scientific_gap"):
+                    continue
+                orig_pg = next((a.pdf_page for a in prop.source_anchors if a.pdf_page), None)
+                rev_pg = prop.after_pdf_page
+                if orig_pg or rev_pg:
+                    v8_edges_ui.append({
+                        "edge_id": f"E-{idx_p:02d}",
+                        "relation_type": prop.kind.upper(),
+                        "original_node_ids": [a.node_id for a in prop.source_anchors if a.node_id],
+                        "revised_node_ids": [a.node_id for a in prop.source_anchors if a.node_id],
+                        "original_pdf_page": orig_pg,
+                        "revised_pdf_page": rev_pg,
+                        "localization_confidence": str(prop.after_pdf_match_confidence or prop.match_confidence or "exact"),
+                    })
 
         return {
             "state": st.model_dump(mode="json"),
@@ -1467,6 +1568,10 @@ def create_app(
             "exemplars": exemplars_map,
             "pdf_renders": pdf_pages,
             "latex_macros": _extract_latex_macros(st),
+            "v8_tournament": v8_tournament_dict,
+            "v8_discovery_workbench": v8_discovery_dict,
+            "v8_alignment_edges": v8_edges_ui,
+            "v8_release_certificate": v8_cert_dict,
         }
 
     @app.get("/api/projects/{project_id}/merged")
@@ -1930,6 +2035,60 @@ def create_app(
         rep = svc.validate_project(project_id, mode=mode, shared_policy=shared_policy)
         return rep.model_dump(mode="json")
 
+    @app.post("/api/projects/{project_id}/v8/materialize")
+    def v8_materialize_route(project_id: str, req: V8MaterializeReq) -> dict[str, Any]:
+        """P1 Materialize & Re-Ingest actual revised files, computing candidate hash H_C, claim audit & provenance edges."""
+        _ensure_loaded(project_id)
+        try:
+            rev = svc.materialize_and_reingest(
+                project_id,
+                mode=req.mode,
+                compile_pdf=req.compile_pdf,
+                shared_policy=req.shared_policy,
+            )
+            st = svc.get_state(project_id)
+            v8_dir = Path(st.project.project_dir) / "artifacts" / "v8"
+            v8_dir.mkdir(parents=True, exist_ok=True)
+            summary = {
+                "mode": req.mode,
+                "candidate_hash": rev.fingerprint.candidate_hash,
+                "fingerprint": rev.fingerprint.model_dump(mode="json"),
+                "reverse_verified": rev.reverse_verified,
+                "validation": rev.validation.model_dump(mode="json"),
+                "claim_audit": rev.claim_audit.model_dump(mode="json"),
+                "alignment_edges": [e.model_dump(mode="json") for e in rev.alignment_edges],
+                "revised_nodes_count": len(rev.nodes),
+                "compiler_status": rev.compiler_status,
+                "compiled_pdf_sha256": rev.compiled_pdf_sha256,
+                "warnings": rev.warnings,
+            }
+            (v8_dir / "materialized_latest.json").write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            return summary
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/v8/tournament/select")
+    def v8_select_tournament_route(project_id: str, req: V8SelectRouteReq) -> dict[str, Any]:
+        """Authorize a feasible Gate 1 v8.0 Architecture Tournament route."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        t_path = Path(st.project.project_dir) / "artifacts" / "v8" / "tournament.json"
+        if not t_path.is_file():
+            raise HTTPException(status_code=404, detail="No v8.0 tournament artifact exists for this project.")
+        t_data = json.loads(t_path.read_text(encoding="utf-8"))
+        routes = t_data.get("routes") or []
+        match = next((r for r in routes if r.get("route_id") == req.route_id), None)
+        if not match:
+            raise HTTPException(status_code=404, detail=f"Unknown route_id: {req.route_id}")
+        if not match.get("feasible", False):
+            raise HTTPException(status_code=400, detail=f"Route {req.route_id} was eliminated for scientific fidelity risk and cannot be authorized.")
+        t_data["selected_route_id"] = req.route_id
+        t_path.write_text(json.dumps(t_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return {"v8_tournament": t_data}
+
     @app.post("/api/projects/{project_id}/export")
     def export_project(project_id: str, req: ExportReq) -> dict[str, Any]:
         _ensure_loaded(project_id)
@@ -1943,12 +2102,25 @@ def create_app(
             while out_dir.exists() and any(out_dir.iterdir()):
                 out_dir = Path(st.project.project_dir) / "exports" / f"v{st.project.version:03d}_{idx}"
                 idx += 1
+        gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
+        cert_obj = None
+        cert_path = Path(st.project.project_dir) / "artifacts" / "v8" / "release_certificate.json"
+        if cert_path.is_file():
+            try:
+                from paperstudio.models import ReleaseCertificate
+
+                cert_obj = ReleaseCertificate.model_validate_json(cert_path.read_text(encoding="utf-8"))
+            except Exception:
+                cert_obj = None
         try:
             res = svc.export_project(
                 project_id,
                 out_dir,
                 compile_tex=req.compile_tex,
                 shared_policy=req.shared_policy,
+                export_kind=req.export_kind,
+                release_certificate=cert_obj,
+                gate3_report=gate3,
             )
             # Also emit a zero-network archival HTML report ONLY when export succeeded
             report_path: Path | None = None
@@ -2095,7 +2267,7 @@ def create_app(
                 "control_group_n": (bm.get("control_group") or {}).get("n", 0),
                 "provenance": {
                     k: (bm.get("provenance") or {}).get(k)
-                    for k in ("total_pdfs_measured", "control_pdfs_measured", "unified_parser", "rebuilt_v71_at")
+                    for k in ("total_pdfs_measured", "control_pdfs_measured", "unified_parser", "rebuilt_v80_at", "rebuilt_v71_at")
                 },
             }
         except Exception:

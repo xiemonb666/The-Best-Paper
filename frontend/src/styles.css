@@ -296,8 +296,10 @@ html, body, #root {
   flex-shrink: 0;
 }
 .project-select {
-  max-width: 160px;
-  padding: 4px 7px;
+  max-width: 175px;
+  height: 28px;
+  line-height: 1.2;
+  padding: 2px 7px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -307,6 +309,9 @@ html, body, #root {
   cursor: pointer;
   flex-shrink: 1;
   min-width: 84px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .project-select:hover, .project-select:focus {
   border-color: var(--border-strong);

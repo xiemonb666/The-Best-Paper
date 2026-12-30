@@ -1,162 +1,142 @@
 ---
 name: paper-studio
 description: >-
-  Scientific paper elevation workbench grounded in primary-source classic papers
-  (ResNet, Attention, GAN, FlashAttention, AlphaFold 2, DPO, LoRA, ControlNet)
-  and a unified control-grouped empirical writing standard. Elevates solid but
-  hard-to-read manuscripts via PaperEpistemicModel macro re-architecture,
-  7 Deep Epistemic Construction Laws, pre-edit internal contradiction checking,
-  enforced Two-Gate approval, deterministic Scientific Claim Guard, Gate 2.5
-  coherence stitching, isolated multimodal 1- or 2-harness Gate 3 scoring with
-  hard fidelity veto, and a bilingual (EN / 中文) 1:1 dual-PDF Web Studio.
+  Scientific paper elevation workbench (v8.0 Maximum-Quality Architecture)
+  built on an LLM-led, program-assisted paradigm and 134 primary-source classics
+  (including 2025-2026 ICLR/NeurIPS/ICML award winners and 6 published Nature AI4S PDFs)
+  analyzed via 4-pass dual-model independent close-reading. Elevates solid but
+  hard-to-read manuscripts through Evidence-First Scientific Archaeology,
+  Multi-Route Architectural Tournament with disposable prototypes and constrained
+  ranking (Original always eligible to win), reversible ExpositionPlan structural
+  compilation, materialized revised-source re-ingestion, Isolated Author Discovery
+  Workbench, air-gapped dual-model blind transfer evaluation, verified vs. draft
+  release certificates, and a bilingual (EN / 中文) 1:1 dual-PDF Web Studio.
 ---
 
-# The Best Paper (`Paper Studio` v7.1) — Scientific Elevation & Review Skill
+# The Best Paper (`Paper Studio` v8.0) — Maximum-Quality Scientific Elevation Skill
 
-You are helping a researcher elevate a scientifically solid manuscript into a memorable, high-clarity paper that domain peers *want* to keep reading — **without ever sacrificing mathematical rigor, quantifier order, validity assumptions, denominators, exact table values, or honest negative results**.
+You are helping a researcher elevate a scientifically solid manuscript into a paper that domain peers *genuinely want to keep reading*, remember days later in three lunch-table sentences, and verify down to every quantifier, denominator, and failure boundary — **without ever sacrificing mathematical rigor or fabricating evidence**.
 
-> **Core Philosophy (First Principles + Zero Fidelity Drift)**
-> Do not settle for isolated sentence polishing, and NEVER trade scientific fidelity for dramatic prose. Real ResNet / Attention / GAN / AlphaFold 2 elevation combines **whole-paper epistemic architecture** (sharp expectation gap grounded in verified facts, competing-explanation elimination ladder, conceptual compression & exact baseline reduction, symmetric sibling figures, cohesive voice) with **strict claim-to-evidence conservation**.
-
----
-
-## 1. Seven Deep Epistemic Construction Laws (Always Active)
-
-Apply these 7 universal laws natively in English (treat empirical statistics only as exploratory descriptive priors, NEVER as mechanical word/question quotas):
-
-1. **Promise–Evidence Conservation (Many-to-Many)**: Every claim in Title, Abstract, Introduction, and Conclusion maps cleanly onto proven theorems, controlled experiments, or diagnostic ablations. Never round table figures without `~`, never generalize subset metrics across untested benchmarks, and never hardcode literal section numbers (`Section 3`) — always use `\ref{...}` / `\eqref{...}`.
-2. **Epistemic Belief-Update Arc (Never Fake Conflict)**: State what a smart domain reader reasonably expects, confront it with the verified anomaly or mathematical obstruction that breaks it, and resolve it cleanly. If the work solves a direct barrier without a paradox, state the exact bottleneck — never spam rhetorical questions (`?`) or over-sharpen `"tends to"` into `"drives"`.
-3. **Competing-Explanation Elimination Ladder**: Organize sections and ablations to rule out plausible alternative hypotheses one by one (e.g., ResNet eliminating vanishing gradients via normalization and overfitting via training error before introducing residual shortcuts).
-4. **Conceptual Compression & Exact Baseline Reduction**: Collapse redundant notation and overlapping definitions into the minimal generating principle. Whenever possible, show the exact limiting case where the new mechanism reduces strictly to the baseline (e.g., $F=0$, LoRA $B=0$, zero-conv, FlashAttention exact equivalence), explicitly naming every assumption required for exact reduction (`reduces to` vs `strictly subsumes`).
-5. **Progressive Disclosure & 90-Second Skim-Stack**: Ensure `Title → Abstract → Fig 1 & Caption → Main Table → Section Headings → Conclusion` forms a complete, falsifiable argument on its own. Introduce symbols only at first use; move routine lemmas and exhaustive grids to appendices.
-6. **Epistemic Figure Roles & Symmetric Sibling Captions**: Every figure must play a distinct role (phenomenon paradox, baseline-vs-mechanism diff, unified mental model, decisive ablation, or honest failure boundary). Keep sibling figures in the same experimental family (e.g. Figs. 4–6) at symmetric caption depth, specifying visual encodings, fixed conditions, and visible conditional takeaways without copying adjacent body prose.
-7. **Restrained Author Voice, Subtractive Discipline & Honest Boundaries**: Prefer cutting filler, posture disclaimers (`it is worth noting`, `we make no claim`), chronological Related Work lists (reorganize by challenged assumptions), and cross-section repetition. **NEVER strip genuine epistemic priority qualifiers** (`to the best of our knowledge`, `does not necessarily imply`) without independent verification; preserve uniform author voice across adjacent paragraphs and sections, and report negative results plainly.
+> **v8.0 Core Paradigm: LLM-Led Scientific Reasoning · Program-Assisted Truth Enforcement**
+> - **Quality above tokens**: Never compress away full manuscript text, theorem proofs, appendix ablations, or figure images to save tokens. Every section, theorem, table, and rendered figure is inspected under an explicit coverage manifest.
+> - **No templates, no quantile quotas**: Never copy one famous paper's style (ResNet/GAN/Attention are studied as *composable reasoning operations*, never templates). Statistical priors are strictly advisory; **Original (`R0_original` / Quiet Clarity `OP10`) is ALWAYS eligible to win** when it is already optimal.
+> - **Hard program-verified boundaries**: Deterministic code enforces candidate identity `H_C`, protected LaTeX islands (`\label`, `\ref`, `\eqref`, `\cite`, verbatim math), reversible `PatchSet` compilation, materialized revised-source re-ingestion, air-gapped blind evaluation, and `verified` vs `draft` export certificates.
 
 ---
 
-## 2. Hard Scientific Invariants (Zero Tolerance)
+## 1. Ten Composable Scientific Reasoning Operations (Anti-Template Primitives)
 
-Every proposed edit MUST preserve:
-- **Pre-edit internal contradiction hygiene**: If the original manuscript itself contradicts a table, proof, or statistical bound (e.g., `p = 2.2e-15` next to `p < 10^-15`, `"no additional parameters"` next to `130M -> 131M`, or an invalid inequality `rank(M_1) <= tau`), emit a `scientific_gap` for author adjudication — **NEVER enshrine an unverified contradiction into `guard_conditions`!**
-- Quantifier order and domain scope (`∀ map ∃ sample` ≠ `∀ sample ∃ map`).
-- Validity assumptions, theorem vs. corollary attribution (never credit a specialized $p=0$ bound directly to a general theorem that retains an additive term), and clause-level conditions (`if`, `when`, `under convexity...`).
-- Exact numbers, units, denominators, percentage points vs. relative %, train-vs-test splits, same-grid resolution vs. zero-shot cross-grid transfer, complexity orders, comparison directions, and entity/citation attribution.
-- All LaTeX labels (`\label`), cross-references (`\ref`/`\eqref`/`\cref`), and citation keys (`\cite`).
-- **No rubber-stamp sign-offs**: Never bulk-waive `BLOCK` alerts with copy-pasted reasons; fix the underlying drift or cite the exact verifying source table/theorem ID per proposal.
+Combine **only** the operations genuinely licensed by the manuscript's verified evidence and diagnosed reader obstacles (anonymized obstacle-indexed operators are loaded from the 134-classic 4-pass adjudicated library; **0 matches is valid**):
+
+1. **`OP01_constructive_baseline`**: Show what a simpler construction can already represent or achieve before exposing where optimization or practice falls short.
+2. **`OP02_diagnostic_contrast`**: Reveal a decisive difference hidden by an aggregate average (e.g., training vs. test error, memory IO vs. FLOPs, per-token entropy).
+3. **`OP03_alternative_discrimination`**: Separate two plausible competing explanations with a test or observation whose predictions diverge (weakening one alternative NEVER proves the remaining hypothesis is uniquely true).
+4. **`OP04_failure_localization`**: Pinpoint the exact step in a proof, algorithm, or assumption where standard reasoning breaks down.
+5. **`OP05_exact_reduction`**: Show the exact parameter/limit substitution under which the proposed formulation recovers an established baseline, then expose the freed degree of freedom.
+6. **`OP06_constraint_exposure`**: Expose the binding computational, statistical, or physical constraint that makes a design choice meaningful.
+7. **`OP07_representation_change`**: Reframe an intractable or opaque objective into an equivalent or better-conditioned parameterization whose structure is transparent.
+8. **`OP08_worked_instance`**: Let the reader mentally compute one minimal, concrete example (strictly labeled illustrative, NEVER empirical proof) right before a key formula.
+9. **`OP09_boundary_disclosure`**: State cleanly where the theorem, analogy, or empirical advantage ceases to hold and what remains unresolved.
+10. **`OP10_direct_explanation` (Baseline Floor)**: State the strongest supported contribution cleanly and economically without manufactured suspense — always eligible to win when the original or quiet clarity is best.
+
+---
+
+## 2. Hard Scientific & Architectural Invariants (Zero Tolerance)
+
+Every proposed structural or prose change MUST satisfy:
+- **Candidate Identity Binding (`H_C`)**: Every Guard, Coherence, Gate 3 score, Blind Eval, and Release Certificate binds strictly to exact materialized file hashes `H_C`. Stale certificates are rejected automatically.
+- **Zero-Data-Fabrication Wall**: Any missing experiment, ablation, or conceptual figure storyboard belongs **exclusively** to the **Isolated Author Discovery Workbench** (`PROPOSED_NOT_MEASURED`), never silently patched into the manuscript!
+- **Pre-edit Internal Contradiction Hygiene**: If the original manuscript contradicts its own table, proof, or p-value, emit a `scientific_gap` for author adjudication — never lock an unverified contradiction into `guard_conditions`.
+- **Bidirectional Claim Conservation**: Preserves quantifier order, theorem vs. corollary attribution, validity assumptions, denominators, units, percentage points vs. relative %, train-vs-test splits, same-grid vs. zero-shot cross-grid transfer, complexity orders, comparison directions, and LaTeX reference/citation integrity.
+- **Verified vs. Draft Export Discipline**: `export --export-kind verified` fails closed unless hard Guard, Coherence, Gate 3 Fidelity, and Materialized Compilation checks pass on `H_C`. Use `--export-kind draft` explicitly for unverified working drafts.
 
 ---
 
 ## 3. Execution Modes & Harness Routing
 
-### Step 0 · Select Execution Mode & Harness Count
-- **Harness count (strictly follow the user's instruction — never self-escalate)**:
-  * **Default (`1 harness`)**: Use the current host agent, launching a **brand-new isolated subagent / fresh conversation** for peer cross-review (Gate 1b) and independent per-edit scoring (Gate 3). NEVER self-grade in the same conversation that wrote the edits!
-  * **Dual-harness (`2 harnesses`)**: Activate ONLY when the user explicitly requests two harnesses (e.g., *"use Codex + Antigravity"* / `--harnesses 2`).
-- **Preferred Native-Host Mode (NO double-LLM subprocess nesting!)**:
-  * Inside Codex, Antigravity, Claude Code, Cursor, or Gemini CLI, do **NOT** spawn nested `codex exec` subprocesses for every stage.
-  * Use `paperstudio` for deterministic lossless parsing, 360° unified metrics, citation verification, Scientific Claim Guard, coherence checking, SQLite state, and 1:1 PDF rendering — while executing reasoning, diagnosis, elevation, stitching, and isolated scoring **natively** via `packet` + `ingest-*` commands!
-- **Automated CLI / API Mode**: Outside an interactive agent (or when calling external APIs/Ollama directly), use `paperstudio diagnose` / `paperstudio analyze` / `paperstudio score-edits` with explicit `--provider`, `--model`, `--lang`, and `--consent`.
-- **Language Separation**:
-  * Core rules, prompts, and English manuscript rewrites are ALWAYS **English-first**.
-  * Author-facing diagnosis rationales follow `--lang en|zh-CN` (matching the user's chat language).
-  * Web Studio provides a live **`EN / 中文`** UI toggle.
+- **Harness count (follow user's explicit instruction — never self-escalate)**:
+  * **Default (`1 harness`)**: Use the current host agent, launching **fresh isolated subagents/conversations** for blind peer review, blind reader transfer testing, and Gate 3 multimodal scoring.
+  * **Dual-harness (`2 harnesses`)**: Activate ONLY when explicitly requested (e.g., *"use Codex + Antigravity"* / `--harnesses 2`), enabling cross-model independent Archaeology, blind Tournament judging, and dual-model Gate 3 scoring.
+- **Preferred Native-Host Mode**: Inside Codex, Antigravity, Claude Code, Cursor, or Gemini CLI, execute deterministic parsing, AST compilation, materialized re-ingestion, Scientific Claim Guard, citation checks, and 1:1 bilateral PDF rendering via `paperstudio` CLI while running deep scientific reasoning natively without redundant nested CLI subprocesses!
+- **Language Separation**: Core rules, reasoning operators, and English manuscript rewrites are ALWAYS English-first; author-facing rationales follow `--lang en|zh-CN`; Web Studio supports live **`EN / 中文`** switching.
 
 ---
 
-## 4. Enforced Four-Gate Human-in-the-Loop Workflow (Default)
+## 4. v8.0 Four-Stage LLM-Led Workflow (With Enforced Human Gates)
 
-Follow these gates unless the user explicitly asks to skip Gate 1 approval:
-
-### Gate 1 · Forensic Fact Baseline, Epistemic Blueprint & Peer Review (ZERO Edits Yet)
-1. Open the manuscript losslessly, check citations, and compile initial PDF:
+### Stage 1 · Full-Manuscript Evidence-First Scientific Archaeology (ZERO Edits Yet)
+1. Open the manuscript losslessly, verify citations, and compile the baseline PDF:
    ```bash
    paperstudio open ./main.tex --project ./paper.paperproject
    paperstudio citations ./paper.paperproject --online
    paperstudio compile-pdf ./paper.paperproject --mode preview
    ```
-2. Export the structured diagnosis packet (includes computed AST `section_number`s, pre-extracted offline claims, and internal-contradiction checks):
+2. Build the full-coverage Archaeology packet (uncompressed full text, every theorem/proof/table, every rendered figure PNG, and explicit `coverage_manifest`):
    ```bash
    paperstudio packet ./paper.paperproject --stage diagnose --out ./diag_packet.json
    ```
-3. Verify the detected `(paper_type, domain)` track — if auto-routing misfired, set `override_paper_type` / `override_domain` in your plan.
-4. Build the manuscript's **Forensic Fact Baseline & `PaperEpistemicModel`**:
-   - Extract real structured `claims[]` grounded to exact `node_id`s and flag any **internal source-paper contradictions** (table vs prose, proof vs summary, p-value vs claim) as `scientific_gap` — never lock contradictions into `guard_conditions`.
-   - Model `core_question`, `central_claim`, `tension_steps`, `competing_hypotheses`, `baseline_reductions`, `notation`, `claim_evidence_links` (referencing real `claim_id`s!), `figure_roles` (including sibling-figure families!), and `skim_stack`.
-   - Select adaptive intensity (`architectural_lift` vs `surgical_polish`) based on concrete structural bottlenecks.
-   - Separate UI thematic grouping (`theme_id`) from strict atomic bundles (`bundle_id` ONLY for mechanically inseparable edits like definition+use, `move`+back-ref, or sibling-figure caption sets).
-5. **Independent Peer Cross-Review (Gate 1b — MANDATORY)**: Hand the manuscript + Issue Plan to an **isolated second session** (or second harness if `--harnesses 2`) to set non-null `peer_verdict` (`agree | refine | drop`) on every issue and catch missed defects.
-6. Persist via `paperstudio ingest-plan ./paper.paperproject ./diagnosis_plan.json`, present a concise approval table in chat (and optionally export `diagnosis-bundle.zip`), and **STOP for user approval**!
+3. Reconstruct the manuscript's **Forensic Fact Baseline & `PaperEpistemicModel`** without dropping any section, appendix proof, or figure:
+   - Map `core_scientific_question`, `central_claim`, `competing_explanations`, `verified_claims` (with exact `node_id`s), `assumption_chains`, `internal_contradictions` (as `scientific_gap`), `missing_discriminating_evidence` (routed strictly to Isolated Author Discovery Workbench!), and `reader_cognitive_bottlenecks`.
 
-### Gate 2 · Coherent Whole-Paper Elevation + Gate 2.5 Coherence Stitching
-1. Apply user approvals (`paperstudio approve ./paper.paperproject --ids ISS-01,ISS-02,...` or Web Studio Gate 1 workbench).
-2. Export the Gate 2 optimization packet (`paperstudio packet ./paper.paperproject --stage optimize --out ./opt_packet.json`) and execute **ONLY approved** issues cleanly across the manuscript:
-   - Bind every proposal to its approved `issue_id`, respect `allowed_edit_scope`, and never touch skipped spans.
-   - Maintain a **net length budget** (offset additions by cutting throat-clearing, repetition, or chronological Related Work bloat).
-   - Check every pulled-forward number against source tables verbatim (use `~` if rounding), use `\ref{...}` instead of literal section numbers, keep sibling figure captions symmetric, and keep adjacent paragraphs in uniform register.
-3. Persist via `paperstudio ingest-proposals ./paper.paperproject ./proposals.json` (runs Scientific Claim Guard v7.1 + Whole-Manuscript Coherence Audit).
-4. **Gate 2.5 Mandatory Coherence & Parity Stitch**: Inspect `coherence_audit.seams` (especially edit-introduced `dangling_anaphora`, `sibling_figure_caption_asymmetry`, `adjacent_register_seam`, `caption_body_duplication`, and `question_flood_ai_tone`) and any `BLOCK` guard alerts. Repair seams or fidelity drifts before Gate 3 — NEVER rubber-stamp `BLOCK`s!
-5. Recompile 1:1 bilateral PDFs (`paperstudio compile-pdf ./paper.paperproject --mode preview`).
+### Stage 2 · Gate 1 Multi-Route Architectural Tournament & Disposable Prototypes
+1. Propose **4 genuinely distinct macro architectural routes** (`R0_original` / Quiet Clarity baseline ALWAYS included alongside 2–3 distinct structural hypotheses using composable reasoning operators `OP01..OP10`).
+2. For each route, draft **end-to-end disposable prototypes** (Title + Abstract + Opening 2–3 paragraphs + Section Roadmap + Fig 1 Redesign Spec + Key Formula Intuition Bridge).
+3. Rank routes via **Constrained Optimization** (`rank_tournament_routes_constrained`):
+   - **Hard feasibility gate FIRST** (scientific fidelity, quantifier/scope conservation, LaTeX/label integrity, zero hallucinated evidence — unsafe routes are **eliminated**, never averaged!).
+   - Compare feasible routes on Understanding, Transfer, Boundary Retention, Lunch-Table Retelling, Curiosity Pull, Author Voice, and Visual Clarity. **If `R0_original` wins, keep it!**
+4. Run independent Peer Cross-Review (fresh session / second harness if `--harnesses 2`), persist via `paperstudio ingest-plan`, present the Gate 1 Tournament & Approval Table (and isolated Discovery Workbench items if any), and **STOP for author approval**.
 
-### Gate 3 · Isolated Multimodal Per-Edit Scoring & Hard Fidelity Veto
-1. Export the isolated Gate 3 packet (includes evidence-pinned main-body/appendix context + figure image paths — ZERO editor pitches):
+### Stage 3 · Structural Compilation (`ExpositionPlan`) + Materialized Re-Ingestion & Seam Repair
+1. Apply author approval (`paperstudio approve ./paper.paperproject --all` or `--ids ...`).
+2. Compile approved structural & prose rewrites through reversible `PatchSet` operations (supporting `replace`, `insert`, `delete`, `move`, `split`, `merge`, `promote_to_intro`, `demote_to_appendix`, `figure_redesign_spec`) while honoring protected LaTeX islands.
+3. Persist via `paperstudio ingest-proposals` and **Materialize & Re-Ingest the True Revised Source** (`paperstudio v8-materialize ./paper.paperproject` / `compile-pdf --mode preview`):
+   - Re-parses the *actual* revised `.tex`/`.md` tree (killing the old original-order blind spot!), computes exact `H_C`, produces many-to-many `AlignmentEdge[]` provenance, runs Scientific Claim Guard + Whole-Manuscript Coherence Audit + Visual Layout Inspection on the real compiled revised PDF.
+4. Execute **Mandatory Seam Repair** (fix dangling anaphora, sibling-figure caption asymmetry, register seams, visual clipping/overflow, and every `BLOCK` alert) — stopping under explicit non-regression convergence rules.
+
+### Stage 4 · Air-Gapped Blind Transfer Lab, Bilingual Web Studio & Verified Export
+1. Export isolated Gate 3 packet (`paperstudio packet --stage score`) with full evidence context + rendered figure PNGs and ZERO editor pitches; score every edit in an independent context (`paperstudio ingest-scores`) with hard `scientific_fidelity_pass` veto.
+2. Run **Air-Gapped Blind Evaluation** (`paperstudio blind create-bidirectional` + `score-bidirectional`) testing true reader **understanding, 3-sentence lunch-table retelling, assumption/boundary recall, and transfer judgment** (strip all tool/model metadata; dual-model cross-judging when `--harnesses 2`).
+3. Launch **Web Studio v8.0** (`paperstudio studio ./paper.paperproject`) to inspect Gate 1 Tournament prototypes, Isolated Author Discovery Workbench (`PROPOSED_NOT_MEASURED`), 1:1 synced dual-PDF bilateral diffs with many-to-many provenance jumps, and the live **Verified Release Certificate** badge.
+4. Export verified lossless LaTeX + compiled PDF + Review Bundle:
    ```bash
-   paperstudio packet ./paper.paperproject --stage score --out ./score_packet.json
+   paperstudio bundle ./paper.paperproject --kind review --out ./review_bundle.zip
+   paperstudio export ./paper.paperproject ./exported_paper --compile --export-kind verified
    ```
-2. Launch a **brand-new isolated context** (1 harness by default; 2 harnesses only if requested) inspecting BOTH the edit pairs AND attached figure images for any figure/caption edits.
-3. Score every edit 1–10 on `scientific_fidelity` (hard PASS/FAIL veto; use `UNVERIFIABLE` if context is missing rather than guessing!), `curiosity_and_pull`, `coherence_fit`, and `voice_naturalness`.
-4. Persist via `paperstudio ingest-scores ./paper.paperproject ./per_edit_scores.json` (or run `paperstudio score-edits`).
-5. **Hard Fidelity Gate**: Any edit with `scientific_fidelity_pass == false` is **blocked from automatic acceptance (`batch-decide --accept-pass`)** — either revise and re-score it or revert it before final export!
-6. For high-stakes submissions, optionally run position-swapped bidirectional blind evaluation:
-   ```bash
-   paperstudio blind create-bidirectional ./orig.tex ./revised.tex --out ./blind_pkg
-   paperstudio blind score-bidirectional ./blind_pkg/private/blind_key.json ./judgments.json
-   ```
-
-### Gate 4 · Bilingual Visual Studio Review & Verified Export
-- Launch `paperstudio studio ./paper.paperproject` (EN / 中文 toggle, Paper / Warm / Dark themes, 1:1 synced PDF comparison, pinnable popover cards with Gate 3 scores, batch "Accept All PASS" respecting Gate 3, and bilingual Agent refinement prompts).
-- Export `review-bundle.zip` or the lossless revised LaTeX project (with verified compiled PDF saved in `compiled/`):
-  ```bash
-  paperstudio bundle ./paper.paperproject --kind review --out ./review_bundle.zip
-  paperstudio export ./paper.paperproject ./exported_paper --compile
-  ```
 
 ---
 
-## 5. Quick CLI Reference (100% Verified Commands · Zero Private Model Slugs)
+## 5. Quick CLI Reference (v8.0 · Zero Private Model Slugs)
 
 ```bash
-# Check environment, compilers, Python version, and v7.1 empirical standard
+# Environment, compiler, 134-classic empirical standard & 4-pass dossier check
 paperstudio doctor
 
-# View the English-first 7 Epistemic Laws & unified control-grouped priors
-paperstudio standard --type overall            # theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s
+# View English-first 7 Epistemic Laws, 10 Composable Operators & 134-classic priors
+paperstudio standard --type overall
 
-# Open manuscript + verify citations online + compile initial PDF
+# Open + verify citations + compile baseline PDF
 paperstudio open ./main.tex --project ./paper.paperproject
 paperstudio citations ./paper.paperproject --online
 paperstudio compile-pdf ./paper.paperproject --mode preview
 
-# Native-Host Mode (recommended inside Codex / Antigravity / Claude Code / Cursor)
+# Native-Host v8.0 Workflow
 paperstudio packet ./paper.paperproject --stage diagnose --out ./diag_packet.json
 paperstudio ingest-plan ./paper.paperproject ./diagnosis_plan.json
-paperstudio approve ./paper.paperproject --all            # or --ids ISS-01,ISS-03
+paperstudio approve ./paper.paperproject --all
 paperstudio packet ./paper.paperproject --stage optimize --out ./opt_packet.json
 paperstudio ingest-proposals ./paper.paperproject ./proposals.json
+paperstudio v8-materialize ./paper.paperproject --mode preview
+paperstudio compile-pdf ./paper.paperproject --mode preview
 paperstudio packet ./paper.paperproject --stage score --out ./score_packet.json
 paperstudio ingest-scores ./paper.paperproject ./per_edit_scores.json
 paperstudio batch-decide ./paper.paperproject --accept-pass
 
-# Automated External Provider Mode (specify your own real model slug!)
-paperstudio diagnose ./paper.paperproject --provider openai_compat --model gpt-4o --lang en --consent
-paperstudio analyze  ./paper.paperproject --provider openai_compat --model gpt-4o --approved-plan ./paper.paperproject/artifacts/analysis/diagnosis_plan.json --lang en --consent
-paperstudio score-edits ./paper.paperproject --provider openai_compat --model gpt-4o --harnesses 1 --lang en --consent
-
-# Bidirectional Blind Evaluation (optional high-stakes check)
+# Air-Gapped Bidirectional Blind Transfer Evaluation
 paperstudio blind create-bidirectional ./orig.tex ./revised.tex --out ./blind_pkg
 paperstudio blind score-bidirectional ./blind_pkg/private/blind_key.json ./judgments.json
 
-# Export discussion bundle or lossless revised LaTeX + compiled PDF + launch Web Studio
+# Verified vs. Draft Export & Web Studio
 paperstudio bundle ./paper.paperproject --kind review --out ./review_bundle.zip
-paperstudio export ./paper.paperproject ./exported_paper --compile
+paperstudio export ./paper.paperproject ./exported_paper --compile --export-kind verified
 paperstudio studio ./paper.paperproject
 ```

@@ -7,14 +7,14 @@
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-English-18181b?style=flat-square" alt="English"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v7.1.0-0f172a?style=flat-square" alt="Version v7.1.0">
+  <img src="https://img.shields.io/badge/Version-v8.0.0-0f172a?style=flat-square" alt="Version v8.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/Schema%202.1-110%20经典%20%2B%2043%20洁净对照-7c3aed?style=flat-square" alt="110 Classics + 43 Clean Controls">
-  <img src="https://img.shields.io/badge/Tests-981%20Passing-16a34a?style=flat-square" alt="965 Backend + 16 Frontend Tests Passing">
+  <img src="https://img.shields.io/badge/Schema%202.2-134%20经典%20%2B%2043%20洁净对照-7c3aed?style=flat-square" alt="134 Verified Classics + 43 Clean Controls">
+  <img src="https://img.shields.io/badge/Tests-1088%20Passing-16a34a?style=flat-square" alt="1070 Backend + 18 Frontend Tests Passing">
   <img src="https://img.shields.io/badge/Local--First-零遥测本地优先-0f172a?style=flat-square" alt="Local-First">
 </p>
 
-[English](./README.md) · **简体中文** · [7 条深层法则与实证标准 (EN)](./BEST_PAPER_WRITING_STANDARD.md) · [写作标准 (中文)](./BEST_PAPER_WRITING_STANDARD.zh-CN.md) · [架构设计](./docs/ARCHITECTURE.md) · [中文使用手册](./docs/USER_GUIDE.zh-CN.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
+[English](./README.md) · **简体中文** · [7 条深层法则与 Schema 2.2 标准 (EN)](./BEST_PAPER_WRITING_STANDARD.md) · [写作标准 (中文)](./BEST_PAPER_WRITING_STANDARD.zh-CN.md) · [架构设计](./docs/ARCHITECTURE.md) · [中文使用手册](./docs/USER_GUIDE.zh-CN.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
 
 </div>
 
@@ -23,110 +23,113 @@
 > **更深的网络明明严格包含浅层网络的解，为什么训练误差反而更高？**
 > ResNet 用这一个反直觉的科学悖论，让读者瞬间停下来思考、形成预测，并渴望看到下一条公式。
 >
-> **The Best Paper**（*Paper Studio v7.1*）是一个本地优先、完全开源的科研论文诊断、认知升维重构与 **1:1 双边 PDF 可视化审阅工作台**。项目内置 **7 条深层认知建构法则**、**Schema 2.1（110 篇经典 vs. 43 篇洁净普通 arXiv 对照组，Cliff's Delta + Mann–Whitney U + Holm–Bonferroni）实证标准**、**确定性科学主张守卫 + Stage 1.5 全文内部自相矛盾检测器**、**Gate 1–4 人工审批闭环（含 Gate 3 硬拦截导出门禁）**、**原生宿主免额外 API Key 模式**，以及**三轨制严格隔离的双模型双向盲审评测体系**。
+> **The Best Paper**（*Paper Studio v8.0*）是一个本地优先、完全开源的 **大模型主导、程序辅助（LLM-Led, Program-Assisted）** 科研论文全稿升维编译器与 **1:1 双边 PDF 可视化审阅工作台**。v8.0 彻底解除人为 Token / 图像 / 建议条数上限，融合 **全稿深度科学考古**、**多路线全稿架构竞技场（原稿顺序始终有权胜出）**、**10 个可组合科学推理算子（`OP01–OP10`）**、**134 篇经典论文双模型四遍独立精读档案与 612 条匿名障碍索引写作算子（Schema 2.2）**、**隔离式作者科学共创台（`PROPOSED_NOT_MEASURED`）**，以及 **P0/P1 可逆结构编译器 + 实体化重解析 + 双向主张审计 + 物理隔离双向盲审实验室**。
 
 <p align="center">
-  <img src="./docs/assets/studio-dual-pdf-zh.png" alt="Paper Studio v7.1 中文界面 1:1 双边 PDF 可视化审阅工作台" width="96%" />
+  <img src="./docs/assets/studio-v8-dark-1280-zh.png" alt="Paper Studio v8.0 中文暗色主题全稿架构竞技场、独立科学共创台与多对多溯源 (1280x800)" width="96%" />
   <br />
-  <sub><b>1:1 原版 vs. 改后双边 PDF 精读工作台（支持中/英一键切换 · 纸张 / 暖纸 / 暗色三套护眼主题）：</b>Tectonic 实编 1:1 双 PDF 同步浏览、克制高对比度的左侧色条标注（可选细外框 / 变字色 / 纯净模式）、不遮挡底端锚定悬浮卡片（内嵌红→绿词级差异、Gate 3 独立打分、科学守卫状态与一键复制 Agent 精修指令）。</sub>
+  <sub><b>Paper Studio v8.0 全稿架构竞技场与溯源控制台（中文 · 暗色护眼主题 · 1280×800）：</b>直观对比多条全稿架构路线（含 <code>R0_original</code> 原稿对照与被保真门禁硬淘汰的高风险路线），审阅约 180 词一次性试读样稿、<code>PROPOSED_NOT_MEASURED</code> 独立科学共创提案、多对多跨页溯源跳转与 <code>H_C</code> 加密指纹签章。</sub>
 </p>
 
 <p align="center">
-  <img src="./docs/assets/studio-dark-1280.png" alt="Paper Studio v7.1 1280x800 暗色护眼主题与精读诊断抽屉" width="96%" />
+  <img src="./docs/assets/studio-v8-dual-pdf-u4.png" alt="Paper Studio v8.0 1:1 双边 PDF 可视化工作台实测 2026 年 3 月全新未见论文 arXiv:2603.20987" width="96%" />
   <br />
-  <sub><b>1280×800 暗色护眼模式与精读抽屉：</b>单行顶栏零溢出、高对比度暗色控件、双边 PDF 同步对齐，以及完整的改写理由、好奇心钩子与 Gate 3 独立保真核验。</sub>
+  <sub><b>1:1 原版 vs. 改后双边 PDF 精读工作台（2026 年 3 月全新未见论文 <code>arXiv:2603.20987</code>，39 页实编）：</b>Tectonic 实编 1:1 双边 PDF 同步对齐、左侧克制高对比色条批注、多模态 Gate 3 隔离打分（<code>9.3/10</code>，含渲染图直接视觉核验）、红→绿行内语义对比与一键复制 Agent 精修指令。</sub>
+</p>
+
+<p align="center">
+  <img src="./docs/assets/studio-v8-tournament-en.png" alt="Paper Studio v8.0 English Paper Theme Tournament Panel at 1440x900" width="96%" />
+  <br />
+  <sub><b>1440×900 英文纸张精读主题：</b>无缝中/英切换（英文界面零中文残留），完整展示全稿架构路线评分、一次性原型预览与 7 条深层认知建构法则。</sub>
 </p>
 
 ---
 
-## 为什么普通 AI 润色反而会毁掉好论文？（以及 v7.1 如何系统解决）
+## v8.0 范式升级：大模型主导科学判断 × 程序辅助确定性验证
 
-| 通用 AI 润色的典型灾难 | **The Best Paper (v7.1)** 的工程解法 |
+普通 AI 润色有四大顽疾：只换形容词不升维、静默扭曲科学事实、局部修补割裂上下文、在同一上下文里自改自评。**Paper Studio v8.0** 将“最高上限的科学叙事判断（不省 Token、由大模型全量深读主导）”与“绝不妥协的数学与结构守卫（由确定性程序严格校验）”清晰解耦：
+
+| 通用 AI 润色的典型灾难 | **The Best Paper (v8.0)** 的工程解法 |
 |---|---|
-| **只换形容词、堆砌假问句** — 注入几十个廉价反问句，却提炼不出真正让同行停下来思考的科学矛盾 | **7 条深层认知建构法则**（`SCIENTIFIC_CRAFT_CODEX`）+ 显式 **论文认知模型**（`PaperEpistemicModel`：核心问题、信念更新张力轨迹、竞争解释排除、精确基线退化、符号账本、图表角色、90 秒扫读闭环）+ 可调 `architectural_lift` / `surgical_polish` 优化强度。 |
-| **静默科学漂移与引用幻觉** — 悄悄改写量词顺序、漏掉假设条件、删掉关键数字、篡改章节号、夹带 `%` 注释或捏造参考文献 | **确定性科学主张守卫**（语法 / LaTeX / 交叉引用 / 原子修改包硬拦截 + 从句级指标绑定、`number_removed`、`numbered_reference_change`、`latex_comment_inserted`、`toy_example` 检测）+ **Stage 1.5 全文内部自相矛盾检测**（主动发现原稿固有的 $p$ 值 / 参数量矛盾）+ **防幻觉引用核查**（CrossRef / OpenAlex / arXiv）+ **Gate 3 硬否决门禁**（任何 `factual_pass=False` 修改在 `batch-decide --accept-pass` 与 `export` 中被代码硬拦截）。 |
-| **局部补丁割裂全文** — 改第 3 段删掉第 4 段先行词、扩写图 4 却把图 5–6 留在 13 词短注，或相邻两段语域割裂 | **原子协同修改包**（`bundle_id` + `co_required` 双向依赖闭包）、**全稿连贯性宪章 + 跨节账本**、**Stage 5.5 合并后缝合器**与确定性接缝检查（`dangling_anaphora`、`sibling_figure_caption_asymmetry`、`adjacent_register_seam`、`caption_body_duplication`），并明确区分 `edit_introduced` 与 `pre_existing`。 |
-| **黑盒覆盖手改、自改自评** — 直接覆写作者手改文本，还在同一上下文里自己给自己打高分 | **Gate 1–4 闭环**：Gate 1 先列全量问题供人工审批（`paperstudio approve --skip ...` 在 Gate 2 由代码强制执行跳过区间保护）→ Gate 2 全文协同升维 + 实编双边 PDF → Gate 3 在**全新隔离上下文**逐条独立打分（支持单/双 Harness 配置）→ Gate 4 严禁普通 `accept` 静默覆盖 `custom` 手改，经过 `export-preflight` 核验后无损导出 `.tex` / `.diff` / 逆向补丁 / `review-bundle.zip`。 |
+| **表面换词与模板克隆** — 堆砌廉价反问句，或把所有论文都硬套成同一个“ResNet 悖论模板” | **Stage 1 全稿深度科学考古**（默认无截断、逐公式/逐证明/逐渲染原图全量深读）+ **Stage 2 多路线架构竞技场**（同时生成 3–4 条差异化全稿路线与一次性试读样稿，**`R0_original` 原稿顺序永远有权获胜**，任何存在科学失真风险的路线在排序前先被硬淘汰）+ **10 个可组合推理算子（`OP01–OP10`）** + 来自 134 篇经典的 **612 条去名化障碍索引算子**（起草阶段自动抹除经典论文标题与作者名，杜绝生硬模仿）。 |
+| **静默科学漂移与未经核验的改写** — 悄悄改写量词顺序、漏掉假设条件、删改数字、篡改章节号或捏造引用 | **确定性科学主张守卫 + Stage 1.5 全文内部自相矛盾检测** + **防幻觉引用核查**（CrossRef / OpenAlex / arXiv）+ **P0 可逆结构编译器 (`ExpositionPlan`)** + **P1 实体化改后源码重解析**（真实落盘编译改后稿件，生成 `BlockAlignmentEdge` 多对多溯源、运行双向主张审计并计算 **7 分量候选指纹 $H_C$**）+ **诚实区分 `verified` 与 `draft` 导出**（未通过严格形式认证的 `verified` 导出直接硬阻断，绝不伪造认证）。 |
+| **编造实验与跨段接缝断裂** — 捏造论文没跑过的消融实验，或改第 3 段却弄断第 4 段先行词与兄弟图注 | **物理隔离的作者科学共创台**（`discovery_workbench.json`）：主动提出可证伪后续假说与诊断图分镜，严格标注 **`PROPOSED_NOT_MEASURED`** 且在代码层禁止自动写入正文。配合 **原子协同修改包**、**Stage 5.5 缝合器** 与确定性接缝检查。 |
+| **自改自评与盲审泄露** — 在同一会话里给自己打高分，或在盲测中泄露路径/版本线索 | **Gate 1–4 闭环** + **多模态隔离 Gate 3 逐条核验**（新会话直读渲染图 PNG 与差异；`factual_pass=False` 硬拦截）+ **物理隔离气隙双向盲审实验室**（`blind_lab.py` 为每次评测创建洁净临时隔离目录，附自动化泄露扫描与正反序双模型消偏）。 |
 
 ---
 
-## 7 条深层认知建构法则与 Schema 2.1 对照组实证统计
+## 134 篇顶级经典四遍独立精读库与 Schema 2.2 对照实证标准
 
-真正让 *ResNet*、*Attention Is All You Need*、*GAN*、*AlphaFold 2*、*FlashAttention*、*GraphCast*、*LoRA*、*DPO*、*GPT-3* 令人过目不忘的，不是表层词频配额，而是底层认知建构方式：
+我们将经 SHA-256 原文核验的顶级范例库从 110 篇扩展至 **134 篇**（覆盖 1948–2026 年共 **3,864 页原版 PDF**，新增 24 篇 2025–2026 ICLR/NeurIPS/ICML 最佳/杰出论文与 *Nature*/*Science* AI4S 里程碑，其中包括 **6 篇正式发表的 *Nature* 开放获取原版 PDF**：*AlphaFold 2*、*AlphaFold 3*、*AlphaGeometry*、*FunSearch*、*GenCast* 与 *GNoME*）。
 
-<p align="center">
-  <img src="./docs/assets/studio-360-standard.png" alt="Paper Studio v7.1 — 7 条深层认知建构法则" width="96%" />
-  <br />
-  <sub><b>第一性原理全文拉升引擎：</b>承诺与证据守恒律、认知信念更新弧（严禁伪冲突）、竞争解释逐级排除阶梯、概念压缩与精确基线退化、渐进披露与 90 秒扫读闭环、图表不可替代认知角色与非冗余图注、克制学术声线与诚实失效边界。</sub>
-</p>
+全部 **134 篇经典论文** 均完成了 **独立四遍双模型精读**：
+- **Pass A（Antigravity 精读）** + **Pass B（Blind Codex 零先验独立盲读）** + **Pass C/D 确定性交叉裁决**（`134/134` 双模型核验、`134/134` 原文页码逐字核验引文、`134` 份五层深度工艺档案 `deep_craft_dossiers_v8.json`、**`612`** 条匿名障碍索引可迁移算子 `transferable_operators_v8.json`，以及记录多版本差异的 `work_editions.json`）。
+- **194 篇完整范例库透明分层：** `134` 篇 `dual_verified` 双模型四遍精读经典（`curated_v4`）+ `15` 篇历史阅读档案（`legacy_v3_reading`）+ `45` 篇历史理论索引（`legacy_v3_award`）。
 
-### Schema 2.1 对照组实证检验：110 篇经典论文 vs. 43 篇洁净普通 arXiv 对照组
+### Schema 2.2 统一口径对照实证：134 篇经典 vs. 43 篇洁净普通 arXiv 对照组
 
-我们用**同一套统一解析引擎**（`paperstudio/editorial/pdf_metrics.py`：精确 `statistics.median`、缩写安全分句器、大小写敏感图注与罗马数字解析、严格同源裁切正文）测量了 **5 大纯净赛道 110 篇经 SHA-256 核验的顶级原论文**及 **43 篇洁净普通 arXiv 对照论文**（已剔除 2 篇跨学科异常对照样本），并在全部 14 项指标上计算非参数效应量 **Cliff's Delta ($\delta$)**、95% Bootstrap 置信区间、双侧 **Mann–Whitney U ($p_{\text{raw}}$)** 以及 **Holm–Bonferroni 多重检验校正 $p_{\text{adj}}$**：
+用同一套统一解析引擎（`paperstudio/editorial/pdf_metrics.py`）测量 134 篇核验经典与 43 篇洁净普通 arXiv 对照论文（计算 Cliff's Delta $\delta$、95% Bootstrap CI、双侧 Mann–Whitney U $p_{\text{raw}}$ 与 Holm–Bonferroni $p_{\text{adj}}$）：
 
 | 研究赛道 | 篇数 N | 正文页数中位数 | 引言词数 (IQR) | 图 1 位于 1–2 页比例 | 显式问句中位数 |
 |---|---:|---:|---:|---:|---:|
-| **全部核验经典 (`overall`)** | **110** | `11.0` | `449.0–798.5` | `45.5%` | `0` |
-| **自然科学与 AI4Science (`nature_science_ai4s`)** | **11** | `15.0` | `445.0–713.0` | `27.3%` | `0` |
-| **理论与基础 (`theory`)** | **23** | `14.0` | `481.5–906.0` | `17.4%` | `1` |
-| **架构与机制 (`architecture_mechanism`)** | **29** | `10.0` | `458.0–872.0` | `48.3%` | `0` |
-| **生成与视觉 (`generative_vision`)** | **23** | `10.0` | `435.0–751.5` | `78.3%` | `0` |
-| **LLM / RL / 实证 (`llm_rl_empirical`)** | **24** | `10.0` | `534.0–763.8` | `45.8%` | `0` |
+| **全部核验经典 (`overall`)** | **134** | `11` | `481.5–852.75` | `49.3%` | `0` |
+| **自然科学与 AI4Science (`nature_science_ai4s`)** | **20** *(含 6 篇 Nature PDF)* | `14.5` | `470.75–1007.5` | `50.0%` | `0` |
+| **理论与基础 (`theory`)** | **30** | `11.5` | `507.25–910` | `20.0%` | `1` |
+| **架构与机制 (`architecture_mechanism`)** | **30** | `10` | `463.5–874.25` | `50.0%` | `0` |
+| **生成与视觉 (`generative_vision`)** | **24** | `10` | `436.5–786.5` | `75.0%` | `0` |
+| **LLM / RL / 实证 (`llm_rl_empirical`)** | **30** | `11` | `561.25–784.75` | `56.7%` | `1` |
 
-> **诚实的统计审计结论（Schema 2.1 · 110 篇经典 vs. 43 篇洁净对照）：**
-> - **全部 14 项表层指标在 Holm–Bonferroni 多重检验校正后均未达到统计显著（0/14 显著，$p_{\text{adj}} \ge 0.2095$）。** 我们坦诚公开这一阴性结果：表层统计指标仅能作为**描述性安全先验**，绝不能当作僵化写作配额——真正决定论文上限的是上方 **7 条深层认知建构法则**。
-> - **探索性方向趋势（$|\delta| \ge 0.147$，未校正）：** 更低的转折套词堆砌（`1.46` vs `2.06` 次/千词，$\delta = -0.254$，95% CI `[-0.441, -0.055]`，$p_{\text{raw}}=0.015$，$p_{\text{adj}}=0.210$）、更凝练的引言占比（`10.39%` vs `13.54%`，$\delta = -0.234$，95% CI `[-0.434, -0.015]`，$p_{\text{raw}}=0.027$，$p_{\text{adj}}=0.355$）、更高的摘要定量结果比例（`29.9%` vs `14.6%`，$\delta = +0.153$，$p_{\text{raw}}=0.061$）、更高的句长节奏波动 CV（`0.583` vs `0.565`，$\delta = +0.198$）、更饱满的高分位图注（中位数 `40.0` vs `40.0`，$\delta = +0.192$）、引言首处张力落点相对靠后（`24.51%` vs `17.65%`，$\delta = +0.210$）、理论论文上尾略多的显式问句（中位 `0` vs `0`，$\delta = +0.149$，正值表示经典上尾略高而非更低）以及短句爆发占比（`19.30%` vs `17.09%`，$\delta = +0.148$）。
-> - **仅为常规基线先验（$|\delta| < 0.147$）：** `fig1_page`（$\delta = +0.015$）、`fig1_area_pct`（$\delta = +0.049$）、`defensive_phrase_per_1k_words`（$\delta = -0.079$）、`main_body_figures`（$\delta = +0.084$）、`max_visual_drought_pages`（$\delta = +0.096$）与 `long_sentence_pct`（$\delta = +0.136$）。
-> - **170 篇范例库透明分层：** `53` 篇人工精读双验核心经典（`curated_v4` / `dual_verified`）+ `57` 篇 SHA-256 原文核验扩展经典（`curated_v7_batch` / `sha_identity_verified`，共同构成 110 篇实证基准）+ `60` 篇历史归档记录（`legacy_v3_unreviewed`，含 15 篇阅读案例 + 45 篇获奖索引）。
-
-<p align="center">
-  <img src="./docs/assets/studio-cliffs-delta.png" alt="Schema 2.1 — 110 篇经典 vs 43 篇洁净普通对照 Cliff's Delta、95% CI 与 Holm-Bonferroni 校正表" width="96%" />
-  <br />
-  <sub><b>Schema 2.1 统计透明看板：</b>完整展示经典与对照组实测值、Cliff's Delta（95% 置信区间）、双侧 Mann–Whitney <code>p_raw</code> 与 Holm–Bonferroni <code>p_adj</code>，绝不把未通过多重检验校正的表层指标包装成铁律。</sub>
-</p>
+> **诚实的统计审计结论（Schema 2.2 · 134 篇经典 vs. 43 篇洁净对照）：**
+> - **全部 14 项表层指标在 Holm–Bonferroni 多重检验校正后均未达到统计显著（0/14 显著，$p_{\text{adj}} \ge 0.2499$）。** 我们坦诚公开这一实证结论：表层统计指标仅作**描述性先验参考**，绝不作为自动触发改写的硬配额。真正决定论文魅力上限的是 **7 条深层认知建构法则** 与 **10 个可组合推理算子（`OP01–OP10`）**。
+> - **未校正探索性趋势（$p_{\text{raw}} < 0.05$）：** 更少的转折套词堆砌（`1.56` vs `2.06` 次/千词，$\delta = -0.241$，$p_{\text{raw}}=0.0179$，$p_{\text{adj}}=0.2499$）、更饱满的自包含图注（`40.5` vs `40` 词，$\delta = +0.206$，$p_{\text{raw}}=0.0478$，$p_{\text{adj}}=0.5741$）以及理论/实证赛道上尾略多的显式问句（中位 `0` vs `0`，$\delta = +0.192$，$p_{\text{raw}}=0.0368$，$p_{\text{adj}}=0.4784$）。
+> - **真实多篇 Nature 正式刊物分层就绪：** `format_strata["nature_science_journal"]` 从 `n=1` 升至 **`n=6`**（`case_study_only=False`），正式形成独立期刊版式基线。
 
 ---
 
-## 3 篇全新未见跨领域真实 arXiv 论文端到端实测（v7.0 基线 → v7.1 硬加固）
+## 全新未见真实论文端到端验收（零语料重叠）
 
-我们在 **3 篇与 110 篇标准库零重叠的 2024–2025 arXiv 真实 LaTeX 论文**（覆盖纯理论、架构创新、AI for Science / PDE）上完整跑通了多文件导入、CrossRef/OpenAlex/arXiv 在线引用反查、Gate 1 `--skip` 代码级保护、Gate 2 升维与 Tectonic 1:1 双 PDF 实编、无损 `export --compile`、外部源码 `sync`、隔离 Gate 3 逐条打分，以及 **36 份严格隔离的双模型双向盲审（2 模型家族 × 3 对抗角色 × 正反序隔离上下文）**：
+### 1. v8.0 实测：2026 年 3 月全新未见 arXiv 论文 `U4`（`arXiv:2603.20987`）
 
-| 全新未见 arXiv 论文（零重叠） | 领域 / 规模 | 双边 Tectonic PDF 与 v7.0 定位命中* | 原始偏好统计 *(12 评，0/18 翻转)* | 严格一票否决后 *(Track 1 绝对严谨)* | 好奇心 Δ | 记忆点 Δ | 引言节奏 Δ | 公式图表 Δ | 连贯性 Δ | 克制声线 Δ | 科学保真 Δ *(100% 诚实)* |
-|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| **`arXiv:2510.21945`** *Generalization Bounds for Rank-Sparse Neural Networks* | 理论 (64 页, 12 文件) | `64 → 63 页` · `10/11` 命中 | **9 改后 / 3 平 / 0 原稿** | **5 改后 / 0 平 / 7 双方否决** | **`+1.73`** | **`+1.79`** | **`+1.59`** | **`+1.19`** | **`+1.35`** | **`+0.90`** | **`-0.12`** |
-| **`arXiv:2410.11842`** *MoH: Multi-Head Attention as Mixture-of-Head Attention* | 架构 (24 页, 9 图) | `24 → 23 页` · `19/19` 命中 | **11 改后 / 1 平 / 0 原稿** | **6 改后 / 0 平 / 6 双方否决** | **`+1.69`** | **`+1.66`** | **`+1.80`** | **`+1.87`** | **`+1.50`** | **`+2.55`** | **`+1.16`** |
-| **`arXiv:2507.23428`** *Merging Memory and Space: A State Space Neural Operator* | AI for Science (38 页, 11 图) | `38 → 39 页` · `12/12` 命中 | **9 改后 / 2 平 / 1 原稿** | **2 改后 / 1 原稿 / 9 双方否决** | **`+1.66`** | **`+1.72`** | **`+1.33`** | **`+1.31`** | **`+0.73`** | **`+1.16`** | **`-0.14`** |
-| **3 篇跨领域未见论文合计** | **36 评 / 18 对** | **41/42 总命中 (`11` 精确 / `30` 近似)** | **29 改后 / 6 平 / 1 原稿 (0/18 翻转)** | **13 改后 / 1 原稿 / 22 双方否决** *(Codex: 18/18 双方否决)* | **`+1.69`** | **`+1.72`** | **`+1.57`** | **`+1.46`** | **`+1.19`** | **`+1.54`** | **`+0.30` 均值** *(+1.16 / -0.12 / -0.14)* |
+我们在从未参与设计与标准库构建的 2026 年 3 月全新 arXiv LaTeX 论文 **`arXiv:2603.20987`**（*Interpreting the Synchronization Gap: The Hidden Mechanism Inside Diffusion Transformers*，397 节点、21 文件、8,644 词、39 页 Tectonic PDF、JHEP 导言区 `\abstract{...}`）上完整走通 v8.0 全流程：
 
-<sub>*v7.0 实测 41/42 定位中含 11/42 精确匹配与 30/42 近似回退；v7.1 已升级 `pdf_locator.py` 全文归一化锚定与数学符号/下标规范化，并在界面显式标识 `exact` / `approximate` / `unmatched`。</sub>
+- **Stage 1 考古真实捕获已发表原稿固有科学漏洞：** 摘要第 2 句与 §2.5 Prediction 4 宣称同步间隙“完全坍塌”，但 §4.1/§5 实测图像输出仍保留持续 $\Delta\tau \approx 39\text{--}41$ 步滞后；Prediction 3 在 $\gamma_{s,\ell}$ 未测量的情况下过度宣称“幅值”；第 319 行存在截断残句；开篇 170 词泛泛可解释性铺垫夹杂不准确线性回归因果断言；原稿多余 LaTeX 逗号（`H_{\ell},_0`、`V_{\ell,0},`）作为非侵入 `scientific_gap` 诚实报告。
+- **Stage 2 架构竞技场与独立共创台：** 对比 4 条完整路线（`R1_two_level_paradox_lift` 约束最优推荐 `9.16/10`，组合 `OP02+OP03+OP05+OP09`；`R2_inverse_rg_frame` `8.02/10`；`R0_original` `7.23/10`；`R3_aggressive_unified_overclaim` 因保真风险被直接淘汰），并生成 2 份 `PROPOSED_NOT_MEASURED` 独立共创实验提案（`DISC-01`、`DISC-02`）。
+- **多模态隔离 Gate 3 逐条核验：** **`11/11` `scientific_fidelity_pass=True`**、**`10/10` 实质修改均获 `strong_upgrade`**、均值 **`9.06 / 10`**（区间 `8.7–9.4`），并对渲染后的 `before_p005.png` 图 1 进行了直接视觉核验。
+- **物理隔离气隙双模型双向盲审**（`leakage_warnings: []`，Codex 正序 + Codex 反序 + Antigravity 正序 + Antigravity 反序）：
 
-<p align="center">
-  <img src="./docs/assets/studio-blind-eval-v71.png" alt="Paper Studio v7.1 三轨制双向盲审看板（完整披露双方否决与科学保真负向波动）" width="96%" />
-  <br />
-  <sub><b>v7.1 三轨制双向盲审看板（全新未见论文 <code>arXiv:2507.23428</code>）：</b>完整分开汇报 Track 1 绝对科学严谨度（原稿固有瑕疵触发的 <code>NEITHER</code> 双方否决）、Track 2 改稿增量保真度与 7 维均值变化，清晰标红 -0.14 科学保真退化及具体瑕疵来源。</sub>
-</p>
+| 盲审维度（2026 年 3 月全新未见 `U4` · 4 组气隙隔离试验） | 原稿均值 | v8.0 改后均值 | 净提升 (Δ) | 位置偏置 | 事实保真 |
+|---|---:|---:|---:|---:|---:|
+| **双向盲审偏好（Codex + Antigravity · 正反序）** | 0 / 4 | **4 / 4** | **100% 全票胜出** | **`0%`** | **`4 / 4` PASS** |
+| **科学理解清晰度** | `5.75` | **`8.50`** | **`+2.75`** | — | — |
+| **认知好奇心牵引力** | `5.00` | **`8.50`** | **`+3.50`** | — | — |
+| **公式动机与直觉建立** | `6.00` | **`9.00`** | **`+3.00`** | — | — |
+| **边界诚实度与范围精确性** | `4.25` | **`8.50`** | **`+4.25`** | — | — |
+| **午饭三句话复述记忆点** | `5.50` | **`8.75`** | **`+3.25`** | — | — |
 
-> **v7.1 针对实测暴露问题的硬核修复（已在 `U1b` 与 `U3` 实测通过）：**
-> - **为何 Track 1 出现 `22/36 NEITHER`（Codex 18/18 双方否决）：** 3 篇已发表 arXiv 原稿自身均存在固有瑕疵（`U1b` 证明草图 `rank(M_1) <= tau`、`U2` 路由器 `+1M` 参数却写“零新增参数”、`U3` 的 `p = 2.2 × 10^-15` 却总结为 `p < 10^-15` 及欧氏范数误写 `"squared norm"` 等），导致零容忍盲审将原稿与改稿双双否决。**v7.1 的三轨盲审 (`blind_lab.py` v2)** 在保留严格 Track 1 绝对否决的同时，新增 **Track 2 改稿增量保真度**以剥离原稿固有笔误与改稿新引入失真。
-> - **零失真流入门禁（`select_safe_pass_proposals` + `get_export_preflight`）：** 在 `U1b`（6 条 Gate 3 失真）与 `U3`（9 条 Gate 3 失真）上，v7.1 批量采纳与导出前检查已**100% 阻断全部 Gate 3 未通过修改**（`can_export=False`，0 条失真修改流入采纳集）。
-> - **确定性前置与合并后检测在 `U3` 真实命中：** **Stage 1.5** 确定性抓出 `U3` 内部统计自相矛盾（`p = 2.2 × 10^-15` vs `p < 10^-15`）；**Coherence v7.1** 自动标出 2 处 `sibling_figure_caption_asymmetry`（图 4 扩至 67 词而图 5–6 仍为 13 词）与 `dangling_anaphora`；**Guard v7.1** 拦下 `numbered_reference_change`（`Section 4 → Section 3`）、`number_removed`、`metric_relation_drift` 与 `%` 注释注入。
-> - *证据通道声明：* 模型盲审严格标记为 `model_simulation`，绝不替代真人 48–72 小时延迟记忆实测（支持通过 `paperstudio blind probe` 独立开展）。
+- **P1 实体化重解析与无损还原：** `H_C = bdb4b1b16362254f`、`reverse_ok = True`、39 页 Tectonic 1:1 双边 PDF（`10/10` 修改跨度双边精准定位）、`restore_export` 原稿逐字节还原与导入原文件 SHA-256 精确一致（`cf84acfd09eb38db`）。
+- **诚实工程披露：**
+  1. 确定性双向 `claim_audit` 对自然语言重写采取保守策略（无法纯符号形式证明时标记为 `UNVERIFIABLE`）。因此 `export_kind="auto"` 会坦诚导出带 `UNVERIFIED_DRAFT_WARNING.txt` 的 `draft` 包，而 `export_kind="verified"` 在未取得正式形式认证时强制阻断（绝不伪造通过）。
+  2. 所有模型盲审均严格标记为 `model_simulation`，绝不替代真人 48–72 小时延迟记忆实测（支持通过 `paperstudio blind probe` 开展）。
+
+### 2. 历史跨领域基线（v7.0 → v7.1 于 3 篇跨领域未见 arXiv 论文）
+
+前期已在 `arXiv:2510.21945`（纯理论，64 页）、`arXiv:2410.11842`（架构创新，24 页）与 `arXiv:2507.23428`（AI4Science，38 页）完成 36 份双模型双向盲审（原始偏好 `29 改后 / 6 平 / 1 原稿`、`0/18` 翻转、好奇心 `+1.69`、记忆点 `+1.72`、公式图表 `+1.46`），并据此推动了 v8.0 可逆结构编译器、实体化重解析与气隙隔离盲审台的全面落地。
 
 ---
 
-## 系统架构：Gate 1–4 人工审批闭环与免 Key 原生宿主模式
+## 系统架构：v8.0 大模型主导编译器与程序确定性治理
 
 ```mermaid
 flowchart LR
-    A["原始论文\n(.tex / .zip / .md / .pdf)"] --> B["Gate 1: 认知诊断\n7 条法则 + PaperEpistemicModel\n+ Stage 1.5 矛盾检测 & 引用反查"]
-    B --> C{"Gate 1 人工审批\nWeb 清单 / CLI --skip\n(代码强制保护跳过区间)"}
-    C -->|批准方案| D["Gate 2: 全文协同升维\n原子包 + Stage 5.5 缝合器\n+ 确定性主张守卫\n+ 1:1 Tectonic 双边 PDF"]
-    D --> E["Gate 3: 隔离逐条打分\n全新上下文（单 / 双 Harness）\n科学保真硬拦截 + 四维评分"]
-    E --> F["Gate 4: 可视化审阅与导出\n签核与导出前检\n无损 .tex + .diff + reverse.json\n+ review-bundle.zip + 外部同步"]
+    A["原始论文\n(.tex / .zip / .md / .pdf)"] --> B["Stage 1: 全稿深度考古\n全量公式、证明、原图\n+ Stage 1.5 矛盾检测 & 引用反查"]
+    B --> C["Stage 2: 全稿架构竞技场\n3-4 条路线（含 R0_original）\n+ 一次性原型 + 隔离科学共创台"]
+    C -->|作者选定路线| D["Stage 3: P0 可逆结构编译器\nOP01-OP10 + 612 匿名算子\n+ 原子协同包 + Stage 5.5 缝合"]
+    D --> E["Stage 4: P1 实体化重解析\n实编改后源码与 1:1 双 PDF\n7 分量指纹 H_C + 双向主张审计"]
+    E --> F["Stage 5: 多模态 Gate 3 与气隙盲审\n独立新会话直读原图 + 差异\n+ 诚实区分 verified / draft 导出"]
 ```
 
-- **原生宿主免 Key 模式：** 已在 Antigravity、Codex 或 Claude Code 中工作？直接用 `paperstudio packet <proj> --stage diagnose|optimize|score --out packet.json` 导出包含精确 LaTeX 章节号的确定性数据包，由当前宿主 Agent 直读原稿与原图完成分析，再通过 `ingest-plan` → `approve` → `ingest-proposals` → `ingest-scores` 无缝回灌。
-- **直连模型模式：** 支持纯离线确定性引擎（`--provider offline`）、本地 Ollama（`--provider ollama`）、本地 Codex CLI（`--provider codex_cli`）及 OpenAI 兼容 / Anthropic / Gemini 接口（均含隐私声明、按提供商隔离的密钥槽位与预算上限）。
+- **原生宿主免额外 API Key 模式：** 已在 Antigravity、Codex 或 Claude Code 中工作？用 `paperstudio packet <proj> --stage diagnose|optimize|score --out packet.json` 导出已注入 v8.0 推理算子与匿名经典策略的数据包，由当前宿主 Agent 直读原稿与原图完成深度分析，再通过 `ingest-plan` → `approve` → `ingest-proposals` → `ingest-scores` → `v8-materialize` 无缝回灌。
+- **直连模型模式：** 支持纯离线确定性引擎（`--provider offline`）、本地 Ollama（`--provider ollama`）、本地 Codex CLI（`--provider codex_cli`）及 OpenAI 兼容 / Anthropic / Gemini 接口（均含隐私声明与按提供商隔离的密钥槽位）。
 
 ---
 
@@ -138,14 +141,14 @@ flowchart LR
 git clone https://github.com/xiemonb666/The-Best-Paper.git
 cd The-Best-Paper
 
-# 基础安装（含完整 CLI、双语 Web 工作台、离线确定性诊断、无损 LaTeX/MD 回写器）
-# 同时支持常规 wheel 安装（pip install .）与开发模式（pip install -e .）
+# 基础安装（含完整 CLI、双语 Web 工作台、v8.0 结构编译器、无损 LaTeX/MD 回写器）
+# 同时经独立 wheel 安装（pip install .）与开发模式（pip install -e .）验证
 pip install .
 
 # 可选扩展：启用 1:1 PDF 渲染与 PyMuPDF 视觉布局指标（AGPL-3.0 可选依赖）
 pip install ".[pdf]"
 
-# 检查本机 Python、PyMuPDF、LaTeX 编译器（tectonic/pdflatex/latexmk）、Schema 2.1 标准与前端包
+# 检查本机 Python、PyMuPDF、LaTeX 编译器（tectonic/pdflatex/latexmk）、Schema 2.2 标准与前端包
 paperstudio doctor
 ```
 
@@ -162,15 +165,16 @@ paperstudio diagnose ./mini.paperproject --provider offline
 paperstudio bundle ./mini.paperproject --kind diagnosis --out ./mini_diagnosis.zip
 paperstudio approve ./mini.paperproject --all
 
-# 4. Gate 2：运行离线分析并安全批量采纳通过守卫的有效修改
+# 4. Gate 2 & P1 实体化重解析：运行离线分析、采纳安全修改并计算 H_C 实体化状态
 paperstudio analyze ./mini.paperproject --provider offline
 paperstudio batch-decide ./mini.paperproject --accept-pass
+paperstudio v8-materialize ./mini.paperproject --mode accepted
 
 # 5. 启动双语可视化 Web 工作台（支持 EN / 中文 与 纸张 / 暖纸 / 暗色主题）
 paperstudio studio ./mini.paperproject
 
-# 6. 无损回写导出 .tex + changes.diff + reverse.json + 离线 HTML 报告并验证编译
-paperstudio export ./mini.paperproject ./mini_export --compile
+# 6. 无损回写导出 .tex + changes.diff + reverse.json + 离线 HTML 报告（支持 auto / verified / draft）
+paperstudio export ./mini.paperproject ./mini_export --export-kind auto --compile
 ```
 
 ### 3. 原生宿主免额外 API Key 深度改稿（Antigravity / Codex / Claude Code）
@@ -179,17 +183,18 @@ paperstudio export ./mini.paperproject ./mini_export --compile
 paperstudio open ./my_paper/main.tex --project ./my_paper.paperproject
 paperstudio citations ./my_paper.paperproject --online
 paperstudio packet ./my_paper.paperproject --stage diagnose --out ./gate1_packet.json
-# -> 当前宿主 Agent 直接阅读数据包与原图，输出 gate1_plan.json
+# -> 宿主 Agent 完成 Stage 1 深度考古、多路线架构竞技场与独立科学共创提案
 paperstudio ingest-plan ./my_paper.paperproject ./gate1_plan.json
 paperstudio approve ./my_paper.paperproject --skip ISS-12
 paperstudio packet ./my_paper.paperproject --stage optimize --out ./gate2_packet.json
-# -> 宿主 Agent 输出 gate2_proposals.json（被跳过的区间由代码强制禁止触碰）
+# -> 宿主 Agent 按作者授权路线全稿升维（被跳过的区间由代码强制保护）
 paperstudio ingest-proposals ./my_paper.paperproject ./gate2_proposals.json
-paperstudio compile-pdf ./my_paper.paperproject --mode preview
+paperstudio v8-materialize ./my_paper.paperproject --mode preview --compile
 paperstudio packet ./my_paper.paperproject --stage score --out ./gate3_packet.json
-# -> 新开隔离上下文（或对端 Harness）盲评每一条修改 -> gate3_scores.json
+# -> 新开隔离上下文（或对端 Harness）直读渲染图与差异盲评每条修改 -> gate3_scores.json
 paperstudio ingest-scores ./my_paper.paperproject ./gate3_scores.json
 paperstudio batch-decide ./my_paper.paperproject --accept-pass
+paperstudio v8-materialize ./my_paper.paperproject --mode accepted --compile
 paperstudio bundle ./my_paper.paperproject --kind review --out ./review_bundle.zip
 paperstudio studio ./my_paper.paperproject
 ```
@@ -198,11 +203,14 @@ paperstudio studio ./my_paper.paperproject
 
 ## 项目目录与工程质量
 
-- **核心引擎（`paperstudio/`）：** `models.py`（v7.1 认知模型 / 原子包 / 签核结构）、`resources.py`（源码与非编辑 wheel 双形态资源定位）、`ingest/`（多文件 LaTeX/MD/PDF 与归一化句级坐标定位）、`guard/`（确定性科学守卫 + 从句级指标绑定 + 整稿与语法守卫）、`citation/`（CrossRef/OpenAlex/arXiv 防幻觉核查）、`patch/`（字节级无损回写、Tectonic/LaTeX 编译与逆向还原）、`storage/`（SQLite WAL 事务撤销/重做 + 外部源码 `sync`）、`editorial/`（7 阶段流水线 + Stage 1.5 矛盾检测、统一 `pdf_metrics.py`、v7.1 全稿连贯审计、Schema 2.1 实证对标）、`corpus/`（170 篇分层范例库 + Schema 2.1 标准）、`eval/`（11 项盲读实验 + 三轨双向盲审）、`server/`（安全加固 FastAPI 离线服务，含 ZIP 路径穿越/符号链接拦截与 `signoff-preflight`）、`cli.py`（30 条经自动化测试校验的子命令）。
-- **双语 Web 工作台（`frontend/`）：** React + TypeScript + Vitest（`16/16` 单测）+ 本地打包 KaTeX / Inter / JetBrains Mono（零外链 CDN），EN/中文一键切换（英文界面零中文残留）、纸张 / 暖纸 / 暗色 WCAG 对比度主题、滚动虚拟化 1:1 双边 PDF 画布、不遮挡底端锚定悬浮差异卡、括号平衡 `MathText`、BibTeX 重音解码、弹窗焦点陷阱、Gate 1 审批清单、签核与导出前检及三轨盲审哑铃图。
-- **Agent Skill（`skill/paper-studio/SKILL.md`）：** 英文优先标准规范，全部 CLI 命令经自动化测试与 Typer 注册表核对（`paperstudio package-skill` 在源码与独立 wheel 环境下均可一键打出含 SHA-256 清单的自包含 ZIP）。
-- **实测验证：** `965` 项后端 pytest + `16` 项前端 Vitest（共 `981` 项自动化测试全部通过），`ruff check` 0 告警，独立非编辑态 `.whl` 洁净环境安装与仓库外 CLI 全链路验证通过，`1280×800` / `1440×900` 双语三主题真机浏览器多视口测试 0 控制台报错、0 网络失败。
+- **核心引擎（`paperstudio/`）：**
+  - **`v8/`**：`fingerprint.py`（7 分量候选指纹 $H_C$）、`compiler.py`（可逆结构 AST 编译器 `ExpositionPlan`，支持跨节重排/合并/拆分与字节级无损还原）、`materialize.py`（P1 改后源码实体化重解析、双向主张审计、`BlockAlignmentEdge` 溯源与 `ReleaseCertificate`）、`convergence.py`（多 Harness 收敛协调器）。
+  - **`corpus/`**：**194 篇精选范例库**（`134` 篇双模型四遍精读经典 + `15` 篇历史阅读 + `45` 篇历史理论）、`work_editions.json`（134 作品版本注册表）、`deep_craft_dossiers_v8.json`（134 份五层深度工艺档案）、`transferable_operators_v8.json`（**612** 条去名化障碍索引算子）与 Schema `2.2` `best_paper_empirical_laws.json`（`134` 经典 vs. `43` 洁净对照、含 `6` 篇正式 *Nature* PDF）。
+  - **`ingest/`、`guard/`、`citation/`、`patch/`、`storage/`、`editorial/`、`eval/`、`server/`、`cli.py`（31 条子命令）：** 支持 JHEP 导言区 `\abstract{...}` 与多文件 LaTeX/MD/PDF 解析、确定性主张守卫 + Stage 1.5 矛盾检测、CrossRef/OpenAlex/arXiv 引用核查、字节级无损回写与 Tectonic/LaTeX 编译、SQLite WAL 事务撤销栈、物理隔离气隙盲审实验室、安全加固 FastAPI 服务与 wheel 兼容资源加载器。
+- **双语 Web 工作台（`frontend/`）：** React + TypeScript + Vitest（`18/18` 单测）+ 本地打包 KaTeX / Inter / JetBrains Mono（零外链 CDN），EN/中文一键切换、纸张 / 暖纸 / 暗色 WCAG 主题、`V8TournamentPanel`（多路线竞技场 + 一次性原型 + `PROPOSED_NOT_MEASURED` 科学共创 + 多对多双边页码跳转溯源 + 发布签章）、滚动虚拟化 1:1 双边 PDF 画布与三轨盲审看板。
+- **Agent Skill（`skill/paper-studio/SKILL.md`）：** v8.0 英文优先标准规范，全部 CLI 命令经自动化测试与 Typer 注册表核对（`paperstudio package-skill` 在源码与独立 wheel 下均可打出含 SHA-256 清单的自包含 ZIP）。
+- **实测验证：** `1,070` 项后端 pytest（含 **14/14 项 v8.0 反事实认证测试**）+ `18` 项前端 Vitest（共 `1,088` 项自动化测试全部通过），`ruff check` 0 告警，独立非编辑态 `.whl` 洁净环境安装与仓库外 CLI 全链路验证通过，`1440×900` EN 纸张与 `1280×800` 中文暗色真机浏览器多视口测试 0 控制台报错、0 网络失败。
 
 ## 开源许可与致谢
 
-本项目基于 [MIT License](./LICENSE) 开源。实证标准库仅保存公开论文元数据、来源链接与 SHA-256 哈希，仓库中**绝不**分发任何第三方受版权保护 PDF。可选的 PyMuPDF 渲染支持（`pip install ".[pdf]"`）采用独立的 AGPL-3.0 协议，仅在用户主动启用时安装。
+本项目基于 [MIT License](./LICENSE) 开源。实证标准库仅保存公开论文元数据、来源链接与 SHA-256 哈希，仓库中**绝不**分发任何第三方受版权保护 PDF。可选的 PyMuPDF 渲染支持（`pip install ".[pdf]"`)采用独立的 AGPL-3.0 协议，仅在用户主动启用时安装。

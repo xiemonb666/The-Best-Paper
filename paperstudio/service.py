@@ -19,17 +19,21 @@ from .ingest import SourceMap, ingest
 from .ingest.pdf_locator import confidence_tier, locate_many_on_pdf, render_pdf_pages
 from .models import (
     Anchor, AuthorSignOff, Claim, DecisionEvent, Dependency, ExportResult, MergedView, PatchOp,
-    Project, ProjectState, Proposal, ReadingStatus, ValidationCheck, ValidationReport,
+    Project, ProjectState, Proposal, ReadingStatus, ReleaseCertificate, ValidationCheck, ValidationReport,
 )
 from .patch import PatchError, PatchResult, apply_patches, render_merged_preview
 from .patch.engine import effective_ops, validate_span
 from .patch.export import _check_links as _check_artifact_path
+from .patch.export import _destination, _pdf_path, _publish, _write
 from .patch.export import compile_latex_to_pdf, export_files, restore_export, validated_source_paths
 from .patch.preview import project_merged_view
 from .storage import ProjectStore, VersionConflict
 
 if TYPE_CHECKING:
+    from .models import ExpositionPlan
     from .providers import Budget, ProviderGateway
+    from .v8.compiler import CompiledPlanResult
+    from .v8.materialize import MaterializedRevision
 
 Mode = Literal["accepted", "preview"]
 SharedPolicy = Literal["reject", "all_occurrences"]
@@ -99,6 +103,66 @@ def _gate3_statuses(state: ProjectState, report: dict[str, Any] | None) -> dict[
         elif True in votes:
             statuses[p.id] = "pass"
     return statuses
+
+
+def _release_failure(state: ProjectState, revision: MaterializedRevision,
+                     cert: ReleaseCertificate | None, report: dict[str, Any] | None) -> str:
+    from .v8.fingerprint import verify_attestation
+
+    if cert is None:
+        return "missing_release_certificate"
+    ok, reason = verify_attestation(cert, revision.fingerprint)
+    if not ok:
+        return reason
+    if not revision.claim_audit.certified:
+        return "claim_audit_uncertified"
+    if revision.compiler_status not in {"compiled", "not_requested"}:
+        return "rendering_unverified"
+
+    # Never let a supplied report hide a recorded failure. The certificate
+    # carries the candidate-wide verdict even without a legacy per-edit file.
+    reports = [] if report is None else [report]
+    path = Path(state.project.project_dir) / "artifacts" / "analysis" / "per_edit_scores.json"
+    accepted = {p.id for p in state.proposals if p.status in {"accept", "custom"}}
+    try:
+        _check_artifact_path(path)
+        if path.exists():
+            reports.append(json.loads(path.read_text(encoding="utf-8")))
+        for data in reports:
+            if not isinstance(data, dict):
+                return "invalid_gate3_report"
+            if (data.get("candidate_hash") not in (None, revision.fingerprint.candidate_hash)
+                    or data.get("stale") or data.get("gate3_stale_count") or data.get("gate3_stale")
+                    or accepted.intersection(data.get("stale_proposal_ids") or ())):
+                return "gate3_stale"
+            if data.get("gate3_fail_count") or data.get("gate3_fail"):
+                return "gate3_failed"
+            if data.get("cached") or data.get("status") == "cached":
+                return "cached_gate3_judgment"
+            # A per-edit record may itself be bound to a candidate, or carry
+            # a failed harness vote even if its aggregate is marked as passing.
+            rows = data.get("by_proposal_id", {})
+            if not isinstance(rows, dict):
+                return "invalid_gate3_report"
+            selected_rows = [v for k, v in rows.items() if k in accepted]
+            selected_rows.extend(r for r in data.get("edits", []) if r["proposal_id"] in accepted)
+            for row in selected_rows:
+                if not isinstance(row, dict):
+                    return "invalid_gate3_report"
+                if row.get("candidate_hash") not in (None, revision.fingerprint.candidate_hash):
+                    return "gate3_stale"
+                for vote in (row, *row.get("scores_by_harness", {}).values()):
+                    if (vote.get("status") == "cached" or vote.get("cached") or vote.get("stale")
+                            or vote.get("evidence_status") == "unverifiable"
+                            or any(vote[k] is not True for k in ("scientific_fidelity_pass",
+                                                                "scientific_fidelity_pass_all") if k in vote)):
+                        return "gate3_failed_or_stale"
+            statuses = _gate3_statuses(state, data)
+            if any(statuses.get(pid) in ("fail", "stale") for pid in accepted):
+                return "gate3_failed_or_stale"
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return "invalid_gate3_report"
+    return ""
 
 
 def _overlaps(proposals: Iterable[Proposal]) -> set[str]:
@@ -1329,19 +1393,108 @@ class PaperStudioService:
         report, _ = _evaluate(state, self._originals(state), mode=mode, shared_policy=shared_policy)
         return report
 
+    def materialize_and_reingest(
+        self, project_id: str, *, mode: Mode = "accepted", compile_pdf: bool = False,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None, shared_policy: SharedPolicy = "reject",
+    ) -> MaterializedRevision:
+        from .v8.materialize import materialize_and_reingest
+
+        return materialize_and_reingest(self, project_id, mode=mode, compile_pdf=compile_pdf,
+                                       expected_plan=expected_plan, shared_policy=shared_policy)
+
     def export_project(
         self, project_id: str, output_dir: str | Path, *, compile_tex: bool = False,
         shared_policy: SharedPolicy = "reject", expected_version: int | None = None,
+        export_kind: Literal["auto", "verified", "draft"] = "auto",
+        release_certificate: ReleaseCertificate | None = None,
+        gate3_report: dict[str, Any] | None = None,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None,
     ) -> ExportResult:
         """Publish only the exact revision validated here, never a pending preview."""
+        from .v8.materialize import _materialize_snapshot, _reviewed_pdf
+
+        if export_kind not in {"auto", "verified", "draft"}:
+            raise ValueError("Expected auto, verified or draft")
         state = self._current(project_id, expected_version)
         originals = self._originals(state)
         validation, result = _evaluate(state, originals, shared_policy=shared_policy, compute_reverse=True)
         if result is None or validation.status == "BLOCK":
             return ExportResult(success=False, output_dir=str(output_dir), validation=validation)
-        output = export_files(state, originals, result, output_dir,
-                              validation=validation, compile_tex=compile_tex)
-        output.warnings.extend(state.warnings)
-        return output
+        reviewed_pdf = None
+        if compile_tex and release_certificate and export_kind != "draft":
+            try:
+                reviewed_pdf = _reviewed_pdf(self, state, shared_policy, release_certificate.candidate_hash)
+            except (ValueError, OSError):
+                reviewed_pdf = None
+            if reviewed_pdf is None:
+                if export_kind == "verified":
+                    failure = _blocked(PatchError("release_refused", "missing_or_stale_reviewed_pdf"))
+                    return ExportResult(success=False, output_dir=str(output_dir),
+                                        validation=_combine([validation, failure]))
+                release_certificate = None
+        revision = _materialize_snapshot(state, originals, result, validation, mode="accepted",
+                                         shared_policy=shared_policy, compile_pdf=compile_tex,
+                                         reviewed_pdf=reviewed_pdf, expected_plan=expected_plan)
+        if (reviewed_pdf is not None and export_kind == "auto"
+                and release_certificate.candidate_hash != revision.fingerprint.candidate_hash):
+            # An automatic fallback must not pair new draft sources with a
+            # reviewed rendering belonging to a different acceptance subset.
+            revision = _materialize_snapshot(state, originals, result, validation, mode="accepted",
+                                             shared_policy=shared_policy, compile_pdf=True,
+                                             expected_plan=expected_plan)
+        validation = revision.validation
+        digest = revision.fingerprint.candidate_hash
+        reason = _release_failure(state, revision, release_certificate, gate3_report)
+        if validation.status == "BLOCK" or (export_kind == "verified" and reason):
+            if validation.status != "BLOCK":
+                validation = _combine([validation, _blocked(PatchError("release_refused", reason))])
+            return ExportResult(success=False, output_dir=str(output_dir), validation=validation,
+                                candidate_hash=digest, compiler_status=revision.compiler_status,
+                                compiler_log=revision.compiler_log)
+        draft = export_kind == "draft" or bool(reason)
+        kind = "draft" if draft else "verified"
+        manifest = {
+            "export_kind": kind, "candidate_hash": digest, "unverified_draft": draft,
+            "fingerprint": revision.fingerprint.model_dump(), "guard_status": validation.status,
+            "claim_audit_certified": revision.claim_audit.certified,
+            "certificate": None if draft else release_certificate.model_dump(mode="json"),
+        }
+        reserved = {"release_manifest.json", "unverified_draft_warning.txt"}
+        if any(f.path.split("/")[0].casefold() in reserved for f in state.files):
+            raise ValueError("Manuscript overlaps reserved release metadata paths")
+        # Never compile a second PDF after checking the attestation. Even build
+        # timestamps can change its hash. Publish the warning and source together.
+        target = _destination(output_dir)
+        with TemporaryDirectory(dir=target.parent) as temp:
+            tree = Path(temp) / "release"
+            output = export_files(state, originals, result, tree, validation=validation)
+            output.output_dir = str(target)
+            if not output.success:
+                return output
+            output.export_kind, output.candidate_hash = kind, digest
+            output.diff_path, output.reverse_path = str(target / "changes.diff"), str(target / "reverse.json")
+            output.compiler_status, output.compiler_log = revision.compiler_status, revision.compiler_log
+            output.warnings.extend(w for w in [*state.warnings, *revision.warnings] if w not in output.warnings)
+            if revision.compiled_pdf is not None:
+                rel = _pdf_path(Path(state.project.entrypoint), (Path(f.path) for f in state.files))
+                _write(tree / rel, revision.compiled_pdf)
+                if sha256((tree / rel).read_bytes()).hexdigest() != revision.compiled_pdf_sha256:
+                    raise OSError("Staged PDF differs from the evaluated artifact")
+                output.compiled_pdf_path = str(target / rel)
+                output.compiled_pdf_sha256 = revision.compiled_pdf_sha256
+            if draft:
+                warning = "UNVERIFIED DRAFT. This manuscript has no verified release clearance."
+                if reason:
+                    warning += f" Reason: {reason}"
+                _write(tree / "UNVERIFIED_DRAFT_WARNING.txt", (warning + "\n").encode())
+                output.warnings.append(warning)
+            _write(tree / "release_manifest.json", json.dumps(manifest, indent=2).encode())
+            with self._lock:
+                self._current(project_id, state.project.version)
+                if not draft and compile_tex and _reviewed_pdf(self, state, shared_policy, digest) != reviewed_pdf:
+                    failure = _blocked(PatchError("release_refused", "reviewed_pdf_changed"))
+                    return ExportResult(success=False, output_dir=str(target), validation=failure)
+                _publish(tree, target)
+            return output
 
     restore_export = staticmethod(restore_export)

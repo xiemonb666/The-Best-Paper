@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
+import { V8TournamentPanel } from './components/V8TournamentPanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -201,6 +202,7 @@ export default function App() {
   const [compileMode, setCompileMode] = useState<'preview' | 'accepted'>('preview');
   const [compilingPdf, setCompilingPdf] = useState<boolean>(false);
   const [selectedPid, setSelectedPid] = useState<string | null>(null);
+  const [jumpTargetPage, setJumpTargetPage] = useState<{ origPage: number; revPage: number; seq: number } | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [rightMode, setRightMode] = useState<'preview' | 'accepted'>('preview');
   const [compareMode, setCompareMode] = useState<'diff' | 'clean' | 'raw'>('diff');
@@ -2937,7 +2939,7 @@ export default function App() {
                   <Upload size={14} /> {L('Import Manuscript', '导入论文')}
                 </button>
                 <button className="btn" onClick={() => setTab('corpus')}>
-                  <BookOpen size={14} /> {L('Browse 170-Paper Exemplar Library', '浏览 170 篇精选范例库')}
+                  <BookOpen size={14} /> {L('Browse 194-Paper Exemplar Library', '浏览 194 篇精选范例库')}
                 </button>
               </div>
             </div>
@@ -2962,6 +2964,7 @@ export default function App() {
               renderedCompileMode={renderedCompileMode}
               activeDimFilter={activeDimFilter}
               onChangeDimFilter={setActiveDimFilter}
+              jumpTargetPage={jumpTargetPage}
               onVisiblePageChange={(left, right) => {
                 visiblePagesRef.current = { left, right };
               }}
@@ -3466,6 +3469,45 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            {(payload.v8_tournament ||
+              payload.v8_discovery_workbench ||
+              (payload.v8_alignment_edges && payload.v8_alignment_edges.length > 0) ||
+              payload.v8_release_certificate) && (
+              <V8TournamentPanel
+                routes={
+                  payload.v8_tournament?.routes && payload.v8_tournament.routes.length > 0
+                    ? payload.v8_tournament.routes
+                    : [
+                        ...(payload.v8_tournament?.admissible_routes ?? []),
+                        ...(payload.v8_tournament?.eliminated_routes ?? []),
+                      ]
+                }
+                recommendedRouteId={payload.v8_tournament?.recommended_route_id}
+                selectedRouteId={payload.v8_tournament?.selected_route_id}
+                onSelectRoute={async (routeId) => {
+                  if (!activeId) return;
+                  const resp = await fetch(`/api/projects/${activeId}/v8/tournament/select`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ route_id: routeId }),
+                  });
+                  if (resp.ok) {
+                    await refreshActive(activeId);
+                    notify(L(`Authorized route ${routeId}`, `已授权架构路线 ${routeId}`));
+                  }
+                }}
+                discoveryBlueprints={payload.v8_discovery_workbench?.blueprints ?? []}
+                alignmentEdges={payload.v8_alignment_edges ?? []}
+                releaseCertificate={payload.v8_release_certificate ?? null}
+                onJumpToPage={(origPage, revPage) => {
+                  const lp = origPage ?? revPage ?? 1;
+                  const rp = revPage ?? origPage ?? lp;
+                  setLayoutMode('dual_pdf');
+                  setTab('workbench');
+                  setJumpTargetPage({ origPage: lp, revPage: rp, seq: Date.now() });
+                }}
+              />
+            )}
             {payload.best_paper_audit && (
               <BestPaperCuriosityLab
                 audit={payload.best_paper_audit}
@@ -3661,15 +3703,14 @@ export default function App() {
                 <input
                   type="text"
                   style={{ flex: 1, minWidth: 220, padding: '7px 11px', borderRadius: 7, border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--ink)' }}
-                  placeholder={L('Search 170 primary-source exemplars (e.g., formula motivation, counterexample, FlashAttention, 2026)…', '检索 170 篇精选原论文库（例：公式动机、反例、FlashAttention、2026…）')}
+                  placeholder={L('Search 194 primary-source exemplars (e.g., formula motivation, counterexample, FlashAttention, 2026)…', '检索 194 篇精选原论文库（例：公式动机、反例、FlashAttention、2026…）')}
                   value={corpusQuery}
                   onChange={(e) => setCorpusQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && loadCorpus()}
                 />
                 <select className="project-select" value={corpusTier} onChange={(e) => setCorpusTier(e.target.value)}>
                   <option value="">{L('All Tiers', '全部分层')}</option>
-                  <option value="curated_v4">{L('Dual-Verified Close Reads (53)', 'v4 双审原论文精读 (53)')}</option>
-                  <option value="curated_v7_batch">{L('SHA-Verified Extended Classics (57)', 'v7 扩展经典原稿 (57)')}</option>
+                  <option value="curated_v4">{L('Dual-Verified 4-Pass Classics (134)', '双模型四遍精读经典 (134)')}</option>
                   <option value="legacy_v3_reading">{L('v3 Reading Classics (15)', 'v3 经典精读 (15)')}</option>
                   <option value="legacy_v3_award">{L('v3 Theory Cases (45)', 'v3 理论库 (45)')}</option>
                 </select>
@@ -3813,7 +3854,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v7.1</span>
+          <span>Paper Studio v8.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

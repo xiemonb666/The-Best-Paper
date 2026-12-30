@@ -52,11 +52,11 @@ related_work_share_pct method_theory_share_pct experiments_results_share_pct dis
 
 
 def test_snapshot_is_finite_and_matches_pinned_catalogs():
-    assert SNAP["schema_version"] == "2.1"
+    assert SNAP["schema_version"] == "2.2"
     assert SNAP["control_group"]["sample_n"] == 43
     assert set(SNAP["control_group"].get("excluded_ids", {})) == {"CTRL16", "CTRL53"}
     assert "discriminative_power" in SNAP and "intro_share_pct" in SNAP["discriminative_power"]
-    # Hard v7.1 cross-table parity: EVERY metric in discriminative_power MUST match groups["overall"]["metrics"]!
+    # Hard cross-table parity: EVERY metric in discriminative_power MUST match groups["overall"]["metrics"]!
     for mk, row in SNAP["discriminative_power"].items():
         g_m = GROUPS["overall"]["metrics"].get(mk)
         assert g_m is not None, f"Missing overall metric {mk}"
@@ -64,7 +64,8 @@ def test_snapshot_is_finite_and_matches_pinned_catalogs():
         assert g_m["median"] == pytest.approx(row["classic_median"], abs=1e-3), f"median drift on {mk}"
         assert "p_raw" in row and "p_adjusted" in row and len(row["cliffs_delta_ci95"]) == 2
         assert 0.0 <= row["p_raw"] <= row["p_adjusted"] <= 1.0
-    assert SNAP["format_strata"]["nature_science_journal"]["case_study_only"] is True
+    assert SNAP["format_strata"]["nature_science_journal"]["n"] == 6
+    assert SNAP["format_strata"]["nature_science_journal"]["case_study_only"] is False
     assert set(SNAP["format_strata"]) == {
         "conference_8_12p",
         "nature_science_journal",
@@ -87,9 +88,9 @@ def test_snapshot_is_finite_and_matches_pinned_catalogs():
                 rejected.add(rec["id"])
     assert len(rejected) == 19
     assert set(PROV["excluded_non_curated_ids"]) == rejected
-    assert len(PAPERS) == len(MANIFEST) == PROV["total_pdfs_measured"] == 110
+    assert len(PAPERS) == len(MANIFEST) == PROV["total_pdfs_measured"] == 134
     assert not PROV["unavailable_pdfs"]
-    assert len({m["sha256"] for m in MANIFEST}) == 110
+    assert len({m["sha256"] for m in MANIFEST}) == 134
     assert approved.keys() == PAPERS.keys() == {m["id"] for m in MANIFEST}
     assert rejected.isdisjoint(PAPERS)
     for m in MANIFEST:
@@ -433,8 +434,8 @@ def test_replay_real_source_measurements():
     pytest.importorskip("pymupdf")
     from scripts.build_empirical_standard_v7 import measure_unified_pdf_record
 
-    # Replay a representative subset across all 5 tracks through the unified pdf_metrics engine
-    for pid in ("C01", "M01", "N24", "L01"):
+    # Replay a representative subset across all 5 tracks (including new v8 classics) through unified pdf_metrics
+    for pid in ("C01", "M01", "N24", "L01", "A04", "S01"):
         m = next(x for x in MANIFEST if x["id"] == pid)
         path = CACHE / m["cache_path"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == m["sha256"]
@@ -444,11 +445,11 @@ def test_replay_real_source_measurements():
 
 
 TRACKS = {
-    "theory": 23,
-    "architecture_mechanism": 29,
-    "generative_vision": 23,
-    "llm_rl_empirical": 24,
-    "nature_science_ai4s": 11,
+    "theory": 30,
+    "architecture_mechanism": 30,
+    "generative_vision": 24,
+    "llm_rl_empirical": 30,
+    "nature_science_ai4s": 20,
 }
 
 

@@ -833,8 +833,8 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({
             <div className="bpl-kicker">
               <TrendingUp size={13} />{' '}
               {isEn
-                ? `Unified PyMuPDF Empirical Priors · ${audit.overall_sample_n || 110} Classics${audit.control_group?.sample_n ? ` vs ${audit.control_group.sample_n} Ordinary Controls` : ''}`
-                : `统一口径实测统计参考 · ${audit.overall_sample_n || 110} 篇经典原论文 PDF${audit.control_group?.sample_n ? ` vs ${audit.control_group.sample_n} 篇普通对照稿` : ''}`}
+                ? `Unified PyMuPDF Empirical Priors · ${audit.overall_sample_n || 134} Classics${audit.control_group?.sample_n ? ` vs ${audit.control_group.sample_n} Ordinary Controls` : ''}`
+                : `统一口径实测统计参考 · ${audit.overall_sample_n || 134} 篇经典原论文 PDF${audit.control_group?.sample_n ? ` vs ${audit.control_group.sample_n} 篇普通对照稿` : ''}`}
             </div>
             <h2 className="bpl-title">
               {isEn

@@ -16,10 +16,14 @@ import hashlib
 import json
 import random
 import re
+import tempfile
+from collections import defaultdict
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
@@ -134,6 +138,7 @@ class ProbeBundle(BaseModel):
     created_at: str
     target_node_id: str | None = None
     probes: dict[str, str] = Field(default_factory=dict)
+    trial_dirs: dict[str, str] = Field(default_factory=dict)
     private_key: dict[str, Any] = Field(default_factory=dict)
     rubric: list[dict[str, Any]] = Field(default_factory=lambda: ELEVEN_POINT_RUBRIC)
     warnings: list[str] = Field(default_factory=list)
@@ -152,6 +157,97 @@ class ReaderRecord(BaseModel):
     follow_up_question: str = ""
     recorded_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     delay_hours: float | None = None
+
+
+def cleanup_blind_trial(trial_dir: str | Path) -> None:
+    """Release one staged trial after collection. Never recursively remove a supplied path."""
+    path = Path(trial_dir).absolute()
+    if (path.resolve() != path or path.parent.parent != Path(tempfile.gettempdir()).resolve()
+            or not re.fullmatch(r"paperstudio-blind-[a-z0-9_]+", path.parent.name)
+            or not re.fullmatch(r"trial_[0-9a-f]{32}", path.name)):
+        raise ValueError("Not a standalone blind trial")
+    if path.exists():
+        for file in path.iterdir():
+            file.unlink()
+        path.rmdir()
+    if path.parent.exists():
+        path.parent.rmdir()
+
+
+def _stage_trials(
+    materials: dict[str, dict[str, str]], private_dir: Path, **metadata: Any,
+) -> dict[str, str]:
+    """Publish one fresh temporary root per trial. Only distribute the leaf directory.
+
+    Keep paths in the moderator's archive for cleanup across CLI invocations.
+    Readers with filesystem tools must be sandboxed to the leaf by their runner.
+    """
+    private_dir.mkdir(parents=True, exist_ok=True)
+    trial_dirs: dict[str, str] = {}
+    with ExitStack() as rollback:
+        for label, files in materials.items():
+            root = Path(tempfile.mkdtemp(prefix="paperstudio-blind-")).resolve()
+            trial = root / f"trial_{uuid4().hex}"
+            rollback.callback(cleanup_blind_trial, trial)
+            trial.mkdir(mode=0o700)
+            for name, content in files.items():
+                if Path(name).name != name or name in {"", ".", ".."}:
+                    raise ValueError("Invalid trial filename")
+                (trial / name).write_bytes(content.encode("utf-8"))
+            trial_dirs[label] = str(trial)
+        manifest = private_dir / f"trials_{uuid4().hex}.json"
+        manifest.write_text(json.dumps({"trial_dirs": trial_dirs, **metadata}, indent=2), encoding="utf-8")
+        rollback.pop_all()
+    return trial_dirs
+
+
+_READER_EVENTS = {
+    "pre_reveal": "Predict the next result, explain your expectation and name an assumption it requires.",
+    "post_reveal": "Explain the result and the evidence that confirmed or changed your prediction.",
+    "held_out_transfer": "Apply the principle to this new case. Which step transfers and which could fail?",
+    "boundary_retention": "From memory, state the necessary conditions and give one case outside their scope.",
+    "unaided_lunch_retelling": "Without notes, tell a colleague the finding, mechanism and limit in three sentences.",
+    "counterfactual_discrimination": "Which explanation predicts the outcome under this intervention? "
+                                      "Give a distinguishing observation and a possible falsifier.",
+}
+
+
+def build_event_reader_probe(
+    event: str, *, provenance: str, context: str = "", reveal: str = "", scenario: str = "",
+    out_dir: Path | None = None, evaluation_run_id: str | None = None,
+) -> dict[str, Any]:
+    """Build one exposure. Supply only the authorized prefix as context and an unsolved case as scenario."""
+    if event not in _READER_EVENTS:
+        raise ValueError("Unknown reader event")
+    if provenance not in ("human", "model_simulation"):
+        raise ValueError("Expected human or model_simulation provenance")
+    if evaluation_run_id is not None and (not isinstance(evaluation_run_id, str) or not evaluation_run_id.strip()):
+        raise ValueError("Invalid evaluation_run_id")
+    # Select materials before constructing the prompt. No hints during unaided
+    # recall, even if the caller supplies the entire study.
+    if event == "pre_reveal":
+        materials = [context]
+    elif event == "post_reveal":
+        materials = [context, reveal]
+    elif event in ("held_out_transfer", "counterfactual_discrimination"):
+        materials = [scenario]
+    else:
+        materials = []
+    prompt = "\n\n".join(part for part in (*materials, _READER_EVENTS[event]) if part)
+    channel = EvidenceChannel.HUMAN_BLIND_STUDY if provenance == "human" else EvidenceChannel.MODEL_SIMULATION
+    result = {
+        "event": event,
+        "provenance": provenance,
+        "evidence_channel": channel.value,
+        "evaluation_run_id": evaluation_run_id or uuid4().hex,
+    }
+    if out_dir is not None:
+        paths = _stage_trials({event: {"probe.txt": prompt}}, Path(out_dir) / "private", **result)
+        result["trial_dir"] = paths[event]
+        result["trial_id"] = Path(paths[event]).name.removeprefix("trial_")
+    else:
+        result["trial_id"] = uuid4().hex
+    return {**result, "prompt": prompt}
 
 
 def _filter_body_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -194,7 +290,7 @@ def generate_probe_bundle(
     target_node_id: str | None = None,
     out_dir: Path | None = None,
 ) -> ProbeBundle:
-    """Create isolated blind-reader prompt files (inputs/) and moderator answer key (private/)."""
+    """Distribute only trial_dirs entries. The legacy inputs/ and private/ archive is moderator-only."""
     body_nodes = _filter_body_nodes(nodes)
     cleaned_texts = [_clean_probe_text(str(n.get("text", ""))) for n in body_nodes]
     full_text = "\n\n".join(t for t in cleaned_texts if t)
@@ -305,6 +401,7 @@ def generate_probe_bundle(
     }
 
     warnings = [
+        "仅分发 trial_dirs 中对应的独立目录。inputs 和 private 均为主持人归档，禁止分发。",
         "严禁将同一位读者同时暴露给遮挡题（P03/P04）与全文题（P05），以免答案泄漏。",
         "P06 延迟记忆仅接受真人真实时间间隔记录；任何模型输出必须严格标为 model_simulation，不可计入真人记忆或智力乐趣实测。",
     ]
@@ -350,6 +447,18 @@ def generate_probe_bundle(
             if not csv_path.exists():
                 with csv_path.open("w", encoding="utf-8", newline="") as f:
                     csv.writer(f).writerow(headers)
+        bundle.trial_dirs = _stage_trials(
+            {name: {name: text} for name, text in probes.items()}, private_dir, answer_key=private_key,
+        )
+        # The v7 CLI prints only the moderator archive path. Leave an explicit
+        # hand-off there, with the latest dispatch paths and no answer material.
+        (out_dir / "README_MODERATOR_ONLY.txt").write_text(
+            "仅限主持人。请勿分发本目录、inputs 或 private。每位读者只能获得下列对应的独立试次目录。\n"
+            "Moderator only. Never distribute this archive, inputs or private. "
+            "Share only the assigned trial directory with each reader.\n\n"
+            + "\n".join(f"{name}  {path}" for name, path in bundle.trial_dirs.items()),
+            encoding="utf-8",
+        )
 
     return bundle
 
@@ -360,7 +469,7 @@ def pair_blind_versions(
     out_dir: Path,
     seed: int = 1729,
 ) -> dict[str, Any]:
-    """Randomly and balancedly anonymize matching item files into Version A / B."""
+    """Distribute a single A/B item per trial. The judge directory holds moderator scoring sheets."""
     left_dir = Path(left_dir)
     right_dir = Path(right_dir)
     out_dir = Path(out_dir)
@@ -383,6 +492,7 @@ def pair_blind_versions(
     private_dir.mkdir(parents=True, exist_ok=True)
 
     mapping: dict[str, dict[str, str]] = {}
+    trials: dict[str, dict[str, str]] = {}
     leakage_warnings: list[dict[str, Any]] = []
 
     for name, flip in zip(names, flips):
@@ -399,12 +509,11 @@ def pair_blind_versions(
             "A": "right" if flip else "left",
             "B": "left" if flip else "right",
         }
-        (judge_dir / f"{item_id}.txt").write_text(
+        trials[item_id] = {name: (
             f"=== 盲评题目 {item_id} ===\n\n"
             f"--- Version A ---\n{a_text.strip()}\n\n"
-            f"--- Version B ---\n{b_text.strip()}\n",
-            encoding="utf-8",
-        )
+            f"--- Version B ---\n{b_text.strip()}\n"
+        )}
 
     (private_dir / "mapping.json").write_text(
         json.dumps(
@@ -435,6 +544,7 @@ def pair_blind_versions(
         "items": len(names),
         "seed": seed,
         "judge_dir": str(judge_dir),
+        "trial_dirs": _stage_trials(trials, private_dir),
         "private_dir": str(private_dir),
         "leakage_warnings": leakage_warnings,
     }
@@ -638,7 +748,7 @@ def create_bidirectional_blind_package(
     out_dir: Path,
     manuscript_label: str = "Manuscript",
 ) -> dict[str, Any]:
-    """Build two strictly isolated swapped blind pairs (forward: X=Orig/Y=Rev, swapped: X=Rev/Y=Orig)."""
+    """Return standalone trials. Preserve the v6 forward/swapped archive for the moderator only."""
     out_dir = Path(out_dir)
     fwd_dir = out_dir / "forward"
     swp_dir = out_dir / "swapped"
@@ -655,14 +765,17 @@ def create_bidirectional_blind_package(
         if hits:
             leakage.append({"side": side, "tokens": hits})
 
-    # Forward: X = original, Y = revised
-    (fwd_dir / "Manuscript_X.tex").write_text(orig_clean, encoding="utf-8")
-    (fwd_dir / "Manuscript_Y.tex").write_text(rev_clean, encoding="utf-8")
-    # Swapped: X = revised, Y = original
-    (swp_dir / "Manuscript_X.tex").write_text(rev_clean, encoding="utf-8")
-    (swp_dir / "Manuscript_Y.tex").write_text(orig_clean, encoding="utf-8")
+    trials = {
+        "forward": {"Manuscript_X.tex": orig_clean, "Manuscript_Y.tex": rev_clean},
+        "swapped": {"Manuscript_X.tex": rev_clean, "Manuscript_Y.tex": orig_clean},
+    }
+    for direction, materials in trials.items():
+        for name, content in materials.items():
+            (out_dir / direction / name).write_bytes(content.encode("utf-8"))
 
+    evaluation_run_id = uuid4().hex
     key = {
+        "evaluation_run_id": evaluation_run_id,
         "manuscript_label": manuscript_label,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "original_sha256": hashlib.sha256(orig_clean.encode("utf-8")).hexdigest(),
@@ -675,12 +788,23 @@ def create_bidirectional_blind_package(
         },
         "leakage_warnings": leakage,
     }
-    (priv_dir / "blind_key.json").write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+    paths = _stage_trials(trials, priv_dir, evaluation_run_id=evaluation_run_id)
+    key["trial_ids"] = {direction: Path(path).name.removeprefix("trial_") for direction, path in paths.items()}
+    key_path = priv_dir / f"blind_key_{evaluation_run_id}.json"
+    key_json = json.dumps(key, ensure_ascii=False, indent=2)
+    with key_path.open("x", encoding="utf-8") as stream:
+        stream.write(key_json)
+    # Legacy callers may still read the latest key by its fixed name. Returned
+    # packages always reference a run-specific key, even when out_dir is reused.
+    (priv_dir / "blind_key.json").write_text(key_json, encoding="utf-8")
     return {
         "out_dir": str(out_dir),
-        "forward_dir": str(fwd_dir),
-        "swapped_dir": str(swp_dir),
-        "key_path": str(priv_dir / "blind_key.json"),
+        "evaluation_run_id": evaluation_run_id,
+        "trial_ids": key["trial_ids"],
+        "trial_dirs": paths,
+        "forward_dir": paths["forward"],
+        "swapped_dir": paths["swapped"],
+        "key_path": str(key_path),
         "leakage_warnings": leakage,
         "original_sha256": key["original_sha256"],
         "revised_sha256": key["revised_sha256"],
@@ -705,17 +829,30 @@ def score_bidirectional_blind_panel(
     unblinded: list[dict[str, Any]] = []
     factual_vetoes: list[dict[str, Any]] = []
     validation_warnings: list[str] = []
-    seen_keys: set[tuple[str, str, str]] = set()
+    seen_keys: set[tuple[str, str, str, str, str]] = set()
+    exposures: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     shared_errata_notes: list[str] = []
 
     for idx_j, j in enumerate(judgments):
         d = str(j.get("direction", "")).lower().strip()
-        if d not in directions:
+        if d not in ("forward", "swapped") or d not in directions:
             validation_warnings.append(f"Row {idx_j}: ignored invalid direction {d!r}")
             continue
         mf = str(j.get("model_family", "unknown"))
         rid = str(j.get("role_id", "unknown"))
-        ukey = (mf, rid, d)
+        run_id, trial_id = j.get("evaluation_run_id"), j.get("trial_id")
+        if any(v is not None and (not isinstance(v, str) or not v.strip()) for v in (run_id, trial_id)):
+            validation_warnings.append(f"Row {idx_j}: invalid evaluation_run_id or trial_id")
+            continue
+        run_id, trial_id = (run_id or "").strip(), (trial_id or "").strip()
+        # Rejected rows still identify separate trials. Filtering first could
+        # pair two unrelated surviving halves into a fictitious consistent win.
+        exposures[(mf, rid, run_id, d)].add(trial_id)
+        if (str(j.get("status", "")).strip().lower() == "cached"
+                or any(_parse_strict_bool(j.get(k)) for k in ("cached", "cache_hit", "from_cache"))):
+            validation_warnings.append(f"Row {idx_j}: ignored cached judgment")
+            continue
+        ukey = (mf, rid, d, run_id, trial_id)
         if ukey in seen_keys:
             validation_warnings.append(f"Row {idx_j}: duplicate judgment for {ukey}")
             continue
@@ -785,6 +922,8 @@ def score_bidirectional_blind_panel(
 
         if not rev_pass or not orig_pass or vetoed:
             factual_vetoes.append({
+                "evaluation_run_id": run_id or None,
+                "trial_id": trial_id or None,
                 "model_family": mf,
                 "role_id": rid,
                 "direction": d,
@@ -816,6 +955,8 @@ def score_bidirectional_blind_panel(
             j.get("key_rationale_zh") or j.get("rationale") or j.get("rationale_en") or ""
         ).strip()
         unblinded.append({
+            "evaluation_run_id": run_id or None,
+            "trial_id": trial_id or None,
             "model_family": mf,
             "role_id": rid,
             "role_name_zh": str(j.get("role_name_zh", rid)),
@@ -837,9 +978,16 @@ def score_bidirectional_blind_panel(
             "remaining_flaws_zh": str(j.get("remaining_flaws_zh") or j.get("factual_issue_note") or ""),
         })
 
-    by_pair: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    # A run can identify a pair of separately staged directions. When a run
+    # contains repetitions, require a common trial ID to pair them. Never zip
+    # unmatched judgments by input order or mix different runs.
+    by_pair: dict[tuple[str, str, str, str], dict[str, dict[str, Any]]] = {}
     for u in unblinded:
-        by_pair.setdefault((u["model_family"], u["role_id"]), {})[u["direction"]] = u
+        group = (u["model_family"], u["role_id"], u["evaluation_run_id"] or "")
+        trial = u["trial_id"] or ""
+        if u["evaluation_run_id"] and all(len(exposures[(*group, d)]) == 1 for d in ("forward", "swapped")):
+            trial = ""
+        by_pair.setdefault((*group, trial), {})[u["direction"]] = u
 
     def _classify_pair(fw: str, sw: str) -> str:
         if fw == "revised" and sw == "revised":
@@ -871,7 +1019,7 @@ def score_bidirectional_blind_panel(
         "incomplete_pair": 0,
     }
     delta_counts = dict(counts)
-    for (mf, rid), d_entries in sorted(by_pair.items()):
+    for (mf, rid, run_id, _), d_entries in sorted(by_pair.items()):
         fwd = d_entries.get("forward")
         swp = d_entries.get("swapped")
         if not fwd or not swp:
@@ -884,6 +1032,10 @@ def score_bidirectional_blind_panel(
         delta_counts[delta_status] += 1
         role_lbl = (fwd or swp or {}).get("role_name_zh", rid)
         pair_verdicts.append({
+            "evaluation_run_id": run_id or None,
+            "trial_id": (fwd or swp)["trial_id"] if not fwd or not swp or fwd["trial_id"] == swp["trial_id"] else None,
+            "forward_trial_id": fwd["trial_id"] if fwd else None,
+            "swapped_trial_id": swp["trial_id"] if swp else None,
             "model_family": mf,
             "role_id": rid,
             "role_name_zh": role_lbl,
@@ -991,6 +1143,8 @@ def load_blind_review_report(project_dir: str | Path) -> dict[str, Any] | None:
 
 class BlindEvaluator:
     """High-level wrapper for Studio & CLI integration."""
+
+    build_event_reader_probe = staticmethod(build_event_reader_probe)
 
     @staticmethod
     def rubric() -> list[dict[str, Any]]:

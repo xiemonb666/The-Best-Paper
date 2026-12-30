@@ -36,7 +36,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from paperstudio.citation import CitationAuditReport, save_citation_audit, verify_project_citations
 from paperstudio.citation.verifier import citation_spans, load_citation_audit
 
-from paperstudio.corpus.benchmarks import format_scientific_codex_prompt_en
+from paperstudio.corpus.benchmarks import (
+    format_composable_operators_prompt,
+    format_scientific_codex_prompt_en,
+)
+from paperstudio.corpus.dossiers import retrieve_anonymized_operators
 from paperstudio.corpus.profiles import get_editorial_brief
 from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery, get_default_corpus
 from paperstudio.corpus.synthesis import ISSUE_TAGS, synthesize_corpus_principles
@@ -823,7 +827,13 @@ def _compact_manuscript_digest(
     return "\n\n".join(lines)
 
 
-def _collect_figure_images(state: ProjectState, nodes: list[StructuralNode], *, scoped: bool = False) -> list[Path]:
+def _collect_figure_images(
+    state: ProjectState,
+    nodes: list[StructuralNode],
+    *,
+    scoped: bool = False,
+    max_images: int | None = None,
+) -> list[Path]:
     """Prefer original rendered pages, then verified source assets, in manuscript order."""
     root = Path(state.project.project_dir).resolve()
     artifacts = root / "artifacts"
@@ -837,7 +847,7 @@ def _collect_figure_images(state: ProjectState, nodes: list[StructuralNode], *, 
             return False
 
     def add(path: Path, expected: str = "") -> bool:
-        if len(images) >= 4 or not local(path):
+        if (max_images is not None and len(images) >= max_images) or not local(path):
             return False
         try:
             with path.open("rb") as stream:
@@ -885,7 +895,7 @@ def _collect_figure_images(state: ProjectState, nodes: list[StructuralNode], *, 
             for candidate in candidates:
                 if add(candidate):
                     break
-            if len(images) == 4:
+            if max_images is not None and len(images) >= max_images:
                 return images
 
     extensions = (".png", ".jpg", ".jpeg")
@@ -904,7 +914,7 @@ def _collect_figure_images(state: ProjectState, nodes: list[StructuralNode], *, 
             elif path.suffix.lower() in extensions:
                 targets.append(path)
     for path in dict.fromkeys(targets if scoped else [*targets, *assets]):
-        if len(images) == 4:
+        if max_images is not None and len(images) >= max_images:
             break
         if asset := assets.get(path):
             # Gateway snapshots extensionless objects with a MIME-derived suffix.
@@ -1297,6 +1307,7 @@ def _score_context(
     *,
     pairs: list[dict[str, Any]] | None = None,
     nodes: list[StructuralNode] | None = None,
+    max_chars: int | None = None,
 ) -> str:
     """Preserve complete blocks with v7.1 evidence-pinned budgeting:
     1. Detects `\\appendix` BEFORE skipping `other` nodes!
@@ -1367,13 +1378,13 @@ def _score_context(
         sections.append((in_appendix, current))
 
     full = macro_glossary + "\n\n".join(text for _, section in sections for text, _ in section)
-    if len(full) <= 120_000:
+    if max_chars is None or len(full) <= max_chars:
         return full
 
     # Priority 0: pinned evidence targets (tables, theorems, appendix proofs cited by edited pairs)
     # Priority 1: main-body sections (before appendix)
     # Priority 2: remaining appendix sections (partitioned by top-level section)
-    total_budget = max(40_000, 115_000 - len(macro_glossary))
+    total_budget = max(40_000, (max_chars - 5_000) - len(macro_glossary))
     kept_by_sec: dict[int, set[int]] = {idx: set() for idx in range(len(sections))}
     used = 0
 
@@ -1480,32 +1491,40 @@ def _resolve_elevation_intensity(
     metrics: dict[str, Any],
     plan: dict[str, Any] | None = None,
 ) -> tuple[Literal["architectural_lift", "surgical_polish"], str]:
-    """Deterministically resolve effective elevation intensity + rationale (no contradictory prompts!)."""
+    """Resolve elevation intensity WITHOUT letting quantile rules override LLM judgment.
+
+    v8.0 fix: auto-triggering `architectural_lift` from >=2 quantile deviations falsely flagged
+    42/110 (38.2%) of verified classic papers (including Swin Transformer). Statistical signals
+    are now advisory only; structural lifting is decided by explicit author/plan approval or LLM.
+    """
     if requested != "auto":
         return requested, f"explicitly requested `{requested}`"
     if plan and plan.get("elevation_intensity") in ("architectural_lift", "surgical_polish"):
         chosen = plan["elevation_intensity"]
         return chosen, f"inherited `{chosen}` from approved Gate 1 diagnosis plan"
-    structural_gaps = 0
-    reasons: list[str] = []
+    advisory: list[str] = []
+    intro_flagged = False
     for cmp_item in best_paper_audit.get("metric_comparisons") or []:
         key = cmp_item.get("key")
         status = cmp_item.get("status")
         if key in ("intro_total_words", "intro_share_pct") and status == "above_band":
-            structural_gaps += 1
-            reasons.append("Introduction above track Q75")
+            if not intro_flagged:
+                intro_flagged = True
+                advisory.append("Introduction longer than track Q75 (advisory only)")
         elif key in ("fig1_page", "max_visual_drought_pages") and status == "above_band":
-            structural_gaps += 1
-            reasons.append(f"{key} above track Q75")
+            advisory.append(f"{key} above track Q75 (advisory only)")
         elif key in ("section_bridge_rate_pct", "first_tension_word_offset") and status in ("below_band", "above_band"):
-            structural_gaps += 1
-            reasons.append(f"{key} outside band ({status})")
+            advisory.append(f"{key} outside band ({status}; advisory only)")
     if (metrics.get("repetition_pairs") or 0) >= 3:
-        structural_gaps += 1
-        reasons.append(f"{metrics.get('repetition_pairs')} cross-paragraph repetitions")
-    if structural_gaps >= 2:
-        return "architectural_lift", "auto-selected `architectural_lift` due to: " + "; ".join(reasons[:4])
-    return "surgical_polish", "auto-selected `surgical_polish` (structure within target band)"
+        advisory.append(f"{metrics.get('repetition_pairs')} cross-paragraph repetitions")
+    note = (
+        "LLM-decided baseline (original phrasing always eligible to win; advisory signals: "
+        + "; ".join(advisory[:4])
+        + ")"
+        if advisory
+        else "LLM-decided baseline (no statistical anomalies; preserve strong original passages)"
+    )
+    return "surgical_polish", note
 
 
 def _intensity_prompt_block(mode: Literal["architectural_lift", "surgical_polish"], rationale: str) -> str:
@@ -1703,6 +1722,10 @@ class PaperAnalysisPipeline:
             scientific_craft_codex=format_scientific_codex_prompt_en(
                 narrative.detected_paper_type, domain=narrative.detected_domain,
             ),
+            composable_reasoning_operators=format_composable_operators_prompt(),
+            anonymized_transferable_operators=retrieve_anonymized_operators(
+                paper_type=narrative.detected_paper_type, limit=8,
+            ),
             matched_exemplars=narrative.matched_exemplars,
             citation_summary=_citation_summary(citations),
             diagnosis_plan=plan,
@@ -1825,9 +1848,15 @@ class PaperAnalysisPipeline:
         view = service.get_merged_view(pid, mode="preview")
         override_pt = (plan or {}).get("override_paper_type", "")
         override_dom = (plan or {}).get("override_domain", "")
+        revised_for_audit = None
+        if not diagnosing:
+            try:
+                revised_for_audit = list(service.materialize_and_reingest(pid, mode="preview").nodes)
+            except Exception:
+                revised_for_audit = _revised_nodes(state.nodes, view)
         metrics, audit, narrative, contradictions = self._native_context(
             state,
-            None if diagnosing else _revised_nodes(state.nodes, view),
+            revised_for_audit,
             override_paper_type=override_pt,
             override_domain=override_dom,
         )
@@ -3056,7 +3085,9 @@ class PaperAnalysisPipeline:
         for index, wave in enumerate(waves, 1):
             started = time.monotonic()
             wave_stage = _wave_name(index)
-            images = _collect_figure_images(state, wave, scoped=len(waves) > 1)
+            images = _collect_figure_images(
+                state, wave, scoped=len(waves) > 1, max_images=None if exhaustive else 6,
+            )
             figure_images.extend(images)
             wave_digest = _compact_manuscript_digest(
                 wave, max_nodes=config.max_nodes_to_send, exhaustive=exhaustive, prepared=True,
@@ -3069,12 +3100,11 @@ class PaperAnalysisPipeline:
             })
             if len(waves) > 1:
                 emit(wave_stage, f"阶段 5/6 · 第 {index}/{len(waves)} 批，核对 {len(wave)} 个节点（贯彻全稿连贯宪章）", 72 + 12 * (index-1) // len(waves))
-            target = "8 to 16" if len(waves) == 1 else "8 to 15"
             prompt = (
                 stage5_prompt
                 + f"\nReview batch {index}/{len(waves)}. {len(images)} original images attached. "
-                + f"Target {target} non-overlapping, well-supported annotations in this batch. "
-                + ("Target 16 to 30 across both batches. " if len(waves) == 2 else "")
+                + "NO FIXED PROPOSAL-COUNT QUOTA: emit ONLY non-overlapping, evidence-backed edits that genuinely improve "
+                + "reader understanding, transfer, curiosity, or scientific accuracy. If a passage is already optimal, keep it (`kind='keep'` or omit). "
                 + "Cover all sections including appendices. Only target nodes in this batch. "
                 + "WHOLE-MANUSCRIPT CONTEXTUAL COHERENCE RULE (MANDATORY): Every edit in this batch MUST seamlessly "
                 + "continue the curiosity thread, canonical framing/terminology, anti-defense voice, and relocations established "
@@ -3177,7 +3207,11 @@ class PaperAnalysisPipeline:
                     stitch_slice.append(mn)
                     since_sec += 1
             stitch_digest = _compact_manuscript_digest(
-                stitch_slice, max_nodes=45, exhaustive=False, prepared=True, section_numbers=section_numbers,
+                merged_nodes_for_stitch if exhaustive else stitch_slice,
+                max_nodes=len(merged_nodes_for_stitch) if exhaustive else 45,
+                exhaustive=exhaustive,
+                prepared=True,
+                section_numbers=section_numbers,
             )
             # Compact span index (avoids duplicating full original + merged prose for every node!)
             props_by_id = {p.id: p for p in proposals}
@@ -3208,7 +3242,8 @@ class PaperAnalysisPipeline:
                 "(a) Curiosity & Question Pull-Through, (b) Terminology & Mental Model Consistency, "
                 "(c) Anti-Defense & Restrained Voice Uniformity (including adjacent paragraph register seams), "
                 "(d) Cross-Section Transition, Sibling-Figure Caption Parity & Back-Reference Closure.\n"
-                "2. Emit 0 to 5 targeted `stitch_proposals` on untouched spans (or with `supersedes_proposal_id` to repair a flawed prior edit).\n\n"
+                "2. Emit every targeted `stitch_proposals` needed to close genuine cross-section seams on untouched spans "
+                "(or with `supersedes_proposal_id` to repair a flawed prior edit); emit 0 if the merged manuscript is already cohesive.\n\n"
                 f"MERGED MANUSCRIPT BOUNDARIES & SEAM NODES:\n{stitch_digest}"
             )
             try:

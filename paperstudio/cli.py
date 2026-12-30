@@ -112,7 +112,7 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             "controls_n": data.get("control_group", {}).get("n", 0),
         }
         benchmark["ready"] = (
-            benchmark["schema_version"] in ("2.0", "2.1") and benchmark["classics_n"] > 0 and benchmark["controls_n"] > 0
+            benchmark["schema_version"] in ("2.0", "2.1", "2.2") and benchmark["classics_n"] > 0 and benchmark["controls_n"] > 0
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         benchmark = {"ready": False, "error": str(exc)}
@@ -704,11 +704,32 @@ def export(
     compile_tex: bool = typer.Option(False, "--compile", help="若为 LaTeX 且本机装有编译器则尝试安全编译并交付 PDF"),
     require_compiled: bool = typer.Option(False, "--require-compiled", help="要求编译成功否则以非零退出"),
     shared_policy: str = typer.Option("reject", "--shared-policy", help="reject | all_occurrences"),
+    export_kind: str = typer.Option("auto", "--export-kind", help="auto | verified | draft"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """无损导出已采纳修改的论文工程、统一 diff 补丁、可恢复逆补丁、编译 PDF 与离线 HTML 审阅报告。"""
+    """无损导出已采纳修改的论文工程、统一 diff 补丁、可恢复逆补丁、编译 PDF、发布签章清单与离线 HTML 审阅报告。"""
+    if export_kind not in ("auto", "verified", "draft"):
+        raise typer.BadParameter("--export-kind 应为 auto | verified | draft")
     svc, pid = _load_service_and_project(project_dir)
-    res = svc.export_project(pid, out_dir, compile_tex=compile_tex or require_compiled, shared_policy=shared_policy)  # type: ignore[arg-type]
+    gate3 = PaperAnalysisPipeline.load_per_edit_scores(project_dir)
+    cert_obj = None
+    cert_path = project_dir / "artifacts" / "v8" / "release_certificate.json"
+    if cert_path.is_file():
+        try:
+            from paperstudio.models import ReleaseCertificate
+
+            cert_obj = ReleaseCertificate.model_validate_json(cert_path.read_text(encoding="utf-8"))
+        except Exception:
+            cert_obj = None
+    res = svc.export_project(
+        pid,
+        out_dir,
+        compile_tex=compile_tex or require_compiled,
+        shared_policy=shared_policy,  # type: ignore[arg-type]
+        export_kind=export_kind,  # type: ignore[arg-type]
+        release_certificate=cert_obj,
+        gate3_report=gate3,
+    )
     report_path: Path | None = None
     if res.success and Path(res.output_dir).is_dir():
         st = svc.get_state(pid)
@@ -892,13 +913,101 @@ def blind_score_bidirectional(
     typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
 
 
+@app.command("v8-archaeology")
+@_cli_errors()
+def v8_archaeology_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".paperproject 目录路径"),
+    out: Optional[Path] = typer.Option(None, "--out", dir_okay=False, help="可选输出 JSON 文件路径"),
+) -> None:
+    """v8.0 Stage 1 · 导出无压缩全覆盖科学考古 packet（完整正文/定理/图表/覆盖清单）。"""
+    from paperstudio.editorial.v8_engine import build_v8_archaeology_packet
+
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    pkt = build_v8_archaeology_packet(st)
+    encoded = json.dumps(pkt, ensure_ascii=False, indent=2)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(encoded + "\n", encoding="utf-8")
+        console.print(f"[green]✓ 已导出 v8.0 Stage 1 Archaeology packet：[/green]{out} (覆盖对象 {pkt['coverage_manifest']['required_artifacts']} 项)")
+    else:
+        typer.echo(encoded)
+
+
+@app.command("v8-tournament")
+@_cli_errors()
+def v8_tournament_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".paperproject 目录路径"),
+    archaeology: Optional[Path] = typer.Option(None, "--archaeology", exists=True, dir_okay=False, help="可选 Stage 1 Archaeology JSON 路径"),
+    out: Optional[Path] = typer.Option(None, "--out", dir_okay=False, help="可选输出 JSON 文件路径"),
+) -> None:
+    """v8.0 Stage 2 · 导出多路线全稿架构竞技场 packet（含 R0_original 对照、10 个可组合推理算子与匿名化障碍算子）。"""
+    from paperstudio.editorial.v8_engine import build_v8_tournament_packet
+
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    arch_obj = _read_object(archaeology) if archaeology is not None else {}
+    pkt = build_v8_tournament_packet(st, arch_obj)
+    encoded = json.dumps(pkt, ensure_ascii=False, indent=2)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(encoded + "\n", encoding="utf-8")
+        console.print(f"[green]✓ 已导出 v8.0 Stage 2 Tournament packet：[/green]{out} (候选路线 {len(pkt['required_routes'])} 条)")
+    else:
+        typer.echo(encoded)
+
+
+@app.command("v8-materialize")
+@_cli_errors()
+def v8_materialize_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".paperproject 目录路径"),
+    mode: str = typer.Option("preview", "--mode", help="preview | accepted"),
+    compile_pdf: bool = typer.Option(False, "--compile-pdf", help="同时编译修订稿 PDF 并绑定哈希至候选指纹 H_C"),
+    shared_policy: str = typer.Option("reject", "--shared-policy", help="reject | all_occurrences"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """v8.0 P1 · 实体化并重新解析真实修订稿，计算 7 维候选指纹 H_C、双向主张核查与多对多溯源边。"""
+    if mode not in ("preview", "accepted"):
+        raise typer.BadParameter("--mode 应为 preview | accepted")
+    svc, pid = _load_service_and_project(project_dir)
+    rev = svc.materialize_and_reingest(
+        pid,
+        mode=mode,  # type: ignore[arg-type]
+        compile_pdf=compile_pdf,
+        shared_policy=shared_policy,  # type: ignore[arg-type]
+    )
+    summary = {
+        "mode": mode,
+        "candidate_hash": rev.fingerprint.candidate_hash,
+        "reverse_verified": rev.reverse_verified,
+        "validation_status": rev.validation.status,
+        "claim_audit_certified": rev.claim_audit.certified,
+        "alignment_edges_count": len(rev.alignment_edges),
+        "revised_nodes_count": len(rev.nodes),
+        "compiler_status": rev.compiler_status,
+        "compiled_pdf_sha256": rev.compiled_pdf_sha256,
+        "warnings": rev.warnings,
+    }
+    v8_dir = project_dir / "artifacts" / "v8"
+    v8_dir.mkdir(parents=True, exist_ok=True)
+    (v8_dir / "materialized_latest.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if json_out:
+        typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        console.print(
+            f"[green]✓ P1 实体化重解析完成 ({mode})[/green] · H_C=[cyan]{rev.fingerprint.candidate_hash[:12]}[/cyan] · "
+            f"逆补丁校验={rev.reverse_verified} · 守卫={rev.validation.status} · 主张认证={rev.claim_audit.certified} · "
+            f"溯源边={len(rev.alignment_edges)}"
+        )
+
+
 @app.command("standard")
 @_cli_errors()
 def standard_cmd(
     paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON（默认输出可直接复用的精炼写作宪法）"),
 ) -> None:
-    """Writing standard from 110 verified landmark papers benchmarked against cleaned ordinary arXiv controls."""
+    """Writing standard from verified landmark papers benchmarked against cleaned ordinary arXiv controls."""
     from paperstudio.corpus.benchmarks import format_reusable_standard_prompt, get_reusable_writing_standard
 
     if as_json:

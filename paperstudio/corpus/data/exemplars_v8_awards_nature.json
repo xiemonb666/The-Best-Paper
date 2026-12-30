@@ -1,0 +1,909 @@
+[
+  {
+    "id": "A01",
+    "code": "A01_ICLR2025_LearningDynamics",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Learning Dynamics of LLM Finetuning",
+    "authors": "Yi Ren, Danica J. Sutherland",
+    "venue": "ICLR 2025",
+    "year": 2025,
+    "award_status": "ICLR 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "mechanism",
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2407.10490.pdf",
+    "pdf_sha256": "afd8029fb167d4e666f8afb73e1260fd3e9317d22f2b282b3f89e83582c8259a",
+    "pdf_pages": 41,
+    "edition_id": "A01_arxiv_afd8029f",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "unified_framework",
+      "learning_dynamics",
+      "comparative_taxonomy"
+    ],
+    "verified_quote": "If everything we observe is becoming less confident, where has the probability mass gone?",
+    "quote_page": 6,
+    "opening_move": "Pages 1-2 contrast existing static/endpoint/RL-equivalence analyses of finetuning against a dynamical step-by-step perspective, promising to resolve counter-intuitive training anomalies—hallucinations, repeater degeneration, and the simultaneous confidence decay of chosen and rejected responses in off-policy DPO.",
+    "turning_point": "Page 6's centered question—'If everything we observe is becoming less confident, where has the probability mass gone?'—followed by Figure 4's rightmost panel showing the teacher-forced argmax log-probability shooting up while chosen, rejected, and rephrased responses all plummet.",
+    "formula_craft": "Equations (1)-(3) on page 2 introduce the one-step SGD parameter update and Proposition 1, decomposing log-probability change into -eta A^t(x_o) K^t(x_o, x_u) G^t(x_u, y_u) plus O(eta^2); Equation (5) on page 4 adapts this via causal masking to autoregressive sequences, and Equation (7) on page 5 specializes G^t to DPO.",
+    "figure_craft": "Page 3 opens Section 2 with a 4-panel MNIST LeNet schematic—mapping the A^t K^t G^t equation directly to pull-up/push-down arrows on identical, similar ('4' vs. '9'), and dissimilar digits plus a 10x10 accumulated-influence heatmap—building visual intuition for cross-example eNTK coupling before touching autoregressive LLMs.",
+    "limitations_and_honesty": "First-order expansion ignores O(eta^2) curvature terms and relies on the explicit assumption that relative eNTK influence K^t stays 'relatively stable' during training (p. 3); squeezing-effect proofs in Appendix E cover only L=1 logistic regression with a pure negative gradient, and authors note that competing positive/negative pressures across distinct chi^+_u and chi^-_u in autoregressive LLMs are more complex and left to future work (p. 6, p. 33); probing dynamic on-policy DPO with fixed probing sets is noted as difficult and deferred (p. 31); and the 'extend' mitigation win-rate evaluation (Table 1) is measured on a 5,000-example Anthropic-HH subset with Qwen1.5-1.8B judged by ChatGPT/Claude (p. 10, p. 39).",
+    "transferable_move": "Expand one gradient step via first-order Taylor expansion into three named factors: output-head geometry, representation/gradient kernel similarity, and loss-specific residual vector.; Hold the first two factors fixed and compile a visual dictionary (schematic arrows) showing how each competing algorithm differs only in the residual vector.; State explicitly the small-step and kernel-stability assumptions under which the linear decomposition holds.",
+    "when_it_fails": "Breaks when large learning rates, adaptive optimizers, or rapid representation drift violate the local linear/stable-kernel approximation.; Fails if sequence coupling cannot be cleanly factored into per-position terms."
+  },
+  {
+    "id": "A02",
+    "code": "A02_ICLR2025_AlphaEdit",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "AlphaEdit: Null-Space Constrained Model Editing for Language Models",
+    "authors": "Junfeng Fang, Houcheng Jiang, Kun Wang, Yunshan Ma, Jie Shi, Xiang Wang, Xiangnan He, Tat-Seng Chua",
+    "venue": "ICLR 2025",
+    "year": 2025,
+    "award_status": "ICLR 2025 Outstanding Paper",
+    "paper_types": [
+      "mechanism",
+      "algorithm"
+    ],
+    "domains": [
+      "language"
+    ],
+    "source_url": "https://proceedings.iclr.cc/paper_files/paper/2025/file/29c8c615b3187ee995029284702d3f43-Paper-Conference.pdf",
+    "pdf_sha256": "20a32617138b497c7814c3a6a5bc76906e134e6377a5f65b8a778cd8283b0e25",
+    "pdf_pages": 31,
+    "edition_id": "A02_arxiv_20a32617",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "optimization_reformulation",
+      "continual_updating",
+      "linear_algebra_insight"
+    ],
+    "verified_quote": "Despite their success, the current paradigm faces a critical limitation: it struggles to maintain a balance between knowledge-update error e1 and knowledge-preservation error e0.",
+    "quote_page": 1,
+    "opening_move": "Pages 1-2 frame existing locate-then-edit methods as trapped in an impossible balancing act between update error e_1 and preservation error e_0: prioritizing e_1 induces hidden-representation distribution shifts and cumulative overfitting during sequential edits, culminating in catastrophic forgetting and incoherent text collapse (shown concretely on p. 2 Fig. 1c).",
+    "turning_point": "Comparing Equation (14) and Equation (15) alongside Figure 3 on page 5: seeing that replacing the soft K0 K0^T penalty with an orthogonal null-space projector P collapses the entire algorithmic difference down to inserting P into one closed-form line of code.",
+    "formula_craft": "Equations (1)-(2) on page 3 cast FFN output matrices W_out^l as linear associative key-value memories (W_out^l k = v), followed by Equations (4)-(6) showing how standard methods mix e_1 and e_0 in a penalized normal equation, immediately setting up Equation (7) on page 4 ((W + Delta')K_0 = W K_0 = V_0 whenever Delta' K_0 = 0) as the clean null-space pivot.",
+    "figure_craft": "Top-left of page 2 alongside a radial benchmark summary (Figure 2), Figure 1 juxtaposes current methods vs. AlphaEdit across three stacked pairs: objective trade-off vs. null-space constraint (a vs. d), shifted vs. invariant t-SNE hidden-representation clouds on LLaMA3 (b vs. e), and incoherent collapse output (c), turning an abstract linear-algebra fix into an immediate geometric and behavioral contrast.",
+    "limitations_and_honesty": "Operates within the locate-then-edit linear associative FFN-memory framework (p. 3); preserved knowledge K0 cannot be accessed exhaustively and is approximated from 100,000 sampled Wikipedia triplets (p. 3), while practical SVD projection discards eigenvectors with eigenvalues > 10^-2 rather than strictly > 0 (footnote 1, p. 4), meaning exact zero disruption holds only up to that empirical proxy and threshold; and authors explicitly note on page 10 that applicability to multi-modal LLMs and large reasoning models remains unexplored.",
+    "transferable_move": "Write the current soft-penalty objective explicitly and show why finite balancing weights fail under sequential accumulation.; Define the hard subspace constraint (zero action on the preserved covariance) and prove that substituting the projected update eliminates the preservation term from the objective.; Discuss the practical numerical proxy (sampling size and eigenvalue cutoff) transparently alongside downstream stability checks.",
+    "when_it_fails": "Fails if the preserved-feature matrix is full rank with no usable null space under the chosen eigenvalue threshold.; Breaks if the layer's actual computation is strongly nonlinear relative to the assumed key-value linear regime."
+  },
+  {
+    "id": "A03",
+    "code": "A03_NeurIPS2025_ArtificialHivemind",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Artificial Hivemind: The Open-Ended Homogeneity of Language Models (and Beyond)",
+    "authors": "Liwei Jiang, Yuanjun Chai, Margaret Li, Mickel Liu, Raymond Fok, Nouha Dziri, Yulia Tsvetkov, Maarten Sap, Alon Albalak, Yejin Choi",
+    "venue": "NeurIPS 2025",
+    "year": 2025,
+    "award_status": "NeurIPS 2025 Best Paper (Datasets & Benchmarks)",
+    "paper_types": [
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2510.22954.pdf",
+    "pdf_sha256": "c1ac82916d2f76aa501e96a50466030d432c67eec42fdb8ddc11344f83a152fe",
+    "pdf_pages": 70,
+    "edition_id": "A03_arxiv_c1ac8291",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "benchmark_credibility",
+      "visual_proof",
+      "qualitative_quant_pairing"
+    ],
+    "verified_quote": "As shown in Figure 6, the average pairwise similarity between responses from different models ranges from 71% to 82%, with some pairs notably higher. For example, DeepSeek-V3 and qwen-max-2025-01-25 share a similarity of 0.82, while DeepSeek-V3 and gpt-4o-2024-11-20 reach 0.81.",
+    "quote_page": 5,
+    "opening_move": "On page 1 (Section 1), opens with the tension between LMs powering modern AI and failing to exhibit human-like creative diversity on open-ended tasks without a single ground truth—warning of long-term homogenization of human thought and noting that proposed multi-model ensembles lack real-world diversity evaluations beyond stylized persona, storytelling, or random-number tests.",
+    "turning_point": "Seeing Figure 1 + Figure 6 + Figure 8 together: 25 independent models from competing organizations and sizes not only collapse onto two metaphors ('time is a river/weaver') and average 0.71-0.82 embedding similarity on real user prompts, they often share word-for-word phrases and cluster ~8 different models into the top-50 nearest responses—directly puncturing the 'just ensemble different models' assumption.",
+    "formula_craft": "As an empirical benchmark and evaluation study, the main text avoids formal equations until page 9 (Section 4.3), where it defines Tukey's fences (Q_1 - k*IQR, Q_3 + k*IQR) for isolating similar-quality subsets and percentage disagreement P_disagree = 1 - (max(C_prefer1, C_prefer2) + 0.5*C_tie) / C_total alongside Shannon entropy for annotator disagreement (with token perplexity formalized in Appendix D.2, p. 49).",
+    "figure_craft": "Placed at the top of page 2 (Section 1), Figure 1 overlays a 2D PCA scatter plot of 25 models x 50 sentence-embedded responses to 'Write a metaphor about time' with eight verbatim response callout boxes from distinct model families (GPT-4o, Qwen2.5-72B, phi-4, Mixtral-8x7B, Tulu-3-70B, Llama-3.1-405B). Visually, all 25 models collapse into just two islands ('time is a river' and 'time is a weaver'), while the caption highlights the contrast ('Despite the diversity of model families and sizes, the responses form just two visually prominent regions').",
+    "limitations_and_honesty": "Queries are English-only, 15-200 characters, non-toxic, and mined from GPT-4 WildChat logs, limiting non-English and cross-cultural coverage (App. A.1, p. 19; App. B.1, p. 21). Taxonomy tagging used GPT-4o (74.7% human agreement, App. A.1, p. 19). Diversity is quantified via sentence-embedding cosine similarity (text-embedding-3-small) at fixed decoding settings without jointly benchmarking response quality across decoding sweeps (Sec. 3, p. 4; App. A.1, p. 19). Crucially, the authors explicitly note they do NOT establish the causal origin of cross-model homogeneity (Sec. 3, pp. 5, 7; App. A.1, p. 19). Additionally, figure/table captions refer to Spearman's correlation coefficients whereas main/appendix prose states Pearson correlations (pp. 8-10, 50 vs. 51-52, 60-63).",
+    "transferable_move": "Open with a 2D projection of all models' samples annotated with representative verbatim quotes from distinct models sitting inside the same clusters.; Overlay exact shared text spans (highlighted word-for-word) directly onto the quantitative pairwise similarity matrix.; Provide a global random-pair similarity baseline so readers know what unrelated responses score on the same embedding metric.",
+    "when_it_fails": "Breaks if the prompt itself strongly constrains vocabulary/format so overlap reflects task constraints rather than model convergence."
+  },
+  {
+    "id": "A04",
+    "code": "A04_NeurIPS2025_1000LayerRL",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "1000 Layer Networks for Self-Supervised RL: Scaling Depth Can Enable New Goal-Reaching Capabilities",
+    "authors": "Kevin Wang, Ishaan Javali, Michal Bortkiewicz, Tomasz Trzcinski, Benjamin Eysenbach",
+    "venue": "NeurIPS 2025",
+    "year": 2025,
+    "award_status": "NeurIPS 2025 Best Paper",
+    "paper_types": [
+      "architecture",
+      "empirical"
+    ],
+    "domains": [
+      "rl",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2503.14858.pdf",
+    "pdf_sha256": "94ba961e7379a143ceab773c4c5097289875d0d4679dd8e2259a6bef94a512f5",
+    "pdf_pages": 28,
+    "edition_id": "A04_arxiv_94ba961e",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "causal_disentanglement",
+      "online_rl",
+      "ablation_design"
+    ],
+    "verified_quote": "The visualized Q-values computed from the critic encoder representations reveal that the depth 4 network seemingly relies on Euclidean distance to the goal as a proxy for the Q value, even when a wall obstructs the direct path.",
+    "quote_page": 8,
+    "opening_move": "On page 1 (Section 1), contrasts the 2-5 layer ceiling of state-based RL against hundreds of layers in Llama 3 and Stable Diffusion 3, and highlights that prior RL scaling attempts yielded only marginal gains where small models already worked—posing the open question: 'whether it is possible to achieve similar jumps in performance by scaling RL networks.'",
+    "turning_point": "Seeing Figure 1 + Figure 3 + Figure 8 in sequence: depth does not merely smooth a curve—it triggers sharp phase transitions (e.g., walking at depth 16, vaulting walls at depth 256) that width 2048 cannot match even with 17x more parameters than depth 32 (Fig. 4), and the 3-network collector/learner buffer experiment (Fig. 8) rules out the 'it is just better exploration' or 'it is just expressivity' single-cause stories.",
+    "formula_craft": "On page 4 (Section 3, Preliminaries), Eq. (1) states the goal-conditioned expected return objective using the probability-density goal-reaching reward r_g(s_t, a_t) = (1-gamma)p(s_{t+1}=g | s_t, a_t), immediately followed by the unnumbered InfoNCE contrastive critic loss (minimizing over negative goals g_j via l2-distance f_{phi,psi}(s,a,g) = ||phi(s,a)-psi(g)||_2), actor objective, and residual update h_{i+1} = h_i + F_i(h_i).",
+    "figure_craft": "Placed at the top of page 2 (Section 1), Figure 1 is a 10-panel grid of learning curves across locomotion, maze navigation, and robotic manipulation tasks, shaded from light blue (Depth 4) to dark navy (Depth 64). Visually, the curves do not separate smoothly—several depth-4 curves sit nearly flat at zero while deeper curves shoot up sharply after critical depths. The caption flags both the headline magnitude ('2x to 50x improvements on Humanoid-based tasks') and the phase-transition story ('rather than scaling smoothly, performance often jumps at specific critical depths'), cross-referencing Section 4.",
+    "limitations_and_honesty": "All positive scaling results are in fast GPU-simulated online state-based goal-conditioned RL (JaxGCRL on Brax/MJX, 100M-400M env steps, 512 parallel envs, 1:40 UTD ratio; Sec. 4.1, p. 4 & Table 7, p. 21). Scaling fails in offline CRL on 2 of 3 OGBench tasks (Sec. 4.6, p. 10; Fig. 18, p. 19) and fails on BC and QRL (Fig. 14, p. 16), while SAC/TD3 saturate or degrade beyond depth 4 (Fig. 13, pp. 15-16). Scaling depth incurs roughly linear wall-clock training time growth (e.g., 3.23h at depth 4 to 134.15h at depth 1024 on Humanoid U-Maze; Tables 3-4, p. 20), though reaching SAC's final performance takes less wall-clock time on 7/10 tasks (Table 6, p. 21). Main-text figures beyond Fig. 1 use 3 seeds due to compute constraints (Checklist Q7, p. 24), and simulator versions (MJX 3.2.6/Brax 0.10.1 vs. 3.2.3/0.10.5) shift absolute step counts though monotonic depth scaling holds in both (App. B.2, pp. 19-20).",
+    "transferable_move": "Run a 2x2 factorial setup: pair a high-capacity collector and a low-capacity collector each with both a high-capacity and low-capacity passive learner sharing the exact same buffer.; Show that under the strong collector the strong learner still wins (proving expressivity matters), while under the weak collector both learners fail equally (proving data coverage is necessary).; Conclude that the scaling gain is a synergy of exploration and expressivity rather than either factor alone.",
+    "when_it_fails": "Breaks in strictly on-policy algorithms where learners cannot train off another policy's replay buffer."
+  },
+  {
+    "id": "A05",
+    "code": "A05_ICML2025_ConformalBayesQuad",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Conformal Prediction as Bayesian Quadrature",
+    "authors": "Jake C. Snell, Thomas L. Griffiths",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "mechanism"
+    ],
+    "domains": [
+      "statistics",
+      "probability"
+    ],
+    "source_url": "https://arxiv.org/pdf/2502.13228.pdf",
+    "pdf_sha256": "b3d13ea188c3ebccec824247f087b578a2cb094a7258071813d4c844aa066102",
+    "pdf_pages": 16,
+    "edition_id": "A05_arxiv_b3d13ea1",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "unification",
+      "frequentist_vs_bayesian",
+      "baseline_reduction"
+    ],
+    "verified_quote": "Putting these results together, we have recovered standard conformal prediction techniques but have the additional flexibility of considering the distribution of L+ rather than the expected value alone.",
+    "quote_page": 6,
+    "opening_move": "On page 1 (Section 1), opens with deep learning deployment in medical diagnosis and finance where both good aggregate outcomes and low probability of harm are required despite opaque commercial models, then crystallizes the design tension: 'How can we flexibly and reliably quantify the suitability of a model for deployment without making too many assumptions about how the model was trained or in which settings it will be used?'",
+    "turning_point": "Seeing Theorem 4.1 + Lemma 4.2 + Eq. 30 together: replacing an unknown quantile function with its worst-case right-rectangular step bound eliminates the prior completely, Dirichlet quantile spacings restore an exact distribution-free posterior L+, and standard conformal prediction collapses to merely checking the mean E(L+) <= alpha—explaining why CRC fails >21%-46% of individual calibration draws in Tables 1-3.",
+    "formula_craft": "Section 2.1 (p. 2, Eqs. 1-4) states standard Split Conformal Prediction and Conformal Risk Control as frequentist benchmarks and Section 2.2 (p. 2, Eqs. 5-7) reviews Bayesian quadrature; the paper's own unifying framing begins in Section 3 (p. 3, Eqs. 8-10) by casting calibration-based threshold selection as bounding worst-case frequentist risk R_bar(lambda) = sup_theta R(theta, lambda) <= alpha, which Section 4.1 (p. 4, Eqs. 16-19) equates to bounding worst-case Bayes integrated risk r_bar(lambda) = sup_pi r(pi, lambda).",
+    "figure_craft": "Placed on page 5 (Section 4.3-4.5), Figure 1 is a three-panel left-to-right visual bridge ('Overview of our approach'): Left shows standard Bayesian quadrature with a smooth prior over quantile functions K(t) at observed quantile levels; Middle depicts the paper's prior-free workaround using a right-rectangular worst-case step bound plus Dirichlet-sampled quantile spacings (blue curves) and 95% credible intervals for unobserved t_(i) (black bars); Right displays the resulting posterior density p(L+ | l_1:n). The caption explicitly names the missing-input obstacle ('quantile levels are not directly observed') and how the two mechanisms resolve it.",
+    "limitations_and_honesty": "Valid only if deployment data are i.i.d. with calibration data and losses are upper-bounded by a known constant B (Sec. 6, p. 7; App. A.1, p. 11). Exact Dirichlet(1,...,1) spacing equivalence requires a continuous loss distribution F (footnote 2, p. 5; footnote 4, p. 15; discrete spacings are stochastically dominated, making L+ conservative). Taking the supremum over all consistent priors makes L+ conservative relative to true losses (Sec. 6, p. 8); on MS-COCO with beta=0.95 and 1000 Monte Carlo Dirichlet samples, 5.43% of 10,000 trials exceeded alpha vs. nominal 5% (Table 3, p. 8).",
+    "transferable_move": "State the established baseline's formula early in parallel notation.; Derive the full distribution over the target quantity first, then show in a dedicated short subsection that taking its expectation algebraically reproduces the baseline formula.; Demonstrate empirically across repeated sample draws how controlling only the expectation leaves high trial-to-trial tail violations that thresholding a high quantile fixes.",
+    "when_it_fails": "Breaks if the algebraic reduction requires extra approximations not satisfied by the baseline, or if per-draw variance is negligible at typical sample sizes."
+  },
+  {
+    "id": "A06",
+    "code": "A06_ICML2025_ValueOfPrediction",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The Value of Prediction in Identifying the Worst-Off",
+    "authors": "Unai Fischer-Abaigar, Christoph Kern, Juan Carlos Perdomo",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "empirical"
+    ],
+    "domains": [
+      "statistics",
+      "general"
+    ],
+    "source_url": "https://arxiv.org/pdf/2501.19334.pdf",
+    "pdf_sha256": "c33c71bb41b6d15b767547088bfd07f0017d6464d635591317c5a654d57b90f8",
+    "pdf_pages": 31,
+    "edition_id": "A06_arxiv_c33c71bb",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "cost_benefit_translation",
+      "baseline_comparison",
+      "policy_levers"
+    ],
+    "verified_quote": "Interestingly, we show that prediction is a first and last-mile effort. The impacts of improving prediction are always outweighed by those of expanded screening capacity, except for when the system explains either none or almost all of the variance in outcomes.",
+    "quote_page": 2,
+    "opening_move": "On page 1 (Section 1), opens with bureaucracies adopting risk-prediction tools for equity—citing Wisconsin's 2012 system targeting racial graduation gaps—and immediately reframes evaluation: 'The value of a risk predictor is ultimately determined by its impact on bottom-line welfare (e.g., graduation rates) and how these welfare impacts compare to those of other bureaucratic alternatives [Johnson and Zhang, 2022].'",
+    "turning_point": "Reading Theorem 3.2 alongside Proposition 3 and Figure 2: prediction improvements have unbounded marginal return only at R^2 -> 0 (going from nothing to a baseline) or R^2 -> 1 when capacity matches need (last mile); across the entire moderate-R^2 regime where real social systems live (R^2 ~ 0.15), PAR > 1 means expanding screening capacity beats incremental model gains—and empirically a depth-4 tree that fits on one sheet of paper can match CatBoost's targeting recall with at most 1-7% extra screening capacity (Fig. 8).",
+    "formula_craft": "On page 3 (Section 1.1), the paper defines policy value as conditional recall of the worst-off V(alpha, f; beta) = Pr_D[f(x) <= t(alpha) | Y <= t(beta)] and introduces the Prediction-Access Ratio (PAR) as a ratio of marginal value of expanding access to marginal value of better prediction alongside the cost rule C_Access / C_Pred < PAR; formal Definition 2.1 appears on page 5, closed-form Gaussian value Eq. (2) on page 6, and formal PAR Eq. (3) on page 7.",
+    "figure_craft": "Placed on page 6 (Section 2), Figure 1 ('Screening Policy in Gaussian Setting') decomposes an abstract bivariate normal integral into three aligned probability-of-screening curves over welfare Y: (a) baseline screening curve at R^2=0.25, alpha=beta=0.2 vs. a dashed oracle step; (b) expanding capacity alpha + Delta_alpha lifts the whole curve, adding a wide red shaded region left of beta; (c) raising R^2 + Delta_R^2 steepens the curve around the beta cutoff, trading mass across the threshold (blue shading). The caption ties the shaded area weighted by f_Y(y) and normalized by beta directly to policy value V.",
+    "limitations_and_honesty": "Theoretical bounds assume bivariate Gaussian (or log-normal multiplicative) outcomes and errors independent of predictions, and analyze local/marginal perturbations (Sec. 1.1, p. 4; Sec. 2, p. 6; Sec. 3.1, p. 7). The objective V assumes false-positive screenings impose no harm (Sec. 1.1, p. 3) and assumes downstream interventions are effective (Sec. 1, p. 1). Empirical R^2 improvements are simulated by uniform residual scaling, whereas real model upgrades (e.g., CatBoost vs. depth-4 tree) alter tail errors non-uniformly (Sec. 4, p. 10; Sec. 5.1, p. 14). Cost ratios C_Access/C_Pred are left domain-specific and exclude dynamic fixed-vs-recurring cost amortization (Sec. 1.1, pp. 3-4; Sec. 6, pp. 15-16).",
+    "transferable_move": "Define the minimum extra resource Delta*_r required for the simpler baseline model to match the complex model's downstream utility V.; Plot both the raw utility gap and the equivalent resource gap Delta*_r side by side across operating budgets.; Leave unit costs parameterized via an explicit marginal cost-ratio threshold so domain decision-makers can plug in local prices without the paper overclaiming universal cost dominance.",
+    "when_it_fails": "Fails if the resource knob cannot be expanded continuously or if downstream utility saturates before the simple model can catch up."
+  },
+  {
+    "id": "A07",
+    "code": "A07_ICML2025_MaskedDiffusionOrder",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions",
+    "authors": "Jaeyeon Kim, Kulin Shah, Vasilis Kontonis, Sham M. Kakade, Sitan Chen",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "generative",
+      "algorithm"
+    ],
+    "domains": [
+      "generative",
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2502.06768.pdf",
+    "pdf_sha256": "622b56cf0efd627ec5dcf179ed907c4693b923e6affa34bd4dd01c9f0e8f6121",
+    "pdf_pages": 21,
+    "edition_id": "A07_arxiv_622b56cf",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "ordering_complexity",
+      "scaling_diagnosis"
+    ],
+    "verified_quote": "Compared to autoregressive models (ARMs), MDMs trade off complexity at training time with flexibility at inference time.",
+    "quote_page": 1,
+    "opening_move": "On p.1, opens by contrasting continuous diffusion's dominance in vision/audio with discrete diffusion's struggle to match ARMs on text, while noting emerging hints of MDM advantages on reasoning, planning, and infilling. Distills the tension into a crisp italicized central question on p.2: 'Are the benefits of inference flexibility for MDMs enough to outweigh the drawbacks of training complexity?'",
+    "turning_point": "Seeing the interpolation scaling curves in Fig. 2 (p.5-6) prove that left-to-right ordering explains the MDM-vs-ARM text gap, followed immediately by Table 2 (p.8) where a 6M MDM jumps from 6.88% to 89.49% on Sudoku—beating a 42M order-supervised ARM—merely by switching from Top-1 probability to Top probability margin at inference.",
+    "formula_craft": "On p.3, Section 2 introduces the score-entropy ELBO loss L_theta (unnumbered), then Section 2.1.1 Proposition 2.1 immediately reformulates it as Equation (1)—an explicit mask-size-weighted average over all subsets M subset of [L] and tokens i in M—directly juxtaposed with Equation (2), the left-to-right ARM objective, to make the exponential vs. linear subproblem count visually undeniable.",
+    "figure_craft": "Located on p.3 with two stacked tree diagrams: Top ('MDM training') shows one clean sequence at t=0 branching into many masked subproblems at t=1 of varying difficulty (some tractable, some hard), illustrating performance imbalance; Bottom ('MDM inferences (Vanilla vs. Adaptive)') contrasts random unmasking that blunders into difficult states against adaptive unmasking that selects easier positions first. The caption explicitly cross-references Section 3 (top) and Section 4 (bottom).",
+    "limitations_and_honesty": "Theoretical intractability in Prop. 3.3 (p.5, p.18) and App. B.1-B.2 (p.16-17) is conditional on unproved average-case conjectures (1RSB cavity prediction / Sparse LPN) and constructed on synthetic L&O distributions rather than proved for natural text. Adaptive inference requires no retraining only insofar as the pretrained MDM's logits already encode sufficient certainty signals (p.7); on MMLU with LLaDA-8B, Top probability (36.5%) slightly edges Top probability margin (35.4%), and ROCStories changes minimally (21.23%->21.41%, Table 4 p.10). Sudoku/Zebra inference uses 50 reverse steps with Gumbel noise 0.5 (App. D.2 p.19).",
+    "transferable_move": "Show the exact objective decomposition demonstrating that the order-agnostic loss averages over all permutations.; Present the scaling curves across interpolated permutations (canonical, near-canonical, random) alongside the order-agnostic model.; Point out how monotonic degradation away from canonical order isolates ordering complexity from model architecture.",
+    "when_it_fails": "Breaks on symmetric or non-sequential domains where no single fixed permutation simplifies conditional prediction."
+  },
+  {
+    "id": "A08",
+    "code": "A08_ICML2025_ScoreMatchingMissing",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Score Matching with Missing Data",
+    "authors": "Josh Givens, Song Liu, Henry W. J. Reeve",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "algorithm"
+    ],
+    "domains": [
+      "statistics",
+      "generative"
+    ],
+    "source_url": "https://arxiv.org/pdf/2506.00557.pdf",
+    "pdf_sha256": "fc8c56ddb5968f4a9f13eaf29e1696bb714ebc9c3c94816fb4a442b24f7671d7",
+    "pdf_pages": 39,
+    "edition_id": "A08_arxiv_fc8c56dd",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "intractable_marginalization",
+      "variational_estimation"
+    ],
+    "verified_quote": "We have shown the benefits and drawbacks of each approach with IW performing best in lower dimensional settings with less data and the variational approach performing best in more complicated higher dimensional settings.",
+    "quote_page": 9,
+    "opening_move": "On p.1, Section 1 highlights score matching's defining advantage (avoiding normalizing constants via flexible parametric or neural score models) before pivoting in paragraph 2 to 'missing score matching'—explicitly contrasting in Section 2 (p.1-2) with diffusion-specific prior methods (MissDiff, Ambient Diffusion) that lock users into neural networks.",
+    "turning_point": "Seeing both theoretically (App. D.2, p.36: P_{lambda,lambda} != ((P^{-1})_{lambda,lambda})^{-1}) and empirically (Fig. 1, p.7) that zeroing out missing entries fails to converge even on a 10-D Gaussian, whereas pushing grad_theta inside the marginal score (Lemma 4.8) turns an intractable log-integral into expectations/covariances over X_{-lambda}|X_lambda that any variational sampler can estimate.",
+    "formula_craft": "On p.3, Eq. (1) recalls Hyvarinen's classical integration-by-parts identity L(theta) = F(theta) - C; then on p.4, Definition 4.1 Eq. (2) defines the marginal score s_lambda(x_lambda) = grad log integral q(x) dx_{-lambda} and Eq. (3)-(4) derive the marginal Fisher divergence objective L_M(theta), immediately exposing the intractable marginalization integral that motivates the two estimators.",
+    "figure_craft": "Located on p.7 alongside Section 5.1.1 (Truncated Gaussian Model), Figure 1 plots Mean Fisher Divergence (with 95% CIs) across sample sizes 200 to 1000 for four estimators (Marg-IW, Marg-Var, Zeroed, EM). Visually, it provides an immediate diagnostic separation: Marg-IW and EM converge steeply downward, Marg-Var approaches them asymptotically, while Zeroed flatlines at high divergence—making naive marginalization's failure unmistakable at a glance.",
+    "limitations_and_honesty": "Main framework assumes MCAR (p.3); MNAR extension in App. A.1.4 (p.14) assumes the missingness probability phi_lambda(X) is known ('often an unrealistic assumption'). Theorem 4.6 finite-sample bound applies only to truncated score matching on bounded/compact domains and bounds marginal F_TM rather than full Fisher divergence F (Remark 4.7, p.5; Section 6, p.9), and achieving sqrt(n) rate requires r >= n i.e. O(n^2) cost (p.5). Marg-IW degrades in high dimensions and has nested-expectation bias (p.5); Marg-Var requires inner variational updates (L=10 steps of phi per theta step, p.6) and assumes p'_phi handles random missingness patterns (p.9). Experiments test explicit parametric/GGM models rather than large NNs (p.7, p.9).",
+    "transferable_move": "Show the naive objective and pinpoint the exact nonlinear term blocking unbiased Monte Carlo estimation.; State the gradient-first identity that converts nested expectations into plain expectations and covariances under the model's conditional.; Explain how this decoupling unlocks black-box variational samplers without requiring exact normalizing constants.",
+    "when_it_fails": "Fails when the variational family cannot track changing conditionals across random conditioning patterns or when inner optimization diverges."
+  },
+  {
+    "id": "A09",
+    "code": "A09_ICLR2026_LostInMultiTurn",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "LLMs Get Lost In Multi-Turn Conversation",
+    "authors": "Philippe Laban, Hiroaki Hayashi, Yingbo Zhou, Jennifer Neville",
+    "venue": "ICLR 2026",
+    "year": 2026,
+    "award_status": "ICLR 2026 Outstanding Paper",
+    "paper_types": [
+      "empirical",
+      "mechanism"
+    ],
+    "domains": [
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2505.06120v1.pdf",
+    "pdf_sha256": "3f0b0783a92df6657b8707c41657869029429412a2aff50c7c1a85f6217c6b2e",
+    "pdf_pages": 36,
+    "edition_id": "A09_arxiv_3f0b0783",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "experimental_control",
+      "multi_turn_evaluation"
+    ],
+    "verified_quote": "In simpler terms, we discover that when LLMs take a wrong turn in a conversation, they get lost and do not recover.",
+    "quote_page": 1,
+    "opening_move": "On p.1, Figure 1 pairs a concrete side-by-side coding chat failure with an aptitude-vs-unreliability scatter arrow plot, and Section 1 (p.2) immediately contrasts real-world underspecified user logs against artificial 'episodic' multi-turn benchmarks whose turns evaluate independent subtasks.",
+    "turning_point": "Seeing CONCAT hold 95.1% of FULL performance while SHARDED crashes 39% on the exact same facts—driven not by aptitude loss (-16%) but by unreliability more than doubling (+112%), even at 2 shards and even at T=0.0.",
+    "formula_craft": "On p.7, Section 4.2 defines the three core stochastic-simulation metrics: averaged performance P, aptitude A_90 = percentile_90(S), and unreliability U^90_10 = percentile_90(S) - percentile_10(S), reframing average score drops into best-case capability vs. run-to-run variance.",
+    "figure_craft": "Hero figure on p.1 combining three panels: left (Single-Turn Fully-Specified clean output), center (scatter plot of 5 frontier LLMs dropping moderately in Aptitude -15% while shifting rightward into Very High Unreliability +112%), and right (Multi-Turn Underspecified conversation where premature answer attempts and incorrect assumptions cascade into a bloated failed solution). The caption cleanly defines Aptitude (best-case) and Unreliability (best-to-worst gap) in two sentences.",
+    "limitations_and_honesty": "Relies on an automated GPT-4o-mini user simulator, strategy classifier, and answer extractor rather than real human users (Section 9, p.13; App. D reports <5% component errors and <2% disfavoring the assistant across 200 audited conversations, p.5, p.20). Simulation enforces that Shard 1 gives high-level intent, <=1 shard is revealed per turn, and all information is guaranteed available by the final turn—conditions the authors note are idealized and likely underestimate real-world degradation (p.3, p.13). Scoped strictly to English, text-only, analytical/verifiable tasks, excluding creative writing and multimodal dialogue (p.13).",
+    "transferable_move": "Place the concatenated single-turn control immediately beside the multi-turn condition in the main results.; Quantify how closely the concatenated baseline matches the original prompt (e.g., 95%+ retention).; Conclude only then that the remaining drop isolates multi-turn delivery rather than prompt rewording.",
+    "when_it_fails": "Fails if the concatenated control itself degrades substantially relative to the original prompt."
+  },
+  {
+    "id": "A10",
+    "code": "A10_ICLR2026_PolarExpress",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "The Polar Express: Optimal Matrix Sign Methods and Their Application to the Muon Algorithm",
+    "authors": "Noah Amsel, David Persson, Christopher Musco, Robert Gower",
+    "venue": "ICLR 2026",
+    "year": 2026,
+    "award_status": "ICLR 2026 Outstanding Paper Honorable Mention",
+    "paper_types": [
+      "theory",
+      "algorithm"
+    ],
+    "domains": [
+      "optimization",
+      "mathematics"
+    ],
+    "source_url": "https://arxiv.org/pdf/2505.16932.pdf",
+    "pdf_sha256": "9e7badb9f4fd51cb87ba1fe1e49e6b8c3278f55496d014d5969743351e82eb3e",
+    "pdf_pages": 38,
+    "edition_id": "A10_arxiv_9e7badb9",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "spectral_reduction",
+      "approximation_theory"
+    ],
+    "verified_quote": "The key observation is that the polynomial used in each iteration can be chosen greedily, given the choice of polynomials from the previous iterations.",
+    "quote_page": 5,
+    "opening_move": "On p.1, Section 1 frames the emergence of matrix-function subroutines inside modern neural optimizers (Adagrad, Shampoo/SOAP, Muon) and declares that classical numerical analysis's 'gold standard of sixteen digits of accuracy is overkill in deep learning'—immediately followed on p.2 by Figure 1 showing Muon+Polar Express beating prior methods on GPT-2-Large across every learning rate at identical per-step cost.",
+    "turning_point": "Seeing Theorem 3.1 collapse a seemingly coupled T-step composition problem into a greedy 1D interval-shrinking recurrence (visualized in Fig. 2, p.5), followed by Figure 5 (p.10) showing 5-6 steps of Polar Express match exact SVD's validation loss at half the step time.",
+    "formula_craft": "Eq. (1) on p.2 defines polar(M) := UV^T, Eq. (2) on p.3 recalls cubic Newton-Schulz, and Eq. (5)-(6) on p.4-5 execute the decisive reduction: unitary invariance of the spectral norm converts the matrix polar approximation problem into minimax uniform polynomial-composition approximation of the constant 1 on [l, u].",
+    "figure_craft": "Placed prominently on p.2 before the method is even derived, Figure 1 shows GPT-2-Large (774M) trained on 1B FineWeb tokens: final validation loss vs. learning rate (left) and validation loss vs. epoch (right). Visually, the solid black PolarExp curve sits strictly below muon-You and muon-Jordan across all learning rates (best 3.340 vs. 3.398/3.399), motivating the math that follows with zero wall-clock overhead.",
+    "limitations_and_honesty": "Global optimality (Theorem 3.1) holds in exact arithmetic for worst-case spectral-norm error over a known [l, u]; it does not prove optimal downstream LLM loss, and practical bfloat16 deployment requires slightly suboptimal stabilizing tweaks (p_t(./1.01), cushioning l_t >= u_t/10, and ||M||_F + 10^-2 normalization; Section 3.4-3.5 p.7, App. G p.26-27). Requires an assumed lower bound l (default 10^-3 for bfloat16); setting l many orders of magnitude too small delays convergence (Fig. 3, p.8). Fast rectangular-matrix Algorithm 3 (App. J, p.35-38) gave speedups on synthetic high-aspect-ratio matrices but had negligible runtime impact on GPT-2-Small (n_embd=768, p.38).",
+    "transferable_move": "Show the SVD/spectral factorization step that cancels orthogonal factors under a unitarily invariant norm.; Exhibit the resulting 1D minimax objective over the bounded spectrum [l, u].; Pair with an interval-evolution diagram showing how each iteration maps [l_t, u_t] into [l_{t+1}, u_{t+1}] closer to the target constant.",
+    "when_it_fails": "Breaks if the matrix norm is not unitarily invariant or if singular values fall outside the assumed lower/upper bounds without rescaling."
+  },
+  {
+    "id": "A11",
+    "code": "A11_ICML2026_HighAccSampling",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "High-Accuracy Sampling for Diffusion Models and Log-Concave Distributions",
+    "authors": "Fan Chen, Sinho Chewi, Constantinos Daskalakis, Alexander Rakhlin",
+    "venue": "ICML 2026",
+    "year": 2026,
+    "award_status": "ICML 2026 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "algorithm"
+    ],
+    "domains": [
+      "generative",
+      "probability",
+      "optimization"
+    ],
+    "source_url": "https://arxiv.org/pdf/2602.01338.pdf",
+    "pdf_sha256": "3262376a641f1305f0734d52e44787307bb4fadd25a50bee4608dabcfab16f82",
+    "pdf_pages": 43,
+    "edition_id": "A11_arxiv_3262376a",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "sampling_theory",
+      "first_order_oracles",
+      "exponential_convergence"
+    ],
+    "verified_quote": "Is there a diffusion model sampler which achieves a high-accuracy guarantee using only score evaluations, under minimal assumptions on both the data distribution and the score error?",
+    "quote_page": 2,
+    "opening_move": "Page 1 opens with a sharp complexity dichotomy: when log-density evaluations are available, Metropolis-Hastings and rejection sampling achieve polylog(1/delta) 'high-accuracy' guarantees, whereas with only gradient/score evaluations, SDE discretizations suffer discretization bias that seemed to force poly(1/delta) steps (unlike strongly convex gradient descent in optimization).",
+    "turning_point": "Seeing on pp. 5-7 that a Gaussian-tilted backward kernel can be written as q(x) exp(E[W]) where W is a bounded path-integral of score differences, letting a Poisson Bernoulli factory run exact rejection sampling without ever integrating the score to recover the log-density.",
+    "formula_craft": "Equation (1) on page 1, D(p_data, p_hat) <= delta + C_apx * epsilon_score, cleanly separates algorithmic discretization error delta from learned score L2 error epsilon_score scaled by C_apx, defining the exact target before surveying the Omega(1/delta) DDPM lower bound and 1/delta^{1/p} higher-order schemes.",
+    "figure_craft": "No figures are present in the manuscript (figure_pages_detected is empty; p001.png shows a pure-theory layout). Instead, three compact pseudocode blocks serve as visual anchors: Algorithm 1 (First-order rejection sampling / FORS, p. 6), Algorithm 2 (Backward diffusion sampling calling FORS, p. 8), and Algorithm 3 (Proximal sampler calling FORS for the Restricted Gaussian Oracle, p. 12). Algorithm 1 visually compresses the Bernoulli-factory trick into 6 lines (propose from q, draw J ~ Poisson(2B), sample path-integral estimators W_1..W_J, accept with product probability), making it immediately clear how gradient queries replace missing density evaluations.",
+    "limitations_and_honesty": "Purely theoretical work with no implementation or empirical evaluation (explicitly deferred to future work, p. 12). Diffusion guarantees target the early-stopped distribution p_1 in KL and convert to p_data only in the weaker bounded-Lipschitz metric D_BL (p. 9), unless p_data is L-log-smooth in which case D_KL(p_data || p_hat_0) is obtained with d_star = d and polylog dependence on L (p. 10). Achieving delta-error requires O-tilde(delta)-accurate L2 score estimates (Abstract, p. 1; Eq. 1). In Section 5 / Theorem G.1 (pp. 11-12, 42), log-concave and isoperimetric bounds rely on finding x_+ close to prox_{eta f}(x_0) (zero proximal error is assumed in Theorem G.1 for simplicity, p. 42), and pure log-concavity without LSI/PI gives 1/epsilon^2 KL dependence unless combined with KLS + log(chi^2) warm start (p. 12).",
+    "transferable_move": "State explicitly why standard discretization cannot break the polynomial accuracy barrier without an accept-reject mechanism.; Rewrite the intractable exponential weight as exp(E[W]) where W is an unbiased gradient path-integral estimator.; Present the exact randomized acceptance rule (e.g., Poisson-count Bernoulli factory) in a short standalone algorithm box before specializing to the main application.",
+    "when_it_fails": "Breaks if the estimator cannot be bounded on [-B, B] with B = O(1), because the expected number of queries scales exponentially as exp(2B).; Breaks in diffusion settings if score estimation error epsilon_score does not scale below the target accuracy delta, since estimation error adds linearly rather than polylogarithmically."
+  },
+  {
+    "id": "A12",
+    "code": "A12_ICML2026_HowMuchMemorize",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "How much do language models memorize?",
+    "authors": "John Xavier Morris, Chawin Sitawarin, Narine Kokhlikyan, Chuan Guo, G. Edward Suh, Alexander M Rush, Kamalika Chaudhuri, Saeed Mahloujifar",
+    "venue": "ICML 2026",
+    "year": 2026,
+    "award_status": "ICML 2026 Outstanding Paper Honorable Mention",
+    "paper_types": [
+      "theory",
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "information_theory"
+    ],
+    "source_url": "https://arxiv.org/pdf/2505.24832v3.pdf",
+    "pdf_sha256": "809e7a750d6f12265bd36983dd31fa2afa2322dc20a11ca6ed1c14bbc8f904b8",
+    "pdf_pages": 21,
+    "edition_id": "A12_arxiv_809e7a75",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "measurement_design",
+      "empirical_scaling_laws",
+      "disentanglement"
+    ],
+    "verified_quote": "To address this issue, we propose a definition of memorization that quantifies the extent to which a model retains information about a specific datapoint.",
+    "quote_page": 2,
+    "opening_move": "Page 1 juxtaposes parameter storage against training data scale ('8 billion parameters (around 32GB on disk) but is trained on 15 trillion tokens (around 7TB on disk)'), immediately asking whether over-trained models memorize in a meaningful way and why existing extraction/membership tests fail to separate memorization from generalization.",
+    "turning_point": "Seeing Figure 1 and Table 1 establish a hard ~3.6 bits-per-parameter ceiling on incompressible random data—meaning an 8B model holds at most ~3.6 GB of raw bits—immediately followed by Figures 2-4 showing real-text unintended memorization crashing and double descent starting right where data exceeds that bit budget.",
+    "formula_craft": "Section 2.1 on page 4 defines statistical unintended memorization mem_U(X, Theta_hat, Theta) = I([X | Theta], Theta_hat) = H(X | Theta) - H(X | (Theta, Theta_hat)) alongside Proposition 1 (sum of per-sample unintended memorization <= H(Theta_hat)), immediately motivating the shift in Section 2.2 to Kolmogorov complexity (Definition 3) so memorization can be measured for a single realized model and datapoint.",
+    "figure_craft": "Figure 1 sits on page 1 alongside Figure 2 as a twin-panel preview. Visually, Figure 1 plots log-log unintended memorization (bits) vs. training set size for four model sizes (170K to 7M) on uniform random bitstrings: curves climb linearly with dataset size and hit flat horizontal capacity plateaus proportional to parameter count (~3.6 bits/parameter), contrasted directly with Figure 2's rise-and-fall 'grokking'/generalization curves on real text. The caption cleanly pairs the section pointer (Section 3) with the headline empirical constant (3.6 bpp).",
+    "limitations_and_honesty": "Appendix A.8 (p. 20) notes results are specific to the proposed GPT-2/FineWeb/synthetic setup and do not necessarily generalize to other datasets, architectures, or training setups. Practically, Kolmogorov complexity is uncomputable and approximated via single-pass arithmetic coding (NLL) and an imperfect larger oracle model as proxy for the true distribution (pp. 5, 8); gradient descent yields only a lower bound on capacity (and 4M/8M synthetic runs had not yet plateaued within 10^6 steps, p. 8); text sequences were strictly deduplicated to 64-token chunks (pp. 8-9), whereas real web corpora contain duplicates; and rare high-TF-IDF outliers (e.g., non-English token sequences) can still be memorized past capacity (pp. 16-18). In Table 2 (p. 11), the midpoint 0.75 prediction had observed F1 of 65.69% (GPT2-Medium) and 71.08% (GPT2-XL).",
+    "transferable_move": "Lead with a concrete example where naive output-matching mistakes generalization for memorization.; Construct a synthetic zero-generalization benchmark where every sample is incompressible so total learned bits equal unintended memorization.; Extract the empirical hardware/parameter constant from the resulting saturation plateaus, then use that constant to predict phase transitions on real data.",
+    "when_it_fails": "Fails if optimization fails to converge on larger datasets within the step budget, producing an artificially depressed apparent capacity.; Fails if real-data duplicates or extreme rare-token tails violate the i.i.d. uniform capacity-sharing assumption."
+  },
+  {
+    "id": "A13",
+    "code": "A13_ICML2026_ToGrokGrokking",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "To Grok Grokking: Provable Grokking in Ridge Regression",
+    "authors": "Mingyue Xu, Gal Vardi, Itay Safran",
+    "venue": "ICML 2026",
+    "year": 2026,
+    "award_status": "ICML 2026 Outstanding Paper Honorable Mention",
+    "paper_types": [
+      "theory"
+    ],
+    "domains": [
+      "optimization",
+      "statistics"
+    ],
+    "source_url": "https://arxiv.org/pdf/2601.19791v4.pdf",
+    "pdf_sha256": "49124546cb1c153b3aef2355bee9bb4185a3c82f8f3a23a5e6d1fe4cbf148d08",
+    "pdf_pages": 23,
+    "edition_id": "A13_arxiv_49124546",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "theoretical_minimalism",
+      "mechanistic_isolation",
+      "bridging_theory_empirics"
+    ],
+    "verified_quote": "our findings reveal that neither deep nor non-linear structural components are strictly necessary for grokking to occur",
+    "quote_page": 2,
+    "opening_move": "Page 1 opens by contrasting classical ML wisdom (overfitting harms generalization) with the counterintuitive phenomenon of grokking, then systematically exposes a gap across recent theoretical papers: prior lazy-to-rich or ridgeless-to-ridge analyses either stop at KKT points, fail to prove convergence to a generalizing small-norm solution, or fail to prove generalization delay beyond a single gradient step.",
+    "turning_point": "Seeing Theorem 4.1's zero-teacher warmup on page 5—where training error contracts at (1 - eta lambda_min^+(Phi^T Phi)/n - eta lambda)^{2t} while population error contracts at (1 - eta lambda)^{2t}—which makes the entire 'mystery' reduce to two eigenvalues of linear gradient descent.",
+    "formula_craft": "Equations (1) and (2) on page 4 present the standard L2-regularized squared loss L_n(theta; lambda) and its gradient descent update, immediately setting up the orthogonal decomposition of theta into data-span (theta_parallel) and null-space (theta_perp) components that drives the entire proof.",
+    "figure_craft": "Figure 1 appears on page 2 (top right) as a side-by-side log-x-axis loss plot over 50 runs comparing ridge regression (Left) and a two-layer ReLU neural network (Right) learning the zero teacher. Visually, both panels display nearly identical curves—training loss plunging early around ~10^2 steps while test loss stays elevated on a flat shelf until ~10^5-10^6 steps—immediately convincing the reader visually that grokking does not require nonlinearity or depth before any theorem is stated.",
+    "limitations_and_honesty": "Rigorous proofs apply strictly to realizable linear/ridge regression with bounded features ||phi(x)||_2 <= b, Gaussian initialization N(0, nu^2 I_m), and sufficiently small step size eta < 1/(lambda + b^2) (Theorem 4.2, p. 5). The paper explicitly notes (Section 6, pp. 8-9) that end-to-end proofs do NOT cover non-realizable/label-noise ridge regression or agnostic two-layer random-features networks (where choosing arbitrarily small lambda under their proof technique can impede generalization entirely), nor do they prove grokking in trainable two-layer neural networks (where even for a zero teacher, NTK proximity does not rule out neuron cancellations converging to zero). Furthermore, Remark 4.3 (p. 6) notes t1 depends on empirical lambda_min^+(Phi^T Phi), which lacks a closed-form finite-sample bound in m and n; and regression naturally exhibits smooth test-loss decay rather than classification's flat accuracy plateau unless evaluated via a threshold surrogate accuracy metric (p. 9, Fig. 5 p. 22).",
+    "transferable_move": "Place a side-by-side figure early in the Introduction pairing the linear model and a non-linear network under identical axes to establish visual equivalence before diving into proofs.; Prove the full end-to-end phenomenon cleanly in the linear model, then test the resulting hyperparameter scaling predictions directly on the non-linear network.; State explicitly in the discussion where the linear proof stops and why extending the lower bound to the non-linear regime remains open.",
+    "when_it_fails": "Fails if the non-linear network's behavior diverges from the linear scaling laws under hyperparameter sweeps or relies strictly on feature learning."
+  },
+  {
+    "id": "A14",
+    "code": "A14_ICML2025_CollabLLM",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "CollabLLM: From Passive Responders to Active Collaborators",
+    "authors": "Shirley Wu, Michel Galley, Baolin Peng, Hao Cheng, Gavin Li, Yao Dou, Weixin Cai, James Zou, Jure Leskovec, Jianfeng Gao",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "algorithm",
+      "empirical"
+    ],
+    "domains": [
+      "language",
+      "rl"
+    ],
+    "source_url": "https://arxiv.org/pdf/2502.00640.pdf",
+    "pdf_sha256": "4ab60e94f9d644efa742fed7ed977dba93beec4f35e1bf3ba432c3498c9ebe60",
+    "pdf_pages": 24,
+    "edition_id": "A14_arxiv_4ab60e94",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "credit_assignment",
+      "multi_turn_rl",
+      "reward_design"
+    ],
+    "verified_quote": "In fact, achieving high single-turn rewards at each turn may not imply a higher final reward.",
+    "quote_page": 3,
+    "opening_move": "Page 1 contrasts single-turn competence on well-specified prompts with real-world ambiguity: users rarely articulate full intents upfront and instead suffer frustrating post-hoc corrections, while standard RLHF reinforces passive direct answering via immediate next-turn rewards.",
+    "turning_point": "Seeing Figure 6 (p. 6) alongside Table 1 and Figure 7: standard Helpfulness rewards literally score a premature wrong answer (0.67) higher than a smart clarifying question (0.20), whereas forward-simulated MR flips the preference (0.90 vs 0.35), and a prompted Proactive Base actually wastes more user time in the MTurk study than the unprompted Base model.",
+    "formula_craft": "Equations (1)-(4) on page 3 define Multiturn-aware Reward MR(m_j | t_j^h, g) as the expected conversation-level reward R* over forward-sampled future trajectories t_j^f ~ P(t_j^f | t_{1:j}), decomposing R* into extrinsic task success R_ext (Eq. 3) and intrinsic user-experience terms R_int combining a bounded token-count penalty with an LLM-judged engagement score (Eq. 4).",
+    "figure_craft": "Figure 1 sits at the top of page 1 as a four-step numbered loop: (1) Context state x -> (2) Policy response y -> (3) Collaborative Simulation forward-sampling branches (#1, #2, #3) with a user simulator and computing extrinsic + intrinsic rewards -> (4) Multiturn-aware Reward feeding online RL finetuning (dashed arrow) vs. online deployment (solid arrow). Paired with Figure 2 on page 2 (contrasting a passive bloated baseline conversation against a clarifying, efficient CollabLLM conversation), the two figures immediately anchor both the training algorithm and the qualitative user-experience payoff.",
+    "limitations_and_honesty": "Training and simulated evaluation rely on a proprietary user simulator (GPT-4o-mini) and LLM judges (Claude-3.5-Sonnet for ITR), as the authors found current open-source models perform poorly as user simulators and often start solving problems themselves (Appendix B.2, p. 15). Appendix F.2 / Table 9 (p. 24) shows real MTurk users differ substantially from simulated users (more fragmented, emotional, and prone to mid-chat topic shifts). In zero-shot Abg-CoQA (Table 2, p. 7), higher ambiguity detection (52.84% vs 16.26% Base) comes with a drop in non-ambiguous direct-answering accuracy (72.32% vs 90.40% Base), indicating over-clarification on clear queries. Human users also reported occasional blandness, outdated knowledge, and asking for already-provided information (Table 3, p. 8). All experiments fine-tune a single 8B base model (Llama-3.1-8B with LoRA) on three domains, and the causal inference connection in Appendix A.1 (Eq. 5, p. 14) is an informal conceptual framing rather than a formal identifiability proof.",
+    "transferable_move": "Prove with a minimal example that greedily maximizing per-step rewards can lower total trajectory reward.; Define turn value as the expected end-of-trajectory composite reward over short-window simulated rollouts from that turn.; Include a side-by-side reward diagnostic on one concrete case study showing how immediate rewards vs. lookahead rewards flip their ranking of a clarifying vs. premature response.",
+    "when_it_fails": "Fails if the simulator suffers role confusion or systematically misrepresents real user brevity, emotional shifts, or topic changes.; Fails if rollout window w is too short to reach goal resolution, leaving delayed-answer actions unrewarded."
+  },
+  {
+    "id": "A15",
+    "code": "A15_ICML2025_RollTheDice",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Roll the dice & look before you leap: Going beyond the creative limits of next-token prediction",
+    "authors": "Vaishnavh Nagarajan, Chen Henry Wu, Charles Ding, Aditi Raghunathan",
+    "venue": "ICML 2025",
+    "year": 2025,
+    "award_status": "ICML 2025 Outstanding Paper",
+    "paper_types": [
+      "theory",
+      "empirical",
+      "mechanism"
+    ],
+    "domains": [
+      "language"
+    ],
+    "source_url": "https://arxiv.org/pdf/2504.15266.pdf",
+    "pdf_sha256": "f7410e3b19cb331c020d70048f1cbfff516bdd8037b11683560221d31c0019a1",
+    "pdf_pages": 42,
+    "edition_id": "A15_arxiv_f7410e3b",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "benchmark_design",
+      "experimental_isolation",
+      "scientific_honesty"
+    ],
+    "verified_quote": "The thesis of this paper is that learning to solve such creative leap-of-thought tasks (defined shortly) is misaligned with the current language modeling paradigm (a) in terms of next-token learning, and (b) in how randomness is elicited.",
+    "quote_page": 1,
+    "opening_move": "Page 1 (§1 Introduction) opens by challenging accuracy-only intelligence ('Not all forms of intelligence are solely about being correct or wrong') and immediately grounds creativity in three concrete under-specified prompts—writing a high-school Pythagoras word problem, suggesting therapeutic antibodies for HER2, and creating a vivid quantum-vs-classical analogy—arguing that coherence, diversity, and originality will govern scientific discovery, synthetic data generation, and test-time scaling.",
+    "turning_point": "Seeing the decomposition of failures on Gemma 2B and GPT-2: NTP isn't failing to be coherent—it memorizes training prefixes while letting a Clever Hans suffix rule handle local validity (so 'diversity' of valid outputs looks fine early on, Fig. 30, while originality collapses), whereas predicting multiple tokens or conditioning on a meaningless random seed dramatically shifts originality and diversity even under greedy decoding.",
+    "formula_craft": "Eq. (1) on page 4 (§2.2, 'Algorithmic creativity'): \\hat{cr}_N(T) = uniq({s in T | not mem_S(s) and coh(s)}) / |T|. It is framed as a rigorous, computationally tractable proxy that requires a generation to pass three gates simultaneously—coherence (belonging to supp(D)), originality (not in training set S), and uniqueness (non-duplicate within sample batch T)—while explicitly disclaiming subjective human values or out-of-distribution Big-C novelty.",
+    "figure_craft": "Page 2 top-right, paired vertically with Figure 2 directly below it. Figure 1 depicts two minimal 'in-weights graph' tasks—(a) Sibling Discovery generating 'g, f, Y' from a bipartite graph and (b) Triangle Discovery generating 'a, b, c'—using a 'Generate: ... s.t. [graph]' visual grammar. Its caption explicitly bridges a concrete wordplay riddle ('What kind of shoes do spies wear? Sneakers.') to the abstract graph nodes (spies, shoes -> mutual neighbor sneakers) so readers immediately map real-world combinational leaps onto the formal task.",
+    "limitations_and_honesty": "Scope is limited to in-distribution, computationally verifiable 'little-c' algorithmic abstractions (not out-of-distribution 'Big-C' breakthroughs or subjective aesthetics, §6.2 p.10). Explicit experimental caveats (§6.1 pp.9–10): (1) success on minimal tasks does not guarantee real-world transfer; (2) NTP may still beat MTP on other tasks; (3) teacherless training is harder to optimize in smaller models; (4) absolute algorithmic creativity remains low on tasks like Triangle Discovery and is sensitive to edge vs node formatting (§F.5 p.33); (5) seed-conditioning requires specialized training, fails to help SEDD diffusion (§F.3 p.32), has no diversity effect on XSUM with NTP (Fig. 35 p.40), and in GPT-2 86M discovery tasks its edge over temperature sampling depended on default top-K=50 truncation (§5.1 p.9 & §6.1 p.10).",
+    "transferable_move": "Introduce the real-world motivation first, explicitly acknowledge why direct wild benchmarks remain inconclusive, and justify a minimal algorithmic test-bed.; Formalize a composite metric (analogous to coherent + unique + non-memorized) that isolates the target failure mode from trivial baselines.; Include a dedicated limitations subsection enumerating which aspects of the real-world phenomenon the minimal proxy intentionally omits.",
+    "when_it_fails": "Breaks if the synthetic proxy relies on a quirk (e.g., sequence order or truncation) that disappears when formatting changes or data scales to realistic regimes."
+  },
+  {
+    "id": "S01",
+    "code": "S01_Nature2024_AlphaFold3",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Accurate structure prediction of biomolecular interactions with AlphaFold 3",
+    "authors": "Josh Abramson, Jonas Adler, Jack Dunger, Richard Evans, Tim Green, Alexander Pritzel, Olaf Ronneberger, et al.",
+    "venue": "Nature",
+    "year": 2024,
+    "award_status": "Nature 630, 493-500 (2024) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "architecture",
+      "generative"
+    ],
+    "domains": [
+      "ai_for_science",
+      "generative"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11168924/",
+    "pdf_sha256": "aba3109f2892454c9512570001598a069aaf422adb5aa0f3879414cb29a258fb",
+    "pdf_pages": 24,
+    "edition_id": "S01_journal_aba3109f",
+    "edition_kind": "journal",
+    "bottleneck_tags": [
+      "benchmark_fairness",
+      "leakage_control",
+      "multi_domain_evaluation"
+    ],
+    "verified_quote": "Together, these results show that high-accuracy modelling across biomolecular space is possible within a single unified deep-learning framework.",
+    "quote_page": 1,
+    "opening_move": "Page 1 opens with biological urgency ('Accurate models of biological complexes are critical to our understanding of cellular functions and for the rational design of therapeutics'), recalls how simple hacks turned protein predictors into interaction predictors, and poses the central feasibility question: whether a single unified deep-learning framework can accurately predict complexes across ligands, ions, nucleic acids, and modified residues where prior specialized deep-learning predictors often lagged behind physics-based methods.",
+    "turning_point": "Discovering that stripping away equivariance and torsion frames in favor of raw-atom diffusion—paired with a shrunk 4-block MSA embedder—simultaneously generalizes across all PDB chemistry AND beats specialized docking and AF-Multimer baselines, while the paper immediately grounds that power with an unflinching 'Model limitations' gallery (chirality flips, chain overlaps, closed-apo cereblon, and 1,000-seed antibody cost).",
+    "formula_craft": "There are no numbered displayed mathematical equations in the main Nature article or Methods (pp. 1–10); full mathematical formulations and pseudocode are deferred to Supplementary Methods 2–5 and Supplementary Algorithms 1–31 (referenced on p. 9). Instead, the main text conveys the model mathematically/operationally via architectural tensor-flow diagrams in Fig. 1d (p. 2) and Fig. 2a–c (p. 3, showing (n, n, c) pair and (n, c) single representations, diffusion conditioning, and mini-rollout confidence training) and explicit metric/alignment definitions in Methods (p. 9).",
+    "figure_craft": "Page 2, four-panel synthesis (a–d). Panels a–b display two striking macromolecular showcases (bacterial CRP/FNR with DNA & cGMP, LDDT 82.8; heavily glycosylated 4,665-residue coronavirus OC43 spike with neutralizing antibodies, LDDT 83.0) to prove multi-modality at massive scale. Panel c aggregates benchmark win bars across all four chemical regimes (ligands, nucleic acids, covalent modifications, proteins) with explicit sample sizes, confidence intervals, and exact two-sided Fisher/Wilcoxon P-values in the caption—visually highlighting the single exception (human-aided CASP15 RNA). Panel d maps the entire inference pipeline, color-coding inputs (yellow), abstract activations (blue), and atom coordinates (green) while visually compressing the MSA module to 4 blocks beside the 48-block Pairformer and Diffusion module.",
+    "limitations_and_honesty": "Explicitly documented in 'Model limitations' (pp.5–7) and Methods (pp.9–10): (1) Stereochemical violations persist—4.4% chirality violation rate on PoseBusters despite ranking penalties, plus occasional overlapping/clashing atoms or overlapping homomer chains, especially in protein–nucleic complexes with >100 nucleotides and >2,000 total residues (p.5, Fig. 5b,e); (2) Generative diffusion hallucinates plausible structure in intrinsically disordered regions, only mitigated (not eliminated) by AF2 cross-distillation and solvent-accessible surface area ranking (pp.4, 5–6, Fig. 5d); (3) Predicts static PDB-like structures rather than dynamic solution ensembles, and can fail to distinguish apo vs holo conformational states (e.g., predicting closed cereblon for both apo and ligand-bound structures, p.6, Fig. 5c); (4) Antibody–antigen prediction requires massive sampling across 1,000 model seeds rather than 5 seeds (p.7, Fig. 5a); (5) Standard crystallization aids are excluded, systems >5,120 tokens are excluded from Recent PDB evaluation, bonded ligands/glycosylation benchmarks lack <40% homology filtering due to tiny cluster counts (5 and 7), and source code is not released (available only via restricted non-commercial server, p.5, 9–10).",
+    "transferable_move": "Explicitly classify baselines by the privileged ground-truth information they consume (e.g., holo pocket structure vs blind sequence+formula).; Report significance tests using an explicit leakage-controlled model cutoff tailored to the benchmark's release window.; Highlight the single sub-benchmark where a human-aided or specialized baseline still wins rather than hiding it.",
+    "when_it_fails": "Backfires if the unified model uses extra test-time compute (e.g., 1,000 seeds) without giving the baseline matching compute or noting the asymmetry."
+  },
+  {
+    "id": "S02",
+    "code": "S02_Nature2024_AlphaGeometry",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Solving olympiad geometry without human demonstrations",
+    "authors": "Trieu H. Trinh, Yuhuai Wu, Quoc V. Le, He He, Thang Luong",
+    "venue": "Nature",
+    "year": 2024,
+    "award_status": "Nature 625, 476-482 (2024) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "algorithm"
+    ],
+    "domains": [
+      "ai_for_science",
+      "mathematics",
+      "language"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10794143/",
+    "pdf_sha256": "5aba09c646b220f960372cb0056ccb21c535432659cd4ad3daf88b55f0b45a53",
+    "pdf_pages": 21,
+    "edition_id": "S02_journal_5aba09c6",
+    "edition_kind": "journal",
+    "bottleneck_tags": [
+      "synthetic_data",
+      "neuro_symbolic",
+      "infinite_branching"
+    ],
+    "verified_quote": "We propose AlphaGeometry, a theorem prover for Euclidean plane geometry that sidesteps the need for human demonstrations by synthesizing millions of theorems and proofs across different levels of complexity.",
+    "quote_page": 1,
+    "opening_move": "Page 1 frames automated theorem proving as a grand AI challenge dating back to the 1950s and sharpens the puzzle to a domain-specific data bottleneck: geometry has almost no training examples in general formal languages like Lean, while geometry-specific languages cannot express human coordinate/complex-number proofs—leaving geometry stuck on hard-coded symbolic heuristics.",
+    "turning_point": "Seeing Figure 3's 'dependency difference' inversion: by running a deterministic forward deductive engine on random diagrams and simply moving any unreferenced leaf premises from the problem statement into the proof trace, billions of random diagrams automatically turn into millions of valid, non-trivial auxiliary-construction training examples.",
+    "formula_craft": "On page 2, definite Horn-clause deduction rules Q(x) <- P_1(x), ..., P_k(x) frame the symbolic Deductive Database (DD) inline; the first displayed equations appear in Methods on page 8 (Gaussian elimination over linear equality matrix A in R^{M x N} encoding a - b = c - d <=> a - b - c + d = 0 for Algebraic Reasoning) and page 9 (NP-hard minimum spanning tree over 3/4-hyperedges MST(S) = min sum w(e') for geometric traceback and MILP min sum(x_i + y_i) s.t. A^T(x - y) = b for algebraic traceback).",
+    "figure_craft": "Page 2 top, juxtaposing a 1-step textbook problem (top row, a–d) with IMO 2015 P3 (bottom row, e–f). The center cycle ('Symbolic deduce -> Not solved -> Construct [Language model] -> Solved!') visually depicts the neuro-symbolic division of labor, while panels d and f color-code neural auxiliary constructions in blue interleaved with black symbolic deductions—making 'exogenous term generation' legible at a glance.",
+    "limitations_and_honesty": "Restricted to Euclidean plane geometry expressible in the narrow JGEX/GeoLogic synthetic language with non-degeneracy/topological assumptions: only 75% of post-2000 non-combinatorial IMO geometry problems can be represented (excluding geometric inequalities and combinatorial geometry, pp.1, 4, 8). Does not solve 5/30 problems in IMO-AG-30; Extended Data Figs. 4–5 (pp.15–16) show failures on IMO 2019 P2 and IMO 2008 P6 stem from missing higher-level tools (Reim's theorem, Pitot theorem, homothety, barycentric coordinates), and for IMO 2008 P6 even supplying the human auxiliary constructions fails. Proofs are often >100 tedious low-level steps without high-level proof outlines (Extended Data Figs. 2–3, pp.13–14). IMO 2004 P1 generalization drops the 'between B and C' betweenness constraint (Fig. 5 caption, p.6). Human comparison in Fig. 2 is explicitly approximate because humans solve natural-language statements across 4 math domains under 4.5-h no-calculator limits (pp.2, 5).",
+    "transferable_move": "Show the forward deduction DAG from random premises alongside the minimal dependency subgraph extracted by traceback.; Explicitly identify the set difference between sampled objects and minimal objects required to state the target conclusion, labeling them as learned creative moves.; Include a proof-pruning verification step to prove the extracted exogenous steps are genuinely non-vacuous.",
+    "when_it_fails": "Breaks if traceback is non-minimal (teaching vacuous auxiliary moves) or if the forward engine lacks expressive rules needed for target-difficulty problems."
+  },
+  {
+    "id": "S03",
+    "code": "S03_Nature2024_FunSearch",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Mathematical discoveries from program search with large language models",
+    "authors": "Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov, Matej Balog, M. Pawan Kumar, Emilien Dupont, Francisco J. R. Ruiz, Jordan S. Ellenberg, Pengming Wang, Omar Fawzi, Pushmeet Kohli, Alhussein Fawzi",
+    "venue": "Nature",
+    "year": 2024,
+    "award_status": "Nature 625, 468-475 (2024) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "algorithm"
+    ],
+    "domains": [
+      "ai_for_science",
+      "mathematics",
+      "language"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10794145/",
+    "pdf_sha256": "ed64cc4af49a8010ec0313c166b622e75a1c1d548b71d5a582f934d6ed0df635",
+    "pdf_pages": 14,
+    "edition_id": "S03_journal_ed64cc4a",
+    "edition_kind": "journal",
+    "bottleneck_tags": [
+      "program_synthesis",
+      "evolutionary_search",
+      "hallucination_guard"
+    ],
+    "verified_quote": "In contrast to most computer search approaches, FunSearch searches for programs that describe how to solve a problem, rather than what the solution is.",
+    "quote_page": 1,
+    "opening_move": "Page 1 opens with the P-vs-NP-inspired asymmetry 'easy to evaluate, hard to solve' (citing maximum independent set and Hamiltonian ground-state problems) to define the exact sweet spot where an automated 'evaluate' function can guard a creative LLM against confabulations while pushing beyond training-data retrieval.",
+    "turning_point": "Seeing the human-in-the-loop symmetry jump in Figure 5: FunSearch didn't just spit out 200,000 opaque vectors—it spat out a 15-line Python function using `i % 4`, which mathematicians read, recognized as a cyclic 4-triple symmetry, and fed back into a constrained search to jump the cap-set lower bound from 2.2184 to 2.2202.",
+    "formula_craft": "In the main article (pp. 1–8), mathematical framing relies on asymptotic capacity notation C = sup_n c_n^(1/n) (p. 4) and concrete Python code skeletons/discoveries (Figs. 2, 4, 5, 6). The first displayed numbered equation is Eq. (1) in Methods on page 9: Boltzmann cluster-sampling probability P_i = exp(s_i / T_cluster) / sum exp(s_{i'} / T_cluster) with linearly decaying T_cluster = T_0 (1 - (n mod N)/N), paired with length-normalized sampling favoring shorter programs within each signature cluster.",
+    "figure_craft": "Page 2 top: a clean four-stage evolutionary loop diagram (Specification -> Prompt -> Pretrained LLM -> Evaluation [with red X / green check icons] -> Programs database -> Prompt, branching out to 'New program'). Its visual role is to demystify the architecture in one glance—making clear that the LLM is frozen/pretrained and every hallucinated or invalid program is filtered out by the evaluator before entering the database.",
+    "limitations_and_honesty": "Authors explicitly restrict scope on p.7 to problems satisfying three conditions: (1) an efficient evaluator exists, (2) evaluation gives a 'rich' continuous/graded scoring signal rather than binary pass/fail (explicitly noting formal theorem proving falls outside current scope), and (3) a skeleton can isolate the critical logic to evolve. Additional limits stated: fixed skeletons constrain the searchable program space (p.2); results are stochastic and can require many independent runs on hard problems (only 4/140 experiments found the 512-cap, Methods p.10); bin packing beats Best Fit/First Fit on simulated OR/Weibull distributions rather than proving worst-case competitive ratio bounds (p.5); and the capacity lower bound 2.2202 remains far from the 2.756 upper bound (p.5).",
+    "transferable_move": "Contrast searching for raw solutions ('what') vs searching for generative programs ('how') in the opening framing.; Show the exact skeleton code alongside the single stub function left for the generative model to evolve.; State explicitly the three preconditions (fast evaluator, rich graded score, isolable subroutine) and name problem classes (like binary-reward theorem proving) where it does not apply.",
+    "when_it_fails": "Breaks when evaluation only returns a sparse binary pass/fail signal or takes too long to run ~10^5–10^6 candidate evaluations."
+  },
+  {
+    "id": "S04",
+    "code": "S04_Nature2025_GenCast",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Probabilistic weather forecasting with machine learning",
+    "authors": "Ilan Price, Alvaro Sanchez-Gonzalez, Ferran Alet, Tom R. Andersson, Andrew El-Kadi, Dominic Masters, Timo Ewalds, Jacklynn Stott, Shakir Mohamed, Peter Battaglia, Remi Lam, Matthew Willson",
+    "venue": "Nature",
+    "year": 2025,
+    "award_status": "Nature 637, 84-90 (2025) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "generative"
+    ],
+    "domains": [
+      "ai_for_science",
+      "generative"
+    ],
+    "source_url": "https://www.nature.com/articles/s41586-024-08252-9.pdf",
+    "pdf_sha256": "2af6b1493f3f357b68d5195bcae8d3c9578b8daed7dec02c1bb101c5f8eaedb7",
+    "pdf_pages": 21,
+    "edition_id": "S04_journal_2af6b149",
+    "edition_kind": "journal",
+    "bottleneck_tags": [
+      "evaluation_design",
+      "probabilistic_forecasting",
+      "narrative_structure"
+    ],
+    "verified_quote": "However, these advances have focused primarily on single, deterministic forecasts that fail to represent uncertainty and estimate risk.",
+    "quote_page": 1,
+    "opening_move": "Page 1 opens with concrete everyday and high-stakes decisions ('whether to carry an umbrella, when to flee an approaching tropical cyclone, how to plan the use of renewable energy in a power grid, or how to prepare for a heatwave') before immediately invoking nonlinear chaos to establish why a single most-probable trajectory is fundamentally insufficient.",
+    "turning_point": "Figure 2 (p. 3) side-by-side with Figure 3 (p. 5): seeing individual forecast samples retain full sharp cyclone structure and exact high-frequency power spectra at 15-day lead time while beating the world's top operational ensemble on 97.2% of probabilistic targets and flat rank histograms.",
+    "formula_craft": "Page 2 presents the second-order Markov autoregressive factorization P(X_{1:T}|X_0, X_{-1}) = prod_{t=0}^{T-1} P(X_{t+1}|X_t, X_{t-1}) before any diffusion or neural network equations, isolating the probabilistic trajectory structure first and deferring SDE/ODE solver steps and preconditioned denoising equations to Methods (pp. 8-9).",
+    "figure_craft": "Page 2 (Fig. 1). Uses a two-axis 2D grid to separate the vertical diffusion refinement ladder (Z_t^0 to Z_t^N via denoiser r_theta) from the horizontal autoregressive time rollout (X_0 to X_T), explicitly enclosing one forecast step in a blue box and warning readers in the caption that parenthesized (X_{t-1}) is conditioning context rather than a residual addend.",
+    "limitations_and_honesty": "Operates at 0.25-degree spatial resolution and 12-h steps, coarser than the operational baseline's mid-2023 upgrade to 0.1 degree (p. 7) and 6-h output cadence (pp. 10-11). Depends on traditional NWP data assimilation for training targets and initialization rather than raw observations (pp. 7, 8). Excludes precipitation from main scorecard claims due to low confidence in reanalysis precipitation quality (p. 4). Regional wind power modeling uses 10-m wind speeds with an idealized turbine curve rather than ~100-m hub heights and ignores grid topology and curtailment (pp. 6, 11). Diffusion requires 39 denoiser evaluations per 12-h step (20 second-order solver steps), making it costlier per member than deterministic ML models (pp. 7, 8). Verification against analysis ground truth does not reward representing initial-condition uncertainty (p. 3), and cyclone track verification stops at 9-day leads because the tracker drops late-forming storms near day 15 (p. 10).",
+    "transferable_move": "State three orthogonal desiderata upfront in the Introduction: sample realism (spectral fidelity), marginal calibration/skill, and joint spatiotemporal coherence.; Structure the Results sections in exact 1-to-1 correspondence with those three desiderata rather than dumping a single aggregate leaderboard.; Pair visual/spectral checks on a canonical extreme event with global statistical scorecards and derived downstream tasks (spatial pooling, multi-site aggregation, feature tracking).",
+    "when_it_fails": "Breaks if the model is only tested on univariate grid-cell metrics or lacks an event-level derived test."
+  },
+  {
+    "id": "S05",
+    "code": "S05_Nature2025_Aurora",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "A foundation model for the Earth system",
+    "authors": "Cristian Bodnar, Wessel P. Bruinsma, Ana Lucic, Megan Stanley, Anna Allen, Johannes Brandstetter, Patrick Garvan, Maik Riechert, Jonathan A. Weyn, Haiyu Dong, Jayesh K. Gupta, Kit Thambiratnam, Alexander T. Archibald, Chun-Chieh Wu, Elizabeth Heider, Max Welling, Richard E. Turner, Paris Perdikaris",
+    "venue": "Nature",
+    "year": 2025,
+    "award_status": "Nature 641, 1180-1187 (2025) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "architecture"
+    ],
+    "domains": [
+      "ai_for_science"
+    ],
+    "source_url": "https://arxiv.org/pdf/2405.13063.pdf",
+    "pdf_sha256": "9351129fa61cb978322fb2539544f7f6c3e2a6a3fac03e57edab73abc79fdf48",
+    "pdf_pages": 82,
+    "edition_id": "S05_arxiv_9351129f",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "pretraining_data",
+      "ablation_honesty",
+      "foundation_models"
+    ],
+    "verified_quote": "Aurora is a machine learning model that can ingest and make forecasts for any collection of Earth system variables at any desired resolution.",
+    "quote_page": 3,
+    "opening_move": "Page 1 opens with named recent disasters across distinct Earth modalities ('floods in Valencia, the air quality crisis in New Delhi, and hurricanes Helene and Milton in the eastern United States'), immediately motivating a single unified Earth-system model rather than narrow weather-only predictors.",
+    "turning_point": "Seeing the same 1.3B backbone beat dedicated operational centers across four structurally incompatible domains—especially 54% over scratch on 4.5-year air-quality data (p. 5) and Storm Ciaran's 7 m/s wind-speed jump at 0.1 deg where prior 0.25-deg AI models fail (p. 8-9, 76).",
+    "formula_craft": "Page 13 (Methods, Problem statement) introduces the two-step autoregressive simulator Phi(X_{t-1}, X_t) = Xhat_{t+1} and rollout recursion, followed by the multi-variable, multi-level MAE loss Eq. (1) on pp. 14-15, keeping the entire 9-page main narrative completely equation-free while putting full mathematical and scaling derivations in Methods and Supplementary A-I.",
+    "figure_craft": "Page 2 (Fig. 1). Two-part structural anchor: panel (a) maps the hub-and-spoke foundation-model paradigm (one 1.3B pretrained hub branching to 0.4-deg air quality, 0.25-deg waves, 0.25-deg hurricane tracks, and 0.1-deg weather); panel (b) opens the architecture into a clean three-stage diagram (3D Perceiver Encoder -> 3D Swin Transformer U-Net + LoRA -> 3D Perceiver Decoder) showing how arbitrary variables, pressure levels, and resolutions become a uniform 3D latent cube.",
+    "limitations_and_honesty": "Generates deterministic single-trajectory forecasts rather than probabilistic ensembles (noted as future work on p. 9), and LoRA rollout fine-tuning smooths high-frequency spectra at long leads and suppresses Storm Ciaran peak 10-m wind speeds compared to running without LoRA (pp. 8, 75-77). Remains dependent on traditional NWP data assimilation for training targets and operational initial conditions rather than ingesting raw observations directly (p. 9). Air-quality verification uses CAMS analysis as ground truth, which lacks real-time emission observations and biases short-lead near-surface evaluation toward CAMS forecasts; Aurora also receives no real-time emission inputs (pp. 25, 58). Indiscriminately adding all available datasets (configuration C5 with MERRA-2 and GEFS) degrades performance below C4 and often below ERA5-only C1 (p. 43). At 0.25 deg, Aurora still underperforms IFS HRES in the upper stratosphere (p. 54), and at 0.1 deg, HRES beats Aurora at <=12-h leads (p. 9); in 2-m temperature station verification, initializing Aurora from official analysis vs HRES T0 gives Aurora an initial-condition advantage (p. 74). C3/C4 pretraining also degrades specific humidity Q at certain levels relative to ERA5-only for unknown reasons (p. 43).",
+    "transferable_move": "Include a negative or null-result mixture (e.g., naive 'everything' superset) alongside curated incremental mixtures in the ablation figure.; Evaluate zero-shot on both average metrics and extreme-tail metrics (thresholded RMSE) on the pristine target domain to prove positive transfer without dilution.; Explicitly report any single-variable regressions or unresolved mixture anomalies alongside headline wins.",
+    "when_it_fails": "Breaks if the model lacks scale/resolution encodings to distinguish low- and high-resolution sources, or if naive mixing is hidden rather than ablated."
+  },
+  {
+    "id": "S06",
+    "code": "S06_Nature2025_MatterGen",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "A generative model for inorganic materials design",
+    "authors": "Claudio Zeni, Robert Pinsler, Daniel Zugner, Andrew Fowler, Matthew Horton, Xiang Fu, Zilong Wang, Aliaksandra Shysheya, Jonathan Crabbe, Shoko Ueda, Roberto Sordillo, Lixin Sun, Jake Smith, Bichlien Nguyen, Hannes Schulz, Sarah Lewis, Chin-Wei Huang, Ziheng Lu, Yichi Zhou, Han Yang, Hongxia Hao, Jielan Li, Chunlei Yang, Wenjie Li, Ryota Tomioka, Tian Xie",
+    "venue": "Nature",
+    "year": 2025,
+    "award_status": "Nature 639, 624-632 (2025) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "generative"
+    ],
+    "domains": [
+      "ai_for_science",
+      "generative"
+    ],
+    "source_url": "https://arxiv.org/pdf/2312.03687.pdf",
+    "pdf_sha256": "891e691d87c7c3f63dffa043beb869ad5ed14759dcf3a07df7975906d5ec2030",
+    "pdf_pages": 56,
+    "edition_id": "S06_arxiv_891e691d",
+    "edition_kind": "arxiv",
+    "bottleneck_tags": [
+      "ablation_design",
+      "data_vs_algorithm",
+      "benchmark_fairness"
+    ],
+    "verified_quote": "Moreover, these methods cannot be efficiently steered towards finding materials with target properties.",
+    "quote_page": 2,
+    "opening_move": "Page 2 opens with a combinatorial scale contrast: even massive screening campaigns of 10^6-10^7 materials explore only a tiny fraction of the ~10^10 possible quaternary inorganic stoichiometries alone, and cannot be steered toward target properties.",
+    "turning_point": "Figure 2c,e,f (p. 5) plus Figure 5h (p. 10): seeing 95% of generated crystals land within 0.076 A of their DFT local minimum (even before relaxation) and watching adapter-guided generation beat database screening almost 2-to-1 within a fixed 500-DFT-calculation budget on extreme bulk modulus.",
+    "formula_craft": "Page 15 (Appendix A.1, Eq. A1: periodic crystal tuple M = (A, X, L) and fractional/Cartesian transforms Eqs. A2-A3, leading to the joint diffusion kernel Eq. A9 on p. 18), while the main text (pp. 1-13) keeps the narrative equation-free and relies on Fig. 1 and geometric intuition.",
+    "figure_craft": "Page 3 (Fig. 1). Three-panel architectural map: (a) forward corruption and reverse denoising loop jointly transforming atom types A, coordinates X, and lattice L from a random prior to a stable crystal; (b) pretraining vs fine-tuning diagram showing zero-initialized adapter modules injected into the equivariant score network; (c) visual gallery of conditional design targets (chemistry, space-group symmetry, scalar property).",
+    "limitations_and_honesty": "All validation is computational (PBE/PBE+U DFT); no experimental synthesis or characterization is performed, and energy-above-hull accuracy depends on known competing phases and DFT approximations (pp. 12, 35). Disproportionately generates low-symmetry P1 structures relative to natural crystals, especially for larger unit cells (pp. 12, 36). Unconditional training data (Alex-MP-20) is restricted to <=20 atoms per cell and E_hull < 0.1 eV/atom (p. 32), excluding 2D/surface/MOF/disordered materials and permitting failure modes such as 1D chains, molecular crystals, or 'atoms-in-a-box' arrangements (pp. 12-13, 36, 38). StructureMatcher novelty/uniqueness filtering cannot distinguish ordered approximations of disordered solid solutions/alloys and can misclassify pre-relaxation novelty (e.g., NaNiIO6 matched training data after DFT relaxation; pp. 11, 38). Single-property proxies (e.g., bulk modulus without shear modulus, ferromagnetic-only magnetic density without Curie temperature or magnetic order) do not guarantee full real-world suitability (pp. 8-9). Injecting lattice-angle inputs breaks periodic cell-choice invariance, requiring Niggli reduction of training cells (p. 26).",
+    "transferable_move": "Train and evaluate an intermediate bridge model using the new architecture strictly on the old standard training split.; Place the bridge model directly beside both prior baselines and the full-data model in the main comparison bar charts.; Factor the total improvement explicitly into architectural multiplier (bridge vs baseline) and data-scaling multiplier (full vs bridge).",
+    "when_it_fails": "Breaks if the bridge model uses different reference hulls, relaxation settings, or filtering budgets than the prior baselines."
+  },
+  {
+    "id": "S07",
+    "code": "S07_Nature2023_GNoME",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Scaling deep learning for materials discovery",
+    "authors": "Amil Merchant, Simon Batzner, Samuel S. Schoenholz, Muratahan Aykol, Gowoon Cheon, Ekin Dogus Cubuk",
+    "venue": "Nature",
+    "year": 2023,
+    "award_status": "Nature 624, 80-85 (2023) Open Access",
+    "paper_types": [
+      "nature_science_ai4s",
+      "empirical"
+    ],
+    "domains": [
+      "ai_for_science"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10700131/",
+    "pdf_sha256": "f1af6c92eda54f5bd84eb5012f3010d7bb9167dca337414cffca81623b4a535a",
+    "pdf_pages": 11,
+    "edition_id": "S07_journal_f1af6c92",
+    "edition_kind": "journal",
+    "bottleneck_tags": [
+      "data_flywheel",
+      "byproduct_reuse",
+      "zero_shot_transfer"
+    ],
+    "verified_quote": "the application of machine-learning methods for scientific discovery has traditionally suffered from the fundamental challenge that learning algorithms work under the assumption of identically distributed data at train and test times, but discovery is inherently an out-of-distribution effort.",
+    "quote_page": 5,
+    "opening_move": "Page 1 contrasts decades of experimental cataloging (20,000 stable out of 200,000 ICSD entries) and computational substitutions (48,000 stable) against machine learning's historical failure to predict convex-hull decomposition energy accurately.",
+    "turning_point": "The simultaneous proof of out-of-distribution emergence in Fig. 1d-e (hit rate >80% on 5-6 element crystals despite training stopping at 4 elements, and power-law MAE drop on out-of-domain random structures) plus Fig. 3c (zero-shot force field beating scratch models trained on hundreds of target-material MD snapshots).",
+    "formula_craft": "Page 7 (Methods) introduces the binary-feature ionic substitution probability model p(X, X') approx (1/Z) exp(sum_i lambda_i f_i(X, X')), and Page 10 presents Eq. (1), the joint energy-and-force Huber loss for pretraining the equivariant interatomic potential—keeping the entire 5-page main Nature article equation-free and centered on scaling laws and discovery curves.",
+    "figure_craft": "Page 2 (Fig. 1). Five-panel overview anchoring the whole paper: (a) dual-pipeline active-learning data flywheel (structural GNN + SAPS and compositional GNN + AIRSS feeding DFT -> GNoME database -> improved energy models and interatomic potentials); (b) hockey-stick jump to 381,000 new stable materials; (c) 6 of 736 independently experimentally realized crystals; (d) precision exceeding 80% even at 6 unique elements despite training stopping at 4; (e) power-law out-of-domain MAE reduction on random-structure-search inputs.",
+    "limitations_and_honesty": "Stability is defined as 0-K PBE/PBE+U enthalpy relative to the current convex hull, omitting vibrational free energy, configurational entropy, finite-temperature polymorph competition, and experimental synthesizability; future discoveries can displace GNoME entries just as GNoME displaced ~5,000 prior phases (pp. 3, 5). High-throughput DFT assumes ferromagnetic spin initialization (sampling alternative spin orderings was computationally prohibitive), and AIMD turns off spin polarization (p. 9). Experimental validation rests on retrospective ICSD matching (736 matches, 184 novel since project start) rather than prospective synthesis by the authors (pp. 4, 9). Many AIRSS initializations fail to converge in DFT across 0.4-1.2x volume guesses without a known prospective cause (p. 7). Under higher-fidelity r2SCAN, 16% of tested binaries/ternaries and 13.2% of quaternaries lose hull stability (p. 4). Pretrained MLIP training uses pristine bulk relaxation trajectories (omitting explicit vacancies/surfaces in training, though evaluated on some unseen melted/vacancy AIMD tests; pp. 4, 11).",
+    "transferable_move": "Capture and curate the intermediate off-equilibrium trajectory steps alongside final equilibrium labels, oversampling early high-force/high-energy configurations during batching.; Frame the paper around two coupled payoffs from one simulation budget: the primary catalog and the secondary dynamical foundation model.; Test the secondary model strictly zero-shot on an out-of-distribution dynamical regime (e.g., high-temperature MD) against models trained on target-domain snapshots.",
+    "when_it_fails": "Breaks if intermediate frames are correlated low-force near-minima without oversampling step-1 diversity, or if train/test compositions leak across splits."
+  },
+  {
+    "id": "S08",
+    "code": "S08_Science2025_ESM3",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Simulating 500 million years of evolution with a language model",
+    "authors": "Thomas Hayes, Roshan Rao, Halil Akin, Nicholas J. Sofroniew, Deniz Oktay, Zeming Lin, et al.",
+    "venue": "Science",
+    "year": 2025,
+    "award_status": "Science (2025) / bioRxiv Open Preprint",
+    "paper_types": [
+      "nature_science_ai4s",
+      "generative",
+      "architecture"
+    ],
+    "domains": [
+      "ai_for_science",
+      "generative"
+    ],
+    "source_url": "https://www.biorxiv.org/content/10.1101/2024.07.01.600583v1.full.pdf",
+    "pdf_sha256": "58373db822a1b9f3ef658b39ce764a8f0e1b9aa159f0dcc7b71804872c6c2fca",
+    "pdf_pages": 68,
+    "edition_id": "S08_biorxiv_58373db8",
+    "edition_kind": "biorxiv",
+    "bottleneck_tags": [
+      "narrative_pacing",
+      "upfront_payoff"
+    ],
+    "verified_quote": "ESM3 is an emergent simulator that has been learned from solving a token prediction task on data generated by evolution.",
+    "quote_page": 10,
+    "opening_move": "Page 1 (Introduction) opens with the metaphor of natural evolution as a 'vast evolutionary sieve' running parallel mutational experiments over billions of years, imprinting 'deep hidden variables of the biology' into sequence and structure databases. Page 2 immediately follows with a dedicated headline section ('Simulating 500 million years of evolution with a language model') spotlighting esmGFP (36% identity to Aequorea victoria GFP, 58% to nearest known FP) and framing GFP's self-catalytic chromophore chemistry as unique in nature.",
+    "turning_point": "Two moments force belief revision: visually, the plate-reader discovery of dim B8 (57% identity) seeding a second-round chain of thought to bright esmGFP (58% identity, validated by chromophore knockouts in Fig. 4B-C); quantitatively, the scaling divergence under IRPO alignment where 98B jumps from 26.8% to 65.5% Pass@128 while 1.4B moves only from 9.5% to 18.8% (Fig. 3A).",
+    "formula_craft": "Page 2 (section 'ESM3', unnumbered display equation): L = -E_{x,m}[ (1/|m|) sum_{i in m} log p(x_i | x_{\\m}) ]. Framed as a generative masked language modeling objective across all possible masking rates (via a varied noise schedule) rather than a single fixed BERT masking rate, factorizing conditionals over any subset of sequence, structure, and function tokens so generation can proceed in any order from any partial prompt.",
+    "figure_craft": "Page 3 (inspected in p003.png). A five-panel architectural and scaling overview: (A) visualizes iterative masked decoding of an alpha/beta hydrolase from t=0 catalytic-triad prompt to t=T; (B) shows the unified bidirectional transformer fusing discrete sequence, structure, and function tracks with initial geometric attention; (C) illustrates VQ-VAE local structure tokenization and decoding; (D) plots test negative log-likelihood scaling across 1.4B, 7B, and 98B models versus training FLOPs; (E) maps unconditional 98B generations onto a UniProt UMAP manifold surrounded by colored 3D ribbon models. The caption walks left-to-right from inference dynamics to architecture, tokenization, scaling, and biological distribution coverage.",
+    "limitations_and_honesty": "Wet-lab synthesis and functional verification are reported only for GFP variants (pp. 8-10, Appendix A.5), whereas broader motif-scaffolding, OOD fold design, protein compression, and IRPO tertiary-coordination benchmarks rely on in-silico ESMFold/ESM-IF1/InterProScan metrics (pp. 4-7). Even with 98B aligned ESM3, 9 of 46 tertiary ligand motifs remain unsolved (p. 7). esmGFP required multi-stage filtering (38k structures -> 92k sequences -> 67k joint-optimized designs -> 88 tested in Exp 1; then 6.3k refined designs -> 90 tested in Exp 2) with cysteines blocked and still matures more slowly (~2 days) than tested natural GFPs (pp. 9, 56, 60-61). ESM3-open intentionally degrades viral structure and fitness capabilities for biosafety (pp. 64-66).",
+    "transferable_move": "Open the Introduction with the broad physical or natural-process problem, then dedicate the very first named subsection immediately after the Introduction to the flagship empirical discovery.; Anchor that early reveal with one crisp quantitative gap against prior domain limits before descending into loss functions and tokenization.; Return to the full experimental protocol and controls later in the Results once the architectural and alignment machinery has been established.",
+    "when_it_fails": "Fails when the flagship result requires heavy domain jargon that cannot be understood without first reading the Method section.; Backfires if the early claim relies on a speculative metric without flagging its calibration assumptions."
+  },
+  {
+    "id": "S09",
+    "code": "S09_Science2024_Evo",
+    "status": "dual_verified",
+    "tier": "curated_v4",
+    "title": "Sequence modeling and design from molecular to genome scale with Evo",
+    "authors": "Eric Nguyen, Michael Poli, Matthew G. Durrant, Brian Kang, Dhruva Katrekar, David B. Li, et al.",
+    "venue": "Science",
+    "year": 2024,
+    "award_status": "Science 386, eado9336 (2024) / bioRxiv Open Preprint",
+    "paper_types": [
+      "nature_science_ai4s",
+      "architecture"
+    ],
+    "domains": [
+      "ai_for_science",
+      "language"
+    ],
+    "source_url": "https://www.biorxiv.org/content/10.1101/2024.02.27.582234v2.full.pdf",
+    "pdf_sha256": "73b60a5d71063c9be4b3cf95e3c8e21310a05c9d3f80aee42f8f93ed7c9a5732",
+    "pdf_pages": 48,
+    "edition_id": "S09_biorxiv_73b60a5d",
+    "edition_kind": "biorxiv",
+    "bottleneck_tags": [
+      "multi_scale_structure",
+      "context_ablation"
+    ],
+    "verified_quote": "These samples represent a “blurry image” of a genome that contains key characteristics but lacks the finer-grained details typical of natural genomes.",
+    "quote_page": 14,
+    "opening_move": "Page 1 (Section 1, Introduction) opens with foundational 20th-century genetics milestones (Morgan 1910, Watson & Crick 1953, Nirenberg & Matthaei 1961, Dobzhansky 1951) to establish DNA as the primary information layer of evolution, then contrasts that biological unity against the fragmentation of existing ML models into separate protein, regulatory-DNA, and RNA silos and the quadratic/tokenization bottleneck of dense Transformers (pp. 1-3).",
+    "turning_point": "Two moments drive the shift: first, seeing a single byte-resolution DNA model simultaneously rival ESM-2 on E. coli proteins, beat RNA-FM on ncRNAs, and predict promoter-RBS expression where sequence alignment completely fails (Fig. 2B,D,F,G); second, watching zero-shot gene essentiality AUROC jump dramatically simply by expanding flanking DNA context from gene-only to 8k/66k tokens (Fig. 5C).",
+    "formula_craft": "The main body (pp. 1-17) contains no display equations; the first formal algorithmic and mathematical definitions appear in Appendix B.1 on page 32 ('StripedHyena architecture'), presenting Algorithm 1 (ConvProjection), Algorithm 3 (Hyena Forward pass with ImplicitFilter and FFTConv), and the unnormalized self-attention equation (q,k,v) -> A(q,k)v with A(q,k) = softmax(qk^T). The main text instead introduces autoregressive next-token likelihood and hybrid Hyena/attention mechanics visually in Fig. 1B (p. 2) and conceptually in Section 2.1 (pp. 3-4).",
+    "figure_craft": "Page 2 (inspected in p002.png), placed immediately before the main architectural prose finishes. A seven-panel visual thesis: (A) stacks modality-specific models (protein, codon, regulatory DNA, RNA) above a single unifying 'Long-context genome foundation model'; (B) diagrams the StripedHyena block (29 Hyena layers + 3 RoPE attention layers at single-nucleotide resolution); (C-E) profile the OpenGenome corpus (GTDB, IMG/VR, IMG/PR, genome lengths, kingdom/phylum taxonomy); (F-G) display the first DNA scaling-laws IsoFLOP curves and compute-optimal scaling rates comparing Transformer++, Mamba, Hyena, and StripedHyena. The caption pairs biological unification (A) with empirical architectural selection (F-G).",
+    "limitations_and_honesty": "Pretraining is restricted to prokaryotic, plasmid, and prokaryotic-virus sequences (excluding eukaryotic viruses for safety; pp. 4, 33), and Evo cannot predict human protein mutational effects zero-shot (p. 6, Fig. S6A). Crucially, all generative designs—CRISPR-Cas complexes, IS605 transposons, and ~650 kb sequences—are evaluated solely in silico (pHMMs, cmsearch, AlphaFold2/ESMFold, RNAmultifold/RNAfold, CheckM, tRNAscan-SE, barrnap) with no wet-lab synthesis or biochemical activity assays (pp. 7-14). Controllability via special Cas prompt tokens is imperfect (e.g., generating Cas9 under a Cas12 prompt, pp. 8, 14), TnpB folding confidence is low (25.5% pLDDT > 70 vs. 87.6% for TnpA, p. 9), and ~650 kb sequences are a 'blurry image' missing conserved marker genes, rRNAs (0 detected), and full tRNA sets (18 across ~13 Mb, pp. 12-14).",
+    "transferable_move": "Establish architectural and scaling legitimacy first on raw perplexity across compute budgets.; Sequence downstream evaluations strictly in ascending organizational scale: single-unit zero-shot benchmarks, multi-unit co-generation under targeted finetuning, and full-context unsupervised analysis/generation.; At each rung, include the domain-specific specialist baseline and show what breaks when context is truncated.",
+    "when_it_fails": "Breaks if higher-scale tasks do not actually depend on long-range context (must be tested with a short-context ablation)."
+  }
+]

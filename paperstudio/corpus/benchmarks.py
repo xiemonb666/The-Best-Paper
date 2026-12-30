@@ -217,24 +217,28 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
         "rule_en": (
             "Pull the reader forward by staging a genuine update in belief: state what a strong domain researcher "
             "reasonably expects, present the concrete empirical anomaly or mathematical obstruction that breaks it, "
-            "and deliver the resolution cleanly. If a paper solves a clear open engineering or theoretical barrier "
-            "without a paradox, state the exact bottleneck directly—never inject rhetorical question spam or artificial drama."
+            "and deliver the resolution cleanly. When using a structural analogy (as GAN introduces the counterfeiter/police "
+            "roles), distinguish clearly between the intuition set by the analogy and the extra structure established only by "
+            "the formal objective and analysis. If a paper solves a clear open engineering or theoretical barrier without "
+            "a paradox, state the exact bottleneck directly—never inject rhetorical question spam or artificial drama."
         ),
-        "rule_zh": "用真实的认知更新牵引读者：先交代同行合理的旧预期，再亮出击穿它的实证异常或数学障碍，最后揭晓解法。若研究本身无悖论则直指真实硬障碍，严禁堆砌设问或编造假悬念。",
-        "classic_anchors": ["ResNet (deeper training error paradox)", "GAN (adversarial counterfeiter intuition)", "Grokking"],
+        "rule_zh": "用真实的认知更新牵引读者：先交代同行合理的旧预期，再亮出击穿它的实证异常或数学障碍，最后揭晓解法。使用结构类比（如 GAN 用假钞团伙与警察建立对抗角色）时，必须明确区分“类比提供的直觉”与“数学目标/分析才给出的额外结论”。若研究本身无悖论则直指真实硬障碍，严禁堆砌设问或编造假悬念。",
+        "classic_anchors": ["ResNet (deeper training error paradox)", "GAN (role-setting analogy + formal minimax)", "Grokking"],
     },
     {
         "id": "L03_elimination_ladder",
         "rank": 3,
-        "title_en": "3. Competing-Explanation Elimination Ladder",
-        "title_zh": "3. 竞争解释排除阶梯",
+        "title_en": "3. Competing-Explanation Discrimination Ladder",
+        "title_zh": "3. 竞争解释逐级区分阶梯",
         "rule_en": (
-            "Structure sections and experiments to close off plausible alternative explanations one by one before "
-            "claiming causality or novelty. Just as ResNet eliminates vanishing gradients (via normalization) and "
-            "overfitting (via higher training error) before introducing residual shortcuts, every section handoff "
-            "should name which competing hypothesis was ruled out and which remains open."
+            "Structure sections and experiments to discriminate among plausible competing explanations while preserving "
+            "honest uncertainty where mechanisms remain open. In ResNet, higher training error rules out overfitting as the "
+            "explanation, and the authors argue normalized initialization makes vanishing gradients unlikely before "
+            "proposing an optimization-difficulty hypothesis and constructive residual reformulation—without claiming a "
+            "uniquely proven causal mechanism. Every section handoff should name which explanation was weakened or ruled "
+            "out under stated conditions, and which uncertainty remains open."
         ),
-        "rule_zh": "把章节与实验组织成逐层排除替代解释的阶梯（如 ResNet 先用归一化排除梯度消失、再用训练误差排除过拟合，逼出唯一剩下的优化退化再亮残差连接）。每节衔接点明排除了什么、还剩什么未决。",
+        "rule_zh": "把章节与实验组织成逐层区分替代解释的阶梯，并在机理未完全定论时保持诚实边界（如 ResNet 用更高训练误差排除过拟合，论证归一化使梯度消失不太可能作为主因，随后提出优化困难假说与残差重参数化——并未宣称唯一锁定因果机理）。每节衔接点明在何种条件下削弱或排除了哪种解释、还剩什么未决。",
         "classic_anchors": ["ResNet", "Double Descent", "Lottery Ticket Hypothesis"],
     },
     {
@@ -247,10 +251,11 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
             "generating principle stands alone. Whenever possible, show the exact limiting case where the new "
             "mechanism reduces strictly to the baseline (identity shortcut F=0, LoRA B=0, ControlNet zero-conv, "
             "FlashAttention exact equivalence, DPO closed-form substitution), then ask what changes when that one "
-            "degree of freedom is released."
+            "degree of freedom is released. Note that comparative tradeoff tables (such as Attention's Table 1 in §4) "
+            "can also follow the mechanism's clear definition (§3.2.1 Eq. 1) rather than preceding it."
         ),
-        "rule_zh": "合并冗余记号与重复定义，露出最小核心原语；优先展示新机制在哪个特例下严格退化为基线（恒等映射、LoRA B=0、零卷积、FlashAttention 精确等价、DPO 变量代换），再问松开这一个自由度会带来什么。",
-        "classic_anchors": ["Attention (Table 1 orthogonal axes)", "DPO", "LoRA", "ControlNet", "Score SDE"],
+        "rule_zh": "合并冗余记号与重复定义，露出最小核心原语；优先展示新机制在哪个特例下严格退化为基线（恒等映射 F=0、LoRA B=0、零卷积、FlashAttention 精确等价、DPO 变量代换），再问松开这一个自由度会带来什么。比较性权衡表（如 Attention 第 4 节 Table 1）也可放在清晰交代核心机制（第 3.2.1 节公式 1）之后，不必强求单一顺序。",
+        "classic_anchors": ["Attention (§3.2.1 Eq. 1 → §4 Table 1)", "DPO", "LoRA", "ControlNet", "Score SDE"],
     },
     {
         "id": "L05_progressive_disclosure_skim_stack",
@@ -297,6 +302,110 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
         "classic_anchors": ["ResNet (1202-layer degradation)", "GPT-3 (contamination & limitation analysis)", "CLIP"],
     },
 ]
+
+# ---------------------------------------------------------------------------
+# v8.0 Composable Scientific Reasoning Operations (Anti-Template Primitives)
+# Selected by LLM according to manuscript evidence & diagnosed reader obstacles.
+# Quiet Clarity (`direct_explanation`) is ALWAYS a valid feasible baseline.
+# ---------------------------------------------------------------------------
+
+COMPOSABLE_REASONING_OPERATORS: list[dict[str, Any]] = [
+    {
+        "operator_id": "OP01_constructive_baseline",
+        "name": "Constructive Baseline",
+        "purpose_en": "Show what a simpler construction can already represent or achieve before exposing where optimization or practice falls short.",
+        "purpose_zh": "先展示更简单的构造在理论上本应达到什么能力，再呈现实践中的偏离。",
+        "evidence_required": "Valid constructive argument or documented baseline under matched conditions.",
+        "forbidden_inferences": ["Existence of a representation implies optimizer accessibility.", "Observed gap proves a single unique causal mechanism."],
+    },
+    {
+        "operator_id": "OP02_diagnostic_contrast",
+        "name": "Diagnostic Contrast",
+        "purpose_en": "Reveal a decisive difference hidden by an aggregate average (e.g., training vs. test error, per-token entropy, memory IO vs. FLOPs).",
+        "purpose_zh": "揭开被宏观均值掩盖的关键区分量（如训练误差 vs 测试误差、访存 IO vs 计算量）。",
+        "evidence_required": "Comparable measurements under aligned conditions with explicit denominators and scope.",
+        "forbidden_inferences": ["Subset contrast generalizes universally without testing across regimes."],
+    },
+    {
+        "operator_id": "OP03_alternative_discrimination",
+        "name": "Alternative Discrimination",
+        "purpose_en": "Separate two plausible competing explanations with a test or observation whose predictions diverge.",
+        "purpose_zh": "用预测方向分叉的观测或消融实验区分两种同样合理的竞争解释。",
+        "evidence_required": "Explicit competing explanations and an observation that weakens or rules out one under stated conditions.",
+        "forbidden_inferences": ["Weakening one alternative proves the remaining hypothesis is uniquely true."],
+    },
+    {
+        "operator_id": "OP04_failure_localization",
+        "name": "Failure Localization",
+        "purpose_en": "Pinpoint the exact step in a proof, algorithm, or assumption where standard reasoning breaks down.",
+        "purpose_zh": "精准定位经典证明、算法更新步或前提假设中的具体失效行。",
+        "evidence_required": "Traceable failing step or verified minimal counterexample.",
+        "forbidden_inferences": ["Failure of one proof technique implies impossibility of the theorem."],
+    },
+    {
+        "operator_id": "OP05_exact_reduction",
+        "name": "Exact Baseline Reduction",
+        "purpose_en": "Show the exact parameter/limit substitution under which the proposed formulation recovers an established baseline, then expose the freed degree of freedom.",
+        "purpose_zh": "交代新公式在何种精确特例下退化为熟悉基线，再说明放开这一个自由度改变了什么。",
+        "evidence_required": "Mathematically verified substitution with all boundary conditions preserved.",
+        "forbidden_inferences": ["Generalizing a baseline implies strict superiority in all regimes."],
+    },
+    {
+        "operator_id": "OP06_constraint_exposure",
+        "name": "Constraint Exposure",
+        "purpose_en": "Expose the binding computational, statistical, or physical constraint that makes a design choice meaningful.",
+        "purpose_zh": "揭示真正卡脖子的计算、统计或物理约束，让设计抉择显得水到渠成。",
+        "evidence_required": "Identified constraint with quantitative or complexity backing.",
+        "forbidden_inferences": ["Asymptotic complexity advantage guarantees real-world wall-clock speedup."],
+    },
+    {
+        "operator_id": "OP07_representation_change",
+        "name": "Representation Change",
+        "purpose_en": "Reframe an intractable or opaque objective into an equivalent or better-conditioned parameterization whose structure is transparent.",
+        "purpose_zh": "将难以理解或优化的目标转化为等价或更透明的表示/重参数化。",
+        "evidence_required": "Verified mathematical relationship with explicit equivalence vs. approximation distinction.",
+        "forbidden_inferences": ["Treating an approximation or surrogate objective as exact equivalence."],
+    },
+    {
+        "operator_id": "OP08_worked_instance",
+        "name": "Worked Mini-Instance",
+        "purpose_en": "Let the reader mentally compute one minimal, concrete example (distinct from empirical evidence) right before a key formula so every symbol becomes self-evident.",
+        "purpose_zh": "在核心公式前给一个读者可心算的极小算例（与实证结果严格区分），让公式成为自然答案。",
+        "evidence_required": "Verified toy calculation explicitly labeled as an illustrative example, never empirical proof.",
+        "forbidden_inferences": ["Using a toy example to claim empirical generality or hide real failure cases."],
+    },
+    {
+        "operator_id": "OP09_boundary_disclosure",
+        "name": "Boundary & Failure Disclosure",
+        "purpose_en": "State cleanly where the theorem, analogy, or empirical advantage ceases to hold and what remains unresolved.",
+        "purpose_zh": "坦诚交代定理前提、结构类比与实验收益的失效边界及未解问题。",
+        "evidence_required": "Actual assumptions, limitations, or negative results from the manuscript.",
+        "forbidden_inferences": ["Hiding scope conditions to make claims sound broader."],
+    },
+    {
+        "operator_id": "OP10_direct_explanation",
+        "name": "Direct Quiet Clarity (Baseline Floor)",
+        "purpose_en": "State the strongest supported contribution cleanly and economically without manufactured suspense—always eligible to win when the original or a quiet phrasing is best.",
+        "purpose_zh": "以最凝练平实的语言直陈最扎实的科学贡献，不强行制造戏剧性——原文已优时果断保留原文。",
+        "evidence_required": "Existing supported claim.",
+        "forbidden_inferences": ["Injecting rhetorical questions or dramatic tension where none exists."],
+    },
+]
+
+
+def format_composable_operators_prompt() -> str:
+    """Format the 10 v8.0 composable scientific reasoning operations for LLM-led planning."""
+    lines = [
+        "=== COMPOSABLE SCIENTIFIC REASONING OPERATIONS (v8.0 — LLM-LED, ANTI-TEMPLATE) ===",
+        "Combine ONLY the operations justified by the manuscript's actual evidence. Never force a single template.",
+        "Original phrasing (`OP10_direct_explanation` / `keep`) is ALWAYS eligible to win when already clear.",
+    ]
+    for op in COMPOSABLE_REASONING_OPERATORS:
+        lines.append(
+            f"- [{op['operator_id']}] {op['name']}: {op['purpose_en']} "
+            f"(Requires: {op['evidence_required']} | Forbidden: {'; '.join(op['forbidden_inferences'])})"
+        )
+    return "\n".join(lines)
 
 # Clean, H1-free, bilingual 12-dimension checklist kept for backward UI compatibility
 _CRAFT_RULES_CLEAN: list[dict[str, str]] = [
@@ -425,7 +534,7 @@ PULL_KEYS = (
 def _data() -> Record:
     path = files(__package__).joinpath("data", "best_paper_empirical_laws.json")
     result = json.loads(path.read_bytes())
-    if result.get("schema_version") not in ("1.0", "2.0", "2.1"):
+    if result.get("schema_version") not in ("1.0", "2.0", "2.1", "2.2"):
         raise ValueError(f"Unsupported benchmark schema: {result.get('schema_version')}")
     return result
 
@@ -761,8 +870,10 @@ def render_handbook_en(data: Record) -> str:
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
+    ver_label = "v8.0" if schema_v >= "2.2" else "v7.1"
+    rebuild_cmd = "python scripts/build_empirical_standard_v8.py" if schema_v >= "2.2" else "python scripts/build_empirical_standard_v7.py"
     lines = [
-        f"# The Best Paper — Scientific Writing & Structural Standard (v7.1 · Schema {schema_v} · N={g['n']} Verified Classics)",
+        f"# The Best Paper — Scientific Writing & Structural Standard ({ver_label} · Schema {schema_v} · N={g['n']} Verified Classics)",
         "",
         f"Distilled from **{g['n']} SHA-256 verified primary-source papers** across five research tracks"
         + (f" and benchmarked against **{ctrl['n']} cleaned ordinary arXiv control papers** using the **exact same unified measurement engine** (`paperstudio.editorial.pdf_metrics`) so all summary tables and control comparisons agree 100%." if ctrl.get("n") else "."),
@@ -837,13 +948,24 @@ def render_handbook_en(data: Record) -> str:
     if nat_stratum.get("note_en"):
         lines.extend(["", f"> **Format stratum note**: {nat_stratum['note_en']}"])
 
+    if schema_v >= "2.2":
+        lines.extend([
+            "",
+            "## 4. Ten Composable Scientific Reasoning Operations (Anti-Template Primitives)",
+            "",
+            "Use ONLY the operations justified by the manuscript's verified evidence. `OP10_direct_explanation` (Original / Quiet Clarity) is ALWAYS eligible to win.",
+            "",
+        ])
+        for op in COMPOSABLE_REASONING_OPERATORS:
+            lines.append(f"- **`{op['operator_id']}` ({op['name']})**: {op['purpose_en']}")
+
     lines.extend([
         "",
-        "## 4. Reproducibility & Provenance",
+        f"## {'5' if schema_v >= '2.2' else '4'}. Reproducibility & Provenance",
         "",
-        f"- Schema version: `{schema_v}` · Measured at: `{prov.get('rebuilt_v71_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
+        f"- Schema version: `{schema_v}` · Measured at: `{prov.get('rebuilt_v80_at') or prov.get('rebuilt_v71_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
         "- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py`",
-        "- Rebuild cleanly from any checkout: `python scripts/build_empirical_standard_v7.py`",
+        f"- Rebuild cleanly from any checkout: `{rebuild_cmd}`",
         "",
     ])
     return "\n".join(lines)
@@ -856,8 +978,10 @@ def render_handbook(data: Record) -> str:
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
+    ver_label = "v8.0" if schema_v >= "2.2" else "v7.1"
+    rebuild_cmd = "python scripts/build_empirical_standard_v8.py" if schema_v >= "2.2" else "python scripts/measure_best_paper_laws.py"
     lines = [
-        f"# The Best Paper · 顶级科研论文写作与结构标准手册（v7.1 · Schema {schema_v} · N={g['n']} 精选经典）",
+        f"# The Best Paper · 顶级科研论文写作与结构标准手册（{ver_label} · Schema {schema_v} · N={g['n']} 精选经典）",
         "",
         f"本手册基于 **{g['n']} 篇经 SHA-256 与原文核验的跨领域经典/顶会佳作**"
         + (f"，并与 **{ctrl['n']} 篇清洗后的同领域普通公开论文对照组** 使用完全同一套统一解析器（`paperstudio.editorial.pdf_metrics`）单引擎重算，确保所有主表、分层表与对照检验 100% 口径一致。" if ctrl.get("n") else "提炼而成。"),
@@ -942,13 +1066,24 @@ def render_handbook(data: Record) -> str:
     for rule in _enrich_codex(data):
         lines.append(f"- **{rule['name_zh']}**：{rule['rule_zh']}")
 
+    if schema_v >= "2.2":
+        lines.extend([
+            "",
+            "## 五、十个可组合科学推理原语（Anti-Template 算子库）",
+            "",
+            "仅按稿件真实证据与读者障碍组合选用，绝不强套固定模板；`OP10_direct_explanation`（原文直陈清晰）始终有资格胜出：",
+            "",
+        ])
+        for op in COMPOSABLE_REASONING_OPERATORS:
+            lines.append(f"- **`{op['operator_id']}`（{op['name']}）**：{op['purpose_zh']}")
+
     lines.extend([
         "",
-        "## 五、测量口径与复现",
+        f"## {'六' if schema_v >= '2.2' else '五'}、测量口径与复现",
         "",
-        f"- 测量时间：`{prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
+        f"- 测量时间：`{prov.get('rebuilt_v80_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
         "- 统一测量引擎：`paperstudio/editorial/pdf_metrics.py`（建库与运行时审计共用同一套代码，零口径分裂）",
-        "- 任意干净仓库运行 `python scripts/measure_best_paper_laws.py` 即可复现完整数据与手册。",
+        f"- 任意干净仓库运行 `{rebuild_cmd}` 即可复现完整数据与手册。",
         "",
     ])
     return "\n".join(lines)
