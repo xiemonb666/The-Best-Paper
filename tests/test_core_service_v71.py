@@ -103,10 +103,17 @@ def test_batch_gate3_dependencies_and_physical_conflicts(tmp_path):
         change("C", c, "End."), change("D", d, "Closing."),
     ], [requires("B", "A", "co_required"), requires("B", "C")])
     assert len(select_safe_pass_proposals(state)[0]) == 4
+    passed = {pid: {"scientific_fidelity_pass": True} for pid in "ABCD"}
+    decisions, skipped = select_safe_pass_proposals(state, gate3_report={"by_proposal_id": {"C": passed["C"]}})
+    assert decisions == {"C": "accept"}
+    assert {s["proposal_id"]: s["reason"] for s in skipped} == dict.fromkeys("ABD", "gate3_unscored")
     for row in ({"scientific_fidelity_pass": False}, {"scientific_fidelity_pass_all": False},
                 {"stale": True}, {"scores_by_harness": {"judge": {"scientific_fidelity_pass": False}}}):
-        decisions, skipped = select_safe_pass_proposals(state, gate3_report={"by_proposal_id": {"C": row}})
-        assert decisions == {"D": "accept"} and {s["proposal_id"] for s in skipped} == set("ABC")
+        decisions, skipped = select_safe_pass_proposals(state, gate3_report={"by_proposal_id": {**passed, "C": row}})
+        assert decisions == {"D": "accept"}
+        assert {s["proposal_id"]: s["reason"] for s in skipped} == {
+            "A": "dependency", "B": "dependency", "C": "gate3_stale" if row.get("stale") else "gate3_fail",
+        }
     state.proposals[2].guard_status = "WARN"
     assert select_safe_pass_proposals(state)[0] == {"D": "accept"}
     conflict = svc.add_proposals(pid, [change("E", b, "Other.")])

@@ -18,11 +18,24 @@ def utcnow() -> datetime:
 
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+Identifier = Annotated[str, Field(min_length=1)]
 Offset = Annotated[int, Field(ge=0)]
 Format = Literal["latex", "markdown", "pdf", "pdf_compare"]
 EvidenceSource = Literal["computed", "model", "author", "human"]
 ProviderTier = Literal["LOCAL_OFFLINE", "LOCAL_MODEL", "EXTERNAL_CLI", "EXTERNAL_API"]
 CheckStatus = Literal["PASS", "WARN", "BLOCK"]
+VerificationStatus = Literal[
+    "MISSING", "RUNNING", "COMPLETE", "FAILED", "UNVERIFIABLE", "STALE", "CONTAMINATED",
+    "PROVED_BY_DETERMINISTIC_CHECK", "SUPPORTED_BY_SOURCE", "SUPPORTED_BY_INDEPENDENT_REVIEW",
+    "AUTHOR_CONFIRMED", "CONTRADICTED", "UNRESOLVED",
+]
+StructuralOpKind = Literal[
+    "MOVE_SECTION_SUBTREE", "MOVE_BLOCK", "SPLIT_AT_PROPOSITION", "MERGE_WITH_DISPOSITIONS",
+    "PROMOTE_RESULT", "DEMOTE_TO_APPENDIX", "INSERT_EVIDENCE_BRIDGE", "REORDER_SIBLINGS",
+]
+DestinationPosition = Literal[
+    "BEFORE_NODE", "AFTER_NODE", "BEFORE_SECTION", "AFTER_SECTION", "FIRST_CHILD", "LAST_CHILD",
+]
 ChangeClass = Literal["EQUIVALENT", "NARROWED", "EVIDENCE_CORRECTED", "UNSUPPORTED_DRIFT"]
 Decision = Literal["pending", "accept", "reject", "custom", "deferred"]
 ReadingStatus = Literal["unread", "reviewed", "question", "discuss_external"]
@@ -33,7 +46,9 @@ ISSUE_DIMENSIONS = (
     "keep_strength", "macro_architecture", "formula_clarity", "figure_visual",
     "memory_anchor", "over_defense", "repetition_bloat", "prose_clarity", "citation_rigor",
 )
-ProposalKind = Literal["replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap"]
+ProposalKind = Literal[
+    "replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap", "figure_upgrade",
+]
 NodeType = Literal[
     "section", "paragraph", "heading", "abstract", "theorem", "lemma", "proposition",
     "corollary", "definition", "assumption", "proof", "equation", "figure", "table",
@@ -198,12 +213,69 @@ class PatchOp(Schema):
     anchor: Anchor
     new_text: str = ""
     target_anchor: Anchor | None = None
+    op_id: str = ""
+    rationale_id: str = ""
+    claim_ids: list[str] = Field(default_factory=list)
+    role: str = ""
 
 
 class PatchSet(Entity):
     proposal_ids: list[str] = Field(default_factory=list)
     ops: list[PatchOp] = Field(default_factory=list)
     reverse_ops: list[PatchOp] = Field(default_factory=list)
+
+
+class EditorialRationale(Schema):
+    rationale_id: Identifier = Field(default_factory=new_id)
+    why_hard_to_read: str = ""
+    reader_misconception: str = ""
+    how_revised: str = ""
+    tradeoff_cost: str = ""
+    guard_conditions: list[str] = Field(default_factory=list)
+    evidence_ids: list[Identifier] = Field(default_factory=list)
+
+
+class AtomicEdit(Schema):
+    op_id: Identifier = Field(default_factory=new_id)
+    kind: StructuralOpKind | Literal["replace", "insert", "delete", "figure_upgrade"]
+    rationale_id: str = ""
+    role: str = ""
+    source_anchors: list[Anchor] = Field(default_factory=list)
+    destination_anchor: Anchor | Identifier | None = None
+    destination_position: DestinationPosition | None = None
+    claim_ids: list[Identifier] = Field(default_factory=list)
+    ops: list[PatchOp] = Field(default_factory=list)
+
+
+class SemanticParaphraseDisposition(Schema):
+    """Adjudication for an exact source and revised span pair."""
+
+    claim_id: str = ""
+    source_anchors: list[Anchor] = Field(min_length=1)
+    revised_anchors: list[Anchor] = Field(min_length=1)
+    verified: bool = False
+    verification_status: VerificationStatus = "MISSING"
+    evidence_ids: list[Identifier] = Field(default_factory=list)
+    rationale: str = ""
+
+
+class EditorialTransaction(Schema):
+    transaction_id: Identifier = Field(default_factory=new_id)
+    project_revision_id: Identifier
+    proposal_ids: list[Identifier] = Field(default_factory=list)
+    edits: list[AtomicEdit] = Field(min_length=1)
+    rationales: list[EditorialRationale] = Field(default_factory=list)
+    semantic_paraphrases: list[SemanticParaphraseDisposition] = Field(default_factory=list)
+    allow_read_only_replace: bool = False
+
+    @model_validator(mode="after")
+    def _check_references(self) -> EditorialTransaction:
+        ids = {r.rationale_id for r in self.rationales}
+        if len(ids) != len(self.rationales) or len({e.op_id for e in self.edits}) != len(self.edits):
+            raise ValueError("Duplicate edit or rationale ID in transaction")
+        if any(e.rationale_id and e.rationale_id not in ids for e in self.edits):
+            raise ValueError("Unknown editorial rationale")
+        return self
 
 
 class ValidationCheck(Schema):
@@ -230,6 +302,41 @@ class ValidationReport(Schema):
         return self
 
 
+class BlockingReason(Schema):
+    code: Identifier
+    message: str = ""
+    proposal_ids: list[Identifier] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvidenceRequirement(Schema):
+    code: Identifier
+    message: str = ""
+    status: VerificationStatus = "MISSING"
+    proposal_ids: list[Identifier] = Field(default_factory=list)
+
+
+class CandidateAssessment(Schema):
+    candidate_hash: Digest | None = None
+    project_revision_id: str = ""
+    mode: Literal["preview", "accepted"] = "accepted"
+    materialization_status: VerificationStatus = "MISSING"
+    guard_status: CheckStatus = "BLOCK"
+    baseline_clean: bool = False
+    claim_audit_certified: bool = False
+    coherence_verdict: str = "UNRESOLVED"
+    visual_status: VerificationStatus = "MISSING"
+    evaluation_status: VerificationStatus = "MISSING"
+    compilation_requested: bool = False
+    compilation_status: VerificationStatus = "MISSING"
+    draft_eligible: bool = False
+    verified_eligible: bool = False
+    blocking_reasons: list[BlockingReason] = Field(default_factory=list)
+    missing_evidence: list[EvidenceRequirement] = Field(default_factory=list)
+    evidence_digests: dict[Identifier, Digest] = Field(default_factory=dict)
+    validation: ValidationReport | None = None
+
+
 class AuthorSignOff(Schema):
     pair_sha256: Digest
     codes: list[str] = Field(min_length=1)
@@ -246,6 +353,10 @@ class Proposal(Entity):
     issue_id: str | None = None
     supersedes_proposal_id: str | None = None
     move_position: Literal["before", "after"] = "before"
+    structural_kind: StructuralOpKind | None = None
+    destination_position: DestinationPosition | None = None
+    allow_read_only_replace: bool = False
+    semantic_paraphrases: list[SemanticParaphraseDisposition] = Field(default_factory=list)
     bundle_id: str | None = None
     reading_status: ReadingStatus = "unread"
     guard_exempt_intent: Literal["none", "illustrative_toy_example", "global_alpha_renaming"] = "none"
@@ -296,6 +407,10 @@ class DecisionEvent(Entity):
     project_id: str
     action: str
     proposal_id: str | None = None
+    proposal_ids: list[str] = Field(default_factory=list)
+    rationale: str = ""
+    actor: str = "author"
+    candidate_hash: str = ""
     version: Offset
     before_revision_id: str | None = None
     after_revision_id: str | None = None
@@ -399,6 +514,8 @@ class DiagnosisPlanHeader(Schema):
 
 
 class ProjectState(Schema):
+    project_revision_id: str = ""
+    evidence_pointers: dict[Identifier, Digest] = Field(default_factory=dict)
     pdf_pages: list[PdfPageInfo] = Field(default_factory=list)
     companion_pdf_sha256: Digest | None = None
     revised_pdf_sha256: Digest | None = None
@@ -492,9 +609,6 @@ ValidationResult = ValidationReport
 
 # v8 evidence belongs to a particular edition. PDF coordinates are points,
 # unlike the normalized rectangles used for preview overlays in Anchor.
-Identifier = Annotated[str, Field(min_length=1)]
-
-
 class WorkEditionRef(Schema):
     work_id: Identifier
     edition_id: Identifier
@@ -629,7 +743,7 @@ class AdjudicatedDossier(Schema):
 
 class OutputBlock(Schema):
     block_id: Identifier = Field(default_factory=new_id)
-    operation: Literal[
+    operation: StructuralOpKind | Literal[
         "KEEP", "MOVE_EXACT", "SPLIT_AT_SAFE_BOUNDARY", "MERGE_WITH_PROVENANCE", "REPHRASE",
         "PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE", "RETAIN_PROTECTED_SOURCE",
     ]
@@ -637,7 +751,8 @@ class OutputBlock(Schema):
     claim_ids: list[Identifier] = Field(default_factory=list)
     evidence_ids: list[Identifier] = Field(default_factory=list)
     destination_anchor: Anchor | Identifier | None = None
-    position: Literal["before", "after"] = "before"
+    position: Literal["before", "after"] | DestinationPosition = "before"
+    destination_position: DestinationPosition | None = None
     required_context_ids: list[Identifier] = Field(default_factory=list)
     generated_prose: str | None = None
 
@@ -653,6 +768,7 @@ class ExpositionPlan(Schema):
     sections: list[SectionPlan] = Field(default_factory=list)
     blocks: list[OutputBlock] = Field(default_factory=list)
     source_atoms: dict[Identifier, Anchor] = Field(default_factory=dict)
+    semantic_paraphrases: list[SemanticParaphraseDisposition] = Field(default_factory=list)
 
 
 class AlignmentEdge(Schema):
@@ -688,6 +804,7 @@ class ClaimDisposition(Schema):
 
 
 class BidirectionalClaimAudit(Schema):
+    semantic_paraphrases: list[SemanticParaphraseDisposition] = Field(default_factory=list)
     original_claim_dispositions: list[ClaimDisposition] = Field(default_factory=list)
     revised_assertion_support: list[ClaimDisposition] = Field(default_factory=list)
     unresolved_count: Offset = 0
@@ -742,6 +859,11 @@ class CandidateFingerprint(Schema):
 
 class ReleaseCertificate(Schema):
     candidate_hash: Digest
+    project_revision_id: str = ""
+    mode: Literal["accepted", "preview"] = "accepted"
+    issuer: str = ""
+    evidence_digests: dict[Identifier, Digest] = Field(default_factory=dict)
+    evidence_manifest_sha256: Digest | None = None
     export_kind: Literal["verified", "draft"]
     guard_status: CheckStatus
     semantic_verified: bool = False

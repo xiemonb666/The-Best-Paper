@@ -1,6 +1,7 @@
 """End-to-end v8 structural edits, release checks and blind trials."""
 
 import json
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -20,7 +21,7 @@ from paperstudio.providers import OpenAICompatProvider, ProviderGateway, Reply
 from paperstudio.service import PaperStudioService
 from paperstudio.v8.compiler import compile_exposition_plan
 from paperstudio.v8.convergence import AXES, BranchCoordinator
-from paperstudio.v8.fingerprint import compute_candidate_fingerprint, verify_attestation
+from paperstudio.v8.fingerprint import compute_candidate_fingerprint, issue_release_certificate, verify_attestation
 from paperstudio.v8.materialize import materialize_and_reingest
 
 
@@ -86,6 +87,14 @@ def certificate(fingerprint):
     return ReleaseCertificate(candidate_hash=fingerprint.candidate_hash, export_kind="verified",
                               guard_status="PASS", semantic_verified=True, claim_audit_certified=True,
                               blind_eval_run_id="panel-1")
+
+
+def gate3_scores(revision, proposal_id):
+    return {
+        "candidate_hash": revision.fingerprint.candidate_hash,
+        "project_revision_id": revision.project_revision_id,
+        "by_proposal_id": {proposal_id: {"scientific_fidelity_pass": True}},
+    }
 
 
 def test_candidate_identity_canonicalizes_mappings_but_binds_all_seven_components():
@@ -249,10 +258,13 @@ def test_event_probe_exposes_only_authorized_material(tmp_path, event, visible, 
         cleanup_blind_trial(trial)
 
 
-def test_swapped_trials_have_distinct_physical_roots_and_pair_only_within_run(tmp_path):
-    package = BlindEvaluator.bidirectional_package("Alpha.", "Beta.", tmp_path)
-    forward, swapped = Path(package["forward_dir"]), Path(package["swapped_dir"])
-    try:
+def test_swapped_trials_have_distinct_physical_roots_and_pair_only_within_run(tmp_path, request):
+    keys, rows = [], []
+    for winners in [("X", "Y"), ("Y", "X")]:
+        package = BlindEvaluator.bidirectional_package("Alpha.", "Beta.", tmp_path)
+        forward, swapped = Path(package["forward_dir"]), Path(package["swapped_dir"])
+        for trial in (forward, swapped):
+            request.addfinalizer(partial(cleanup_blind_trial, trial))
         key_path = Path(package["key_path"])
         assert key_path.is_file() and forward.parent != swapped.parent
         for trial, expected in [(forward, "Alpha."), (swapped, "Beta.")]:
@@ -260,21 +272,28 @@ def test_swapped_trials_have_distinct_physical_roots_and_pair_only_within_run(tm
             assert not key_path.is_relative_to(trial.parent) and not trial.is_relative_to(tmp_path)
             assert {p.name for p in trial.iterdir()} == {"Manuscript_X.tex", "Manuscript_Y.tex"}
             assert (trial / "Manuscript_X.tex").read_text(encoding="utf-8").strip() == expected
-        rows = [
-            dict(model_family="family", role_id="reader", direction=direction, x_factual_pass=True,
-                 y_factual_pass=True, overall_winner=winner, trial_id=f"{run}-{direction}", evaluation_run_id=run)
-            for run, winners in [("a", ("X", "Y")), ("b", ("Y", "X"))]
-            for direction, winner in zip(("forward", "swapped"), winners)
-        ]
         key = json.loads(key_path.read_text(encoding="utf-8"))
-        report = BlindEvaluator.score_bidirectional(key, [rows[i] for i in (0, 3, 2, 1, 0)])
-        assert report["total_blind_judgments"] == 4 and report["total_bidirectional_pairs"] == 2
-        assert {j["trial_id"] for j in report["individual_judgments"]} == {r["trial_id"] for r in rows}
-        assert report["bidirectional_counts"]["revised_consistent_win"] == 1
-        assert report["bidirectional_counts"]["original_consistent_win"] == 1
-    finally:
-        cleanup_blind_trial(forward)
-        cleanup_blind_trial(swapped)
+        keys.append(key)
+        assert key["trial_ids"] == {"forward": forward.name.removeprefix("trial_"),
+                                    "swapped": swapped.name.removeprefix("trial_")}
+        rows.extend(
+            dict(model_family="family", role_id="reader", direction=direction, x_factual_pass=True,
+                 y_factual_pass=True, overall_winner=winner, trial_id=key["trial_ids"][direction],
+                 evaluation_run_id=key["evaluation_run_id"])
+            for direction, winner in zip(("forward", "swapped"), winners)
+        )
+    assert keys[0]["evaluation_run_id"] != keys[1]["evaluation_run_id"]
+    assert len({r["trial_id"] for r in rows}) == 4
+    for i, key in enumerate(keys):
+        mixed = [rows[j] for j in (0, 3, 2, 1)] + [rows[2 * i]]
+        report = BlindEvaluator.score_bidirectional(key, mixed, require_registered_ids=True)
+        assert report["total_blind_judgments"] == 2 and report["total_bidirectional_pairs"] == 1
+        assert {j["trial_id"] for j in report["individual_judgments"]} == set(key["trial_ids"].values())
+        assert report["bidirectional_counts"]["original_consistent_win"] == 1 - i
+        assert report["bidirectional_counts"]["revised_consistent_win"] == i
+        rejected = [row["reason"] for row in report["rejected_ballots"]]
+        assert len(rejected) == 3 and sum("evaluation_run_id" in reason for reason in rejected) == 2
+        assert rejected[-1].startswith("duplicate judgment")
 
 
 def test_masked_probe_has_no_full_text_or_private_key_in_its_trial_root(tmp_path):
@@ -592,7 +611,7 @@ def test_claim_audit_blocks_new_assertions_even_with_clean_guard_and_matching_ce
 def test_revised_pdf_bytes_are_bound_to_the_materialized_candidate(tmp_path, monkeypatch):
     svc, state, _ = project(tmp_path, "Original.")
     pid = state.project.id
-    svc.add_proposals(pid, [Proposal(status="accept", suggested_ops=[
+    svc.add_proposals(pid, [Proposal(id="edit", status="accept", suggested_ops=[
         PatchOp(op="replace", anchor=state.nodes[0].anchor, new_text="Edited."),
     ])])
     pdf = b"%PDF-1.7\nFirst render"
@@ -606,15 +625,20 @@ def test_revised_pdf_bytes_are_bound_to_the_materialized_candidate(tmp_path, mon
     monkeypatch.setattr("paperstudio.v8.materialize.compile_latex_to_pdf", compile_pdf)
     first = materialize_and_reingest(svc, pid, compile_pdf=True)
     assert first.compiled_pdf_sha256 == first.fingerprint.rendered_pdf_hash == sha256(pdf).hexdigest()
+    assessment = svc.assess_candidate(pid, compile_pdf=True, gate3_report=gate3_scores(first, "edit"))
+    first_cert = issue_release_certificate(assessment, first)
     pdf += b"\nSecond render"
     second = materialize_and_reingest(svc, pid, compile_pdf=True)
     assert second.compiled_pdf_sha256 == sha256(pdf).hexdigest()
-    assert not verify_attestation(certificate(first.fingerprint), second.fingerprint)[0]
+    assert verify_attestation(first_cert, second.fingerprint) == (False, "candidate_hash_mismatch")
     refused = svc.export_project(pid, tmp_path / "stale", compile_tex=True, export_kind="verified",
-                                 release_certificate=certificate(first.fingerprint))
-    assert not refused.success and not (tmp_path / "stale").exists()
+                                 release_certificate=first_cert, gate3_report=gate3_scores(first, "edit"))
+    assert not refused.success and refused.validation.status == "BLOCK" and not (tmp_path / "stale").exists()
+    assert any("missing_or_stale_reviewed_pdf" in c.message for c in refused.validation.checks)
+    cert = svc.certify_release(pid, second.fingerprint.candidate_hash, compile_pdf=True,
+                               gate3_report=gate3_scores(second, "edit"))
     released = svc.export_project(pid, tmp_path / "verified", compile_tex=True, export_kind="verified",
-                                  release_certificate=certificate(second.fingerprint))
+                                  release_certificate=cert)
     assert released.success and released.compiled_pdf_sha256 == second.compiled_pdf_sha256
     assert Path(released.compiled_pdf_path).read_bytes() == pdf
 
@@ -628,22 +652,34 @@ def test_verified_export_requires_current_clearance_and_fresh_gate_three(tmp_pat
         PatchOp(op="insert", anchor=first.anchor, new_text=second.text + "\n\n"),
     ])])
     revision = svc.materialize_and_reingest(pid)
-    cert = certificate(revision.fingerprint)
     assert revision.validation.status != "BLOCK" and revision.claim_audit.certified
-    for name, supplied, row in [
-        ("missing", None, None), ("failed", cert, {"scientific_fidelity_pass": False}),
-        ("stale", cert, {"scientific_fidelity_pass": True, "stale": True}),
-        ("uncertified", cert.model_copy(update={"claim_audit_certified": False}), None),
+    digest = revision.fingerprint.candidate_hash
+    with pytest.raises(ValueError, match="gate3_unscored"):
+        svc.certify_release(pid, digest)
+    missing = svc.export_project(pid, tmp_path / "missing", export_kind="verified")
+    assert not missing.success and missing.validation.status == "BLOCK" and not (tmp_path / "missing").exists()
+    assert any("missing_release_certificate" in c.message for c in missing.validation.checks)
+    auto = svc.export_project(pid, tmp_path / "auto")
+    cert = svc.certify_release(pid, digest, gate3_report=gate3_scores(revision, "swap"))
+    for name, supplied, row, reason in [
+        ("legacy", certificate(revision.fingerprint), None, "project_revision_mismatch"),
+        ("failed", cert, {"scientific_fidelity_pass": False}, "gate3_failed"),
+        ("stale", cert, {"scientific_fidelity_pass": True, "stale": True}, "gate3_stale"),
+        ("uncertified", cert.model_copy(update={"claim_audit_certified": False}), None, "claim_audit_uncertified"),
     ]:
         path = tmp_path / name
         report = {"candidate_hash": cert.candidate_hash, "by_proposal_id": {"swap": row}} if row else None
         result = svc.export_project(pid, path, export_kind="verified", release_certificate=supplied, gate3_report=report)
-        assert not result.success and not path.exists(), name
-    for mode, supplied, expected in [
-        ("verified", cert, "verified"), ("draft", cert, "draft"), ("auto", None, "draft"),
+        assert not result.success and result.validation.status == "BLOCK" and not path.exists(), name
+        assert any(reason in c.message for c in result.validation.checks), name
+    for mode, result, expected in [
+        ("auto", auto, "draft"),
+        ("verified", svc.export_project(pid, tmp_path / "verified", export_kind="verified", release_certificate=cert),
+         "verified"),
+        ("draft", svc.export_project(pid, tmp_path / "draft", export_kind="draft", release_certificate=cert), "draft"),
+        ("auto-certified", svc.export_project(pid, tmp_path / "auto-certified"), "verified"),
     ]:
         path = tmp_path / mode
-        result = svc.export_project(pid, path, export_kind=mode, release_certificate=supplied)
         assert result.success and result.export_kind == expected and result.candidate_hash == cert.candidate_hash
         manifest = json.loads((path / "release_manifest.json").read_text(encoding="utf-8"))
         assert manifest["candidate_hash"] == cert.candidate_hash and manifest["export_kind"] == expected
@@ -704,7 +740,7 @@ def test_reopened_service_reuses_the_reviewed_pdf_and_never_mixes_it_into_a_new_
 
     monkeypatch.setattr("paperstudio.v8.materialize.compile_latex_to_pdf", compile_once)
     reviewed = svc.materialize_and_reingest(pid, compile_pdf=True)
-    cert = certificate(reviewed.fingerprint)
+    cert = svc.certify_release(pid, reviewed.fingerprint.candidate_hash, compile_pdf=True)
     reopened = PaperStudioService()
     reopened.load_project(state.project.project_dir)
     output = reopened.export_project(pid, tmp_path / "reviewed", compile_tex=True,
@@ -765,8 +801,16 @@ def test_cross_file_context_uses_expanded_order_and_plan_binds_release(tmp_path)
     good = svc.materialize_and_reingest(state.project.id, expected_plan=checked)
     assert good.validation.status == "PASS" and good.claim_audit.certified
     assert bad.merged == good.merged and bad.fingerprint != good.fingerprint
+    with pytest.raises(ValueError, match="contextual_relocation"):
+        svc.certify_release(state.project.id, bad.fingerprint.candidate_hash, expected_plan=result,
+                            gate3_report=gate3_scores(bad, plan.plan_id))
+    cert = svc.certify_release(state.project.id, good.fingerprint.candidate_hash, expected_plan=checked,
+                               gate3_report=gate3_scores(good, plan.plan_id))
+    unbound = svc.export_project(state.project.id, tmp_path / "unbound", export_kind="verified",
+                                  release_certificate=cert)
+    assert not unbound.success and unbound.validation.status == "BLOCK" and not (tmp_path / "unbound").exists()
     released = svc.export_project(state.project.id, tmp_path / "released", export_kind="verified",
-                                  release_certificate=certificate(good.fingerprint), expected_plan=checked)
+                                  release_certificate=cert, expected_plan=checked)
     assert released.success and released.candidate_hash == good.fingerprint.candidate_hash
 
 

@@ -47,7 +47,9 @@ class CompiledPlanResult(Schema):
 
 
 _RETAIN = {"KEEP", "RETAIN_PROTECTED_SOURCE"}
-_INSERT = {"MOVE_EXACT", "PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE"}
+_MOVES = {"MOVE_EXACT", "MOVE_BLOCK", "MOVE_SECTION_SUBTREE"}
+_INSERT = _MOVES | {"PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE"}
+_HEADINGS = {"heading", "section"}
 _PROTECTED = {
     "theorem", "lemma", "proposition", "corollary", "definition", "assumption", "proof",
     "equation", "figure", "table", "algorithm", "code", "comment",
@@ -167,6 +169,48 @@ class _Splice:
     block_id: str
 
 
+def _subtree(state: ProjectState, root: Anchor) -> list[StructuralNode]:
+    """Resolve a heading and all descendants in expanded reading order."""
+    index = next((i for i, node in enumerate(state.nodes) if node.id == root.node_id), None)
+    if index is None or (heading := state.nodes[index]).type not in _HEADINGS or not (
+        _contains(root, heading.anchor) and _contains(heading.anchor, root)
+    ):
+        raise PatchError("invalid_anchor", "A section operation requires a complete heading")
+    result, parents = [heading], {heading.id}
+    for node in state.nodes[index + 1:]:
+        if (node.parent_id not in parents or node.metadata.get("command") in {
+                "appendix", "printbibliography", "end",
+        } or re.match(r"\\(?:end\s*\{document\}|bibliography\b)", node.text)):
+            break
+        parents.add(node.id)
+        result.append(node)
+    return result
+
+
+def _destination(state: ProjectState, block: OutputBlock, target: Anchor) -> tuple[Anchor, bool]:
+    """Return the physical boundary node and whether the splice follows it."""
+    position = block.destination_position or block.position
+    if position in {"BEFORE_SECTION", "AFTER_SECTION", "FIRST_CHILD", "LAST_CHILD"}:
+        section = _subtree(state, target)
+        if position in {"AFTER_SECTION", "LAST_CHILD"}:
+            target = section[-1].anchor
+        elif position == "FIRST_CHILD" and len(section) > 1:
+            return section[1].anchor, False
+    return target, position in {"after", "AFTER_NODE", "AFTER_SECTION", "FIRST_CHILD", "LAST_CHILD"}
+
+
+def _move_span(state: ProjectState, source: SourceMap, heading: Anchor) -> tuple[Anchor, list[StructuralNode]]:
+    nodes = _subtree(state, heading)
+    if any(n.anchor.source_file_id != heading.source_file_id
+           or n.anchor.occurrence_id != heading.occurrence_id for n in nodes):
+        raise PatchError("macro_boundary", "A section spanning multiple include scopes cannot be spliced")
+    if any(n.read_only for n in nodes):
+        raise PatchError("protected_island", "A section includes read-only source")
+    span = source.anchor(heading.source_file_id, heading.char_start, nodes[-1].anchor.char_end,
+                         occurrence_id=heading.occurrence_id, node_id=heading.node_id)
+    return span, nodes
+
+
 class _Compiler:
     def __init__(self, state: ProjectState, originals: dict[str, bytes], plan: ExpositionPlan):
         self.state, self.originals, self.plan = state, originals, plan
@@ -266,7 +310,7 @@ class _Compiler:
                 raise PatchError("protected_island", "Include occurs inside protected TeX")
             occurrence = a.occurrence_id
 
-    def _authorize(self, a: Anchor, *, destination=False, editing=True):
+    def _authorize(self, a: Anchor, *, destination=False, editing=True, intact=False):
         grants = self.destinations if destination else self.sources
         role = "destination" if destination else "source"
         if not any(_contains(grant, a) for grant in grants):
@@ -292,7 +336,9 @@ class _Compiler:
             if span.char_start <= a.char_start <= a.char_end <= span.char_end:
                 covered.add(span.occurrence_id)
             if (span.char_start < a.char_end and a.char_start < span.char_end
-                    or a.node_id == node.id) and self._opaque(node):
+                    or a.node_id == node.id) and self._opaque(node) and not (
+                        intact and not node.read_only and _contains(a, span)
+                    ):
                 raise PatchError("protected_island", f"Protected {node.type} in {file.path}")
         if len(uses) > 1 and not uses <= covered:
             raise PatchError("shared_source", f"Opaque or unparsed occurrence of {file.path}")
@@ -357,28 +403,72 @@ class _Compiler:
     def _add(self, block: OutputBlock, a: Anchor, text: str, fragments: list[_Fragment]):
         self.changes.append(_Splice(a, text, fragments, block.block_id))
 
+    def _section_boundary(self, block, members, target, boundary, after):
+        """An intact heading may not take over another section's prose."""
+        node = self.nodes.get(boundary.node_id)
+        if not node or not _contains(boundary, node.anchor):
+            raise PatchError("invalid_anchor", "Place a section at a complete node boundary")
+        moved = {n.id for n in members}
+        if node.id in moved:
+            raise PatchError("patch_conflict", "A section cannot move into itself")
+        position = self.order[node.id] + int(after)
+        level = members[0].metadata.get("level", 0)
+        for n in self.state.nodes[position:]:
+            if n.id in moved or n.type in {"comment", "other"}:
+                continue
+            if n.type not in _HEADINGS or n.metadata.get("level", 0) > level:
+                raise PatchError("relocation_boundary", "The heading would capture an unrelated descendant")
+            break
+        if (block.destination_position or block.position) in {"FIRST_CHILD", "LAST_CHILD"}:
+            parent = next((n.id for n in reversed(self.state.nodes[:position])
+                           if n.id not in moved and n.type in _HEADINGS and n.metadata.get("level", 0) < level), None)
+            if parent != target.node_id:
+                raise PatchError("relocation_boundary", "The heading level is incompatible with its parent")
+
     def _insert(self, block: OutputBlock, sources: list[Anchor]):
         if block.destination_anchor is None:
             raise PatchError("invalid_block", "An insertion needs a destination")
         target = self._resolve(block.destination_anchor)
-        offset = target.char_start if block.position == "before" else target.char_end
-        point = self._slice(target, offset, offset)
-        self._authorize(target, destination=True)
-        fid = target.source_file_id
+        self._authorize(target, destination=True, intact=block.operation in _MOVES)
+        boundary, after = _destination(self.state, block, target)
+        if boundary.source_file_id != target.source_file_id:
+            # A heading grant cannot authorize editing a different physical file.
+            self._authorize(boundary, destination=True)
+        offset = boundary.char_end if after else boundary.char_start
+        point = self._slice(boundary, offset, offset)
+        fid = point.source_file_id
         sep = self._normalize(fid, "\n\n")
-        if block.operation == "MOVE_EXACT":
+        if block.operation in _MOVES:
+            members = None
+            if block.operation == "MOVE_SECTION_SUBTREE":
+                if len(sources) != 1:
+                    raise PatchError("invalid_block", "Move one section subtree per block")
+                root = sources[0]
+                span, members = _move_span(self.state, self._map(root.source_file_id), root)
+                self._section_boundary(block, members, target, boundary, after)
+                sources = [span]
+            elif block.operation == "MOVE_BLOCK":
+                for a in sources:
+                    node = self.nodes.get(a.node_id)
+                    if not node or node.type in _HEADINGS or not _contains(a, node.anchor):
+                        raise PatchError("invalid_block", "MOVE_BLOCK requires complete non-heading nodes")
+            elif any(a.node_id in self.nodes and self.nodes[a.node_id].type in _HEADINGS for a in sources):
+                raise PatchError("invalid_block", "Headings require MOVE_SECTION_SUBTREE")
             texts = [self._text(a) for a in sources]
             body = sep.join(texts)
             if block.generated_prose not in (None, body) or self._normalize(fid, body) != body:
-                raise PatchError("invalid_block", "MOVE_EXACT must preserve the original bytes")
+                raise PatchError("invalid_block", "Moves must preserve the original bytes")
             fragments = []
             pos = 0
             for a, text in zip(sources, texts):
                 self._check_move(a, point)
-                self._check_islands(a)
+                self._check_islands(a, text)
                 self._add(block, a, "", [])
-                fragments.append(_Fragment(block, [a], pos, pos + len(text)))
+                for anchor in ([n.anchor for n in members] if members else [a]):
+                    start = pos + anchor.char_start - a.char_start
+                    fragments.append(_Fragment(block, [anchor], start, start + anchor.char_end - anchor.char_start))
                 pos += len(text) + len(sep)
+            self._check_islands(point)
         else:
             if not block.evidence_ids and not block.claim_ids:
                 raise PatchError("invalid_block", "A preview or bridge needs provenance")
@@ -386,8 +476,8 @@ class _Compiler:
             if not body.strip():
                 raise PatchError("invalid_block", "Missing preview or bridge prose")
             fragments = [_Fragment(block, sources, i, j) for i, j in _parts(body)]
-        self._check_islands(point, body)
-        if block.position == "after":
+            self._check_islands(point, body)
+        if after:
             body = sep + body
             for fragment in fragments:
                 fragment.start += len(sep)
@@ -423,6 +513,8 @@ class _Compiler:
         op = block.operation
         if op not in _RETAIN and op not in self.operations:
             raise PatchError("unauthorized_operation", f"No Gate 1 approval for {op}")
+        if op not in _RETAIN | _INSERT | {"MERGE_WITH_PROVENANCE", "REPHRASE", "SPLIT_AT_SAFE_BOUNDARY"}:
+            raise PatchError("invalid_block", f"Unsupported plan operation {op}")
         sources = [self._resolve(s) for s in block.source_atom_ids]
         if (not sources and op != "INSERT_VERIFIED_BRIDGE"
                 or any(a.char_start == a.char_end for a in sources)):
@@ -437,7 +529,8 @@ class _Compiler:
                 self._add(block, a, text, [_Fragment(block, [a], 0, len(text))])
             return
         for a in sources:
-            self._authorize(a, editing=op not in {"PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE"})
+            self._authorize(a, editing=op not in {"PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE"},
+                            intact=op == "MOVE_BLOCK")
         if op in _INSERT:
             self._insert(block, sources)
             return
@@ -493,6 +586,9 @@ class _Compiler:
         for part, edge in placed:
             location = edge.revised_file_id, edge.revised_char_end
             ends[part.block.block_id].append(location)
+            if part.block.operation == "MOVE_SECTION_SUBTREE":
+                for a in part.sources:
+                    ends[a.node_id].append(location)
             if part.block.operation not in {"PREVIEW_EXISTING_RESULT", "INSERT_VERIFIED_BRIDGE"}:
                 for atom in part.block.source_atom_ids:
                     if any(_contains(self._resolve(atom), a) for a in part.sources):
@@ -518,6 +614,22 @@ class _Compiler:
                        for fid, end in ends[key]):
                     raise PatchError("missing_context", f"Prerequisite {key} must precede its consumer")
 
+    def _verify_islands(self, fid, edits, after):
+        """Replay the authorized token splices, then check for lexical boundary changes."""
+        before, islands = self.maps[fid].text, self.islands[fid]
+        expected, cursor, delta = [], 0, 0
+        for edit in edits:
+            while cursor < len(islands) and (token := islands[cursor]).start < edit.start:
+                expected.append((token.start + delta, before[token.start:token.end]))
+                cursor += 1
+            while cursor < len(islands) and islands[cursor].start < edit.end:
+                cursor += 1
+            expected.extend((edit.out_start + t.start, edit.text[t.start:t.end]) for t in _islands(edit.text))
+            delta = edit.out_end - edit.end
+        expected.extend((t.start + delta, before[t.start:t.end]) for t in islands[cursor:])
+        if expected != [(t.start, after[t.start:t.end]) for t in _islands(after)]:
+            raise PatchError("protected_island", "A splice changes adjacent TeX syntax")
+
     def compile(self, scope: dict) -> CompiledPlanResult:
         if len(self.nodes) != len(self.state.nodes) or any(
             key in self.nodes and self.nodes[key].anchor != anchor
@@ -534,6 +646,7 @@ class _Compiler:
             self._lower(block)
             seen.add(block.block_id)
         ops, placed = [], []
+        by_block = {block.block_id: block for block in blocks}
         deltas = defaultdict(int)
         for change in self._splices():
             self.block_id = change.block_id
@@ -542,7 +655,19 @@ class _Compiler:
             offset = a.char_start + deltas[fid]
             if change.text != self._text(a):
                 kind = "insert" if a.char_start == a.char_end else "replace" if change.text else "delete"
-                ops.append(PatchOp(op=kind, anchor=a, new_text=change.text))
+                block = by_block[change.block_id]
+                metadata = {}
+                if block.operation in _MOVES and (
+                    block.operation != "MOVE_EXACT" or (block.destination_position or block.position).isupper()
+                ):
+                    # A legacy move proposal reinterprets insert anchors at
+                    # headings as first-child moves. A zero-width replacement
+                    # preserves the exact, already resolved destination.
+                    if kind == "insert":
+                        kind = "replace"
+                    metadata = dict(op_id=f"{block.block_id}:{len(ops)}", role=block.operation,
+                                    claim_ids=block.claim_ids)
+                ops.append(PatchOp(op=kind, anchor=a, new_text=change.text, **metadata))
                 deltas[fid] += len(change.text) - (a.char_end - a.char_start)
             for part in change.fragments:
                 edge = AlignmentEdge(
@@ -560,13 +685,9 @@ class _Compiler:
         proposal = Proposal(id=self.plan.plan_id, status="accept", suggested_ops=ops)
         state = self.state.model_copy(update={"proposals": [proposal]})
         result = apply_patches(state, self.originals, shared_policy="all_occurrences")
-        for fid in result.edits:
-            if self.state.project.format == "latex":
-                before = self.maps[fid].text
-                after = result.merged[fid].decode("utf-8")
-                if [before[t.start:t.end] for t in self.islands[fid]] != [
-                        after[t.start:t.end] for t in _islands(after)]:
-                    raise PatchError("protected_island", "A splice changes adjacent TeX syntax")
+        if self.state.project.format == "latex":
+            for fid, edits in result.edits.items():
+                self._verify_islands(fid, edits, result.merged[fid].decode("utf-8"))
         if apply_reverse(result.merged, result.reverse_ops) != self.originals:
             raise PatchError("reverse_failed", "Reversing the compiled plan changes original bytes")
         patch_id = sha256(proposal.model_dump_json().encode("utf-8")).hexdigest()

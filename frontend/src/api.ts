@@ -171,12 +171,27 @@ export const api = {
   validate: (id: string, mode: 'accepted' | 'preview') =>
     apiFetch<ValidationReport>(`/api/projects/${id}/validate?mode=${mode}`, { method: 'POST' }),
   exportPreflight: (id: string) => apiFetch<ExportPreflight>(`/api/projects/${id}/export-preflight`),
-  exportProject: (id: string, payload: { output_dir?: string; compile_tex?: boolean; shared_policy?: string }) =>
+  exportProject: (
+    id: string,
+    payload: { output_dir?: string; compile_tex?: boolean; shared_policy?: string; export_kind?: 'draft' | 'verified' },
+  ) =>
     apiFetch<Record<string, unknown>>(`/api/projects/${id}/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  getAssessment: (id: string, mode: 'preview' | 'accepted' = 'accepted') =>
+    apiFetch<Record<string, unknown>>(`/api/projects/${id}/v10/assessment?mode=${mode}`),
+  certifyRelease: (id: string, expectedHash?: string) =>
+    apiFetch<Record<string, unknown>>(`/api/projects/${id}/v10/certify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_hash: expectedHash ?? null }),
+    }),
+  getRationaleLedger: (id: string) =>
+    apiFetch<Record<string, unknown>>(`/api/projects/${id}/v10/ledger`),
+  getHistory: (id: string) =>
+    apiFetch<{ events: Array<Record<string, unknown>> }>(`/api/projects/${id}/history`),
   // Gate 1 Diagnosis & Approval endpoints
   diagnose: (id: string, config: Record<string, unknown>) =>
     apiFetch<{ diagnosis_plan: DiagnosisPlan; state: FullProjectPayload['state'] }>(`/api/projects/${id}/diagnose`, {
@@ -235,9 +250,15 @@ export const api = {
       core_laws: Array<Record<string, unknown>>;
     }>(`/api/corpus/standard?paper_type=${encodeURIComponent(paperType)}`),
   getCitations: (id: string) => apiFetch<CitationAuditReport>(`/api/projects/${id}/citations`),
-  getV9Audit: (id: string, track = 'theory', mode: 'preview' | 'accepted' = 'preview') =>
+  getV9Audit: (
+    id: string,
+    track = 'theory',
+    mode: 'preview' | 'accepted' = 'preview',
+    signal?: AbortSignal,
+  ) =>
     apiFetch<V9AuditResponse>(
       `/api/projects/${id}/v9-audit?track=${encodeURIComponent(track)}&mode=${mode}`,
+      signal ? { signal } : undefined,
     ),
   verifyCitations: (id: string, online = true) =>
     apiFetch<CitationAuditReport>(`/api/projects/${id}/citations/verify`, {

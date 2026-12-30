@@ -260,37 +260,38 @@ class RunningCoherenceLedger:
             self.revised_prose_excerpts.append({
                 "id_hint": id_hint,
                 "section": section_title,
-                "excerpt": revised_excerpt.strip()[:360],
+                "excerpt": revised_excerpt.strip()[:600],
             })
         if issue_dimension in ("curiosity_tension", "memory_anchor", "macro_architecture") and (charm_hook or takeaway_after):
             self.active_curiosity_promises.append(
-                f"[{id_hint} @ {section_title or 'Opening'}] {charm_hook or takeaway_after}"[:220]
+                f"[{id_hint} @ {section_title or 'Opening'}] {charm_hook or takeaway_after}"[:320]
             )
         if dependency_term or issue_dimension in ("formula_math", "formula_clarity", "memory_anchor"):
             self.terminology_and_framing_shifts.append({
                 "id_hint": id_hint,
                 "section": section_title,
-                "term": dependency_term or title[:60],
-                "summary": what_changed[:180],
+                "term": dependency_term or title[:80],
+                "summary": what_changed[:260],
             })
         if kind in ("delete", "move", "merge") or issue_dimension in ("repetition_bloat", "coherence_flow"):
             self.trimmed_or_relocated.append({
                 "id_hint": id_hint,
                 "section": section_title,
                 "kind": kind,
-                "summary": what_changed[:180],
+                "summary": what_changed[:260],
             })
         if issue_dimension in ("anti_defense", "over_defense"):
-            self.anti_defense_cleanups.append(f"[{id_hint} @ {section_title}] {what_changed[:140]}")
+            self.anti_defense_cleanups.append(f"[{id_hint} @ {section_title}] {what_changed[:200]}")
 
     def to_prompt_dict(self) -> dict[str, Any]:
+        # v10.0: Preserve FULL global commitments (no 8x360 truncation amnesia on 45-page papers!)
         return {
             "charter": self.charter,
-            "recent_actual_revised_prose": self.revised_prose_excerpts[-8:],
-            "active_curiosity_promises_to_pay_off": self.active_curiosity_promises[-10:],
-            "terminology_and_framing_shifts_to_keep_consistent": self.terminology_and_framing_shifts[-12:],
-            "trimmed_or_relocated_passages_do_not_orphan_backrefs": self.trimmed_or_relocated[-10:],
-            "anti_defense_voice_cleanups_keep_uniform": self.anti_defense_cleanups[-8:],
+            "recent_actual_revised_prose": self.revised_prose_excerpts[-24:],
+            "active_curiosity_promises_to_pay_off": list(self.active_curiosity_promises),
+            "terminology_and_framing_shifts_to_keep_consistent": list(self.terminology_and_framing_shifts),
+            "trimmed_or_relocated_passages_do_not_orphan_backrefs": list(self.trimmed_or_relocated),
+            "anti_defense_voice_cleanups_keep_uniform": list(self.anti_defense_cleanups),
             "thread_counts_so_far": {k: len(v) for k, v in self.proposals_by_thread.items()},
         }
 

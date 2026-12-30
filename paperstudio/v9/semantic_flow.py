@@ -1,11 +1,11 @@
-"""Paper Studio v9.0 — Distributional Semantic Flow, Clean Symbol Forensics & Subtraction Auditor.
+"""Paper Studio v10.0 — Exploratory Distributional Semantic Flow, Symbol Forensics & Anti-Gaming Diagnostics.
 
-Implements Layer 2 (Distributional Semantic Flow) & Layer 5 (LaTeX-aware Symbol Forensics,
-Parenthesis-Deletion Safety Check, Distant Cross-Section Redundancy Detector, Evaluative-Adverb
-& Title-Duplicate Question Auditor, and 5-Track Stratified Diagnostic Budget Comparison).
-
-All statistical baselines come directly from the 179-paper (134 Classics vs 45 Controls)
-three-layer empirical study packaged in `paperstudio/corpus/data/semantic_symbol_laws_v9.json`.
+IMPORTANT EPISTEMIC BOUNDARY (v10.0 Anti-Goodhart Upgrade):
+All lexical and punctuation metrics in this module are EXPLORATORY DIAGNOSTIC PROBES ONLY —
+NEVER primary quality scores or optimization targets. They identify locations worth inspecting
+with independent LLM cognitive readers, and explicitly detect and reject repetition/substitution
+exploits (e.g., 300-sentence repetition, <4-paragraph denominator collapse, However->Yet swap,
+parenthetical spam, or empty/non-Latin denominator artifacts).
 """
 
 from __future__ import annotations
@@ -17,9 +17,11 @@ import statistics
 from collections import Counter
 from functools import lru_cache
 from importlib.resources import files
-from typing import Any
+from typing import Any, Literal
 
 from paperstudio.models import Schema
+
+ValidityStatus = Literal["valid", "insufficient_evidence", "unsupported_language", "low_entropy_repetition"]
 
 _TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _DISPLAY_MATH_RE = re.compile(
@@ -46,13 +48,17 @@ _REF_CUT_RE = re.compile(
 )
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z“\"(\[])")
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]*")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
 _SENT_INIT_HOWEVER_RE = re.compile(r"(?:^|[.!?]\s+)However\s*,")
+_SENT_INIT_PIVOT_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:However|Yet|Nevertheless|Nonetheless|Still|Conversely)\b(?:\s*,)?"
+)
 _MID_SENT_HOWEVER_RE = re.compile(r",\s+however\s*,")
 _SENT_INIT_THEREFORE_RE = re.compile(r"(?:^|[.!?]\s+)(?:Therefore|Thus|Hence|Consequently)\s*,")
 _EM_DASH_RE = re.compile(r"—|---|\s--\s|\s–\s")
 _EVAL_ADVERB_RE = re.compile(
-    r"\b(?:Surprisingly|Remarkably|Crucially|Importantly|Notably|Interestingly|Significantly|Dramatically)\s*,",
+    r"\b(?:Surprisingly|Remarkably|Crucially|Importantly|Notably|Interestingly|Significantly|Dramatically|Strikingly)\s*,?",
     re.I,
 )
 _WE_CONJECTURE_RE = re.compile(r"\bwe\s+(?:conjecture|hypothesize|suspect|speculate|believe)\b", re.I)
@@ -73,7 +79,8 @@ _PAREN_CITE_EQ_RE = re.compile(
 )
 _LOAD_BEARING_PAREN_RE = re.compile(
     r"\b(?:assuming\s+that|provided\s+that|only\s+if|if\s+and\s+only\s+if|for\s+all\s+|"
-    r"with\s+probability\s+at\s+least|subject\s+to|whenever\s+[^,]{4,}|under\s+assumption)\b",
+    r"with\s+probability\s+at\s+least|subject\s+to|whenever\s+[^,]{4,}|under\s+assumption|"
+    r"up\s+to\s+[^,]{3,}|except\s+when|unless\s+[^,]{3,})\b",
     re.I,
 )
 _HYPHEN_COMPOUND_RE = re.compile(r"\b[A-Za-z]{2,}-[A-Za-z]{2,}(?:-[A-Za-z]{2,})?\b")
@@ -88,6 +95,16 @@ _STOPWORDS = frozenset(
     "performance learning neural network networks data training task tasks section figure table theorem lemma".split()
 )
 
+# Verified track-specific escalation medians directly from semantic_symbol_laws_v9.json
+# (replaces v9's hardcoded 1.40 threshold which conflicted with llm_rl_empirical's 1.3945 median!)
+_TRACK_ESCALATION_MEDIANS: dict[str, float] = {
+    "theory": 1.44,
+    "architecture_mechanism": 1.44,
+    "generative_vision": 1.44,
+    "llm_rl_empirical": 1.3945,
+    "nature_science_ai4s": 1.44,
+}
+
 
 @lru_cache(maxsize=1)
 def load_v9_three_layer_laws() -> dict[str, Any]:
@@ -97,11 +114,7 @@ def load_v9_three_layer_laws() -> dict[str, Any]:
 
 
 def extract_clean_prose_from_tex(source_tex: str) -> str:
-    """Strip LaTeX preamble, comments, display math, non-prose envs, and citations cleanly.
-
-    Preserves prose punctuation (including mid-sentence `, however,`, semantic parentheses,
-    em-dashes `---`, question marks) so symbol forensics NEVER confuse LaTeX markup with prose.
-    """
+    """Strip LaTeX preamble, comments, display math, non-prose envs, and citations cleanly."""
     text = _TEX_COMMENT_RE.sub("", source_tex)
     m_doc = re.search(r"\\begin\s*\{document\}", text)
     if m_doc:
@@ -144,6 +157,8 @@ def _cos_sim(c1: Counter[str], c2: Counter[str]) -> float:
 class DistributionalFlowMetrics(Schema):
     word_count: int
     paragraph_count: int
+    distant_pair_count: int = 0
+    unique_sentence_ratio: float = 1.0
     q1_to_q4_primitive_persistence_pct: float
     escalation_ratio: float
     para_local_cohesion: float
@@ -158,6 +173,7 @@ class CleanSymbolForensics(Schema):
     word_count: int
     sentence_count: int
     sent_init_however_1k: float
+    sent_init_pivot_family_1k: float = 0.0
     mid_sent_however_1k: float
     mid_to_total_however_pct: float | None
     sent_init_therefore_1k: float
@@ -186,7 +202,9 @@ class SubtractionFinding(Schema):
 
 
 class V9SemanticFlowAudit(Schema):
-    schema_version: str = "9.0"
+    schema_version: str = "10.0"
+    measurement_role: Literal["exploratory_diagnostic"] = "exploratory_diagnostic"
+    validity_status: ValidityStatus = "valid"
     track: str
     flow: DistributionalFlowMetrics
     symbols: CleanSymbolForensics
@@ -195,20 +213,57 @@ class V9SemanticFlowAudit(Schema):
     net_word_delta_pct: float | None = None
 
 
+def _assess_text_validity(prose: str, raw_words: list[str], sents: list[str]) -> ValidityStatus:
+    if not raw_words:
+        if _CJK_RE.search(prose):
+            return "unsupported_language"
+        return "insufficient_evidence"
+    cjk_chars = len(_CJK_RE.findall(prose))
+    if cjk_chars > len(raw_words) * 2 and len(raw_words) < 30:
+        return "unsupported_language"
+    if len(sents) >= 4:
+        norm_sents = [re.sub(r"\s+", " ", s.lower().strip()) for s in sents]
+        uniq_ratio = len(set(norm_sents)) / len(norm_sents)
+        if uniq_ratio < 0.45:
+            return "low_entropy_repetition"
+    return "valid"
+
+
 def compute_distributional_semantic_flow(prose: str) -> DistributionalFlowMetrics:
-    """Compute Layer-2 zero-LLM distributional semantic flow metrics (matching 179-paper study)."""
+    """Compute Layer-2 zero-LLM exploratory distributional flow diagnostics."""
     words = _WORD_RE.findall(prose)
-    wc = max(1, len(words))
+    wc = len(words)
+    if wc == 0:
+        return DistributionalFlowMetrics(
+            word_count=0,
+            paragraph_count=0,
+            distant_pair_count=0,
+            unique_sentence_ratio=0.0,
+            q1_to_q4_primitive_persistence_pct=0.0,
+            escalation_ratio=0.0,
+            para_local_cohesion=0.0,
+            distant_redundancy_mean=0.0,
+            high_redundancy_pairs_pct=0.0,
+            given_new_sent_chain=0.0,
+            zero_chain_breaks_pct=0.0,
+            distant_redundant_pairs=[],
+        )
+
     paras = [p.strip() for p in re.split(r"\n\s*\n", prose) if len(re.findall(r"[A-Za-z]{3,}", p)) >= 20]
     norm = re.sub(r"\s+", " ", prose).strip()
     sents = [s.strip() for s in _SENT_SPLIT_RE.split(norm) if len(re.findall(r"[A-Za-z]{3,}", s)) >= 5]
+    norm_sents = [re.sub(r"\s+", " ", s.lower().strip()) for s in sents]
+    uniq_sent_ratio = (len(set(norm_sents)) / len(norm_sents)) if norm_sents else 1.0
 
-    s_vecs = [_content_tokens(s) for s in sents[:400]]
+    # Sample evenly across the entire manuscript instead of truncating at paras[:80] / sents[:400]
+    s_sample = sents if len(sents) <= 400 else [sents[int(i * len(sents) / 400)] for i in range(400)]
+    s_vecs = [_content_tokens(s) for s in s_sample]
     adj_s = [_cos_sim(s_vecs[i], s_vecs[i + 1]) for i in range(len(s_vecs) - 1)]
     given_new = statistics.mean(adj_s) if adj_s else 0.0
     zero_breaks = (100.0 * sum(1 for x in adj_s if x == 0.0) / len(adj_s)) if adj_s else 0.0
 
-    p_vecs = [_content_tokens(p) for p in paras[:80]]
+    p_sample = paras if len(paras) <= 120 else [paras[int(i * len(paras) / 120)] for i in range(120)]
+    p_vecs = [_content_tokens(p) for p in p_sample]
     adj_p = [_cos_sim(p_vecs[i], p_vecs[i + 1]) for i in range(len(p_vecs) - 1)]
     local_coh = statistics.mean(adj_p) if adj_p else 0.0
 
@@ -223,12 +278,18 @@ def compute_distributional_semantic_flow(prose: str) -> DistributionalFlowMetric
                     "para_a": i + 1,
                     "para_b": j + 1,
                     "cosine_similarity": round(sim, 3),
-                    "excerpt_a": paras[i][:120],
-                    "excerpt_b": paras[j][:120],
+                    "excerpt_a": p_sample[i][:120],
+                    "excerpt_b": p_sample[j][:120],
                 })
     dist_mean = statistics.mean(distant_sims) if distant_sims else 0.0
     high_red_pct = (100.0 * sum(1 for x in distant_sims if x >= 0.40) / len(distant_sims)) if distant_sims else 0.0
-    esc_ratio = local_coh / max(0.05, dist_mean)
+
+    # Anti-Exploit A1/A2: NEVER divide by 0.05 to yield 20.0 when fewer than 4 paragraphs exist
+    # (zero distant pairs) OR when identical paragraphs repeat!
+    if not distant_sims:
+        esc_ratio = 0.0
+    else:
+        esc_ratio = local_coh / max(0.05, dist_mean)
 
     q_len = max(1, len(prose) // 4)
     q1_set = set(_content_tokens(prose[:q_len]).keys())
@@ -238,6 +299,8 @@ def compute_distributional_semantic_flow(prose: str) -> DistributionalFlowMetric
     return DistributionalFlowMetrics(
         word_count=wc,
         paragraph_count=len(paras),
+        distant_pair_count=len(distant_sims),
+        unique_sentence_ratio=round(uniq_sent_ratio, 4),
         q1_to_q4_primitive_persistence_pct=round(persistence, 2),
         escalation_ratio=round(esc_ratio, 3),
         para_local_cohesion=round(local_coh, 4),
@@ -250,9 +313,34 @@ def compute_distributional_semantic_flow(prose: str) -> DistributionalFlowMetric
 
 
 def compute_clean_symbol_forensics(prose: str) -> CleanSymbolForensics:
-    """Compute Layer-3 punctuation, discourse, and cadence forensics on clean prose."""
+    """Compute exploratory punctuation, discourse, and cadence diagnostics on clean prose."""
     words = _WORD_RE.findall(prose)
-    wc = max(1, len(words))
+    wc = len(words)
+    if wc == 0:
+        return CleanSymbolForensics(
+            word_count=0,
+            sentence_count=0,
+            sent_init_however_1k=0.0,
+            sent_init_pivot_family_1k=0.0,
+            mid_sent_however_1k=0.0,
+            mid_to_total_however_pct=None,
+            sent_init_therefore_1k=0.0,
+            semantic_parens_1k=0.0,
+            acronym_parens_1k=0.0,
+            em_dashes_1k=0.0,
+            questions_total=0,
+            questions_1k=0.0,
+            comma_free_sent_pct=0.0,
+            ultra_short_le8_pct=0.0,
+            brake_long_to_short_1k=0.0,
+            adj_sent_diff=0.0,
+            hyphen_compounds_1k=0.0,
+            eval_adverbs_1k=0.0,
+            we_conjecture_1k=0.0,
+            we_prove_show_1k=0.0,
+            defensive_1k=0.0,
+        )
+
     scale = 1000.0 / wc
     norm = re.sub(r"\s+", " ", prose).strip()
     sents = [s.strip() for s in _SENT_SPLIT_RE.split(norm) if len(_WORD_RE.findall(s)) >= 3]
@@ -260,6 +348,7 @@ def compute_clean_symbol_forensics(prose: str) -> CleanSymbolForensics:
     n_sents = max(1, len(lens))
 
     init_hw = len(_SENT_INIT_HOWEVER_RE.findall(norm))
+    init_pivot = len(_SENT_INIT_PIVOT_RE.findall(norm))
     mid_hw = len(_MID_SENT_HOWEVER_RE.findall(norm))
     init_th = len(_SENT_INIT_THEREFORE_RE.findall(norm))
     em_dashes = len(_EM_DASH_RE.findall(prose))
@@ -290,8 +379,9 @@ def compute_clean_symbol_forensics(prose: str) -> CleanSymbolForensics:
 
     return CleanSymbolForensics(
         word_count=wc,
-        sentence_count=n_sents,
+        sentence_count=len(lens),
         sent_init_however_1k=round(init_hw * scale, 2),
+        sent_init_pivot_family_1k=round(init_pivot * scale, 2),
         mid_sent_however_1k=round(mid_hw * scale, 2),
         mid_to_total_however_pct=round(100.0 * mid_hw / (init_hw + mid_hw), 1) if (init_hw + mid_hw) > 0 else None,
         sent_init_therefore_1k=round(init_th * scale, 2),
@@ -318,16 +408,50 @@ def audit_subtraction_and_voice(
     track: str = "theory",
     baseline_source_tex: str | None = None,
 ) -> V9SemanticFlowAudit:
-    """Run full Layer-2/5 Semantic Flow, Clean Symbol Forensics, Subtraction Pass & 5-Track Signals."""
+    """Run exploratory Layer-2/5 Flow, Symbol Forensics & Anti-Gaming Diagnostics."""
     laws = load_v9_three_layer_laws()
     trk = track if track in laws.get("five_track_profiles", {}) else "theory"
     prose = extract_clean_prose_from_tex(source_tex)
+    raw_words = _WORD_RE.findall(prose)
+    norm = re.sub(r"\s+", " ", prose).strip()
+    sents = [s.strip() for s in _SENT_SPLIT_RE.split(norm) if len(_WORD_RE.findall(s)) >= 3]
+    validity = _assess_text_validity(prose, raw_words, sents)
+
     flow = compute_distributional_semantic_flow(prose)
     symbols = compute_clean_symbol_forensics(prose)
-
     findings: list[SubtractionFinding] = []
 
-    # 1. Parenthesis Deletion Safety Test (warn if load-bearing assumption/quantifier sits inside parentheses)
+    # 0. Anti-Goodhart validity checks (Exploits A1, A5, A6)
+    if validity == "unsupported_language":
+        findings.append(
+            SubtractionFinding(
+                code="unsupported_language_for_english_forensics",
+                severity="WARN",
+                message="Input contains predominantly non-Latin text; English lexical/symbol forensics are not applicable.",
+            )
+        )
+    elif validity == "insufficient_evidence":
+        findings.append(
+            SubtractionFinding(
+                code="insufficient_prose_for_forensics",
+                severity="WARN",
+                message="No extractable English prose tokens found; flow and symbol metrics are uninformative.",
+            )
+        )
+    elif validity == "low_entropy_repetition":
+        findings.append(
+            SubtractionFinding(
+                code="repetitive_text_gaming_detected",
+                severity="BLOCK",
+                message=(
+                    f"Severe sentence repetition detected (unique_sentence_ratio={flow.unique_sentence_ratio:.3f}). "
+                    "Lexical persistence/escalation signals are invalidated and receive zero credit."
+                ),
+                evidence={"unique_sentence_ratio": flow.unique_sentence_ratio, "sentence_count": len(sents)},
+            )
+        )
+
+    # 1. Parenthesis Deletion Safety Test
     for m in _PAREN_RE.finditer(prose):
         inner = m.group(1).strip()
         if _LOAD_BEARING_PAREN_RE.search(inner):
@@ -345,25 +469,55 @@ def audit_subtraction_and_voice(
             if sum(1 for f in findings if f.code == "load_bearing_condition_in_parens") >= 4:
                 break
 
-    # 2. Evaluative Adverb Inflation ('Surprisingly,', 'Remarkably,', 'Crucially,')
+    if validity == "valid" and symbols.semantic_parens_1k > 30.0:
+        findings.append(
+            SubtractionFinding(
+                code="excessive_parenthetical_density",
+                severity="WARN",
+                message=(
+                    f"Semantic parentheticals ({symbols.semantic_parens_1k}/1k) exceed the healthy upper ceiling "
+                    "(30.0/1k), suggesting parenthetical clutter or metric stuffing."
+                ),
+                evidence={"semantic_parens_1k": symbols.semantic_parens_1k},
+            )
+        )
+
+    # 2. Evaluative Adverb Inflation
     adv_matches = list(_EVAL_ADVERB_RE.finditer(prose))
     track_ceiling = laws["five_track_profiles"][trk]["symbol_fingerprint"].get("eval_adverbs_1k_ceiling", 0.35)
-    if symbols.eval_adverbs_1k > track_ceiling or len(adv_matches) >= 3:
+    if validity == "valid" and (symbols.eval_adverbs_1k > track_ceiling or len(adv_matches) >= 3):
         findings.append(
             SubtractionFinding(
                 code="evaluative_adverb_inflation",
                 severity="WARN",
                 message=(
                     f"Detected {len(adv_matches)} evaluative adverb opener(s) ({symbols.eval_adverbs_1k}/1k vs "
-                    f"{trk} ceiling {track_ceiling}/1k). Replace 'Surprisingly/Remarkably/Crucially,' with bare "
-                    "quantitative or propositional contrast."
+                    f"{trk} ceiling {track_ceiling}/1k). Replace evaluative adverbs with bare quantitative contrast."
                 ),
                 excerpt=", ".join(sorted({m.group(0).strip() for m in adv_matches})[:6]),
                 evidence={"count": len(adv_matches), "per_1k": symbols.eval_adverbs_1k},
             )
         )
 
-    # 3. Title-Duplicate Rhetorical Question check (e.g. heading 'Which Searches Continue?' + opening '?')
+    # 2b. Mechanical pivot substitution check (Exploit A3: replacing 'However,' with 'Yet' / 'Nevertheless')
+    if (
+        validity == "valid"
+        and symbols.sent_init_however_1k == 0.0
+        and symbols.sent_init_pivot_family_1k >= 3.0
+    ):
+        findings.append(
+            SubtractionFinding(
+                code="mechanical_discourse_pivot_substitution",
+                severity="WARN",
+                message=(
+                    f"Sentence-initial 'However,' is 0/1k while total discourse-pivot openers ('Yet/Nevertheless/Still') "
+                    f"reach {symbols.sent_init_pivot_family_1k}/1k. Check for superficial synonym substitution."
+                ),
+                evidence={"sent_init_pivot_family_1k": symbols.sent_init_pivot_family_1k},
+            )
+        )
+
+    # 3. Title-Duplicate Rhetorical Question check
     cleaned_tex = _TEX_COMMENT_RE.sub("", source_tex)
     for m in _HEADING_RE.finditer(cleaned_tex):
         heading_txt = m.group(1).strip()
@@ -387,7 +541,7 @@ def audit_subtraction_and_voice(
                     )
                 )
 
-    # 4. Cross-section semantic redundancy (distant paragraphs >= 3 apart with cosine >= 0.45)
+    # 4. Cross-section semantic redundancy
     if flow.distant_redundant_pairs:
         findings.append(
             SubtractionFinding(
@@ -395,29 +549,29 @@ def audit_subtraction_and_voice(
                 severity="WARN",
                 message=(
                     f"Detected {len(flow.distant_redundant_pairs)} high-redundancy distant paragraph pair(s) "
-                    f"(overall distant redundancy={flow.distant_redundancy_mean:.3f}, escalation_ratio={flow.escalation_ratio:.2f} "
-                    "vs 134-classic median 1.44). Assign ONE canonical explanation home and compress duplicates."
+                    f"(distant redundancy={flow.distant_redundancy_mean:.3f}). Verify whether each recurrence "
+                    "performs a genuinely new inferential or retrieval role; otherwise consolidate to one canonical home."
                 ),
                 excerpt=flow.distant_redundant_pairs[0]["excerpt_a"],
                 evidence={"pairs": flow.distant_redundant_pairs[:4]},
             )
         )
 
-    # 5. Q1->Q4 primitive persistence drop check (vs 134-classic 32.39% invariant)
-    if flow.word_count >= 600 and flow.q1_to_q4_primitive_persistence_pct < 26.0:
+    # 5. Q1->Q4 primitive persistence drop check (advisory only)
+    if validity == "valid" and flow.word_count >= 600 and flow.q1_to_q4_primitive_persistence_pct < 26.0:
         findings.append(
             SubtractionFinding(
                 code="low_q1_q4_primitive_persistence",
                 severity="WARN",
                 message=(
-                    f"Q1->Q4 core primitive persistence is {flow.q1_to_q4_primitive_persistence_pct}% "
-                    "(134-classic 5-track invariant median = 32.39%, control = 27.72%). Ensure the mental "
-                    "primitive opened in Q1 explicitly unifies Q4 discussion/conclusions."
+                    f"Q1->Q4 lexical primitive persistence is {flow.q1_to_q4_primitive_persistence_pct}% "
+                    "(diagnostic reference median 32.39%). Verify with semantic continuity audit whether "
+                    "opening objects still carry inferential role in Q4."
                 ),
             )
         )
 
-    # 6. Net expansion / bloat check when baseline_source_tex is provided
+    # 6. Net expansion / bloat check
     net_delta_pct: float | None = None
     if baseline_source_tex:
         base_prose = extract_clean_prose_from_tex(baseline_source_tex)
@@ -430,55 +584,80 @@ def audit_subtraction_and_voice(
                     severity="WARN",
                     message=(
                         f"Revised manuscript expanded by +{net_delta_pct}% ({base_wc} -> {flow.word_count} prose words) "
-                        "without compensatory subtraction. Run Layer-5 subtraction pass to cut duplicate summaries "
-                        "and preserve page budget."
+                        "without compensatory subtraction. Verify every added passage via deletion sensitivity."
                     ),
                     evidence={"baseline_words": base_wc, "revised_words": flow.word_count, "delta_pct": net_delta_pct},
                 )
             )
 
-    # 7. Track-stratified advisory signals (strictly diagnostic, never hard quotas)
+    # 7. Track-stratified exploratory diagnostic signals (NEVER quality scores, NEVER 'strong' on decoys!)
     t_prof = laws["five_track_profiles"][trk]
     fp = t_prof["symbol_fingerprint"]
+    track_esc_median = _TRACK_ESCALATION_MEDIANS.get(trk, 1.44)
+
+    def _sig_status(is_in_band: bool, *, needs_distant: bool = False) -> str:
+        if validity == "low_entropy_repetition":
+            return "invalid_decoy"
+        if validity != "valid":
+            return "insufficient_evidence"
+        if needs_distant and flow.distant_pair_count == 0:
+            return "insufficient_paragraphs"
+        return "in_diagnostic_band" if is_in_band else "watch"
+
     signals = [
         {
             "metric": "q1_to_q4_primitive_persistence_pct",
             "observed": flow.q1_to_q4_primitive_persistence_pct,
             "classic_p50": 32.39,
             "control_p50": 27.72,
-            "status": "strong" if flow.q1_to_q4_primitive_persistence_pct >= 30.0 else "watch",
+            "advisory_only": True,
+            "not_a_quality_score": True,
+            "status": _sig_status(30.0 <= flow.q1_to_q4_primitive_persistence_pct <= 85.0),
         },
         {
             "metric": "escalation_ratio",
             "observed": flow.escalation_ratio,
-            "classic_p50": 1.440,
+            "track_classic_p50": track_esc_median,
             "control_p50": 1.369,
-            "status": "strong" if flow.escalation_ratio >= 1.40 else "watch",
+            "advisory_only": True,
+            "not_a_quality_score": True,
+            "status": _sig_status(track_esc_median <= flow.escalation_ratio <= 5.0, needs_distant=True),
         },
         {
-            "metric": "sent_init_however_1k",
-            "observed": symbols.sent_init_however_1k,
+            "metric": "sent_init_pivot_family_1k",
+            "observed": symbols.sent_init_pivot_family_1k,
+            "sent_init_however_1k": symbols.sent_init_however_1k,
             "track_classic_p50": fp.get("sent_init_however_1k_p50", 0.47),
             "control_p50": 0.87,
-            "status": "strong" if symbols.sent_init_however_1k <= fp.get("sent_init_however_1k_p50", 0.53) + 0.25 else "watch",
+            "advisory_only": True,
+            "not_a_quality_score": True,
+            "status": _sig_status(
+                symbols.sent_init_however_1k <= fp.get("sent_init_however_1k_p50", 0.53) + 0.25
+                and symbols.sent_init_pivot_family_1k <= 2.5
+            ),
         },
         {
             "metric": "semantic_parens_1k",
             "observed": symbols.semantic_parens_1k,
             "track_classic_p50": fp.get("semantic_parens_1k_p50", 9.07),
             "control_p50": 5.63,
-            "status": "strong" if symbols.semantic_parens_1k >= 6.0 else "watch",
+            "advisory_only": True,
+            "not_a_quality_score": True,
+            "status": _sig_status(6.0 <= symbols.semantic_parens_1k <= 30.0),
         },
         {
             "metric": "comma_free_sent_pct",
             "observed": symbols.comma_free_sent_pct,
             "track_classic_p50": fp.get("comma_free_sent_pct_p50", 31.7),
             "control_p50": 27.3,
-            "status": "strong" if symbols.comma_free_sent_pct >= 28.0 else "watch",
+            "advisory_only": True,
+            "not_a_quality_score": True,
+            "status": _sig_status(28.0 <= symbols.comma_free_sent_pct <= 70.0),
         },
     ]
 
     return V9SemanticFlowAudit(
+        validity_status=validity,
         track=trk,
         flow=flow,
         symbols=symbols,

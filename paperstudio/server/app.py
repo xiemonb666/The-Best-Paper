@@ -1480,48 +1480,69 @@ def create_app(
         diagnosis_plan_dict = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
         per_edit_scores_dict = PaperAnalysisPipeline.load_per_edit_scores(pdir)
 
-        # Load persisted v8.0 sidecars (Tournament, Isolated Discovery Workbench, Release Certificate)
+        # Load persisted v8/v10 sidecars — NEVER synthesize a fake green verified certificate!
         v8_dir = pdir / "artifacts" / "v8"
+        v10_dir = pdir / "artifacts" / "v10"
         v8_tournament_dict: dict[str, Any] | None = None
         v8_discovery_dict: dict[str, Any] | None = None
         v8_cert_dict: dict[str, Any] | None = None
-        for fname, target_var in (
-            ("tournament.json", "tourn"),
-            ("discovery_workbench.json", "disc"),
-            ("release_certificate.json", "cert"),
+        v10_ledger_dict: dict[str, Any] | None = None
+        v10_calibration_dict: dict[str, Any] | None = None
+        for fpath, target_var in (
+            (v8_dir / "tournament.json", "tourn"),
+            (v8_dir / "discovery_workbench.json", "disc"),
+            (v8_dir / "release_certificate.json", "cert"),
+            (v10_dir / "rationale_ledger.json", "ledger"),
+            (v10_dir / "calibration.json", "calib"),
         ):
-            fpath = v8_dir / fname
             if fpath.is_file():
                 try:
-                    loaded_v8 = json.loads(fpath.read_text(encoding="utf-8"))
+                    loaded_obj = json.loads(fpath.read_text(encoding="utf-8"))
                     if target_var == "tourn":
-                        v8_tournament_dict = loaded_v8
+                        v8_tournament_dict = loaded_obj
                     elif target_var == "disc":
-                        v8_discovery_dict = loaded_v8
+                        v8_discovery_dict = loaded_obj
                     elif target_var == "cert":
-                        v8_cert_dict = loaded_v8
+                        v8_cert_dict = loaded_obj
+                    elif target_var == "ledger":
+                        v10_ledger_dict = loaded_obj
+                    elif target_var == "calib":
+                        v10_calibration_dict = loaded_obj
                 except Exception:
                     pass
-        if v8_cert_dict is None and v8_mat_fp is not None:
-            guard_ok = bool(st.validation is None or st.validation.status != "BLOCK")
-            gate3_ok = bool(
-                per_edit_scores_dict
-                and all(
-                    it.get("scientific_fidelity_pass", True) is not False
-                    for it in (per_edit_scores_dict.get("items") or [])
-                )
+
+        # Authoritative unified v10 CandidateAssessment (same kernel as preflight & export!)
+        v10_assessment_dict: dict[str, Any] | None = None
+        try:
+            compiled_cert_hash = (
+                v8_cert_dict.get("candidate_hash")
+                if isinstance(v8_cert_dict, dict)
+                and (v8_cert_dict.get("evidence_digests") or {}).get("rendered_pdf")
+                else None
             )
-            v8_cert_dict = {
-                "export_kind": "verified" if (guard_ok and gate3_ok and v8_mat_claim_cert) else "draft",
-                "candidate_hash": str(v8_mat_fp.get("candidate_hash") or ""),
-                "guard_passed": guard_ok,
-                "coherence_passed": bool((coherence_audit_dict or {}).get("overall_status") != "BLOCK"),
-                "gate3_passed": gate3_ok,
-                "compiled_ok": bool(st.revised_pdf_sha256 and not st.revised_pdf_stale),
-                "warnings": [] if (guard_ok and gate3_ok and v8_mat_claim_cert) else ["Not yet certified for verified release."],
+            assessment = svc.assess_candidate(
+                project_id,
+                mode="accepted",
+                compile_pdf=bool(compiled_cert_hash),
+                gate3_report=per_edit_scores_dict,
+                reviewed_hash=compiled_cert_hash,
+            )
+            v10_assessment_dict = assessment.model_dump(mode="json")
+        except Exception as exc:
+            v10_assessment_dict = {
+                "candidate_hash": "",
+                "mode": "accepted",
+                "materialization_status": "FAILED",
+                "guard_status": "BLOCK",
+                "baseline_clean": False,
+                "claim_audit_certified": False,
+                "draft_eligible": False,
+                "verified_eligible": False,
+                "blocking_reasons": [{"code": "assessment_failed", "message": str(exc)}],
+                "missing_evidence": [],
             }
 
-        # Map AlignmentEdge records cleanly to frontend UI format (adding PDF page lookup)
+        # Map AlignmentEdge records cleanly to frontend UI format, marking inferred fallback honestly!
         node_page_before: dict[str, int | None] = {
             n.id: n.anchor.pdf_page for n in st.nodes if n.anchor and n.anchor.pdf_page
         }
@@ -1531,12 +1552,19 @@ def create_app(
             orig_pg = next((node_page_before.get(nid) for nid in orig_ids if node_page_before.get(nid)), None)
             v8_edges_ui.append({
                 "edge_id": str(ed.get("edge_id") or f"E-{idx_e:02d}"),
+                "source_anchors": list(ed.get("source_anchors") or []),
+                "revised_file_id": str(ed.get("revised_file_id") or ""),
+                "revised_char_start": int(ed.get("revised_char_start") or 0),
+                "revised_char_end": int(ed.get("revised_char_end") or 0),
                 "relation_type": str(ed.get("relation_type") or "REWRITE"),
+                "claim_ids": list(ed.get("claim_ids") or []),
+                "evidence_ids": list(ed.get("evidence_ids") or []),
                 "original_node_ids": orig_ids,
-                "revised_node_ids": [str(ed.get("revised_file_id") or "")],
+                "revised_node_ids": list(ed.get("revised_node_ids") or []),
                 "original_pdf_page": orig_pg,
                 "revised_pdf_page": ed.get("revised_pdf_page"),
                 "localization_confidence": str(ed.get("localization_confidence") or "exact"),
+                "provenance_kind": "compiled",
             })
         if not v8_edges_ui and st.proposals:
             for idx_p, prop in enumerate(st.proposals, 1):
@@ -1547,12 +1575,19 @@ def create_app(
                 if orig_pg or rev_pg:
                     v8_edges_ui.append({
                         "edge_id": f"E-{idx_p:02d}",
+                        "source_anchors": [a.model_dump(mode="json") for a in prop.source_anchors],
+                        "revised_file_id": prop.source_anchors[0].source_file_id if prop.source_anchors else "",
+                        "revised_char_start": 0,
+                        "revised_char_end": 0,
                         "relation_type": prop.kind.upper(),
+                        "claim_ids": list(prop.claim_ids),
+                        "evidence_ids": [],
                         "original_node_ids": [a.node_id for a in prop.source_anchors if a.node_id],
-                        "revised_node_ids": [a.node_id for a in prop.source_anchors if a.node_id],
+                        "revised_node_ids": [],
                         "original_pdf_page": orig_pg,
                         "revised_pdf_page": rev_pg,
-                        "localization_confidence": str(prop.after_pdf_match_confidence or prop.match_confidence or "exact"),
+                        "localization_confidence": str(prop.after_pdf_match_confidence or prop.match_confidence or "inferred"),
+                        "provenance_kind": "inferred_fallback",
                     })
 
         return {
@@ -1572,6 +1607,9 @@ def create_app(
             "v8_discovery_workbench": v8_discovery_dict,
             "v8_alignment_edges": v8_edges_ui,
             "v8_release_certificate": v8_cert_dict,
+            "v10_assessment": v10_assessment_dict,
+            "v10_rationale_ledger": v10_ledger_dict,
+            "v10_calibration": v10_calibration_dict,
         }
 
     @app.get("/api/projects/{project_id}/merged")
@@ -2079,11 +2117,16 @@ def create_app(
         if not t_path.is_file():
             raise HTTPException(status_code=404, detail="No v8.0 tournament artifact exists for this project.")
         t_data = json.loads(t_path.read_text(encoding="utf-8"))
-        routes = t_data.get("routes") or []
+        routes = list(t_data.get("routes") or [])
+        if not routes:
+            routes = [
+                *(t_data.get("admissible_routes") or []),
+                *(t_data.get("eliminated_routes") or []),
+            ]
         match = next((r for r in routes if r.get("route_id") == req.route_id), None)
         if not match:
             raise HTTPException(status_code=404, detail=f"Unknown route_id: {req.route_id}")
-        if not match.get("feasible", False):
+        if match.get("feasible") is not True:
             raise HTTPException(status_code=400, detail=f"Route {req.route_id} was eliminated for scientific fidelity risk and cannot be authorized.")
         t_data["selected_route_id"] = req.route_id
         t_path.write_text(json.dumps(t_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -2265,15 +2308,118 @@ def create_app(
         std["prompt_constitution_en"] = format_v9_three_layer_prompt_en(track)
         return std
 
+    @app.get("/api/v10/standard")
+    def v10_first_principles_standard(track: str = "overall") -> dict[str, Any]:
+        """Return Paper Studio v10.0 First-Principles Constitution, 12 Eligible Routes & 179-paper data."""
+        from paperstudio.corpus.benchmarks import (
+            format_v10_first_principles_prompt_en,
+            get_v9_three_layer_standard,
+        )
+        from paperstudio.v10.eligibility import TWELVE_ELIGIBLE_ROUTES
+
+        std = get_v9_three_layer_standard(track)
+        std["schema_version"] = "10.0"
+        std["prompt_constitution_en"] = format_v10_first_principles_prompt_en(track)
+        std["twelve_eligible_routes"] = [r.model_dump(mode="json") for r in TWELVE_ELIGIBLE_ROUTES]
+        return std
+
+    @app.get("/api/projects/{project_id}/v10/assessment")
+    def v10_project_assessment(
+        project_id: str,
+        mode: Literal["preview", "accepted"] = "accepted",
+        compile_pdf: bool | None = None,
+    ) -> dict[str, Any]:
+        """Return the single authoritative CandidateAssessment (identical kernel to preflight & export)."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
+        cert_hash: str | None = None
+        cert_path = Path(st.project.project_dir) / "artifacts" / "v8" / "release_certificate.json"
+        if mode == "accepted" and cert_path.is_file():
+            try:
+                cert_obj = json.loads(cert_path.read_text(encoding="utf-8"))
+                if (cert_obj.get("evidence_digests") or {}).get("rendered_pdf"):
+                    cert_hash = cert_obj.get("candidate_hash")
+            except Exception:
+                cert_hash = None
+        use_compile = bool(cert_hash) if compile_pdf is None else compile_pdf
+        assessment = svc.assess_candidate(
+            project_id,
+            mode=mode,
+            compile_pdf=use_compile,
+            gate3_report=gate3,
+            reviewed_hash=cert_hash if use_compile else None,
+        )
+        return assessment.model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/v10/certify")
+    def v10_certify_release(project_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Issue and persist a real cryptographic release_certificate.json if verified_eligible."""
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        body = payload or {}
+        gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
+        try:
+            cert = svc.certify_release(
+                project_id,
+                expected_hash=body.get("expected_hash"),
+                compile_pdf=bool(body.get("compile_pdf", False)),
+                gate3_report=gate3,
+            )
+            return cert.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/projects/{project_id}/v10/ledger")
+    def v10_get_rationale_ledger(project_id: str) -> dict[str, Any]:
+        """Load and verify the persisted operation-level RationaleLedger for this project."""
+        _ensure_loaded(project_id)
+        from paperstudio.editorial.rationale_ledger import RationaleLedger, verify_rationale_ledger
+
+        st = svc.get_state(project_id)
+        lpath = Path(st.project.project_dir) / "artifacts" / "v10" / "rationale_ledger.json"
+        if not lpath.is_file():
+            return {"exists": False, "ledger": None, "verification": None}
+        ledger = RationaleLedger.model_validate_json(lpath.read_text(encoding="utf-8"))
+        verification = verify_rationale_ledger(ledger)
+        return {
+            "exists": True,
+            "ledger": ledger.model_dump(mode="json"),
+            "verification": verification.model_dump(mode="json"),
+        }
+
+    @app.put("/api/projects/{project_id}/v10/ledger")
+    def v10_put_rationale_ledger(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist an immutable operation-level RationaleLedger."""
+        _ensure_loaded(project_id)
+        from paperstudio.editorial.rationale_ledger import RationaleLedger, verify_rationale_ledger
+
+        st = svc.get_state(project_id)
+        try:
+            ledger = RationaleLedger.model_validate(payload)
+            verification = verify_rationale_ledger(ledger)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        v10_dir = Path(st.project.project_dir) / "artifacts" / "v10"
+        v10_dir.mkdir(parents=True, exist_ok=True)
+        (v10_dir / "rationale_ledger.json").write_text(
+            ledger.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        return {
+            "saved": True,
+            "ledger": ledger.model_dump(mode="json"),
+            "verification": verification.model_dump(mode="json"),
+        }
+
     @app.get("/api/projects/{project_id}/v9-audit")
     def v9_project_audit(
         project_id: str,
         track: str = "theory",
         mode: Literal["preview", "accepted"] = "preview",
     ) -> dict[str, Any]:
-        """Run Paper Studio v9.0 Layer 0 Baseline Audit + Layer 2/5 Semantic Flow & Subtraction Pass."""
+        """Run Paper Studio v10.0 whole-manuscript multi-file Baseline Audit + Exploratory Flow Diagnostics."""
         _ensure_loaded(project_id)
-        from paperstudio.v9.baseline_audit import audit_manuscript_baseline
+        from paperstudio.v9.baseline_audit import audit_manuscript_baseline, expand_latex_includes
         from paperstudio.v9.semantic_flow import audit_subtraction_and_voice
 
         st = svc.get_state(project_id)
@@ -2281,25 +2427,60 @@ def create_app(
         entry_file = next((f for f in st.files if f.path == st.project.entrypoint), st.files[0] if st.files else None)
         if entry_file is None:
             raise HTTPException(status_code=400, detail="Project has no source files")
-        orig_tex = store.read_object(entry_file.sha256).decode("utf-8", errors="replace")
+
+        orig_files_map: dict[str, str] = {}
+        for f in st.files:
+            try:
+                orig_files_map[f.path] = store.read_object(f.sha256).decode("utf-8", errors="replace")
+            except Exception:
+                continue
+        orig_tex = orig_files_map.get(entry_file.path) or store.read_object(entry_file.sha256).decode("utf-8", errors="replace")
+
+        # NEVER silently swallow materialization failures and substitute orig_tex!
         try:
             rev = svc.materialize_and_reingest(project_id, mode=mode, compile_pdf=False)
-            rev_tex = rev.merged[entry_file.id].decode("utf-8", errors="replace")
-            candidate_hash = rev.fingerprint.candidate_hash
-        except Exception:
-            rev_tex = orig_tex
-            candidate_hash = entry_file.sha256
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Candidate materialization failed: {exc}")
 
-        base_audit_orig = audit_manuscript_baseline(orig_tex, nodes=st.nodes)
-        base_audit_rev = audit_manuscript_baseline(rev_tex)
-        flow_orig = audit_subtraction_and_voice(orig_tex, track=track)
-        flow_rev = audit_subtraction_and_voice(rev_tex, track=track, baseline_source_tex=orig_tex)
+        rev_files_map: dict[str, str] = {}
+        for f in st.files:
+            raw_b = rev.merged.get(f.id)
+            if raw_b is not None:
+                rev_files_map[f.path] = raw_b.decode("utf-8", errors="replace")
+            elif f.path in orig_files_map:
+                rev_files_map[f.path] = orig_files_map[f.path]
+        rev_tex = rev_files_map.get(entry_file.path, orig_tex)
+        candidate_hash = rev.fingerprint.candidate_hash
+
+        proj_root = Path(st.project.project_dir)
+        base_audit_orig = audit_manuscript_baseline(
+            orig_tex,
+            nodes=st.nodes,
+            source_files=orig_files_map,
+            entrypoint=entry_file.path,
+            project_root=proj_root,
+        )
+        base_audit_rev = audit_manuscript_baseline(
+            rev_tex,
+            source_files=rev_files_map,
+            entrypoint=entry_file.path,
+            project_root=proj_root,
+        )
+        expanded_orig, _, _, _ = expand_latex_includes(
+            orig_tex, source_files=orig_files_map, entrypoint=entry_file.path, project_root=proj_root,
+        )
+        expanded_rev, _, _, _ = expand_latex_includes(
+            rev_tex, source_files=rev_files_map, entrypoint=entry_file.path, project_root=proj_root,
+        )
+        flow_orig = audit_subtraction_and_voice(expanded_orig, track=track)
+        flow_rev = audit_subtraction_and_voice(expanded_rev, track=track, baseline_source_tex=expanded_orig)
         return {
-            "schema_version": "9.0",
+            "schema_version": "10.0",
             "project_id": project_id,
             "mode": mode,
             "track": flow_rev.track,
             "candidate_hash": candidate_hash,
+            "materialization_error": None,
             "baseline_before": base_audit_orig.model_dump(mode="json"),
             "baseline_after": base_audit_rev.model_dump(mode="json"),
             "semantic_flow_before": flow_orig.model_dump(mode="json"),

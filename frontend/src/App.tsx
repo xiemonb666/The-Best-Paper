@@ -40,6 +40,7 @@ import { api } from './api';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
 import { V8TournamentPanel } from './components/V8TournamentPanel';
 import { V9SemanticAuditPanel } from './components/V9SemanticAuditPanel';
+import { V10RationaleLedgerPanel } from './components/V10RationaleLedgerPanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -282,6 +283,8 @@ export default function App() {
   const [showExport, setShowExport] = useState<boolean>(false);
   const [exportDir, setExportDir] = useState<string>('');
   const [exportCompile, setExportCompile] = useState<boolean>(false);
+  const [exportKind, setExportKind] = useState<'draft' | 'verified'>('draft');
+  const [certifyingRelease, setCertifyingRelease] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<Record<string, unknown> | null>(null);
   const [exportPreflight, setExportPreflight] = useState<ExportPreflight | null>(null);
   const [loadingExportPreflight, setLoadingExportPreflight] = useState<boolean>(false);
@@ -1297,6 +1300,7 @@ export default function App() {
       msg: L('Starting scientific elevation & guard pipeline…', '正在启动科学诊断与守卫核验流水线…'),
       pct: 6,
     });
+    let streamErrored = false;
     try {
       await api.analyzeStream(activeId, cfg, (evt) => {
         if (evt.event === 'progress') {
@@ -1305,6 +1309,7 @@ export default function App() {
             pct: Number(evt.percent || 0),
           });
         } else if (evt.event === 'error') {
+          streamErrored = true;
           notify(String(evt.message || L('Analysis failed', '分析失败')), true);
         } else if (evt.event === 'complete') {
           notify(
@@ -1316,7 +1321,7 @@ export default function App() {
       });
       const fresh = await refreshActive(activeId);
       await refreshProjects();
-      if (cfg.workflow_stage === 'diagnose_only' && fresh?.diagnosis_plan?.issues?.length) {
+      if (!streamErrored && cfg.workflow_stage === 'diagnose_only' && fresh?.diagnosis_plan?.issues?.length) {
         setApprovalDraftIssues(fresh.diagnosis_plan.issues);
         setShowApprovalModal(true);
       }
@@ -1350,12 +1355,16 @@ export default function App() {
       const res = await api.exportProject(activeId, {
         output_dir: exportDir.trim() || undefined,
         compile_tex: exportCompile,
+        export_kind: exportKind,
       });
       setExportResult(res);
+      const kind = String(res.export_kind || exportKind);
       notify(
         res.success
-          ? L('Lossless export & whole-manuscript guard passed!', '无损导出与整稿核验完成！')
-          : L('Export blocked by Scientific Claim Guard.', '导出受阻：请查看科学守卫告警'),
+          ? kind === 'verified'
+            ? L('Verified Release exported with cryptographic certificate!', '已签章验证版无损导出成功！')
+            : L('Unverified Draft exported (see UNVERIFIED_DRAFT_WARNING.txt).', '未验证草稿导出完成（未含验证版签章）。')
+          : L('Export blocked: inspect guard or release-certificate requirements.', '导出受阻：请查看科学守卫或签章要求。'),
         !res.success,
       );
     } catch (e: unknown) {
@@ -3470,8 +3479,28 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            <V10RationaleLedgerPanel
+              assessment={payload.v10_assessment ?? null}
+              ledger={payload.v10_rationale_ledger ?? null}
+              calibration={payload.v10_calibration ?? null}
+              certifying={certifyingRelease}
+              onCertifyRelease={async () => {
+                if (!activeId) return;
+                setCertifyingRelease(true);
+                try {
+                  await api.certifyRelease(activeId, payload.v10_assessment?.candidate_hash);
+                  await refreshActive(activeId);
+                  notify(L('Release certificate issued for accepted candidate!', '已为当前已采纳候选签发验证版证书！'));
+                } catch (e: unknown) {
+                  notify((e as Error).message, true);
+                } finally {
+                  setCertifyingRelease(false);
+                }
+              }}
+            />
             <V9SemanticAuditPanel
               projectId={activeId}
+              projectVersion={payload.state.project.version}
               initialTrack={analysis?.narrative.detected_paper_type || 'theory'}
             />
             {(payload.v8_tournament ||
@@ -3799,8 +3828,8 @@ export default function App() {
               </h3>
               <p className="diag-body">
                 {L(
-                  'Strips LaTeX preambles and model identifiers to generate isolated reader packets (inputs/) and facilitator answer keys (private/).',
-                  '自动剔除 LaTeX 导言区与版本标识，生成严格隔离的盲读题签（分发给不同新读者）与主持人私有对照表。',
+                  'Strips LaTeX preambles, comments, and version identifiers to generate isolated per-trial reader packets (trials/) for independent blind readers while keeping moderator keys strictly private (private/; NEVER distribute moderator-only inputs/).',
+                  '自动剔除 LaTeX 导言区、注释与版本标识，生成严格隔离的盲读试次包（trials/，分发给独立新读者）与主持人私有对照表（private/；严禁向读者分发主持人专用输入目录）。',
                 )}
               </p>
               <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
@@ -3859,7 +3888,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v9.0</span>
+          <span>Paper Studio v10.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>
@@ -4289,6 +4318,26 @@ export default function App() {
               ) : null}
 
               <div className="field">
+                <label>{L('Export Release Kind', '导出发布类型')}</label>
+                <div className="seg-control">
+                  <button
+                    type="button"
+                    className={exportKind === 'draft' ? 'active' : ''}
+                    onClick={() => setExportKind('draft')}
+                  >
+                    {L('Unverified Draft (explicitly watermarked)', '未验证草稿（附未验证声明）')}
+                  </button>
+                  <button
+                    type="button"
+                    className={exportKind === 'verified' ? 'active' : ''}
+                    onClick={() => setExportKind('verified')}
+                  >
+                    {L('Verified Release (requires certificate)', '签章验证版（需真实证书）')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
                 <label>{L('Output Directory (blank = auto timestamped folder inside exports/)', '导出目录（留空则自动保存到项目 exports/ 下新目录）')}</label>
                 <input type="text" value={exportDir} onChange={(e) => setExportDir(e.target.value)} placeholder={L('Auto-create safe new directory', '留空自动生成安全新目录')} />
               </div>
@@ -4305,14 +4354,37 @@ export default function App() {
               </div>
 
               {exportResult && (
-                <div className={`guard-box guard-${exportResult.success ? 'PASS' : 'BLOCK'}`}>
-                  <b>{exportResult.success ? L('✓ Lossless Export Succeeded', '✓ 无损导出成功') : L('✕ Export Blocked by Guard', '✕ 导出受科学守卫拦截')}</b>
-                  <div style={{ marginTop: 4 }}>Output: <code>{String(exportResult.output_dir || '')}</code></div>
+                <div
+                  className={`guard-box guard-${
+                    !exportResult.success ? 'BLOCK' : String(exportResult.export_kind || 'draft') === 'verified' ? 'PASS' : 'WARN'
+                  }`}
+                >
+                  <b>
+                    {!exportResult.success
+                      ? L('✕ Export Blocked', '✕ 导出受阻')
+                      : String(exportResult.export_kind || 'draft') === 'verified'
+                        ? L('✓ Verified Release Export Succeeded', '✓ 已签章验证版导出成功')
+                        : L('⚠ Unverified Draft Export Written (Not Certified)', '⚠ 已写入未验证草稿（非签章验证版）')}
+                  </b>
+                  <div style={{ marginTop: 4 }}>
+                    Release Kind: <code>{String(exportResult.export_kind || exportKind)}</code>
+                    {Boolean(exportResult.candidate_hash) && (
+                      <> · H_C: <code>{String(exportResult.candidate_hash).slice(0, 12)}</code></>
+                    )}
+                  </div>
+                  <div>Output: <code>{String(exportResult.output_dir || '')}</code></div>
                   <div>Compiler: <code>{String(exportResult.compiler_status || 'not_requested')}</code></div>
                   {Boolean(exportResult.compiled_pdf_path) && (
                     <div>Compiled PDF: <code>{String(exportResult.compiled_pdf_path)}</code></div>
                   )}
                   {Boolean(exportResult.html_report) && <div>Report: <code>{String(exportResult.html_report)}</code></div>}
+                  {Array.isArray(exportResult.warnings) && exportResult.warnings.length > 0 && (
+                    <div style={{ marginTop: 4, fontSize: 12 }}>
+                      {exportResult.warnings.map((w: unknown, i: number) => (
+                        <div key={i}>• {String(w)}</div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

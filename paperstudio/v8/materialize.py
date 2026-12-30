@@ -4,29 +4,181 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import accumulate
 from pathlib import Path
+import posixpath
 import re
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from paperstudio.guard import guard_change
+from paperstudio.guard._syntax import visible
 from paperstudio.ingest import SourceMap, ingest
+from paperstudio.ingest.latex import (
+    _ASSETS, _CONDITIONALS, _MACROS, _conditional_bounds, _macro_end, _structure_arg,
+)
 from paperstudio.models import (
     AlignmentEdge, Anchor, BidirectionalClaimAudit, CandidateFingerprint, ClaimDisposition,
-    ExpositionPlan, PatchOp, ProjectState, StructuralNode, ValidationCheck, ValidationReport,
+    ExpositionPlan, PatchOp, ProjectState, Schema, SemanticParaphraseDisposition, StructuralNode,
+    ValidationCheck, ValidationReport,
 )
 from paperstudio.patch import PatchError, PatchResult, apply_reverse
 from paperstudio.patch.engine import Mode, SharedPolicy, effective_ops, validate_span
 from paperstudio.patch.export import _check_links, compile_latex_to_pdf, validated_source_paths
+from .compiler import _INSERT, _MOVES, _destination, _move_span
 from .fingerprint import compute_candidate_fingerprint
 
 if TYPE_CHECKING:
     from paperstudio.service import PaperStudioService
     from .compiler import CompiledPlanResult
+
+
+class MaterializedManuscript(Schema):
+    text: str
+    coverage_status: Literal["COMPLETE", "INCOMPLETE"]
+    included_files: list[str]
+    missing_files: list[str]
+    referenced_assets: list[str]
+    missing_assets: list[str]
+    warnings: list[str]
+
+
+_DIRECTIVE = re.compile(r"\\([A-Za-z@]+)\*?")
+_FILE_COMMANDS = {"input", "include", "subfile"}
+_ASSET_COMMANDS = {"includegraphics", "bibliography", "addbibresource", "includepdf", "lstinputlisting"}
+
+
+def expand_materialized_manuscript(
+    files: Mapping[str, bytes | str], entrypoint: str | Path,
+) -> MaterializedManuscript:
+    """Expand literal inputs from the candidate bundle, never the host filesystem.
+
+    Each occurrence contributes text. The file inventory records first use in
+    reading order. Cycles, dynamic targets and exhausted limits leave coverage open.
+    """
+    def canonical(name):
+        return posixpath.normpath(str(name).replace("\\", "/"))
+
+    bundle = {canonical(k): v for k, v in files.items()}
+    included, missing, assets, absent, warnings = [], [], [], [], []
+    graphics_dirs = []
+    occurrences = total = 0
+    finished = False
+
+    def resolve(path, name, suffixes):
+        if not name or "\\" in name or ":" in name or name.startswith("/"):
+            return None
+        for base in ("", posixpath.dirname(path)):
+            for ext in suffixes:
+                key = canonical(posixpath.join(base, name + ext))
+                if key in bundle and not key.startswith("../"):
+                    return key
+        return None
+
+    def expand(path, stack):
+        nonlocal occurrences, total, finished, graphics_dirs
+        if path in stack:
+            warnings.append(f"Cyclic include: {path}")
+            return ""
+        if path not in bundle:
+            missing.append(path)
+            return ""
+        raw = bundle[path]
+        occurrences += 1
+        total += len(raw)
+        if len(stack) >= 64 or occurrences > 4096 or total > 32_000_000:
+            raise OverflowError("Include expansion limit exceeded")
+        included.append(path)
+        try:
+            text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+        except UnicodeDecodeError:
+            warnings.append(f"Invalid UTF-8 source: {path}")
+            return ""
+        if path.lower().endswith((".markdown", ".md", ".txt")):
+            return text
+        masked, _ = visible(text, markdown=False)
+        out, last, pos = [], 0, 0
+        skip_branch = {}
+        while match := _DIRECTIVE.search(masked, pos):
+            cmd, pos = match[1], match.end()
+            if cmd == "endinput":
+                out.append(text[last:match.start()])
+                return "".join(out)
+            if match.start() in skip_branch:
+                out.append(text[last:match.start()])
+                last = pos = skip_branch.pop(match.start())
+                continue
+            if cmd in _MACROS:
+                pos = _macro_end(masked, pos, cmd)
+                continue
+            if cmd in _CONDITIONALS:
+                bounds = _conditional_bounds(masked, pos, cmd, _CONDITIONALS)
+                if not bounds or cmd not in {"iftrue", "iffalse"}:
+                    warnings.append(f"Unresolved conditional in {path}: {cmd}")
+                    pos = bounds[1].end() if bounds else len(text)
+                    continue
+                otherwise, end = bounds
+                out.append(text[last:match.start()])
+                skip_branch[end.start()] = end.end()
+                if cmd == "iffalse":
+                    pos = otherwise.end() if otherwise else end.end()
+                elif otherwise:
+                    skip_branch[otherwise.start()] = end.end()
+                last = pos
+                continue
+            if cmd not in _FILE_COMMANDS | _ASSET_COMMANDS | {"graphicspath", "end"}:
+                continue
+            arg = _structure_arg(masked, pos, cmd)
+            if not arg:
+                warnings.append(f"Unresolved directive in {path}: {cmd}")
+                continue
+            name, pos = arg[0].strip(), arg[1]
+            if cmd == "end":
+                if name == "document":
+                    finished = True
+                    out.append(text[last:pos])
+                    return "".join(out)
+            elif cmd == "graphicspath":
+                graphics_dirs = re.findall(r"\{([^{}\\]+)\}", name)
+            elif cmd in _FILE_COMMANDS:
+                suffixes = ("",) if posixpath.splitext(name)[1] else (".tex", "")
+                target = resolve(path, name, suffixes)
+                if target is None:
+                    missing.append(name)
+                    continue
+                out.extend((text[last:match.start()], "\n", expand(target, (*stack, path)), "\n"))
+                last = pos
+                if finished:
+                    return "".join(out)
+            else:
+                for item in name.split(","):
+                    item = item.strip()
+                    suffixes = ("",) if posixpath.splitext(item)[1] else _ASSETS[cmd]
+                    target = resolve(path, item, suffixes)
+                    if cmd == "includegraphics":
+                        for directory in graphics_dirs:
+                            if target:
+                                break
+                            target = resolve(path, posixpath.join(directory, item), suffixes)
+                    assets.append(target or item)
+                    if not target:
+                        absent.append(item)
+        return "".join((*out, text[last:]))
+
+    try:
+        expanded = expand(canonical(entrypoint), ())
+    except OverflowError as exc:
+        warnings.append(str(exc))
+        expanded = ""
+    return MaterializedManuscript(
+        text=expanded, coverage_status="INCOMPLETE" if missing or absent or warnings else "COMPLETE",
+        included_files=list(dict.fromkeys(included)), missing_files=list(dict.fromkeys(missing)),
+        referenced_assets=list(dict.fromkeys(assets)), missing_assets=list(dict.fromkeys(absent)),
+        warnings=list(dict.fromkeys(warnings)),
+    )
 
 
 @dataclass
@@ -43,6 +195,13 @@ class MaterializedRevision:
     compiler_status: str = "not_requested"
     compiler_log: str = ""
     compiled_pdf: bytes | None = None
+    project_revision_id: str = ""
+    mode: Mode = "accepted"
+    source_paths: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def files_by_path(self) -> dict[str, bytes]:
+        return {self.source_paths[fid]: data for fid, data in self.merged.items()}
 
     @property
     def compiled_pdf_sha256(self) -> str | None:
@@ -61,7 +220,9 @@ def _fingerprint(state: ProjectState, patch: PatchResult, mode: Mode, policy: Sh
     relevant = {pid for group in closure.values() for pid in group}
     dependencies = [edge for edge in state.dependencies if edge.source_proposal_id in relevant
                     or edge.target_proposal_id in relevant]
-    operations = [(p.id, p.status, p.kind, p.claim_ids, effective_ops(p)) for p in selected]
+    operations = [(p.id, p.status, p.kind, p.claim_ids, effective_ops(p), p.structural_kind,
+                   p.destination_position, p.semantic_paraphrases, p.allow_read_only_replace)
+                  for p in selected]
     anchors = [(p.id, p.move_position, p.source_anchors,
                 [(op.anchor, op.target_anchor) for op in effective_ops(p)]) for p in selected]
     files = sorted(state.files, key=lambda f: f.path)
@@ -155,7 +316,8 @@ class _Lineage:
     """Join original and fresh nodes through physical patches, never a global text search."""
 
     def __init__(self, state: ProjectState, revised: list[StructuralNode],
-                 patch: PatchResult | None, edges: Iterable[AlignmentEdge]):
+                 patch: PatchResult | None, edges: Iterable[AlignmentEdge],
+                 originals: dict[str, bytes] | None = None):
         self.targets: dict[str, list[StructuralNode]] = defaultdict(list)
         self.sources: dict[str, list[StructuralNode]] = defaultdict(list)
         self.moved: set[str] = set()
@@ -183,13 +345,42 @@ class _Lineage:
 
         edits = patch.edits if patch else {}
         edges = list(edges)
-        mapped_moves = {a.node_id for e in edges if e.relation_type == "MOVE_EXACT"
+        mapped_moves = {a.node_id for e in edges if e.relation_type in _MOVES
                         for a in e.source_anchors if a.node_id}
         insertions = defaultdict(list)
         for fid, group in edits.items():
             for edit in group:
                 if edit.insert:
                     insertions[edit.proposal_id].append((fid, edit))
+        # Match each deleted span once, then project its children's offsets.
+        # Per-node text searches confuse repeated paragraphs and substrings
+        # inside an unrelated assertion in the same proposal.
+        relocations = {}
+        consumed = defaultdict(list)
+        for fid, group in edits.items():
+            for edit in group:
+                if edit.text or edit.insert or not insertions.get(edit.proposal_id):
+                    continue
+                a = edit.anchor
+                if originals is not None:
+                    body = originals[fid][a.byte_start:a.byte_end].decode()
+                elif (owner := by_id.get(a.node_id)) and _site(a) == _site(owner.anchor):
+                    body = owner.text
+                else:
+                    continue
+                if not body:
+                    continue
+                for dest, ins in insertions[edit.proposal_id]:
+                    start = ins.text.find(body)
+                    while start >= 0:
+                        end = start + len(body)
+                        if not any(start < hi and lo < end for lo, hi in consumed[id(ins)]):
+                            consumed[id(ins)].append((start, end))
+                            relocations[id(edit)] = dest, ins, ins.out_start + start
+                            break
+                        start = ins.text.find(body, end)
+                    if id(edit) in relocations:
+                        break
         for old in state.nodes:
             a = old.anchor
             fid = a.source_file_id
@@ -204,11 +395,10 @@ class _Lineage:
                 if edit.text:
                     link(old, fid, edit.out_start, edit.out_end, a.occurrence_id)
                 elif edit.start <= a.char_start and a.char_end <= edit.end and old.id not in mapped_moves:
-                    for dest, ins in insertions[edit.proposal_id]:
-                        pos = ins.text.find(old.text)
-                        if pos >= 0:
-                            lo = ins.out_start + pos
-                            link(old, dest, lo, lo + len(old.text), ins.anchor.occurrence_id, True)
+                    if relocated := relocations.get(id(edit)):
+                        dest, ins, start = relocated
+                        lo = start + a.char_start - edit.start
+                        link(old, dest, lo, lo + len(old.text), ins.anchor.occurrence_id, True)
                 cursor = max(cursor, edit.end)
                 delta = edit.out_end - edit.end
             link(old, fid, cursor + delta, a.char_end + delta, a.occurrence_id)
@@ -224,7 +414,7 @@ class _Lineage:
                         occurrence = (old.anchor.occurrence_id
                                       if old.anchor.source_file_id == edge.revised_file_id else "")
                         link(old, edge.revised_file_id, edge.revised_char_start, edge.revised_char_end,
-                             occurrence, moved=edge.relation_type == "MOVE_EXACT")
+                             occurrence, moved=edge.relation_type in _MOVES)
         for group in self.targets.values():
             group.sort(key=lambda n: n.order_index)
         for group in self.sources.values():
@@ -234,11 +424,12 @@ class _Lineage:
 _ASSUMPTION = re.compile(
     r"\b(?:assum(?:e[ds]?|ing|ptions?)|suppose|let|given|provided that|hypothes[ei]s)\b|假设|设定", re.I,
 )
+_REFERENT = (r"(?:premises?|assumptions?|conditions?|hypothes[ei]s|results?|bounds?|definitions?|"
+             r"lemmas?|theorems?|propositions?|inequalit(?:y|ies)|equations?|claims?)")
 _ANAPHORA = re.compile(
-    r"\b(?:(?:this|these|those|that|the (?:above|preceding|previous|last)) "
-    r"(?:assumptions?|conditions?|hypothes[ei]s|results?|bounds?|definitions?|lemmas?|theorems?)"
-    r"|(?:assumptions?|conditions?|hypothes[ei]s|results?|bounds?|definitions?|lemmas?|theorems?) "
-    r"(?:above|just stated)|as (?:shown|defined|assumed) above)\b|上述(?:假设|条件|结果)|在此假设下", re.I,
+    rf"\b(?:(?:this|these|those|that|such|(?:the\s+)?(?:above|preceding|previous|last))\s+{_REFERENT}"
+    rf"|{_REFERENT}\s+(?:above|just\s+stated)|as\s+(?:shown|defined|assumed)\s+above)\b"
+    r"|上述(?:前提|假设|条件|结果|定理|界)|在此假设下", re.I,
 )
 _SIGNPOST = re.compile(
     r"(?:(?:we|I) (?:now |next )?(?:begin|start|continue|end|conclude|finish|proceed)(?: here)?"
@@ -262,15 +453,15 @@ def _context_checks(state, revised, lineage):
         for node in nodes:
             if node.type in {"other", "comment", "code"}:
                 continue
-            match = _ANAPHORA.search(node.text)
-            if match:
-                is_assumption = re.search("assum|condition|hypothes|假设|条件", match[0], re.I)
-                refs[node.id] = (assumption or previous) if is_assumption else previous
+            if match := _ANAPHORA.search(node.text):
+                premise = re.search(r"assum|condition|hypothes|premise|前提|假设|条件", match[0], re.I)
+                refs[node.id] = previous, assumption if premise else None
             elif node.type == "assumption" or _ASSUMPTION.search(node.text):
                 assumption = node
             previous = node
         return refs
 
+    moved_headings = {n.id for n in state.nodes if n.id in lineage.moved and n.type in {"section", "heading"}}
     for old in state.nodes:
         if old.id in lineage.moved and not any(
             _norm(old.text) == _norm(n.text) for n in lineage.targets[old.id]
@@ -279,18 +470,31 @@ def _context_checks(state, revised, lineage):
                 code="relocation_boundary", status="BLOCK", anchor=old.anchor,
                 message="The moved block no longer has a separate boundary in the revised manuscript.",
             )
+        if moved_headings and old.id not in lineage.moved and old.type not in {"other", "comment"}:
+            for target in lineage.targets[old.id]:
+                parents = {source.id for source in lineage.sources.get(target.parent_id, ())}
+                if ((old.parent_id in moved_headings or parents & moved_headings)
+                        and old.parent_id not in parents):
+                    yield ValidationCheck(
+                        code="relocation_boundary", status="BLOCK", anchor=target.anchor,
+                        message="Moving a heading detached or captured an unmoved descendant.",
+                    )
     old_refs, new_refs = referents(state.nodes), referents(revised)
     for node in revised:
         if node.id not in new_refs:
             continue
-        actual = new_refs[node.id]
+        actual, current_assumption = new_refs[node.id]
         sources = [s for s in lineage.sources[node.id] if s.id in old_refs]
         for source in sources or [None]:
-            expected = old_refs.get(source.id) if source else None
-            if expected and actual and actual in lineage.targets[expected.id] and (
-                _norm(expected.text) == _norm(actual.text)
-            ):
-                continue
+            expected, prerequisite = old_refs[source.id] if source else (None, None)
+            # The claim audit checks the prerequisite's content separately.
+            # Its wording can change without changing who precedes the consumer.
+            if expected and actual and actual in lineage.targets[expected.id]:
+                if (not prerequisite or expected is prerequisite
+                        or current_assumption in lineage.targets[prerequisite.id]
+                        or any(t.order_index < node.order_index for t in lineage.targets[prerequisite.id])
+                        and prerequisite.id not in lineage.moved and source.id not in lineage.moved):
+                    continue
             if source and not expected and not actual and source.id not in lineage.moved:
                 continue
             yield ValidationCheck(
@@ -315,21 +519,45 @@ def _joined(nodes):
     return _norm(" ".join(n.text for n in nodes))
 
 
-def _equivalent(source, revised, latex):
-    """Conservative surface proof. The absence of a guard finding is insufficient."""
-    if not source or not revised:
-        return False
-    if source == revised:
-        return True
-    # Only whitespace and sentence-terminal punctuation may change without
-    # independent evidence. Preserve case, sign, subscript and token order.
-    return (source.rstrip(".。") == revised.rstrip(".。")
-            and guard_change(source, revised, is_latex=latex).status == "PASS")
+_MEASUREMENT_VERB = re.compile(
+    r"\b(achieve[ds]?|reach(?:ed|es)?|attain(?:ed|s)?)\b(?=\s+(?:(?:an?|the)\s+)?"
+    r"(?:(?:\$|\\\()?[+-]?\d|accuracy\b|precision\b|recall\b|F1\b))"
+)
+_CONNECTIVES = {
+    "in order to": "to", "due to the fact that": "because", "for instance,": "for example,",
+    "as a result,": "consequently,",
+}
+_CONNECTIVE = re.compile(r"\b(?:" + "|".join(map(re.escape, _CONNECTIVES)) + r")(?=\s)", re.I)
+_ASSERTION_BOUNDARY = re.compile(
+    r"[!?;。！？；]|\.(?=\s|$)|\b(?:and|but|whereas|while|which|also|moreover)\b", re.I,
+)
+
+
+def _surface_form(text: str) -> str:
+    """Match interchangeable connective phrases and measurement predicates in situ."""
+    def measurement(m):
+        word = m[0]
+        return "achieved" if word.endswith("ed") else "achieves" if word.endswith("s") else "achieve"
+
+    def connective(m):
+        replacement = _CONNECTIVES[m[0].lower()]
+        return replacement.capitalize() if m[0][0].isupper() else replacement
+
+    text = _CONNECTIVE.sub(connective, text.rstrip(".。"))
+    return _MEASUREMENT_VERB.sub(measurement, text)
+
+
+def _site(anchor: Anchor) -> tuple:
+    # Re-ingest assigns fresh node IDs each time. Physical occurrence, revision
+    # digest and exact Unicode span, unlike node IDs, survive a second review.
+    return (anchor.source_file_id, anchor.occurrence_id, anchor.source_sha256, anchor.original_span_sha256,
+            anchor.byte_start, anchor.byte_end, anchor.char_start, anchor.char_end)
 
 
 def audit_bidirectional_claims(
     state: ProjectState, revised_nodes: list[StructuralNode], *, patch: PatchResult | None = None,
     originals: dict[str, bytes] | None = None, alignment_edges: Iterable[AlignmentEdge] = (),
+    semantic_paraphrases: Iterable[SemanticParaphraseDisposition] = (),
     _lineage: _Lineage | None = None,
 ) -> BidirectionalClaimAudit:
     """Check the ledger and unregistered scientific text in both directions.
@@ -338,11 +566,129 @@ def audit_bidirectional_claims(
     evidence. Ambiguous paraphrases remain open for adjudication.
     """
     edges = list(alignment_edges)
-    graph = _lineage or _Lineage(state, revised_nodes, patch, edges)
+    graph = _lineage or _Lineage(state, revised_nodes, patch, edges, originals)
     latex = state.project.format == "latex"
     before, after = [], []
     accounted, corrections = set(), {}
     by_id = {n.id: n for n in state.nodes}
+    rev_by_site = {_site(n.anchor): n for n in revised_nodes}
+    orig_by_site = {_site(n.anchor): n for n in state.nodes}
+    submitted = list(semantic_paraphrases)
+    signed_source_map: dict[str, tuple[SemanticParaphraseDisposition, list[Anchor]]] = {}
+    signed_revised_map: dict[str, tuple[SemanticParaphraseDisposition, list[Anchor]]] = {}
+    accepted = {}
+    if patch:
+        selected_proposals = [p for p in state.proposals if p.id in patch.selected_ids]
+        submitted.extend(d for p in selected_proposals for d in p.semantic_paraphrases)
+        # Authorize cryptographically bound Tier 4-5 structural rewrites ONLY when the proposal
+        # carries a valid author_signoff (already hash-verified by _guard_proposal) AND every
+        # source/revised anchor in the SemanticParaphraseDisposition matches exact byte hashes
+        # inside that proposal's actual edited spans.
+        edits_by_pid: dict[str, list[tuple[str, int, int, int, int]]] = defaultdict(list)
+        for fid, group in patch.edits.items():
+            for e in group:
+                edits_by_pid[e.proposal_id].append((fid, e.start, e.end, e.out_start, e.out_end))
+        for p in selected_proposals:
+            signoff = p.author_signoff
+            if not (signoff and signoff.pair_sha256 and signoff.reason.strip()):
+                continue
+            p_edits = edits_by_pid.get(p.id, ())
+            if not p_edits:
+                continue
+            for d in p.semantic_paraphrases:
+                if not (d.verified and any(e.strip() for e in d.evidence_ids) and d.verification_status in {
+                    "AUTHOR_CONFIRMED", "SUPPORTED_BY_INDEPENDENT_REVIEW", "SUPPORTED_BY_SOURCE",
+                }):
+                    continue
+                if not d.source_anchors or not d.revised_anchors:
+                    continue
+                matched_old: list[StructuralNode] = []
+                matched_new: list[StructuralNode] = []
+                valid_disp = True
+                for a in d.source_anchors:
+                    node = orig_by_site.get(_site(a))
+                    if (
+                        node is None
+                        or not a.original_span_sha256
+                        or sha256(node.text.encode()).hexdigest() != a.original_span_sha256
+                        or not any(
+                            fid == node.anchor.source_file_id
+                            and start < node.anchor.char_end
+                            and node.anchor.char_start < end
+                            for fid, start, end, _, _ in p_edits
+                        )
+                    ):
+                        valid_disp = False
+                        break
+                    matched_old.append(node)
+                if not valid_disp:
+                    continue
+                for a in d.revised_anchors:
+                    node = rev_by_site.get(_site(a))
+                    if (
+                        node is None
+                        or not a.original_span_sha256
+                        or sha256(node.text.encode()).hexdigest() != a.original_span_sha256
+                        or not any(
+                            fid == node.anchor.source_file_id
+                            and out_s < node.anchor.char_end
+                            and node.anchor.char_start < out_e
+                            for fid, _, _, out_s, out_e in p_edits
+                        )
+                    ):
+                        valid_disp = False
+                        break
+                    matched_new.append(node)
+                if not valid_disp:
+                    continue
+                pair_key = (tuple(_site(n.anchor) for n in matched_old), tuple(_site(n.anchor) for n in matched_new))
+                accepted[pair_key] = d
+                rev_anchors = [n.anchor for n in matched_new]
+                src_anchors = [n.anchor for n in matched_old]
+                for old_n in matched_old:
+                    signed_source_map.setdefault(old_n.id, (d, rev_anchors))
+                for new_n in matched_new:
+                    signed_revised_map.setdefault(new_n.id, (d, src_anchors))
+
+    def equivalent(old, new, source, revised, claim_id):
+        if not source or not revised:
+            return False
+        if source == revised:
+            return True
+        review = guard_change(source, revised, is_latex=latex)
+        if review.status != "PASS" or review.change_class != "EQUIVALENT":
+            return False
+        if source.rstrip(".。") == revised.rstrip(".。"):
+            return True
+        pair = tuple(_site(n.anchor) for n in old), tuple(_site(n.anchor) for n in new)
+        if _surface_form(source) == _surface_form(revised):
+            accepted.setdefault(pair, SemanticParaphraseDisposition(
+                claim_id=claim_id, source_anchors=[n.anchor for n in old], revised_anchors=[n.anchor for n in new],
+                verified=True, verification_status="PROVED_BY_DETERMINISTIC_CHECK",
+                evidence_ids=["guard_change", "surface_form_equivalence"],
+            ))
+            return True
+        # Independent adjudication cannot license added assertions, stale
+        # spans, or any change to the guarded scientific invariants.
+        if (not submitted or len(new) != len(old) or not any(_scientific(n) for n in old)
+                or len(_ASSERTION_BOUNDARY.findall(source.rstrip(".。")))
+                != len(_ASSERTION_BOUNDARY.findall(revised.rstrip(".。")))
+                or any(sha256(n.text.encode()).hexdigest() != n.anchor.original_span_sha256 for n in (*old, *new))):
+            return False
+        for d in submitted:
+            if not (d.verified and any(e.strip() for e in d.evidence_ids) and d.verification_status in {
+                "MISSING", "AUTHOR_CONFIRMED", "SUPPORTED_BY_INDEPENDENT_REVIEW", "SUPPORTED_BY_SOURCE",
+            }):
+                continue
+            if d.claim_id and (d.claim_id != claim_id if claim_id else not any(
+                c.id == d.claim_id and any(_intersects(a, n.anchor) for a in c.anchors for n in old)
+                for c in state.claims
+            )):
+                continue
+            if pair == (tuple(map(_site, d.source_anchors)), tuple(map(_site, d.revised_anchors))):
+                accepted[pair] = d
+                return True
+        return False
 
     def owners(anchors):
         found = {}
@@ -385,11 +731,11 @@ def audit_bidirectional_claims(
             for original in owners([s]) for copy in graph.targets[original.id]
         )]
 
-    def disposition(old, new):
+    def disposition(old, new, claim_id=""):
         if not new:
             return "UNVERIFIABLE"
         source, revised = _joined(old), _joined(new)
-        if not _equivalent(source, revised, latex):
+        if not equivalent(old, new, source, revised, claim_id):
             if len(new) == 1 and source and source in revised and (
                 _joined(graph.sources[new[0].id]) == revised
             ):
@@ -410,7 +756,7 @@ def audit_bidirectional_claims(
         accounted.update(n.id for n in old)
         matches = {n.id: n for source in old for n in graph.targets[source.id]}
         new = sorted(matches.values(), key=lambda n: n.order_index)
-        kind = disposition(old, new)
+        kind = disposition(old, new, claim.id)
         statement = _norm(claim.text)
         if claim.verified and claim.evidence_source != "model" and statement and old:
             if statement not in _joined(old):
@@ -438,9 +784,17 @@ def audit_bidirectional_claims(
         new = graph.targets[old.id]
         if len(new) == 1 and old.text == new[0].text and old.id not in graph.moved:
             continue
+        kind = disposition([old], new)
+        rev_anchors = [n.anchor for n in new]
+        note = ""
+        if kind == "UNVERIFIABLE" and old.id in signed_source_map:
+            disp_obj, mapped_rev = signed_source_map[old.id]
+            kind = "EVIDENCE_CORRECTED"
+            rev_anchors = mapped_rev
+            note = f"Author-confirmed Tier 4-5 rewrite ({disp_obj.verification_status})"
         before.append(ClaimDisposition(
-            claim_id=f"source:{old.id}", disposition=disposition([old], new),
-            source_anchors=[old.anchor], revised_anchors=[n.anchor for n in new],
+            claim_id=f"source:{old.id}", disposition=kind,
+            source_anchors=[old.anchor], revised_anchors=rev_anchors, note=note,
         ))
 
     for node in revised_nodes:
@@ -452,6 +806,7 @@ def audit_bidirectional_claims(
         key = f"revised:{node.order_index}"
         anchors = [n.anchor for n in old]
         kind = disposition(old, [node])
+        note = ""
         if node.id in corrections:
             key, anchors = corrections[node.id]
             kind = "EVIDENCE_CORRECTED"
@@ -460,12 +815,19 @@ def audit_bidirectional_claims(
         elif len(old) == 1 and len(graph.targets[old[0].id]) > 1:
             kind = disposition(old, graph.targets[old[0].id])
         if kind == "UNVERIFIABLE":
-            kind = "UNSUPPORTED_ADDITION"
+            if node.id in signed_revised_map:
+                disp_obj, mapped_src = signed_revised_map[node.id]
+                kind = "EVIDENCE_CORRECTED"
+                anchors = mapped_src
+                note = f"Author-confirmed Tier 4-5 rewrite ({disp_obj.verification_status})"
+            else:
+                kind = "UNSUPPORTED_ADDITION"
         after.append(ClaimDisposition(
-            claim_id=key, disposition=kind, source_anchors=anchors, revised_anchors=[node.anchor],
+            claim_id=key, disposition=kind, source_anchors=anchors, revised_anchors=[node.anchor], note=note,
         ))
     return BidirectionalClaimAudit(
         original_claim_dispositions=before, revised_assertion_support=after, certified=True,
+        semantic_paraphrases=list(accepted.values()),
     )
 
 
@@ -522,7 +884,14 @@ def _plan_checks(plan: ExpositionPlan, edges, state, revised, graph, patch, orig
             continue
         try:
             texts = [source_text(a) for a in sources]
+            if block.operation == "MOVE_SECTION_SUBTREE":
+                if len(sources) != 1:
+                    raise ValueError("Expected one heading")
+                span, _ = _move_span(state, maps[sources[0].source_file_id], sources[0])
+                sources, texts = [span], [source_text(span)]
             if destination:
+                source_text(destination)
+                destination, after = _destination(state, block, destination)
                 source_text(destination)
         except (KeyError, ValueError):
             yield ValidationCheck(code="plan_mismatch", status="BLOCK",
@@ -530,7 +899,7 @@ def _plan_checks(plan: ExpositionPlan, edges, state, revised, graph, patch, orig
             continue
         if block.operation in {"KEEP", "RETAIN_PROTECTED_SOURCE"}:
             matched = all(untouched(a) for a in sources)
-        elif block.operation == "MOVE_EXACT":
+        elif block.operation in _MOVES:
             matched = all(replaced(a, "") for a in sources)
         elif block.operation == "MERGE_WITH_PROVENANCE":
             body = block.generated_prose if block.generated_prose is not None else " ".join(texts)
@@ -545,13 +914,13 @@ def _plan_checks(plan: ExpositionPlan, edges, state, revised, graph, patch, orig
                                   message=f"Source operations for {block.block_id} differ from the plan.")
             continue
         insertion = None
-        if destination or block.operation in {"MOVE_EXACT", "INSERT_VERIFIED_BRIDGE", "PREVIEW_EXISTING_RESULT"}:
+        if destination or block.operation in _INSERT:
             # Compare the actual insertion point in immutable coordinates. Relative
             # order alone cannot distinguish two earlier destinations in one section.
             if destination:
-                point = destination.char_start if block.position == "before" else destination.char_end
+                point = destination.char_end if after else destination.char_start
                 body = block.generated_prose or ""
-                if block.operation == "MOVE_EXACT":
+                if block.operation in _MOVES:
                     body = "\n\n".join(texts)
                 for edit in patch.edits.get(destination.source_file_id, ()):
                     if edit.insert and edit.start == point and body:
@@ -579,8 +948,8 @@ def _plan_checks(plan: ExpositionPlan, edges, state, revised, graph, patch, orig
             yield ValidationCheck(code="plan_mismatch", status="BLOCK",
                                   message=f"Output block {block.block_id} was not materialized.")
             continue
-        if block.operation == "MOVE_EXACT" and any(key not in graph.moved for key in block.source_atom_ids
-                                                    if key in by_node):
+        if block.operation in _MOVES and any(key not in graph.moved for key in block.source_atom_ids
+                                             if key in by_node):
             yield ValidationCheck(code="plan_mismatch", status="BLOCK",
                                   message=f"Expected relocation {block.block_id} is absent.")
         for key in block.required_context_ids:
@@ -629,18 +998,20 @@ def _materialize_snapshot(
         else:
             edges = expected_plan.alignment_edges
         plan = expected_plan.plan
-    graph = _Lineage(state, revised, patch, edges)
+    graph = _Lineage(state, revised, patch, edges, originals)
     checks.extend(_context_checks(state, revised, graph))
     if plan:
         checks.extend(_plan_checks(plan, edges, state, revised, graph, patch, originals))
     audit = audit_bidirectional_claims(state, revised, patch=patch, originals=originals,
-                                       alignment_edges=edges, _lineage=graph)
+                                       alignment_edges=edges, _lineage=graph,
+                                       semantic_paraphrases=plan.semantic_paraphrases if plan else ())
     validation = _combine([validation, ValidationReport(checks=checks)])
     return MaterializedRevision(
         nodes=revised, merged=patch.merged, reverse_ops=patch.reverse_ops, reverse_verified=True,
         fingerprint=_fingerprint(state, patch, mode, shared_policy, compile_pdf, pdf, plan, edges),
         validation=validation, claim_audit=audit, alignment_edges=edges,
         warnings=[*patch.warnings, *warnings], compiler_status=status, compiler_log=log, compiled_pdf=pdf,
+        project_revision_id=state.project_revision_id, mode=mode, source_paths={f.id: f.path for f in state.files},
     )
 
 

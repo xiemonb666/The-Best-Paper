@@ -1,14 +1,17 @@
 """Adversarial controls for the v8 certification boundary."""
 
+import json
+from functools import partial
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.eval.blind_lab import BlindEvaluator, cleanup_blind_trial
 from paperstudio.models import (
     AdjudicatedDossier, Claim, ClaimRelation, CoverageManifest, Dependency,
-    EvidenceAtom, EvidenceSpan, PatchOp, Proposal, ReleaseCertificate, WorkEditionRef,
+    EvidenceAtom, EvidenceSpan, PatchOp, Proposal, WorkEditionRef,
 )
 from paperstudio.providers import OpenAICompatProvider, ProviderGateway, Reply
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
@@ -222,7 +225,7 @@ def test_duplicate_metric_no_auto_rewrite(tmp_path):
     assert erratum.disposition == "CONTRADICTION_UNRESOLVED"
 
 
-def test_cached_judge_rejected(tmp_path, monkeypatch):
+def test_cached_judge_rejected(tmp_path, monkeypatch, request):
     class Vote(BaseModel):
         winner: str
 
@@ -231,44 +234,62 @@ def test_cached_judge_rejected(tmp_path, monkeypatch):
     gateway = ProviderGateway(tmp_path)
     provider = OpenAICompatProvider("reader")
     gateway.set_consent(provider, True)
-    request = dict(task="judge", prompt="Compare X and Y.", schema=Vote)
-    prior = gateway.run(provider, **request)
-    replay = gateway.run(provider, **request)
+    keys = []
+    for _ in range(2):
+        package = BlindEvaluator.bidirectional_package("Original.", "Revised.", tmp_path)
+        for trial in package["trial_dirs"].values():
+            request.addfinalizer(partial(cleanup_blind_trial, trial))
+        keys.append(json.loads(Path(package["key_path"]).read_text(encoding="utf-8")))
+
+    def ballot(key, direction, winner, **metadata):
+        return _judgment(direction, winner, evaluation_run_id=key["evaluation_run_id"],
+                         trial_id=key["trial_ids"][direction], **metadata)
+
+    query = dict(task="judge", prompt="Compare X and Y.", schema=Vote)
+    prior = gateway.run(provider, **query)
+    replay = gateway.run(provider, **query)
     assert replay == prior and gateway.runs()[-1].status == "cached"
-    cached = _judgment("forward", replay.winner, status=gateway.runs()[-1].status)
-    fresh = gateway.run(provider, evaluation_run_id="round-2", **request)
+    cached = ballot(keys[0], "forward", replay.winner, status=gateway.runs()[-1].status)
+    fresh = gateway.run(provider, evaluation_run_id=keys[0]["evaluation_run_id"], **query)
     assert generate.await_count == 2 and fresh.winner != prior.winner
     assert gateway.runs()[-1].status == "success"
-    assert gateway.runs()[-1].evaluation_run_id == "round-2"
-    report = BlindEvaluator.score_bidirectional(_KEY, [
-        cached, _judgment("swapped", fresh.winner),
-    ])
+    assert gateway.runs()[-1].evaluation_run_id == keys[0]["evaluation_run_id"]
+    report = BlindEvaluator.score_bidirectional(keys[0], [
+        cached, ballot(keys[0], "swapped", fresh.winner),
+    ], require_registered_ids=True)
+    assert [r["reason"] for r in report["rejected_ballots"]] == ["ignored cached judgment"]
     assert report["validation_warnings"] and report["total_blind_judgments"] == 1
     assert report["individual_judgments"][0]["direction"] == "swapped"
     assert report["bidirectional_counts"]["incomplete_pair"] == 1
     assert report["bidirectional_counts"]["original_consistent_win"] == 0
 
-    # The two uncached halves belong to different trials in the same run.
-    # Pairing them would manufacture a consistent win for the original.
+    # Each registered run has only one fresh half. Mixing them would fabricate a win.
     rows = [
-        _judgment(direction, winner, evaluation_run_id="run", trial_id=trial,
-                  cached=(direction == stale_direction))
-        for trial, stale_direction in (("a", "swapped"), ("b", "forward"))
+        ballot(key, direction, winner, cached=(direction == stale_direction))
+        for key, stale_direction in zip(keys, ("swapped", "forward"))
         for direction, winner in (("forward", "X"), ("swapped", "Y"))
     ]
-    report = BlindEvaluator.score_bidirectional(_KEY, rows)
-    assert report["total_blind_judgments"] == 2
-    assert report["bidirectional_counts"]["incomplete_pair"] == 2
-    assert report["bidirectional_counts"]["original_consistent_win"] == 0
+    for key, direction in zip(keys, ("forward", "swapped")):
+        report = BlindEvaluator.score_bidirectional(key, rows, require_registered_ids=True)
+        assert report["total_blind_judgments"] == 1
+        assert report["individual_judgments"][0]["trial_id"] == key["trial_ids"][direction]
+        assert report["bidirectional_counts"]["incomplete_pair"] == 1
+        assert report["bidirectional_counts"]["original_consistent_win"] == 0
+        reasons = [r["reason"] for r in report["rejected_ballots"]]
+        assert reasons.count("ignored cached judgment") == 1 and sum("trial_id" in r for r in reasons) == 2
+    # A foreign trial remains invalid even if it claims the local run ID.
+    foreign = {**rows[3], "evaluation_run_id": keys[0]["evaluation_run_id"]}
+    report = BlindEvaluator.score_bidirectional(keys[0], [rows[0], foreign], require_registered_ids=True)
+    assert [r["reason"] for r in report["rejected_ballots"]] == ["unregistered or mismatched trial_id"]
+    assert report["bidirectional_counts"]["incomplete_pair"] == 1
 
 
-def _clearance(revision):
+def _clearance(svc, pid, revision, *proposal_ids):
     assert revision.validation.status in {"PASS", "WARN"} and revision.claim_audit.certified
-    certificate = ReleaseCertificate(
-        candidate_hash=revision.fingerprint.candidate_hash, export_kind="verified",
-        guard_status=revision.validation.status, semantic_verified=True, claim_audit_certified=True,
-        blind_eval_run_id="panel-1",
-    )
+    scores = {"candidate_hash": revision.fingerprint.candidate_hash,
+              "project_revision_id": revision.project_revision_id,
+              "by_proposal_id": {p: {"scientific_fidelity_pass": True} for p in proposal_ids}}
+    certificate = svc.certify_release(pid, revision.fingerprint.candidate_hash, gate3_report=scores)
     assert verify_attestation(certificate, revision.fingerprint)[0]
     return certificate
 
@@ -288,7 +309,7 @@ def test_structural_relocation_invalidates_score(tmp_path):
 
     first = relocate(opening)
     assert [n.text for n in first.nodes] == [example.text, opening.text, definition.text]
-    cert = _clearance(first)
+    cert = _clearance(svc, pid, first, "move")
     second = relocate(definition)
     assert [n.text for n in second.nodes] == [opening.text, example.text, definition.text]
     assert first.fingerprint.source_manifest_hash == second.fingerprint.source_manifest_hash
@@ -298,11 +319,15 @@ def test_structural_relocation_invalidates_score(tmp_path):
     # Only the candidate digest distinguishes their reading order.
     report = {"candidate_hash": cert.candidate_hash,
               "by_proposal_id": {"move": {"scientific_fidelity_pass": True}}}
-    current = _clearance(second)
-    assert not svc.export_project(
+    with pytest.raises(ValueError, match="gate3_stale"):
+        svc.certify_release(pid, second.fingerprint.candidate_hash, gate3_report=report)
+    current = _clearance(svc, pid, second, "move")
+    refused = svc.export_project(
         pid, tmp_path / "stale", export_kind="verified", release_certificate=current,
         gate3_report=report,
-    ).success
+    )
+    assert not refused.success and refused.validation.status == "BLOCK"
+    assert any("gate3_stale" in c.message for c in refused.validation.checks)
     assert not (tmp_path / "stale").exists()
     report["candidate_hash"] = current.candidate_hash
     published = svc.export_project(
@@ -322,7 +347,7 @@ def test_partial_acceptance_revalidated(tmp_path):
     ], [Dependency(source_proposal_id="consumer", target_proposal_id="context", kind="co_required")])
     complete = svc.materialize_and_reingest(pid)
     assert complete.validation.status == "PASS"
-    cert = _clearance(complete)
+    cert = _clearance(svc, pid, complete, "context", "consumer")
     svc.decide_proposal(pid, "context", "reject")
     partial = svc.materialize_and_reingest(pid)
     assert [n.text for n in partial.nodes] == [opening.text, "We end here."]

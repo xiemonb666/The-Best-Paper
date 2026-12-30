@@ -333,7 +333,8 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
         "WINDIR", "TEMP", "TMP", "LANG", "XDG_CACHE_HOME",
     ) if key in os.environ}
     env.update(openin_any="p", openout_any="p", shell_escape="f", MKTEXPK="0",
-               MKTEXTFM="0", MKTEXFMT="0", TECTONIC_UNTRUSTED_MODE="1")
+               MKTEXTFM="0", MKTEXFMT="0", TECTONIC_UNTRUSTED_MODE="1",
+               SOURCE_DATE_EPOCH="1700000000", FORCE_SOURCE_DATE="1")
     try:
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
             cwd = Path(tmp) / "src"

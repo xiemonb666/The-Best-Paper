@@ -56,8 +56,8 @@ def _load_service_and_project(project_dir: Path) -> tuple[PaperStudioService, st
 
 
 @contextmanager
-def _cli_errors() -> Iterator[None]:
-    """Keep diagnostics on stderr, leaving JSON output machine-readable."""
+def _cli_errors(*, json_out: bool = False) -> Iterator[None]:
+    """Emit operation errors as JSON when requested, otherwise use stderr."""
     try:
         yield
     except typer.Exit:
@@ -68,11 +68,12 @@ def _cli_errors() -> Iterator[None]:
     except ProviderError as exc:
         typer.echo(f"Provider call failed: {exc}", err=True)
         raise typer.Exit(1) from exc
-    except VersionConflict as exc:
-        typer.echo(f"Version conflict: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    except (OSError, ValueError, KeyError, RuntimeError) as exc:
-        typer.echo(f"Operation failed: {exc}", err=True)
+    except (OSError, ValueError, KeyError, RuntimeError, OverflowError) as exc:
+        if json_out:
+            typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        else:
+            prefix = "Version conflict" if isinstance(exc, VersionConflict) else "Operation failed"
+            typer.echo(f"{prefix}: {exc}", err=True)
         raise typer.Exit(1) from exc
 
 
@@ -101,6 +102,13 @@ def _use_peer(provider: str, peer_provider: str, harnesses: int | None = None) -
 @_cli_errors()
 def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON")) -> None:
     """检查本地 Python、PyMuPDF、LaTeX 编译器、Codex CLI、Ollama 与精选库状态。"""
+    from typing import get_args
+
+    from paperstudio.corpus.benchmarks import format_v10_first_principles_prompt_en
+    from paperstudio.corpus.dossiers import load_transferable_operators
+    from paperstudio.v10 import TWELVE_ELIGIBLE_ROUTES, DecoyKind
+    from paperstudio.v9.semantic_flow import load_v9_three_layer_laws
+
     env = _detect_environment()
     env["python_version"] = platform.python_version()
     cstats = get_default_corpus().stats()
@@ -116,7 +124,53 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         benchmark = {"ready": False, "error": str(exc)}
-    payload = {"environment": env, "corpus": cstats, "benchmark_standard": benchmark}
+    try:
+        laws = load_v9_three_layer_laws()
+        counts = laws["counts"]
+        semantic = {
+            "schema_version": laws["schema_version"],
+            "classics_n": counts["classics"],
+            "controls_n": counts["controls"],
+            "total_pdfs_analyzed": counts["total_pdfs_analyzed"],
+        }
+        semantic["ready"] = (
+            semantic["schema_version"] == "9.0"
+            and (semantic["classics_n"], semantic["controls_n"], semantic["total_pdfs_analyzed"]) == (134, 45, 179)
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        semantic = {"ready": False, "error": str(exc)}
+    try:
+        ops = load_transferable_operators()
+        required = ("bottleneck_tags", "preconditions", "forbidden_inferences", "failure_conditions", "reader_test")
+        corruptions = sum(
+            not isinstance(op, dict)
+            or not all(op.get(key) for key in required)
+            or "the the proposed method" in json.dumps(op).lower()
+            for op in ops
+        )
+        operators = {"total_operators": len(ops), "corruptions": corruptions, "ready": len(ops) == 612 and not corruptions}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        operators = {"ready": False, "error": str(exc)}
+    try:
+        skill = (get_skill_dir() / "SKILL.md").read_text(encoding="utf-8")
+        principles = {
+            "schema_version": "10.0",
+            "eligible_routes": len({route.route_kind for route in TWELVE_ELIGIBLE_ROUTES}),
+            "decoy_kinds": len(get_args(DecoyKind)),
+            "skill_ready": "Paper Studio v10.0" in skill,
+            "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
+        }
+        principles["ready"] = (
+            semantic["ready"] and operators["ready"] and principles["skill_ready"] and principles["standard_ready"]
+            and principles["eligible_routes"] == 12 and principles["decoy_kinds"] == 16
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        principles = {"ready": False, "error": str(exc)}
+    payload = {
+        "environment": env, "corpus": cstats, "benchmark_standard": benchmark,
+        "semantic_symbol_laws_v9": semantic, "transferable_operators_v8": operators,
+        "first_principles_v10": principles,
+    }
     if json_out:
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -137,6 +191,27 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
         benchmark.get("error") or (
             f"v{benchmark['schema_version']} · 经典 {benchmark['classics_n']} 篇 · "
             f"对照 {benchmark['controls_n']} 篇 · {'已就绪' if benchmark['ready'] else '未就绪'}"
+        ),
+    )
+    table.add_row(
+        "semantic_symbol_laws_v9.json",
+        semantic.get("error") or (
+            f"经典 {semantic['classics_n']} + 对照 {semantic['controls_n']} = {semantic['total_pdfs_analyzed']} PDF"
+            f" · {'已就绪' if semantic['ready'] else '未就绪'}"
+        ),
+    )
+    table.add_row(
+        "transferable_operators_v8.json",
+        operators.get("error") or (
+            f"{operators['total_operators']} operators · {operators['corruptions']} corruptions"
+            f" · {'已就绪' if operators['ready'] else '未就绪'}"
+        ),
+    )
+    table.add_row(
+        "v10.0 写作标准与 Skill",
+        principles.get("error") or (
+            f"{principles['eligible_routes']} 条路线 · {principles['decoy_kinds']} 类校准样本"
+            f" · {'已就绪' if principles['ready'] else '未就绪'}"
         ),
     )
     console.print(table)
@@ -376,13 +451,22 @@ def approve(
 def packet(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
     stage: str = typer.Option("diagnose", "--stage", help="diagnose | optimize | score"),
+    mode: str = typer.Option("preview", "--mode", help="score 阶段可指定 accepted，重新评阅已采纳稿"),
+    compile_pdf: bool = typer.Option(False, "--compile-pdf", help="将已采纳稿评分绑定到本次编译的 PDF"),
     out: Path = typer.Option(..., "--out", dir_okay=False, help="供宿主模型离线读取的 JSON 文件"),
 ) -> None:
     """导出包含原文、核查结果和返回格式的宿主任务包。"""
     if stage not in ("diagnose", "optimize", "score"):
         raise typer.BadParameter("--stage 必须是 diagnose、optimize 或 score")
     svc, pid = _load_service_and_project(project_dir)
-    data = PaperAnalysisPipeline().export_native_packet(svc, pid, stage=stage)  # type: ignore[arg-type]
+    if stage == "score" and mode == "accepted":
+        from paperstudio.v10 import ReconstructionOrchestrator
+
+        data = ReconstructionOrchestrator(svc).accepted_score_packet(pid, compile_pdf=compile_pdf)
+    else:
+        if mode != "preview" or compile_pdf:
+            raise typer.BadParameter("Use --stage score --mode accepted for release scoring or --compile-pdf")
+        data = PaperAnalysisPipeline().export_native_packet(svc, pid, stage=stage)  # type: ignore[arg-type]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     typer.echo(str(out))
@@ -421,10 +505,18 @@ def ingest_proposals(
 def ingest_scores(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
     scores: Path = typer.Argument(..., exists=True, dir_okay=False),
+    mode: str = typer.Option("preview", "--mode", help="preview | accepted，须与评分包一致"),
 ) -> None:
     """校验并保存宿主提供的独立逐条评分。"""
     svc, pid = _load_service_and_project(project_dir)
-    report = PaperAnalysisPipeline().ingest_native_scores(svc, pid, _read_object(scores))
+    if mode == "accepted":
+        from paperstudio.v10 import ReconstructionOrchestrator
+
+        report = ReconstructionOrchestrator(svc).ingest_accepted_scores(pid, _read_object(scores))
+    elif mode == "preview":
+        report = PaperAnalysisPipeline().ingest_native_scores(svc, pid, _read_object(scores))
+    else:
+        raise typer.BadParameter("--mode must be accepted | preview")
     typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
 
 
@@ -459,6 +551,8 @@ def batch_decide(
     decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3)
     result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version)
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")
+    if decisions:
+        typer.echo("发布前请用 packet --stage score --mode accepted 重新评分，并用 ingest-scores --mode accepted 导入。")
     if result.validation and result.validation.status != "PASS":
         typer.echo(f"整稿守卫：{result.validation.status}，请运行 paperstudio validate 查看详情。", err=True)
 
@@ -697,6 +791,133 @@ def validate(
 
 
 @app.command()
+def assess(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    mode: str = typer.Option("accepted", "--mode", help="accepted | preview"),
+    compile_pdf: bool = typer.Option(False, "--compile-pdf"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """检查当前候选稿的草稿导出与正式发布资格，列出阻塞原因和缺失证据。"""
+    if mode not in ("accepted", "preview"):
+        raise typer.BadParameter("--mode must be accepted | preview")
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        reviewed_hash = None
+        if mode == "accepted" and compile_pdf:
+            from paperstudio.v10 import ReconstructionOrchestrator
+
+            reviewed_hash = ReconstructionOrchestrator(svc).reviewed_candidate_hash(pid)
+        if reviewed_hash:
+            assessment = svc._assess_snapshot(pid, compile_pdf=True, reviewed_hash=reviewed_hash).assessment
+        else:
+            assessment = svc.assess_candidate(pid, mode=mode, compile_pdf=compile_pdf)  # type: ignore[arg-type]
+        if json_out:
+            typer.echo(assessment.model_dump_json(indent=2))
+            return
+        typer.echo(f"candidate_hash: {assessment.candidate_hash}")
+        typer.echo(f"draft_eligible: {assessment.draft_eligible}")
+        typer.echo(f"verified_eligible: {assessment.verified_eligible}")
+        for key in ("blocking_reasons", "missing_evidence"):
+            reasons = getattr(assessment, key)
+            typer.echo(f"{key}: {len(reasons)}")
+            for reason in reasons:
+                typer.echo(f"  {reason.model_dump_json(exclude_defaults=True)}")
+
+
+@app.command()
+def certify(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    expected_hash: Optional[str] = typer.Option(None, "--expected-hash"),
+    compile_pdf: bool = typer.Option(False, "--compile-pdf"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """核验已采纳稿，符合发布条件时由项目服务写入发布证书。"""
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        if compile_pdf and expected_hash is None:
+            from paperstudio.v10 import ReconstructionOrchestrator
+
+            expected_hash = ReconstructionOrchestrator(svc).reviewed_candidate_hash(pid)
+        cert = svc.certify_release(pid, expected_hash=expected_hash, compile_pdf=compile_pdf)
+        if json_out:
+            typer.echo(cert.model_dump_json(indent=2))
+        else:
+            typer.echo(f"VERIFIED RELEASE\ncandidate_hash: {cert.candidate_hash}")
+            typer.echo(f"证书路径: {project_dir / 'artifacts' / 'v8' / 'release_certificate.json'}")
+
+
+@app.command()
+def ledger(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    verify: bool = typer.Option(False, "--verify"),
+    import_path: Optional[Path] = typer.Option(None, "--import", exists=True, dir_okay=False),
+    compile_pdf: bool = typer.Option(False, "--compile-pdf", help="核对已编译候选稿的指纹"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """查看或核验逐条修改理由。导入时仅保存通过核验的台账。"""
+    from paperstudio.editorial.rationale_ledger import RationaleLedger
+    from paperstudio.v10 import ReconstructionOrchestrator
+
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        path = project_dir / "artifacts" / "v10" / "rationale_ledger.json"
+        orchestrator = ReconstructionOrchestrator(svc)
+        record = (
+            RationaleLedger.model_validate_json(import_path.read_text(encoding="utf-8-sig"))
+            if import_path else orchestrator.load_ledger(pid)
+        )
+        if not verify and import_path is None:
+            typer.echo(record.model_dump_json(indent=2))
+            return
+        check = orchestrator.save_ledger if import_path else orchestrator.verify_ledger
+        report = check(pid, record, compile_pdf=compile_pdf)
+        if json_out:
+            typer.echo(report.model_dump_json(indent=2))
+        else:
+            typer.echo(f"{'PASS' if report.passed else 'BLOCK'} · {path}")
+            typer.echo(f"candidate_hash: {report.candidate_hash}")
+            typer.echo(f"事务 {report.transaction_count} · 修改 {report.atomic_edit_count} · 覆盖完整 {report.complete_coverage}")
+            for violation in report.violations:
+                typer.echo(f"{violation.severity} {violation.code}: {violation.message}")
+        if not report.passed:
+            raise typer.Exit(1)
+
+
+@app.command("v10-decoys")
+def v10_decoys(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    out: Optional[Path] = typer.Option(None, "--out", file_okay=False, help="新目录或空目录，默认 artifacts/v10/decoys"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """从项目原稿生成 16 类对抗样本和校准对照，保存正文及核验清单。"""
+    from tempfile import TemporaryDirectory
+
+    from paperstudio.patch.export import _destination, _publish
+    from paperstudio.v10 import ReconstructionOrchestrator
+
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        decoys = ReconstructionOrchestrator(svc).generate_decoys(pid)
+        target = _destination(out or project_dir / "artifacts" / "v10" / "decoys")
+        entries = []
+        with TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / "decoys"
+            staged.mkdir()
+            for decoy in decoys:
+                name = f"{decoy.decoy_id}.tex"
+                (staged / name).write_bytes(decoy.mutated_tex.encode("utf-8"))
+                entries.append({**decoy.model_dump(mode="json", exclude={"mutated_tex"}), "file": name})
+            payload = {"count": len(entries), "out_dir": str(target), "decoys": entries}
+            encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+            (staged / "manifest.json").write_text(encoded + "\n", encoding="utf-8")
+            _publish(staged, target)
+        if json_out:
+            typer.echo(encoded)
+        else:
+            typer.echo(f"已生成 {len(entries)} 份对抗样本和对照 · {target / 'manifest.json'}")
+
+
+@app.command()
 @_cli_errors()
 def export(
     project_dir: Path = typer.Argument(..., exists=True),
@@ -711,24 +932,13 @@ def export(
     if export_kind not in ("auto", "verified", "draft"):
         raise typer.BadParameter("--export-kind 应为 auto | verified | draft")
     svc, pid = _load_service_and_project(project_dir)
-    gate3 = PaperAnalysisPipeline.load_per_edit_scores(project_dir)
-    cert_obj = None
-    cert_path = project_dir / "artifacts" / "v8" / "release_certificate.json"
-    if cert_path.is_file():
-        try:
-            from paperstudio.models import ReleaseCertificate
-
-            cert_obj = ReleaseCertificate.model_validate_json(cert_path.read_text(encoding="utf-8"))
-        except Exception:
-            cert_obj = None
+    # Let the service read and recheck the persisted certificate and scores at publication.
     res = svc.export_project(
         pid,
         out_dir,
         compile_tex=compile_tex or require_compiled,
         shared_policy=shared_policy,  # type: ignore[arg-type]
         export_kind=export_kind,  # type: ignore[arg-type]
-        release_certificate=cert_obj,
-        gate3_report=gate3,
     )
     report_path: Path | None = None
     if res.success and Path(res.output_dir).is_dir():
@@ -750,9 +960,16 @@ def export(
             raise typer.Exit(code=1)
         return
     if res.success:
+        if res.export_kind == "verified":
+            console.print("[bold green]VERIFIED RELEASE[/bold green]")
+        else:
+            console.print("[bold yellow]UNVERIFIED DRAFT (NOT CERTIFIED)[/bold yellow]")
         console.print(f"[green]✓ 导出成功：[/green]{res.output_dir}")
     else:
         console.print(f"[red]✕ 导出受阻（科学守卫拦截）：[/red]{res.output_dir}")
+    typer.echo(f"candidate_hash: {res.candidate_hash}")
+    for warning in res.warnings:
+        typer.echo(f"警告: {warning}")
     console.print(
         f"  文件数: {len(res.files)} | 实际修改文件: {res.changed_file_count} | 有效改动: {res.effective_edit_count} | "
         f"守卫状态: {res.validation.status} | 编译状态: {res.compiler_status}"
@@ -861,7 +1078,7 @@ def blind_pair_cmd(
     left_dir: Path = typer.Argument(..., exists=True),
     right_dir: Path = typer.Argument(..., exists=True),
     out_dir: Path = typer.Argument(...),
-    seed: int = typer.Option(1729, "--seed"),
+    seed: Optional[int] = typer.Option(None, "--seed", help="仅在需要复现实验时指定随机种子"),
 ) -> None:
     """随机匿名配对两版稿件，检查版本/模型名泄漏并生成盲评目录。"""
     res = BlindEvaluator.pair(left_dir, right_dir, out_dir, seed=seed)
@@ -881,11 +1098,15 @@ def blind_score_cmd(review_dir: Path = typer.Argument(..., exists=True)) -> None
 def blind_create_bidirectional(
     orig_file: Path = typer.Argument(..., exists=True, dir_okay=False),
     rev_file: Path = typer.Argument(..., exists=True, dir_okay=False),
-    out_dir: Path = typer.Argument(..., file_okay=False),
+    out_dir: Optional[Path] = typer.Argument(None, file_okay=False),
+    out: Optional[Path] = typer.Option(None, "--out", file_okay=False),
 ) -> None:
     """生成正反顺序的匿名稿件对，主持人密钥保存在 private 目录。"""
+    destination = out_dir or out
+    if destination is None or (out_dir is not None and out is not None):
+        raise typer.BadParameter("请使用位置参数 OUT_DIR 或 --out 指定一个输出目录")
     package = BlindEvaluator.bidirectional_package(
-        orig_file.read_text(encoding="utf-8-sig"), rev_file.read_text(encoding="utf-8-sig"), out_dir,
+        orig_file.read_text(encoding="utf-8-sig"), rev_file.read_text(encoding="utf-8-sig"), destination,
     )
     typer.echo(json.dumps(package, ensure_ascii=False, indent=2))
 
@@ -1001,6 +1222,7 @@ def v8_materialize_cmd(
         )
 
 
+@app.command("audit")
 @app.command("v9-audit")
 @_cli_errors()
 def v9_audit_cmd(
@@ -1014,7 +1236,7 @@ def v9_audit_cmd(
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """v9.0 Layer 0 + Layer 2/5 · Whole-manuscript Baseline Defect Audit, Distributional Semantic Flow, Symbol Forensics & Subtraction Pass."""
-    from paperstudio.v9.baseline_audit import audit_manuscript_baseline
+    from paperstudio.v10.orchestrator import audit_snapshot
     from paperstudio.v9.semantic_flow import audit_subtraction_and_voice
 
     if mode not in ("preview", "accepted"):
@@ -1022,20 +1244,23 @@ def v9_audit_cmd(
     svc, pid = _load_service_and_project(project_dir)
     st = svc.get_state(pid)
     store = svc._store(pid)
-    entry_file = next((f for f in st.files if f.path == st.project.entrypoint), st.files[0])
-    orig_tex = store.read_object(entry_file.sha256).decode("utf-8", errors="replace")
     try:
+        originals = {f.path: store.read_object(f.sha256) for f in st.files}
         rev = svc.materialize_and_reingest(pid, mode=mode, compile_pdf=False)  # type: ignore[arg-type]
-        rev_tex = rev.merged[entry_file.id].decode("utf-8", errors="replace")
+        if rev.project_revision_id != st.project_revision_id:
+            raise ValueError("project_revision_changed")
+        b0, original = audit_snapshot(st, originals, st.nodes)
+        b1, revised = audit_snapshot(st, rev.files_by_path, rev.nodes)
         chash = rev.fingerprint.candidate_hash
-    except Exception:
-        rev_tex = orig_tex
-        chash = entry_file.sha256
+    except Exception as exc:
+        if json_out:
+            typer.echo(json.dumps({"materialization_error": str(exc)}, ensure_ascii=False))
+        else:
+            typer.echo(f"materialization_error: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
-    b0 = audit_manuscript_baseline(orig_tex, nodes=st.nodes)
-    b1 = audit_manuscript_baseline(rev_tex)
-    f0 = audit_subtraction_and_voice(orig_tex, track=track)
-    f1 = audit_subtraction_and_voice(rev_tex, track=track, baseline_source_tex=orig_tex)
+    f0 = audit_subtraction_and_voice(original.text, track=track)
+    f1 = audit_subtraction_and_voice(revised.text, track=track, baseline_source_tex=original.text)
     payload = {
         "schema_version": "9.0",
         "track": f1.track,
@@ -1043,6 +1268,8 @@ def v9_audit_cmd(
         "candidate_hash": chash,
         "baseline_before": b0.model_dump(mode="json"),
         "baseline_after": b1.model_dump(mode="json"),
+        "coverage_before": original.model_dump(mode="json", exclude={"text"}),
+        "coverage_after": revised.model_dump(mode="json", exclude={"text"}),
         "semantic_flow_before": f0.model_dump(mode="json"),
         "semantic_flow_after": f1.model_dump(mode="json"),
     }
@@ -1078,17 +1305,34 @@ def v9_audit_cmd(
 def standard_cmd(
     paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
     v9: bool = typer.Option(False, "--v9", help="Output v9.0 179-paper 3-layer (Semantic Genome x Flow x 42-Symbol) standard"),
+    v10: bool = typer.Option(False, "--v10", help="Output the v10.0 first-principles scientific exposition standard"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON（默认输出可直接复用的精炼写作宪法）"),
 ) -> None:
     """Writing standard from verified landmark papers benchmarked against cleaned ordinary arXiv controls."""
     from paperstudio.corpus.benchmarks import (
         format_reusable_standard_prompt,
         format_v9_three_layer_prompt_en,
+        format_v10_first_principles_prompt_en,
         get_reusable_writing_standard,
         get_v9_three_layer_standard,
     )
 
-    if v9:
+    if v9 and v10:
+        raise typer.BadParameter("Choose either --v9 or --v10")
+    if v10:
+        prompt = format_v10_first_principles_prompt_en(paper_type)
+        if as_json:
+            from paperstudio.v10 import TWELVE_ELIGIBLE_ROUTES
+
+            standard = get_v9_three_layer_standard(paper_type)
+            standard.update(
+                schema_version="10.0", paper_type=paper_type, prompt=prompt, prompt_constitution_en=prompt,
+                twelve_eligible_routes=[route.model_dump(mode="json") for route in TWELVE_ELIGIBLE_ROUTES],
+            )
+            typer.echo(json.dumps(standard, ensure_ascii=False, indent=2))
+        else:
+            typer.echo(prompt)
+    elif v9:
         if as_json:
             typer.echo(json.dumps(get_v9_three_layer_standard(paper_type), ensure_ascii=False, indent=2))
         else:

@@ -14,10 +14,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import random
 import re
+import secrets
 import tempfile
-from collections import defaultdict
+from collections import Counter
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from enum import Enum
@@ -32,16 +34,20 @@ from pydantic import BaseModel, Field
 LEAKAGE_PATTERN = re.compile(
     r"\b(?:paperstudio|paperlab|codex_cli|codex|antigravity|gpt-6\.3|o[13](?:-mini|-preview)?|astra|neon|"
     r"revised_version|original_version|paper_studio)\b"
+    r"|(?<![a-z0-9])v(?:8|9|10)\.0(?!\d)|360\s*°|%\s*surgery\b|REAL_V9|DECOY_"
     r"|\\(?:author|thanks)\s*\{",
     re.I,
 )
-_TIKZ_STRIP_RE = re.compile(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}")
+_TIKZ_STRIP_RE = re.compile(r"\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\}")
 _LAYOUT_CMD_STRIP_RE = re.compile(
     r"\\(?:label|vspace|hspace|centering|noindent|smallskip|medskip|bigskip)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?"
 )
 _INLINE_FMT_STRIP_RE = re.compile(r"\\(?:textbf|emph|textit|textrm)\{([^{}]+)\}")
 _MULTI_NL_RE = re.compile(r"\n{3,}")
-_TEX_COMMENT_LINE_RE = re.compile(r"^\s*%")
+# The probes also accept Markdown and plain text, where "12% of trials" is evidence.
+_TEX_COMMENT_RE = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
+_PLAIN_COMMENT_RE = re.compile(r"(?<!\\)((?:\\\\)*)(?<!\d)%.*")
+_TEX_DOCUMENT_RE = re.compile(r"\\(?:documentclass|begin|section|subsection|input|include|usepackage|end)\b")
 
 
 class EvidenceChannel(str, Enum):
@@ -142,6 +148,7 @@ class ProbeBundle(BaseModel):
     private_key: dict[str, Any] = Field(default_factory=dict)
     rubric: list[dict[str, Any]] = Field(default_factory=lambda: ELEVEN_POINT_RUBRIC)
     warnings: list[str] = Field(default_factory=list)
+    leakage_warnings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ReaderRecord(BaseModel):
@@ -214,7 +221,7 @@ _READER_EVENTS = {
 
 def build_event_reader_probe(
     event: str, *, provenance: str, context: str = "", reveal: str = "", scenario: str = "",
-    out_dir: Path | None = None, evaluation_run_id: str | None = None,
+    out_dir: Path | None = None, evaluation_run_id: str | None = None, allow_leakage: bool = False,
 ) -> dict[str, Any]:
     """Build one exposure. Supply only the authorized prefix as context and an unsolved case as scenario."""
     if event not in _READER_EVENTS:
@@ -233,13 +240,16 @@ def build_event_reader_probe(
         materials = [scenario]
     else:
         materials = []
+    materials = [_strip_identifying_comments(part) for part in materials]
     prompt = "\n\n".join(part for part in (*materials, _READER_EVENTS[event]) if part)
+    leakage = _check_leakage({event: prompt}, allow_leakage)
     channel = EvidenceChannel.HUMAN_BLIND_STUDY if provenance == "human" else EvidenceChannel.MODEL_SIMULATION
     result = {
         "event": event,
         "provenance": provenance,
         "evidence_channel": channel.value,
         "evaluation_run_id": evaluation_run_id or uuid4().hex,
+        "leakage_warnings": leakage,
     }
     if out_dir is not None:
         paths = _stage_trials({event: {"probe.txt": prompt}}, Path(out_dir) / "private", **result)
@@ -276,9 +286,20 @@ def _filter_body_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out or nodes
 
 
+def _summarize_tikz(match: re.Match[str]) -> str:
+    """Preserve diagram complexity and visible node labels without exposing drawing code."""
+    body = match.group()
+    nodes = len(re.findall(r"\bnode\b", body))
+    paths = len(re.findall(r"\\(?:draw|path|filldraw|fill)\b", body))
+    edges = len(re.findall(r"--|\bedge\b|\bto\b", body))
+    labels = re.findall(r"\bnode\b[^;{}]*\{((?:[^{}]|\{[^{}]*\})+)\}", body)
+    suffix = f"; labels: {', '.join(labels)}" if labels else ""
+    return f"[TikZ figure: {nodes} nodes, {paths} paths, {edges} connections{suffix}]"
+
+
 def _clean_probe_text(raw: str) -> str:
-    """Render LaTeX prose cleaner for human & blind-reader comprehension (strips TikZ code & layout commands)."""
-    s = _TIKZ_STRIP_RE.sub("[Figure Graphic]", raw)
+    """Render LaTeX prose and diagram summaries for blind readers."""
+    s = _TIKZ_STRIP_RE.sub(_summarize_tikz, _strip_identifying_comments(raw))
     s = _LAYOUT_CMD_STRIP_RE.sub("", s)
     s = _INLINE_FMT_STRIP_RE.sub(r"\1", s)
     return _MULTI_NL_RE.sub("\n\n", s).strip()
@@ -289,6 +310,8 @@ def generate_probe_bundle(
     nodes: list[dict[str, Any]],
     target_node_id: str | None = None,
     out_dir: Path | None = None,
+    *,
+    allow_leakage: bool = False,
 ) -> ProbeBundle:
     """Distribute only trial_dirs entries. The legacy inputs/ and private/ archive is moderator-only."""
     body_nodes = _filter_body_nodes(nodes)
@@ -363,24 +386,24 @@ def generate_probe_bundle(
 
     probes = {
         "P01_30s.txt": (
-            f"=== 30-Second First-Impression Blind Probe ===\nTitle: {title}\n\n"
+            "=== 30-Second First-Impression Blind Probe ===\n\n"
             + ("\n\n".join(abstract_parts) if abstract_parts else page1_approx[:1200])
             + "\n\n[Questions] Close the text and answer: 1) What exact problem is studied? 2) What is the core claim & validity condition? 3) Why is it worth reading further?\n"
         ),
         "P02_page1.txt": (
-            f"=== Page-1 Hook Blind Probe ===\nTitle: {title}\n\n{page1_approx}\n\n"
+            f"=== Page-1 Hook Blind Probe ===\n\n{page1_approx}\n\n"
             "[Questions] After reading page 1: 1) What did you initially expect? 2) Which sentence shifted your expectation or raised a question? 3) What evidence do you want to verify next?\n"
         ),
         "P03_curiosity_mask.txt": (
-            f"=== Masked Next-Section Probe (truncated before Section 2) ===\nTitle: {title}\n\n{curiosity_prefix}\n\n"
+            f"=== Masked Next-Section Probe (truncated before Section 2) ===\n\n{curiosity_prefix}\n\n"
             "[Truncated] What is the #1 question you want answered next? Predict the likely mechanism or obstruction and cite which earlier clue led you there.\n"
         ),
         "P04_formula_mask.txt": (
-            f"=== Masked Key Formula/Theorem Probe ===\nTitle: {title}\n\n{formula_prefix}\n\n"
+            f"=== Masked Key Formula/Theorem Probe ===\n\n{formula_prefix}\n\n"
             "[Hidden Formula/Theorem] Without seeing it, write: 1) Which two quantities or tradeoff must the next formula relate? 2) Which variables must appear? 3) Which boundary conditions cannot be dropped?\n"
         ),
         "P05_lunch_retell.txt": (
-            f"=== Full Read & 3-Sentence Lunch Retell ===\nTitle: {title}\n\n{full_text}\n\n"
+            f"=== Full Read & 3-Sentence Lunch Retell ===\n\n{full_text}\n\n"
             "[Questions] Close the paper: 1) Explain the core discovery to a colleague at lunch in 3-4 sentences; 2) Name the single most memorable formula, example, or figure; 3) Pose one falsifiable follow-up experiment for the lab.\n"
         ),
         "P06_delayed_recall_HUMAN_ONLY.txt": (
@@ -391,7 +414,7 @@ def generate_probe_bundle(
             "3. What follow-up question would you test?\n"
         ),
         "P07_structural_reconstruction.txt": (
-            f"=== Structural Comprehension & Falsification Probe (Anti-Verbosity Bias) ===\nTitle: {title}\n\n{full_text}\n\n"
+            f"=== Structural Comprehension & Falsification Probe (Anti-Verbosity Bias) ===\n\n{full_text}\n\n"
             "[Questions — answer strictly from the text without guessing]:\n"
             "1) State the minimal generating principle in <= 2 sentences.\n"
             "2) Name ONE exact hypothesis/assumption whose removal invalidates the main claim.\n"
@@ -400,6 +423,7 @@ def generate_probe_bundle(
         ),
     }
 
+    leakage = _check_leakage(probes, allow_leakage)
     warnings = [
         "仅分发 trial_dirs 中对应的独立目录。inputs 和 private 均为主持人归档，禁止分发。",
         "严禁将同一位读者同时暴露给遮挡题（P03/P04）与全文题（P05），以免答案泄漏。",
@@ -423,6 +447,7 @@ def generate_probe_bundle(
         probes=probes,
         private_key=private_key,
         warnings=warnings,
+        leakage_warnings=leakage,
     )
 
     if out_dir is not None:
@@ -467,7 +492,9 @@ def pair_blind_versions(
     left_dir: Path,
     right_dir: Path,
     out_dir: Path,
-    seed: int = 1729,
+    seed: int | None = None,
+    *,
+    allow_leakage: bool = False,
 ) -> dict[str, Any]:
     """Distribute a single A/B item per trial. The judge directory holds moderator scoring sheets."""
     left_dir = Path(left_dir)
@@ -482,27 +509,28 @@ def pair_blind_versions(
         raise ValueError("两侧盲评目录必须包含完全一致的非空 .txt 题目文件集合")
 
     names = sorted(left_files)
+    if seed is None:
+        seed = secrets.randbits(128)
     rng = random.Random(seed)
-    flips = [i % 2 == 1 for i in range(len(names))]
+    flips = [False, True] * (len(names) // 2)
+    if len(names) % 2:
+        flips.append(bool(rng.getrandbits(1)))
     rng.shuffle(flips)
 
     judge_dir = out_dir / "judge"
     private_dir = out_dir / "private"
-    judge_dir.mkdir(parents=True, exist_ok=True)
-    private_dir.mkdir(parents=True, exist_ok=True)
-
     mapping: dict[str, dict[str, str]] = {}
     trials: dict[str, dict[str, str]] = {}
     leakage_warnings: list[dict[str, Any]] = []
 
     for name, flip in zip(names, flips):
         item_id = Path(name).stem
-        lt = left_files[name].read_text(encoding="utf-8-sig")
-        rt = right_files[name].read_text(encoding="utf-8-sig")
-        for side_label, text in (("left", lt), ("right", rt)):
-            hits = sorted(set(LEAKAGE_PATTERN.findall(text)))
-            if hits:
-                leakage_warnings.append({"item_id": item_id, "side": side_label, "tokens": hits})
+        lt = _strip_identifying_comments(left_files[name].read_text(encoding="utf-8-sig"))
+        rt = _strip_identifying_comments(right_files[name].read_text(encoding="utf-8-sig"))
+        leakage_warnings.extend(
+            {"item_id": item_id, **warning}
+            for warning in _check_leakage({"left": lt, "right": rt, "filename": name}, allow_leakage)
+        )
 
         a_text, b_text = (rt, lt) if flip else (lt, rt)
         mapping[item_id] = {
@@ -515,6 +543,9 @@ def pair_blind_versions(
             f"--- Version B ---\n{b_text.strip()}\n"
         )}
 
+    judge_dir.mkdir(parents=True, exist_ok=True)
+    private_dir.mkdir(parents=True, exist_ok=True)
+    (private_dir / "enrollment.csv").write_text("reader_id,p05_session_id\n", encoding="utf-8")
     (private_dir / "mapping.json").write_text(
         json.dumps(
             {
@@ -535,10 +566,10 @@ def pair_blind_versions(
         w.writerow([
             "item_id", "reader_type", "reader_id",
             "A_factual", "B_factual", "choice",
-            "quoted_evidence", "reason", "delay_hours",
+            "quoted_evidence", "reason", "delay_hours", "p05_session_id",
         ])
         for name in names:
-            w.writerow([Path(name).stem, "", "", "", "", "", "", "", ""])
+            w.writerow([Path(name).stem, "", "", "", "", "", "", "", "", ""])
 
     return {
         "items": len(names),
@@ -551,7 +582,7 @@ def pair_blind_versions(
 
 
 def score_blind_study(review_dir: Path) -> dict[str, Any]:
-    """Aggregate blind scores with strict channel separation and factual-error-first rules."""
+    """P06 requires moderator enrollment and an earlier accepted P05 for the same reader/session."""
     review_dir = Path(review_dir)
     mapping_data = json.loads((review_dir / "private" / "mapping.json").read_text(encoding="utf-8"))
     mapping: dict[str, dict[str, str]] = mapping_data["mapping"]
@@ -560,8 +591,24 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
     by_channel: dict[str, dict[str, Any]] = {}
     hard_errors: list[dict[str, Any]] = []
     rated_items: set[str] = set()
+    enrollment_path = review_dir / "private" / "enrollment.csv"
+    enrolled: set[tuple[str, str]] = set()
+    if enrollment_path.is_file():
+        with enrollment_path.open(encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                reader = (row.get("reader_id") or "").strip()
+                session = (row.get("p05_session_id") or "").strip()
+                if reader and session:
+                    enrolled.add((reader, session))
+    prior_p05: set[tuple[str, str]] = set()
 
     with scores_path.open(encoding="utf-8-sig", newline="") as f:
+        # Exclude all copies of a duplicate recall ballot, independent of input order.
+        repeats = Counter(
+            ((r.get("item_id") or "").strip(), (r.get("reader_id") or "").strip())
+            for r in csv.DictReader(f) if (r.get("reader_type") or "").strip().lower() == "human"
+        )
+        f.seek(0)
         for row_num, row in enumerate(csv.DictReader(f), 2):
             item_id = (row.get("item_id") or "").strip()
             rtype = (row.get("reader_type") or "").strip().lower()
@@ -570,6 +617,8 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
             bf = (row.get("B_factual") or "").strip().lower()
             choice = (row.get("choice") or "").strip().upper()
             delay = (row.get("delay_hours") or "").strip()
+            session = (row.get("p05_session_id") or "").strip()
+            recall = "p06" in item_id.lower() or "delayed_recall" in item_id.lower()
 
             if not any((rtype, rid, af, bf, choice)):
                 continue  # unrated blank row
@@ -579,13 +628,33 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
             if rtype not in ("human", "model", "self"):
                 hard_errors.append({"row": row_num, "error": f"Invalid reader_type: {rtype}"})
                 continue
-            if (delay or "p06" in item_id.lower() or "delayed_recall" in item_id.lower()) and rtype != "human":
+            if (delay or recall) and rtype != "human":
                 hard_errors.append({
                     "row": row_num,
                     "item_id": item_id,
                     "error": "Forbidden: non-human reader cannot submit P06 delayed recall or delayed recall hours.",
                 })
                 continue
+            if recall:
+                try:
+                    hours = float(delay)
+                except ValueError:
+                    hours = math.nan
+                problems = []
+                if (rid.casefold() in {"", "unknown", "n/a", "none", "null", "匿名"}
+                        or re.fullmatch(r"anon(?:ymous)?(?:[-_ ]*user)?(?:[-_ ]*\d+)?", rid, re.I)):
+                    problems.append("P06 requires a non-anonymous reader_id")
+                if repeats[item_id, rid] > 1:
+                    problems.append("duplicate P06 ballot")
+                if not math.isfinite(hours) or hours < 24:
+                    problems.append("P06 delay_hours must be finite and at least 24")
+                if (rid, session) not in enrolled:
+                    problems.append("missing P06 enrollment")
+                if (rid, session) not in prior_p05:
+                    problems.append("missing prior P05 session")
+                if problems:
+                    hard_errors.append({"row": row_num, "item_id": item_id, "error": "; ".join(problems)})
+                    continue
             if af not in ("pass", "fail") or bf not in ("pass", "fail"):
                 hard_errors.append({"row": row_num, "error": "A_factual and B_factual must be pass or fail"})
                 continue
@@ -604,6 +673,8 @@ def score_blind_study(review_dir: Path) -> dict[str, Any]:
                 hard_errors.append({"row": row_num, "item_id": item_id, "error": "Both failed factual check; choice must be neither"})
                 continue
 
+            if rtype == "human" and item_id.lower().startswith("p05") and not recall and session:
+                prior_p05.add((rid, session))
             rated_items.add(item_id)
             bucket = by_channel.setdefault(
                 rtype,
@@ -717,8 +788,8 @@ CANONICAL_BLIND_REVIEW_PROMPT_EN = (
 )
 
 
-def _parse_strict_bool(raw: Any) -> bool:
-    """Fail-closed boolean parsing (prevents bool('false') == True!)."""
+def _parse_strict_bool(raw: Any) -> bool | None:
+    """Unknown or absent evidence is distinct from a recorded factual failure."""
     if isinstance(raw, bool):
         return raw
     if isinstance(raw, (int, float)) and raw in (0, 1):
@@ -727,19 +798,31 @@ def _parse_strict_bool(raw: Any) -> bool:
         s = raw.strip().lower()
         if s in ("true", "1", "pass", "yes"):
             return True
-        if s in ("false", "0", "fail", "no", ""):
+        if s in ("false", "0", "fail", "no"):
             return False
-    return False
+    return None
 
 
 def _strip_identifying_comments(text: str) -> str:
-    """Remove HTML/LaTeX comment lines that might leak file paths, dates, or tool names."""
-    cleaned_lines = []
+    """Strip editorial comments while keeping escaped signs and numeric percentages."""
+    pattern = _TEX_COMMENT_RE if _TEX_DOCUMENT_RE.search(text) else _PLAIN_COMMENT_RE
+    cleaned_lines: list[str] = []
     for line in text.splitlines():
-        if _TEX_COMMENT_LINE_RE.match(line) and LEAKAGE_PATTERN.search(line):
+        clean, removed = pattern.subn(r"\1", line)
+        if removed and not clean.strip():
             continue
-        cleaned_lines.append(line)
+        cleaned_lines.append(clean.rstrip() if removed else clean)
     return "\n".join(cleaned_lines)
+
+
+def _check_leakage(materials: dict[str, str], allow_leakage: bool) -> list[dict[str, Any]]:
+    warnings = [
+        {"side": side, "tokens": sorted(set(hits))}
+        for side, content in materials.items() if (hits := LEAKAGE_PATTERN.findall(content))
+    ]
+    if warnings and not allow_leakage:
+        raise ValueError(f"Blind material leakage detected: {warnings}")
+    return warnings
 
 
 def create_bidirectional_blind_package(
@@ -747,23 +830,22 @@ def create_bidirectional_blind_package(
     revised_text: str,
     out_dir: Path,
     manuscript_label: str = "Manuscript",
+    *,
+    allow_leakage: bool = False,
+    candidate_hash: str | None = None,
 ) -> dict[str, Any]:
     """Return standalone trials. Preserve the v6 forward/swapped archive for the moderator only."""
     out_dir = Path(out_dir)
     fwd_dir = out_dir / "forward"
     swp_dir = out_dir / "swapped"
     priv_dir = out_dir / "private"
-    for d in (fwd_dir, swp_dir, priv_dir):
-        d.mkdir(parents=True, exist_ok=True)
-
     orig_clean = _strip_identifying_comments(original_text)
     rev_clean = _strip_identifying_comments(revised_text)
-
-    leakage: list[dict[str, Any]] = []
-    for side, txt in (("original", orig_clean), ("revised", rev_clean)):
-        hits = sorted(set(LEAKAGE_PATTERN.findall(txt)))
-        if hits:
-            leakage.append({"side": side, "tokens": hits})
+    leakage = _check_leakage({"original": orig_clean, "revised": rev_clean}, allow_leakage)
+    if candidate_hash is not None and (not isinstance(candidate_hash, str) or not candidate_hash.strip()):
+        raise ValueError("Invalid candidate_hash")
+    for d in (fwd_dir, swp_dir, priv_dir):
+        d.mkdir(parents=True, exist_ok=True)
 
     trials = {
         "forward": {"Manuscript_X.tex": orig_clean, "Manuscript_Y.tex": rev_clean},
@@ -788,6 +870,8 @@ def create_bidirectional_blind_package(
         },
         "leakage_warnings": leakage,
     }
+    if candidate_hash is not None:
+        key["candidate_hash"] = candidate_hash
     paths = _stage_trials(trials, priv_dir, evaluation_run_id=evaluation_run_id)
     key["trial_ids"] = {direction: Path(path).name.removeprefix("trial_") for direction, path in paths.items()}
     key_path = priv_dir / f"blind_key_{evaluation_run_id}.json"
@@ -801,6 +885,7 @@ def create_bidirectional_blind_package(
         "out_dir": str(out_dir),
         "evaluation_run_id": evaluation_run_id,
         "trial_ids": key["trial_ids"],
+        "candidate_hash": candidate_hash,
         "trial_dirs": paths,
         "forward_dir": paths["forward"],
         "swapped_dir": paths["swapped"],
@@ -814,6 +899,7 @@ def create_bidirectional_blind_package(
 def score_bidirectional_blind_panel(
     key_data: dict[str, Any],
     judgments: list[dict[str, Any]],
+    *, require_registered_ids: bool | None = None,
 ) -> dict[str, Any]:
     """Unblind and aggregate multi-role dual-model bidirectional blind judgments (v7.1 3-track decoupled).
 
@@ -822,48 +908,78 @@ def score_bidirectional_blind_panel(
     distinguishing `mixed_veto_inconclusive` (`NEITHER <-> revised`) from true `position_flip_inconclusive`
     (`original <-> revised`), computing exact unrounded mean paired deltas, and reading `rationale` /
     `key_rationale_zh` / `rationale_en`.
-    """
-    import math
 
-    directions = key_data["directions"]
+    Set require_registered_ids=True for a verified panel. The compatibility path
+    is limited to wholly anonymous legacy batches without a candidate binding.
+    """
+    if require_registered_ids is not None and not isinstance(require_registered_ids, bool):
+        raise TypeError("require_registered_ids must be boolean or None")
+    directions = key_data.get("directions")
+    trials = key_data.get("trial_ids")
     unblinded: list[dict[str, Any]] = []
     factual_vetoes: list[dict[str, Any]] = []
     validation_warnings: list[str] = []
+    rejected_ballots: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str, str, str, str]] = set()
-    exposures: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     shared_errata_notes: list[str] = []
+    # Archived, unbound panels had no identity columns. Never impute an ID
+    # from the key or pool anonymous rows with registered ballots.
+    fields = {"evaluation_run_id", "trial_id", "candidate_hash"}
+    legacy = (require_registered_ids is not True and "candidate_hash" not in key_data
+              and bool(judgments) and all(isinstance(row, dict) and fields.isdisjoint(row) for row in judgments))
+    if legacy:
+        validation_warnings.append("Unregistered legacy panel: no run or trial IDs. Results are unverified.")
+
+    def reject(index: int, reason: str) -> None:
+        validation_warnings.append(f"Row {index}: {reason}")
+        rejected_ballots.append({"row": index, "reason": reason, "ballot": judgments[index]})
 
     for idx_j, j in enumerate(judgments):
+        if not isinstance(j, dict):
+            reject(idx_j, "invalid ballot")
+            continue
         d = str(j.get("direction", "")).lower().strip()
-        if d not in ("forward", "swapped") or d not in directions:
-            validation_warnings.append(f"Row {idx_j}: ignored invalid direction {d!r}")
+        dmap = directions.get(d) if isinstance(directions, dict) else None
+        if (d not in ("forward", "swapped") or not isinstance(dmap, dict)
+                or (dmap.get("X"), dmap.get("Y")) not in (("original", "revised"), ("revised", "original"))):
+            reject(idx_j, f"unregistered direction {d!r}")
+            continue
+        expected = {
+            "evaluation_run_id": key_data.get("evaluation_run_id"),
+            "trial_id": trials.get(d) if isinstance(trials, dict) else None,
+        }
+        if "candidate_hash" in key_data or "candidate_hash" in j:
+            expected["candidate_hash"] = key_data.get("candidate_hash")
+        mismatches = [
+            k for k, value in expected.items()
+            if not isinstance(value, str) or not value.strip() or j.get(k) != value
+        ]
+        if mismatches and not legacy:
+            reject(idx_j, f"unregistered or mismatched {', '.join(mismatches)}")
             continue
         mf = str(j.get("model_family", "unknown"))
         rid = str(j.get("role_id", "unknown"))
-        run_id, trial_id = j.get("evaluation_run_id"), j.get("trial_id")
-        if any(v is not None and (not isinstance(v, str) or not v.strip()) for v in (run_id, trial_id)):
-            validation_warnings.append(f"Row {idx_j}: invalid evaluation_run_id or trial_id")
-            continue
-        run_id, trial_id = (run_id or "").strip(), (trial_id or "").strip()
-        # Rejected rows still identify separate trials. Filtering first could
-        # pair two unrelated surviving halves into a fictitious consistent win.
-        exposures[(mf, rid, run_id, d)].add(trial_id)
+        run_id, trial_id = ("", "") if legacy else (j["evaluation_run_id"], j["trial_id"])
         if (str(j.get("status", "")).strip().lower() == "cached"
                 or any(_parse_strict_bool(j.get(k)) for k in ("cached", "cache_hit", "from_cache"))):
-            validation_warnings.append(f"Row {idx_j}: ignored cached judgment")
+            reject(idx_j, "ignored cached judgment")
             continue
         ukey = (mf, rid, d, run_id, trial_id)
         if ukey in seen_keys:
-            validation_warnings.append(f"Row {idx_j}: duplicate judgment for {ukey}")
+            reject(idx_j, f"duplicate judgment for {ukey}")
             continue
         seen_keys.add(ukey)
 
-        dmap = directions[d]
         x_side = dmap["X"]
         y_side = dmap["Y"]
         # Strict fail-closed boolean parsing (never treats "false" as True!)
         x_pass = _parse_strict_bool(j.get("x_factual_pass"))
         y_pass = _parse_strict_bool(j.get("y_factual_pass"))
+        unknown = x_pass is None or y_pass is None
+        if unknown:
+            validation_warnings.append(
+                f"Row {idx_j}: missing or invalid x_factual_pass / y_factual_pass; INDETERMINATE"
+            )
         raw_winner = str(j.get("overall_winner", "")).upper().strip()
         if raw_winner not in ("X", "Y", "TIE", "NEITHER"):
             validation_warnings.append(f"Row {idx_j}: unknown overall_winner {raw_winner!r}, coerced to NEITHER")
@@ -879,7 +995,9 @@ def score_bidirectional_blind_panel(
 
         # Track 1: Strict Absolute Factual-Error-First Veto (preserved for backward compatibility)
         vetoed = False
-        if raw_winner == "X" and not x_pass:
+        if unknown:
+            resolved_winner = "INDETERMINATE"
+        elif raw_winner == "X" and not x_pass:
             vetoed = True
             resolved_winner = y_side if y_pass else "NEITHER"
         elif raw_winner == "Y" and not y_pass:
@@ -901,26 +1019,39 @@ def score_bidirectional_blind_panel(
             (raw_delta_reg == "X_regressed" and x_side == "revised")
             or (raw_delta_reg == "Y_regressed" and y_side == "revised")
             or raw_delta_reg == "both_regressed"
-            or (orig_pass and not rev_pass)
+            or (orig_pass is True and rev_pass is False)
         )
         orig_regressed = (
             (raw_delta_reg == "X_regressed" and x_side == "original")
             or (raw_delta_reg == "Y_regressed" and y_side == "original")
             or raw_delta_reg == "both_regressed"
-            or (rev_pass and not orig_pass)
+            or (rev_pass is True and orig_pass is False)
         )
-        if raw_side_winner == "revised" and rev_regressed:
+        errata = j.get("shared_preexisting_errata")
+        notes = [
+            note.strip() for note in errata
+            if isinstance(note, str) and note.strip().casefold() not in {"", "none", "n/a", "no", "null", "false"}
+        ] if isinstance(errata, list) else []
+        if unknown:
+            delta_resolved_winner = "INDETERMINATE"
+        elif not orig_pass and not rev_pass and not notes:
+            validation_warnings.append(
+                f"Row {idx_j}: both failed without evidence of shared_preexisting_errata; INDETERMINATE"
+            )
+            delta_resolved_winner = "INDETERMINATE"
+        elif raw_side_winner == "revised" and rev_regressed:
             delta_resolved_winner = "original" if not orig_regressed else "NEITHER"
         elif raw_side_winner == "original" and orig_regressed:
             delta_resolved_winner = "revised" if not rev_regressed else "NEITHER"
         else:
             delta_resolved_winner = raw_side_winner
 
-        for err_note in j.get("shared_preexisting_errata") or []:
-            if isinstance(err_note, str) and err_note.strip() and err_note.strip() not in shared_errata_notes:
-                shared_errata_notes.append(err_note.strip())
+        if orig_pass is False and rev_pass is False:
+            for note in notes:
+                if note not in shared_errata_notes:
+                    shared_errata_notes.append(note)
 
-        if not rev_pass or not orig_pass or vetoed:
+        if rev_pass is False or orig_pass is False or vetoed:
             factual_vetoes.append({
                 "evaluation_run_id": run_id or None,
                 "trial_id": trial_id or None,
@@ -933,23 +1064,27 @@ def score_bidirectional_blind_panel(
                 "note": j.get("factual_issue_note", ""),
             })
 
-        dim_raw = j.get("dimension_scores") or {}
+        dim_raw = j.get("dimension_scores")
         dim_orig: dict[str, float] = {}
         dim_rev: dict[str, float] = {}
         for dk, _ in BLIND_DIMENSIONS:
-            entry = dim_raw.get(dk)
+            entry = dim_raw.get(dk) if isinstance(dim_raw, dict) else None
             if isinstance(entry, dict) and entry.get("X") is not None and entry.get("Y") is not None:
                 try:
+                    if isinstance(entry["X"], bool) or isinstance(entry["Y"], bool):
+                        raise ValueError
                     xv = float(entry["X"])
                     yv = float(entry["Y"])
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     validation_warnings.append(f"Row {idx_j}: non-numeric dimension {dk}")
                     continue
-                if not (math.isfinite(xv) and math.isfinite(yv) and 0.0 <= xv <= 10.0 and 0.0 <= yv <= 10.0):
+                if not (1.0 <= xv <= 10.0 and 1.0 <= yv <= 10.0):
                     validation_warnings.append(f"Row {idx_j}: out-of-range dimension {dk} ({xv}, {yv})")
                     continue
                 dim_orig[dk] = xv if x_side == "original" else yv
                 dim_rev[dk] = xv if x_side == "revised" else yv
+            else:
+                validation_warnings.append(f"Row {idx_j}: missing dimension {dk}")
 
         rationale_txt = str(
             j.get("key_rationale_zh") or j.get("rationale") or j.get("rationale_en") or ""
@@ -969,6 +1104,10 @@ def score_bidirectional_blind_panel(
             "revised_factual_pass": rev_pass,
             "edit_introduced_regression": rev_regressed,
             "factual_veto_triggered": vetoed,
+            "valid_dimension_ballot": bool(
+                orig_pass and rev_pass and not rev_regressed and not orig_regressed
+                and len(dim_orig) == len(BLIND_DIMENSIONS)
+            ),
             "scores_original": dim_orig,
             "scores_revised": dim_rev,
             "coherence_assessment_zh": str(j.get("coherence_assessment_zh", "")),
@@ -978,18 +1117,15 @@ def score_bidirectional_blind_panel(
             "remaining_flaws_zh": str(j.get("remaining_flaws_zh") or j.get("factual_issue_note") or ""),
         })
 
-    # A run can identify a pair of separately staged directions. When a run
-    # contains repetitions, require a common trial ID to pair them. Never zip
-    # unmatched judgments by input order or mix different runs.
-    by_pair: dict[tuple[str, str, str, str], dict[str, dict[str, Any]]] = {}
+    # The private key registers exactly one trial per direction in this run.
+    by_pair: dict[tuple[str, str, str], dict[str, dict[str, Any]]] = {}
     for u in unblinded:
-        group = (u["model_family"], u["role_id"], u["evaluation_run_id"] or "")
-        trial = u["trial_id"] or ""
-        if u["evaluation_run_id"] and all(len(exposures[(*group, d)]) == 1 for d in ("forward", "swapped")):
-            trial = ""
-        by_pair.setdefault((*group, trial), {})[u["direction"]] = u
+        group = (u["model_family"], u["role_id"], u["evaluation_run_id"])
+        by_pair.setdefault(group, {})[u["direction"]] = u
 
     def _classify_pair(fw: str, sw: str) -> str:
+        if "INDETERMINATE" in (fw, sw):
+            return "indeterminate"
         if fw == "revised" and sw == "revised":
             return "revised_consistent_win"
         if fw == "original" and sw == "original":
@@ -1017,9 +1153,11 @@ def score_bidirectional_blind_panel(
         "original_consistent_win": 0,
         "position_flip_inconclusive": 0,
         "incomplete_pair": 0,
+        "indeterminate": 0,
     }
     delta_counts = dict(counts)
-    for (mf, rid, run_id, _), d_entries in sorted(by_pair.items()):
+    dimension_ballots: list[dict[str, Any]] = []
+    for (mf, rid, run_id), d_entries in sorted(by_pair.items()):
         fwd = d_entries.get("forward")
         swp = d_entries.get("swapped")
         if not fwd or not swp:
@@ -1028,6 +1166,8 @@ def score_bidirectional_blind_panel(
         else:
             status = _classify_pair(fwd["resolved_winner"], swp["resolved_winner"])
             delta_status = _classify_pair(fwd["delta_resolved_winner"], swp["delta_resolved_winner"])
+            if fwd["valid_dimension_ballot"] and swp["valid_dimension_ballot"]:
+                dimension_ballots.extend((fwd, swp))
         counts[status] += 1
         delta_counts[delta_status] += 1
         role_lbl = (fwd or swp or {}).get("role_name_zh", rid)
@@ -1056,8 +1196,7 @@ def score_bidirectional_blind_panel(
     for dk, dlabel in BLIND_DIMENSIONS:
         paired = [
             (u["scores_original"][dk], u["scores_revised"][dk])
-            for u in unblinded
-            if dk in u["scores_original"] and dk in u["scores_revised"]
+            for u in dimension_ballots
         ]
         if paired:
             om_raw = sum(o for o, _ in paired) / len(paired)
@@ -1068,6 +1207,7 @@ def score_bidirectional_blind_panel(
                 "label_en": BLIND_DIMENSIONS_EN.get(dk, dk),
                 "label_zh": dlabel,
                 "n": len(paired),
+                "n_pairs": len(paired) // 2,
                 "original_mean": round(om_raw, 2),
                 "revised_mean": round(rm_raw, 2),
                 "delta": round(delta_raw, 2),
@@ -1086,9 +1226,11 @@ def score_bidirectional_blind_panel(
             mb["original_wins"] += 1
         elif u["resolved_winner"] == "NEITHER":
             mb["neither"] += 1
-        else:
+        elif u["resolved_winner"] == "TIE":
             mb["ties"] += 1
-        if not u["revised_factual_pass"]:
+        else:
+            mb["indeterminate"] = mb.get("indeterminate", 0) + 1
+        if u["revised_factual_pass"] is False:
             mb["revised_factual_fails"] += 1
 
     for pv in pair_verdicts:
@@ -1108,6 +1250,11 @@ def score_bidirectional_blind_panel(
         ),
         "evidence_disclosure_zh": "本报告属于多角色双模型独立双向盲审（model_simulation 通道），采用正反双序盲评并区分整稿绝对正确性与编辑增量保真；不替代真人 48–72 小时延迟记忆实测。",
         "manuscript_label": key_data.get("manuscript_label", ""),
+        "evaluation_run_id": None if legacy else key_data.get("evaluation_run_id"),
+        "registration_status": "UNVERIFIABLE" if legacy else (
+            "FAILED" if rejected_ballots else "COMPLETE" if unblinded else "MISSING"
+        ),
+        "candidate_hash": key_data.get("candidate_hash"),
         "evaluated_at": datetime.now(timezone.utc).isoformat(),
         "total_blind_judgments": len(unblinded),
         "total_bidirectional_pairs": len(pair_verdicts),
@@ -1115,6 +1262,7 @@ def score_bidirectional_blind_panel(
         "delta_fidelity_counts": delta_counts,
         "shared_preexisting_errata": shared_errata_notes,
         "validation_warnings": validation_warnings,
+        "rejected_ballots": rejected_ballots,
         "by_model": by_model,
         "dimension_summary": dimension_summary,
         "pair_verdicts": pair_verdicts,
@@ -1151,21 +1299,26 @@ class BlindEvaluator:
         return ELEVEN_POINT_RUBRIC
 
     @staticmethod
-    def probe(title: str, nodes: list[dict[str, Any]], target_node_id: str | None = None, out_dir: Path | None = None) -> ProbeBundle:
-        return generate_probe_bundle(title, nodes, target_node_id, out_dir)
+    def probe(title: str, nodes: list[dict[str, Any]], target_node_id: str | None = None,
+              out_dir: Path | None = None, *, allow_leakage: bool = False) -> ProbeBundle:
+        return generate_probe_bundle(title, nodes, target_node_id, out_dir, allow_leakage=allow_leakage)
 
     @staticmethod
-    def pair(left_dir: Path, right_dir: Path, out_dir: Path, seed: int = 1729) -> dict[str, Any]:
-        return pair_blind_versions(left_dir, right_dir, out_dir, seed)
+    def pair(left_dir: Path, right_dir: Path, out_dir: Path, seed: int | None = None,
+             *, allow_leakage: bool = False) -> dict[str, Any]:
+        return pair_blind_versions(left_dir, right_dir, out_dir, seed, allow_leakage=allow_leakage)
 
     @staticmethod
     def score(review_dir: Path) -> dict[str, Any]:
         return score_blind_study(review_dir)
 
     @staticmethod
-    def bidirectional_package(original_text: str, revised_text: str, out_dir: Path, manuscript_label: str = "Manuscript") -> dict[str, Any]:
-        return create_bidirectional_blind_package(original_text, revised_text, out_dir, manuscript_label)
+    def bidirectional_package(original_text: str, revised_text: str, out_dir: Path, manuscript_label: str = "Manuscript",
+                              *, allow_leakage: bool = False, candidate_hash: str | None = None) -> dict[str, Any]:
+        return create_bidirectional_blind_package(original_text, revised_text, out_dir, manuscript_label,
+                                                  allow_leakage=allow_leakage, candidate_hash=candidate_hash)
 
     @staticmethod
-    def score_bidirectional(key_data: dict[str, Any], judgments: list[dict[str, Any]]) -> dict[str, Any]:
-        return score_bidirectional_blind_panel(key_data, judgments)
+    def score_bidirectional(key_data: dict[str, Any], judgments: list[dict[str, Any]], *,
+                            require_registered_ids: bool | None = None) -> dict[str, Any]:
+        return score_bidirectional_blind_panel(key_data, judgments, require_registered_ids=require_registered_ids)

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import base64
 import csv
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from paperstudio.corpus.store import RetrievalHit, RetrievalQuery, RetrievalResult
 from paperstudio.editorial.diagnostics import compute_document_metrics, detect_computed_findings
@@ -13,7 +16,7 @@ from paperstudio.editorial.pipeline import (
     AnalysisConfig, LLMProposalItem, NarrativeDiagnosis, PaperAnalysisPipeline,
     _collect_figure_images, _compact_manuscript_digest,
 )
-from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.eval.blind_lab import BlindEvaluator, cleanup_blind_trial
 from paperstudio.models import Proposal
 from paperstudio.providers import OllamaProvider, ProviderGateway, Reply
 from paperstudio.service import PaperStudioService
@@ -355,7 +358,7 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
         assert proposal.scientific_charm_hook == item.scientific_charm_hook
 
 
-def test_blind_probe_pairing_and_factual_first_enforcement(tmp_path: Path):
+def test_blind_probe_pairing_and_factual_first_enforcement(tmp_path: Path, request):
     nodes = [
         {"id": "n1", "type": "abstract", "text": "We analyze overlapping batches of size m sharing k indices."},
         {"id": "n2", "type": "paragraph", "text": "Disjoint batches halve variance. What happens when k indices overlap?"},
@@ -364,6 +367,8 @@ def test_blind_probe_pairing_and_factual_first_enforcement(tmp_path: Path):
     ]
     probe_dir = tmp_path / "probe_out"
     bundle = BlindEvaluator.probe("Overlap Study", nodes, out_dir=probe_dir)
+    for trial in bundle.trial_dirs.values():
+        request.addfinalizer(partial(cleanup_blind_trial, trial))
     assert "P04_formula_mask.txt" in bundle.probes
     assert (probe_dir / "inputs" / "P04_formula_mask.txt").is_file()
     assert (probe_dir / "private" / "key.json").is_file()
@@ -382,9 +387,14 @@ def test_blind_probe_pairing_and_factual_first_enforcement(tmp_path: Path):
     (right / "Q02.txt").write_text("Revised Q02", encoding="utf-8")
 
     review_dir = tmp_path / "review"
-    paired = BlindEvaluator.pair(left, right, review_dir, seed=42)
+    with pytest.raises(ValueError, match="Blind material leakage detected.*paperstudio"):
+        BlindEvaluator.pair(left, right, review_dir, seed=42)
+    assert not review_dir.exists()
+    paired = BlindEvaluator.pair(left, right, review_dir, seed=42, allow_leakage=True)
+    for trial in paired["trial_dirs"].values():
+        request.addfinalizer(partial(cleanup_blind_trial, trial))
     assert paired["items"] == 2
-    assert len(paired["leakage_warnings"]) == 1  # caught "paperstudio" leak!
+    assert paired["leakage_warnings"] == [{"item_id": "Q01", "side": "right", "tokens": ["paperstudio"]}]
 
     # Write 1 valid human row + 1 invalid factual-fail-winning row + 1 invalid model-delayed-recall row
     scores_csv = review_dir / "judge" / "scores.csv"

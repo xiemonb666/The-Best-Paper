@@ -5,9 +5,12 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 from threading import RLock
@@ -15,11 +18,13 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .guard import guard_change, validate_merged
 from .guard._merged import verified_alpha_renamings
+from .guard._science import align_relocations
 from .ingest import SourceMap, ingest
 from .ingest.pdf_locator import confidence_tier, locate_many_on_pdf, render_pdf_pages
 from .models import (
-    Anchor, AuthorSignOff, Claim, DecisionEvent, Dependency, ExportResult, MergedView, PatchOp,
-    Project, ProjectState, Proposal, ReadingStatus, ReleaseCertificate, ValidationCheck, ValidationReport,
+    Anchor, AuthorSignOff, BlockingReason, CandidateAssessment, Claim, DecisionEvent, Dependency,
+    EvidenceRequirement, ExportResult, MergedView, PatchOp, Project, ProjectState, Proposal,
+    ReadingStatus, ReleaseCertificate, ValidationCheck, ValidationReport,
 )
 from .patch import PatchError, PatchResult, apply_patches, render_merged_preview
 from .patch.engine import effective_ops, validate_span
@@ -73,96 +78,111 @@ def _closure(required: dict[str, set[str]], pid: str) -> set[str]:
     return group
 
 
-def _gate3_statuses(state: ProjectState, report: dict[str, Any] | None) -> dict[str, str]:
+_UNSET = object()
+_GATE3 = "analysis/per_edit_scores.json"
+_CERTIFICATE = "v8/release_certificate.json"
+_REJECTED = {"fail", "failed", "stale", "revert_recommended", "unverifiable", "cached",
+             "contradicted", "contaminated", "missing", "running", "unresolved", "indeterminate", "incomplete"}
+
+
+def _vote_status(record: dict[str, Any]) -> str | None:
+    verdicts = record.get("verdicts", {})
+    if not isinstance(verdicts, dict):
+        return "fail"
+    flags = {str(v).strip().casefold() for v in (
+        record.get("status"), record.get("verdict"), record.get("recommendation"),
+        record.get("evidence_status"), *verdicts.values(),
+    )}
+    if record.get("stale") or "stale" in flags:
+        return "stale"
+    if record.get("cached") or flags & _REJECTED:
+        return "fail"
+    votes = [record[k] for k in ("scientific_fidelity_pass", "scientific_fidelity_pass_all") if k in record]
+    if votes:
+        return "pass" if all(v is True for v in votes) else "fail"
+    return None
+
+
+def _gate3_statuses(
+    state: ProjectState, report: dict[str, Any] | None, *, candidate_hash: str | None = None,
+) -> dict[str, str]:
+    """An aggregate cannot overrule an omitted or dissenting judge."""
     if not report:
         return {}
-    rows = report.get("by_proposal_id")
-    if rows is None:
-        rows = {row["proposal_id"]: row for row in report.get("edits", [])} or report
+    rows = dict(report.get("by_proposal_id", {}))
+    for row in report.get("edits", []):
+        pid = row["proposal_id"]
+        if pid in rows and rows[pid] != row:
+            raise ValueError("Conflicting Gate 3 records")
+        rows[pid] = row
+    if not rows:
+        rows = report
     files = sorted((f.path, f.sha256) for f in state.files)
     manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
-    stale = report.get("stale") or report.get("manuscript_sha256") not in (None, manuscript)
-    stale_ids = set(report.get("stale_proposal_ids") or ())
+    stale = (report.get("manuscript_sha256") not in (None, manuscript)
+             or report.get("project_revision_id") not in (None, state.project_revision_id)
+             or report.get("gate3_stale_count") or report.get("gate3_stale"))
+    omitted = set(report.get("omitted_proposal_ids") or ())
+    for harness in report.get("harnesses", []):
+        omitted.update(harness.get("omitted_proposal_ids") or ())
+    expected = max(report.get("harness_count", 0), report.get("required_harness_count", 0),
+                   len(report.get("harnesses", [])))
+    declared = {h["harness_label"] for h in report.get("harnesses", []) if "harness_label" in h}
+    # Native Gate 3 packets bind original/revised edit pairs. Recompute that
+    # identity for batch decisions, without treating it as a release fingerprint.
+    pair_hashes = {}
+    if "proposal_hashes" in report:
+        from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
+
+        pair_hashes = {item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
+                       for item in _edit_pairs(state, state.proposals)}
+        if report["proposal_hashes"] != pair_hashes:
+            stale = True
     statuses = {}
     for p in state.proposals:
         row = rows.get(p.id)
         if not isinstance(row, dict):
             continue
+        votes = row.get("scores_by_harness", {})
+        if not isinstance(votes, dict) or row.get("proposal_id", p.id) != p.id:
+            statuses[p.id] = "fail"
+            continue
+        records = [report, row, *votes.values()]
         text = "\n".join(op.new_text for op in effective_ops(p) if op.new_text)
         digest = sha256(text.encode()).hexdigest()
-        bound = (row.get("revised_text_sha256") or row.get("after_text_sha256")
-                 or row.get("after_sha256") or row.get("text_sha256"))
-        if (stale or row.get("stale") or p.id in stale_ids
-                or (bound and digest != bound) or (p.status == "custom" and not bound)):
+        hashes = [rec[k] for rec in records[1:] for k in (
+            "revised_text_sha256", "after_text_sha256", "after_sha256", "text_sha256"
+        ) if k in rec]
+        binding = row.get("candidate_hash") or report.get("candidate_hash")
+        if (stale or p.id in (report.get("stale_proposal_ids") or ())
+                or ("proposal_hashes" in report and (
+                    p.id not in pair_hashes or row.get("proposal_hash", pair_hashes[p.id]) != pair_hashes[p.id]
+                ))
+                or any(rec.get("project_revision_id") not in (None, state.project_revision_id)
+                       or rec.get("candidate_hash") not in (None, binding) for rec in records)
+                or (candidate_hash and binding != candidate_hash)
+                or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not binding)):
             statuses[p.id] = "stale"
             continue
-        votes = [row.get("scientific_fidelity_pass"), row.get("scientific_fidelity_pass_all")]
-        votes.extend(v.get("scientific_fidelity_pass") for v in row.get("scores_by_harness", {}).values())
-        if False in votes:
+        results = [_vote_status(rec) for rec in records]
+        if "stale" in results:
+            statuses[p.id] = "stale"
+        elif "fail" in results or report.get("gate3_fail_count") or report.get("gate3_fail"):
             statuses[p.id] = "fail"
-        elif True in votes:
+        elif (p.id not in omitted and not report.get("missing_required_harnesses") and declared <= votes.keys()
+              and len(votes) >= expected and all(v == "pass" for v in results[2:])
+              and "pass" in results[1:]):
             statuses[p.id] = "pass"
     return statuses
 
 
-def _release_failure(state: ProjectState, revision: MaterializedRevision,
-                     cert: ReleaseCertificate | None, report: dict[str, Any] | None) -> str:
-    from .v8.fingerprint import verify_attestation
-
-    if cert is None:
-        return "missing_release_certificate"
-    ok, reason = verify_attestation(cert, revision.fingerprint)
-    if not ok:
-        return reason
-    if not revision.claim_audit.certified:
-        return "claim_audit_uncertified"
-    if revision.compiler_status not in {"compiled", "not_requested"}:
-        return "rendering_unverified"
-
-    # Never let a supplied report hide a recorded failure. The certificate
-    # carries the candidate-wide verdict even without a legacy per-edit file.
-    reports = [] if report is None else [report]
-    path = Path(state.project.project_dir) / "artifacts" / "analysis" / "per_edit_scores.json"
-    accepted = {p.id for p in state.proposals if p.status in {"accept", "custom"}}
-    try:
-        _check_artifact_path(path)
-        if path.exists():
-            reports.append(json.loads(path.read_text(encoding="utf-8")))
-        for data in reports:
-            if not isinstance(data, dict):
-                return "invalid_gate3_report"
-            if (data.get("candidate_hash") not in (None, revision.fingerprint.candidate_hash)
-                    or data.get("stale") or data.get("gate3_stale_count") or data.get("gate3_stale")
-                    or accepted.intersection(data.get("stale_proposal_ids") or ())):
-                return "gate3_stale"
-            if data.get("gate3_fail_count") or data.get("gate3_fail"):
-                return "gate3_failed"
-            if data.get("cached") or data.get("status") == "cached":
-                return "cached_gate3_judgment"
-            # A per-edit record may itself be bound to a candidate, or carry
-            # a failed harness vote even if its aggregate is marked as passing.
-            rows = data.get("by_proposal_id", {})
-            if not isinstance(rows, dict):
-                return "invalid_gate3_report"
-            selected_rows = [v for k, v in rows.items() if k in accepted]
-            selected_rows.extend(r for r in data.get("edits", []) if r["proposal_id"] in accepted)
-            for row in selected_rows:
-                if not isinstance(row, dict):
-                    return "invalid_gate3_report"
-                if row.get("candidate_hash") not in (None, revision.fingerprint.candidate_hash):
-                    return "gate3_stale"
-                for vote in (row, *row.get("scores_by_harness", {}).values()):
-                    if (vote.get("status") == "cached" or vote.get("cached") or vote.get("stale")
-                            or vote.get("evidence_status") == "unverifiable"
-                            or any(vote[k] is not True for k in ("scientific_fidelity_pass",
-                                                                "scientific_fidelity_pass_all") if k in vote)):
-                        return "gate3_failed_or_stale"
-            statuses = _gate3_statuses(state, data)
-            if any(statuses.get(pid) in ("fail", "stale") for pid in accepted):
-                return "gate3_failed_or_stale"
-    except (OSError, ValueError, AttributeError, TypeError, KeyError):
-        return "invalid_gate3_report"
-    return ""
+def _substantive(p: Proposal) -> bool:
+    return p.kind not in {"keep", "scientific_gap"} and any(
+        (op.op == "insert" and bool(op.new_text))
+        or (op.op == "delete" and op.anchor.byte_start < op.anchor.byte_end)
+        or (op.op == "replace" and sha256(op.new_text.encode()).hexdigest() != op.anchor.original_span_sha256)
+        for op in effective_ops(p)
+    )
 
 
 def _overlaps(proposals: Iterable[Proposal]) -> set[str]:
@@ -193,10 +213,36 @@ def _overlaps(proposals: Iterable[Proposal]) -> set[str]:
 
 
 def select_safe_pass_proposals(
-    state: ProjectState, *, gate3_report: dict[str, Any] | None = None,
+    state: ProjectState, *, gate3_report: dict[str, Any] | None | object = _UNSET,
+    scores: dict[str, Any] | None = None, verdicts: dict[str, str] | None = None,
+    require_gate3: bool | None = None,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Conservative batch selection. Never change an existing author decision."""
-    scores = _gate3_statuses(state, gate3_report)
+    """Explicit gate3_report=None (including CLI --accept-pass) means no votes."""
+    if require_gate3 is None:
+        require_gate3 = gate3_report is not _UNSET or scores is not None or verdicts is not None
+    try:
+        statuses = _gate3_statuses(state, None if gate3_report is _UNSET else gate3_report)
+    except (ValueError, TypeError, AttributeError, KeyError):
+        statuses = {p.id: "fail" for p in state.proposals}
+    for pid, score in (scores or {}).items():
+        if statuses.get(pid) in {"fail", "stale"}:
+            continue
+        if isinstance(score, dict):
+            try:
+                status = _gate3_statuses(state, {"by_proposal_id": {pid: score}}).get(pid)
+            except (ValueError, TypeError, AttributeError, KeyError):
+                status = "fail"
+        elif isinstance(score, str):
+            status = score.casefold()
+        else:
+            status = "pass" if score is True or (
+                type(score) in (float, int) and isfinite(score) and score > 0
+            ) else "fail"
+        statuses[pid] = status if status in {"pass", "stale"} else "fail"
+    for pid, verdict in (verdicts or {}).items():
+        flag = str(verdict).strip().casefold()
+        if flag in _REJECTED:
+            statuses[pid] = "stale" if flag == "stale" else "fail"
     required = _requirements(state)
     active = {p.id for p in state.proposals if p.status in {"accept", "custom"}}
     eligible, reasons = set(), {}
@@ -205,15 +251,12 @@ def select_safe_pass_proposals(
             continue
         if p.guard_status != "PASS":
             reasons[p.id] = "guard_not_pass"
-        elif scores.get(p.id) in {"fail", "stale"}:
-            reasons[p.id] = "gate3_" + scores[p.id]
-        elif p.kind in {"keep", "scientific_gap"} or not any(
-            (op.op == "insert" and bool(op.new_text))
-            or (op.op == "delete" and op.anchor.byte_start < op.anchor.byte_end)
-            or (op.op == "replace" and sha256(op.new_text.encode()).hexdigest() != op.anchor.original_span_sha256)
-            for op in effective_ops(p)
-        ):
+        elif not _substantive(p):
             reasons[p.id] = "no_edit"
+        elif statuses.get(p.id) in {"fail", "stale"}:
+            reasons[p.id] = "gate3_" + statuses[p.id]
+        elif require_gate3 and statuses.get(p.id) != "pass":
+            reasons[p.id] = "gate3_unscored"
         elif p.status == "pending" and p.custom_ops:
             reasons[p.id] = "custom_edit"
         else:
@@ -352,12 +395,23 @@ def _guard_proposal(
         return ValidationReport(), None
     index = index or _NodeIndex(state)
     fragment_move = False
-    if proposal.kind == "move" or any(op.op == "delete" and op.target_anchor for op in ops):
-        boundaries = index.boundaries
-        fragment_move = any(
-            op.op == "delete" and (op.anchor.source_file_id, op.anchor.char_start, op.anchor.char_end)
-            not in boundaries for op in ops
-        )
+    # A compiled plan may arrive as an ordinary proposal. Recognize a cut
+    # and a positioned splice by their physical ranges, independently of
+    # user-supplied operation labels or the presence of final punctuation.
+    transfer = (any(op.op == "delete" for op in ops) and any(
+        op.op == "insert" or op.op == "replace" and op.anchor.char_start == op.anchor.char_end
+        for op in ops
+    ) and all(op.op != "replace" or op.anchor.char_start == op.anchor.char_end for op in ops))
+    if transfer or proposal.kind == "move" or any(op.op == "delete" and op.target_anchor for op in ops):
+        def cuts_node(a):
+            if (a.source_file_id, a.char_start, a.char_end) in index.boundaries:
+                return False
+            return any(n.anchor.char_start < point < n.anchor.char_end
+                       for n in index.groups[a.source_file_id, a.occurrence_id]
+                       for point in (a.char_start, a.char_end))
+
+        fragment_move = any(cuts_node(op.target_anchor or op.anchor) if op.op == "insert"
+                            else cuts_node(op.anchor) for op in ops)
         if fragment_move:
             # The word being moved can be unchanged while both claims reverse.
             # Review the source and destination clauses in their local contexts.
@@ -399,7 +453,7 @@ def _guard_proposal(
         after = op.new_text if op.op != "delete" else (before if op.target_anchor else "")
         # A transferred assertion must be compared as a unit. Treat neither
         # side of a cut-and-paste as an independent new measurement.
-        compound = not fragment_move and proposal.kind in ("move", "merge", "split") and len(ops) > 1
+        compound = not fragment_move and (transfer or proposal.kind in ("move", "merge", "split")) and len(ops) > 1
         node = None if compound else index.enclosing(a, end)
         if node is None:
             old.append(before)
@@ -424,7 +478,7 @@ def _guard_proposal(
     if signoff and signoff.pair_sha256 != digest:
         proposal.author_signoff = signoff = None
     reports = []
-    for before, after in pairs:
+    for before, after in align_relocations(pairs):
         review = guard_change(before, after, proposal=proposal, claims=state.claims,
                               verified_alpha=verified_alpha, is_latex=state.project.format == "latex")
         if signoff:
@@ -517,6 +571,41 @@ def _interactions(state: ProjectState, result: PatchResult,
     return reports
 
 
+_DRAWING = re.compile(
+    r"\\begin\s*\{(?:tikzpicture|pgfpicture|axis|groupplot|figure\*?)\}|\\(?:tikz|includegraphics)\b"
+)
+_INCLUDE = re.compile(r"\\(?:input|include)\b")
+
+
+def _patch_state(state: ProjectState, mode: Mode) -> ProjectState:
+    """Grant write access only to explicitly targeted, complete visual islands."""
+    selected = [p for p in state.proposals if p.status in {"accept", "custom"}
+                or (mode == "preview" and p.status == "pending")]
+    if not any(p.kind == "figure_upgrade" or p.allow_read_only_replace for p in selected):
+        return state
+    allowed = set()
+    for node in state.nodes:
+        if not node.read_only or not _DRAWING.search(node.text) or _INCLUDE.search(node.text):
+            continue
+        n = node.anchor
+        touches = [(p, op) for p in selected for op in effective_ops(p)
+                   if any(a and a.source_file_id == n.source_file_id and a.char_start < n.char_end
+                          and (a.char_end > n.char_start or a.char_start == n.char_start)
+                          for a in (op.anchor, op.target_anchor))]
+        if len(touches) != 1:
+            continue
+        proposal, op = touches[0]
+        if ((proposal.kind == "figure_upgrade" or proposal.allow_read_only_replace)
+                and op.op == "replace" and op.anchor == n and not op.target_anchor
+                and _DRAWING.search(op.new_text) and not _INCLUDE.search(op.new_text)):
+            allowed.add(node.id)
+    if not allowed:
+        return state
+    return state.model_copy(update={"nodes": [
+        n.model_copy(update={"read_only": False}) if n.id in allowed else n for n in state.nodes
+    ]})
+
+
 def _evaluate(
     state: ProjectState, originals: dict[str, bytes], *,
     mode: Mode = "accepted", shared_policy: SharedPolicy = "reject", compute_reverse: bool = False,
@@ -527,7 +616,7 @@ def _evaluate(
     maps = {}
     renamings = {}
     try:
-        result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy,
+        result = apply_patches(_patch_state(state, mode), originals, mode=mode, shared_policy=shared_policy,
                                compute_reverse=compute_reverse)
     except PatchError as exc:
         result, failure = None, _blocked(exc)
@@ -553,6 +642,168 @@ def _evaluate(
     selected.append(validate_merged(state, originals, result.merged, selected_ids=result.selected_ids,
                                     reviewed=fresh))
     return _combine(selected), result
+
+
+@dataclass
+class _CandidateReview:
+    """One source snapshot and the exact bytes reviewed for publication."""
+    state: ProjectState
+    originals: dict[str, bytes]
+    patch: PatchResult | None
+    assessment: CandidateAssessment
+    revision: MaterializedRevision | None = None
+    certificate: ReleaseCertificate | None = None
+    release_failure: str = "missing_release_certificate"
+    scores: dict[str, str] = field(default_factory=dict)
+    artifacts: dict[str, bytes] = field(default_factory=dict)
+    observed: dict[str, bytes | None] = field(default_factory=dict)
+
+
+def _read_artifact(state: ProjectState, key: str) -> bytes | None:
+    path = Path(state.project.project_dir) / "artifacts" / key
+    _check_artifact_path(path)
+    return path.read_bytes() if path.exists() else None
+
+
+def _assess_gate3(review: _CandidateReview, supplied: dict[str, Any] | None) -> None:
+    from .v8.fingerprint import _hash
+
+    state, a = review.state, review.assessment
+    # Inspect actual edits. A proposal labelled "keep" cannot smuggle in a replacement.
+    selected = set(_rendered_ids(review.patch))
+    try:
+        stored = _read_artifact(state, _GATE3)
+        review.observed[_GATE3] = stored
+        reports = [] if stored is None else [json.loads(stored)]
+        if supplied is not None and supplied not in reports:
+            reports.append(supplied)
+        if any(not isinstance(data, dict) for data in reports):
+            raise ValueError("Invalid Gate 3 scores")
+        # The persisted report is authoritative when available. Supplied
+        # reports also have veto power but cannot replace recorded evidence.
+        a.evidence_digests["gate3"] = _hash({
+            "required": sorted(selected), "reports": reports[:1] if selected else [],
+        })
+        # Legacy counters describe per-edit votes. Clearance also requires
+        # the exact candidate identity, including operation order.
+        for data in reports:
+            for pid, result in _gate3_statuses(state, data).items():
+                if review.scores.get(pid) not in {"fail", "stale"}:
+                    review.scores[pid] = result
+        votes = [_gate3_statuses(state, r, candidate_hash=a.candidate_hash) for r in reports] or [{}]
+        missing = sorted(pid for pid in selected if any(pid not in rows for rows in votes))
+        rejected = sorted(pid for pid in selected if any(rows.get(pid) in {"fail", "stale"} for rows in votes))
+        if missing:
+            a.missing_evidence.append(EvidenceRequirement(code="gate3_unscored", proposal_ids=missing))
+        if rejected:
+            stale = any(rows.get(pid) == "stale" for rows in votes for pid in rejected)
+            a.evaluation_status = "STALE" if stale else "FAILED"
+            a.blocking_reasons.append(BlockingReason(
+                code="gate3_stale" if stale else "gate3_failed", proposal_ids=rejected,
+            ))
+        elif not missing:
+            a.evaluation_status = "COMPLETE"
+        if stored is not None and selected:
+            review.artifacts[_GATE3] = stored
+        elif supplied is not None and selected:
+            review.artifacts[_GATE3] = json.dumps(supplied, ensure_ascii=False, allow_nan=False).encode()
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        a.evaluation_status = "UNVERIFIABLE"
+        a.blocking_reasons.append(BlockingReason(code="invalid_gate3_report"))
+
+
+def _assess_manuscript(review: _CandidateReview) -> None:
+    from .v8.fingerprint import _hash, revision_evidence_digests
+    from .v8.materialize import expand_materialized_manuscript
+    from .v9.baseline_audit import audit_manuscript_baseline
+
+    state, revision, a = review.state, review.revision, review.assessment
+    files = revision.files_by_path
+    entry = state.project.entrypoint
+    a.evidence_digests.update(revision_evidence_digests(revision))
+    complete = True
+    asset_paths = set(files)
+    if state.project.format == "latex":
+        book = expand_materialized_manuscript(files, entry)
+        text = book.text
+        a.evidence_digests["coverage"] = _hash(book)
+        # The expansion has already resolved relative and graphicspath lookups.
+        # Give the flat-text baseline the same filenames, including suffixes
+        # relative to include directories. Unresolved paths still fail coverage.
+        for path in book.referenced_assets:
+            if path in files:
+                parts = Path(path).parts
+                asset_paths.update(Path(*parts[i:]).as_posix() for i in range(1, len(parts)))
+        complete = book.coverage_status == "COMPLETE"
+        if not complete:
+            a.blocking_reasons.append(BlockingReason(
+                code="incomplete_manuscript_coverage", details=book.model_dump(exclude={"text"}),
+            ))
+        a.visual_status = "COMPLETE" if not book.missing_assets else "FAILED"
+    else:
+        text = "\n\n".join(n.text for n in revision.nodes)
+        a.evidence_digests["coverage"] = _hash([entry, text])
+        a.visual_status = "COMPLETE" if state.project.format == "markdown" else "UNVERIFIABLE"
+        if a.visual_status != "COMPLETE":
+            a.missing_evidence.append(EvidenceRequirement(code="visual_verification", status=a.visual_status))
+    baseline = audit_manuscript_baseline(
+        text, asset_paths=asset_paths, bib_keys=set(state.bib_keys),
+        verify_assets_and_citations=True,
+    )
+    a.evidence_digests["baseline"] = _hash(baseline)
+    inherited = [c for c in revision.validation.checks if c.details.get("pre_existing")
+                 and c.code not in {"symbol_before_definition", "undefined_symbol"}]
+    a.baseline_clean = baseline.deliverable_clean and not inherited and complete
+    for defect in baseline.defects:
+        if defect.severity == "BLOCK":
+            a.blocking_reasons.append(BlockingReason(
+                code=defect.code, message=defect.title, details=defect.evidence,
+            ))
+    for check in inherited:
+        a.blocking_reasons.append(BlockingReason(code=check.code, message=check.message, details=check.details))
+    if not a.baseline_clean and not a.blocking_reasons:
+        a.blocking_reasons.append(BlockingReason(code="baseline_unclean"))
+    a.coherence_verdict = "BLOCK" if any(
+        c.code in {"contextual_relocation", "relocation_boundary", "plan_mismatch"} and c.status == "BLOCK"
+        for c in revision.validation.checks
+    ) else "PASS"
+    a.claim_audit_certified = revision.claim_audit.certified
+    if not a.claim_audit_certified:
+        a.blocking_reasons.append(BlockingReason(code="claim_audit_uncertified"))
+    if a.compilation_requested:
+        a.compilation_status = "COMPLETE" if (
+            revision.compiler_status == "compiled" and revision.compiled_pdf
+        ) else "FAILED"
+        if a.compilation_status != "COMPLETE":
+            a.blocking_reasons.append(BlockingReason(code="rendering_unverified", message=revision.compiler_status))
+
+
+def _publish_evidence(store: ProjectStore, saved: ProjectState, previous: ProjectState) -> None:
+    """Restore only registered service artifacts, never paths supplied by a proposal."""
+    keys = {_GATE3, _CERTIFICATE, "v8/accepted-reject.json", "v8/accepted-all_occurrences.json"}
+    for key in sorted(keys.intersection(previous.evidence_pointers.keys() | saved.evidence_pointers.keys())):
+        digest = saved.evidence_pointers.get(key)
+        path = store.project_dir / "artifacts" / key
+        _check_artifact_path(path)
+        if digest is None:
+            # Leave an unrelated, more recent external review intact.
+            if path.is_file() and sha256(path.read_bytes()).hexdigest() == previous.evidence_pointers[key]:
+                path.unlink()
+            continue
+        data = store.read_object(digest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=path.parent) as tmp:
+            staged = Path(tmp) / "artifact"
+            staged.write_bytes(data)
+            staged.replace(path)
+
+
+def _evidence_current(review: _CandidateReview) -> bool:
+    """Refuse a release if its sidecars changed while the manuscript was being reviewed."""
+    try:
+        return all(_read_artifact(review.state, k) == v for k, v in review.observed.items())
+    except (ValueError, OSError):
+        return False
 
 
 class PaperStudioService:
@@ -680,6 +931,7 @@ class PaperStudioService:
         state.validation, _ = _evaluate(state, bundle.objects)
         with self._lock:
             saved = store.sync_sources(state, bundle.objects, expected_version=previous.project.version)
+            _publish_evidence(store, saved, previous)
             if previous.companion_pdf_sha256:
                 target = store.project_dir / "artifacts/pdf/original.pdf"
                 _check_artifact_path(target)
@@ -886,7 +1138,7 @@ class PaperStudioService:
             return state, "failed", "A LaTeX source project is required for recompilation."
         originals = self._originals(state)
         try:
-            patch = apply_patches(state, originals, mode=mode, shared_policy=shared_policy, compute_reverse=False)
+            patch = apply_patches(_patch_state(state, mode), originals, mode=mode, shared_policy=shared_policy, compute_reverse=False)
         except PatchError as exc:
             return state, "failed", f"{exc.code}: {exc}"
         store = self._store(project_id)
@@ -984,14 +1236,15 @@ class PaperStudioService:
         mode = state.rendered_compile_mode or state.preview_mode or "accepted"
         if mode == "preview" or accepted is None:
             try:
-                accepted = apply_patches(state, originals, mode=mode, shared_policy="all_occurrences",
+                accepted = apply_patches(_patch_state(state, mode), originals, mode=mode, shared_policy="all_occurrences",
                                          compute_reverse=False)
             except PatchError:
                 accepted = None
         state.revised_pdf_stale = accepted is None or _render_digest(accepted) != state.rendered_input_sha256
 
     def _commit(self, state: ProjectState, action: str, proposal_id: str | None = None,
-                *, staged: Path | None = None) -> ProjectState:
+                *, staged: Path | None = None, rationale: str = "", actor: str = "author",
+                candidate_hash: str = "", proposal_ids: list[str] | None = None) -> ProjectState:
         _check_links(state)
         if action not in {"set_reading_status", "attach_pdf", "compile_preview_pdf"}:
             originals = self._originals(state)
@@ -1003,10 +1256,18 @@ class PaperStudioService:
         store = self._store(state.project.id)
         if staged is not None:
             self._freeze_pdf(staged, store.project_dir, state)
+
+        def publish(saved):
+            if staged:
+                self._publish_pdf(staged, store.project_dir)
+            if state.evidence_pointers:
+                _publish_evidence(store, saved, state)
+
         with self._lock:
             saved = store.save(
                 state, action=action, proposal_id=proposal_id, expected_version=state.project.version,
-                before_commit=(lambda _: self._publish_pdf(staged, store.project_dir)) if staged else None,
+                before_commit=publish, actor=actor, rationale=rationale, candidate_hash=candidate_hash,
+                proposal_ids=proposal_ids,
             )
         return self._with_ledger(saved)
 
@@ -1097,7 +1358,7 @@ class PaperStudioService:
     def decide_proposal(
         self, project_id: str, proposal_id: str, decision: DecisionInput, *,
         expected_version: int | None = None, accept_dependencies: Iterable[str] = (),
-        revert_to_suggested: bool = False,
+        revert_to_suggested: bool = False, rationale: str = "", actor: str = "author", candidate_hash: str = "",
     ) -> ProjectState:
         state = self._current(project_id, expected_version)
         p = _proposal(state, proposal_id)
@@ -1105,6 +1366,7 @@ class PaperStudioService:
         # concurrent edit cannot leave half of a dependency group accepted.
         by_id = {item.id: item for item in state.proposals}
         allowed = _closure(_requirements(state), proposal_id)
+        accept_dependencies = list(accept_dependencies)
         for dep_id in accept_dependencies:
             if decision != "accept" or dep_id == proposal_id:
                 raise ValueError("Dependencies can be accepted only with their consumer")
@@ -1114,7 +1376,9 @@ class PaperStudioService:
             if dependency.status != "custom":
                 self._set_decision(dependency, "accept")
         self._set_decision(p, decision, revert_to_suggested=revert_to_suggested)
-        return self._commit(state, "reset" if decision == "pending" else decision, proposal_id)
+        return self._commit(state, "reset" if decision == "pending" else decision, proposal_id,
+                            proposal_ids=[proposal_id, *accept_dependencies], rationale=rationale,
+                            actor=actor, candidate_hash=candidate_hash)
 
     @staticmethod
     def _set_decision(proposal: Proposal, decision: str, *, revert_to_suggested: bool = False) -> None:
@@ -1129,6 +1393,7 @@ class PaperStudioService:
 
     def batch_decide_proposals(
         self, project_id: str, decisions: dict[str, str], *, expected_version: int | None = None,
+        rationale: str = "", actor: str = "author", candidate_hash: str = "",
     ) -> ProjectState:
         """Apply and validate a group of decisions as one undoable revision."""
         state = self._current(project_id, expected_version)
@@ -1139,7 +1404,8 @@ class PaperStudioService:
             if pid not in by_id:
                 raise KeyError(f"Unknown proposal: {pid}")
             self._set_decision(by_id[pid], decision)
-        return self._commit(state, "batch_decide_proposals")
+        return self._commit(state, "batch_decide_proposals", proposal_ids=list(decisions),
+                            rationale=rationale, actor=actor, candidate_hash=candidate_hash)
 
     def set_reading_status(
         self, project_id: str, proposal_id: str, status: ReadingStatus, *,
@@ -1154,16 +1420,172 @@ class PaperStudioService:
         proposal.reading_status = status
         return self._commit(state, "set_reading_status", proposal_id)
 
+    def _assess_snapshot(
+        self, project_id: str, *, mode: Mode = "accepted", compile_pdf: bool = False,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None,
+        shared_policy: SharedPolicy = "reject", expected_version: int | None = None,
+        gate3_report: dict[str, Any] | None = None, release_certificate: ReleaseCertificate | None = None,
+        check_certificate: bool = False, reviewed_hash: str | None = None,
+    ) -> _CandidateReview:
+        from .v8.fingerprint import verify_attestation
+        from .v8.materialize import _materialize_snapshot, _reviewed_pdf
+
+        state = self._current(project_id, expected_version)
+        originals = self._originals(state)
+        validation, patch = _evaluate(state, originals, mode=mode, shared_policy=shared_policy, compute_reverse=True)
+        a = CandidateAssessment(project_revision_id=state.project_revision_id, mode=mode,
+                                compilation_requested=compile_pdf, validation=validation)
+        review = _CandidateReview(state, originals, patch, a, certificate=release_certificate)
+        if check_certificate and review.certificate is None:
+            try:
+                raw = _read_artifact(state, _CERTIFICATE)
+                review.observed[_CERTIFICATE] = raw
+                if raw is not None:
+                    review.certificate = ReleaseCertificate.model_validate_json(raw)
+            except (OSError, ValueError):
+                review.release_failure = "invalid_release_certificate"
+        cert = review.certificate
+        pdf = None
+        if compile_pdf and mode == "accepted" and (cert or reviewed_hash):
+            try:
+                pdf = _reviewed_pdf(self, state, shared_policy, cert.candidate_hash if cert else reviewed_hash)
+            except (OSError, ValueError):
+                pass
+        if patch is not None:
+            try:
+                def materialize(rendered):
+                    return _materialize_snapshot(
+                        state, originals, patch, validation, mode=mode, shared_policy=shared_policy,
+                        compile_pdf=compile_pdf, reviewed_pdf=rendered, expected_plan=expected_plan,
+                    )
+
+                revision = materialize(pdf)
+                if pdf is not None and revision.fingerprint.candidate_hash != (
+                    cert.candidate_hash if cert else reviewed_hash
+                ):
+                    # Never pair a draft of a new subset with a stale reviewed rendering.
+                    pdf = None
+                    revision = materialize(None)
+                review.revision = revision
+                a.validation = revision.validation
+            except (OSError, ValueError) as exc:
+                error = exc if isinstance(exc, PatchError) else PatchError("materialization_failed", str(exc))
+                a.validation = _combine([validation, _blocked(error)])
+        a.guard_status = a.validation.status
+        for check in a.validation.checks:
+            if check.status == "BLOCK":
+                a.blocking_reasons.append(BlockingReason(
+                    code=check.code, message=check.message, details=check.details,
+                    proposal_ids=[check.proposal_id] if check.proposal_id else check.details.get("proposal_ids", []),
+                ))
+        if review.revision is None:
+            a.materialization_status = "FAILED"
+            return review
+        a.materialization_status = "COMPLETE"
+        a.candidate_hash = revision.fingerprint.candidate_hash
+        a.draft_eligible = mode == "accepted" and a.guard_status != "BLOCK"
+        if any(f.path.split("/")[0].casefold() in {"release_manifest.json", "unverified_draft_warning.txt"}
+               for f in state.files):
+            a.draft_eligible = False
+            a.blocking_reasons.append(BlockingReason(code="reserved_release_path"))
+        _assess_manuscript(review)
+        _assess_gate3(review, gate3_report)
+        a.verified_eligible = a.draft_eligible and not a.blocking_reasons and not a.missing_evidence
+        if cert:
+            ok, reason = verify_attestation(
+                cert, revision.fingerprint, project_revision_id=a.project_revision_id,
+                evidence_digests=a.evidence_digests,
+            )
+            if compile_pdf and pdf is None:
+                review.release_failure = "missing_or_stale_reviewed_pdf"
+            elif not ok:
+                review.release_failure = reason
+            elif not a.verified_eligible:
+                failures = a.blocking_reasons or a.missing_evidence
+                review.release_failure = failures[0].code if failures else "candidate_not_eligible"
+            else:
+                review.release_failure = ""
+        return review
+
+    def assess_candidate(
+        self, project_id: str, mode: Mode = "accepted", compile_pdf: bool = False,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None, *,
+        shared_policy: SharedPolicy = "reject", gate3_report: dict[str, Any] | None = None,
+        reviewed_hash: str | None = None,
+    ) -> CandidateAssessment:
+        """Assess eligibility for issuance independently of any previous certificate."""
+        review = self._assess_snapshot(
+            project_id, mode=mode, compile_pdf=compile_pdf, expected_plan=expected_plan,
+            shared_policy=shared_policy, gate3_report=gate3_report, reviewed_hash=reviewed_hash,
+        )
+        if compile_pdf and review.revision is not None and review.state.project.format == "latex":
+            from .v8.materialize import _record_render
+
+            _record_render(self, review.state, mode, shared_policy, review.revision)
+        return review.assessment
+
+    def certify_release(
+        self, project_id: str, expected_hash: str | None = None, *, compile_pdf: bool = False,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None,
+        shared_policy: SharedPolicy = "reject", gate3_report: dict[str, Any] | None = None,
+    ) -> ReleaseCertificate:
+        """Publish an evidence manifest for one accepted revision without advancing the timeline."""
+        from .v8.fingerprint import issue_release_certificate
+
+        review = self._assess_snapshot(
+            project_id, compile_pdf=compile_pdf, expected_plan=expected_plan, shared_policy=shared_policy,
+            gate3_report=gate3_report, reviewed_hash=expected_hash,
+        )
+        a, state, revision = review.assessment, review.state, review.revision
+        if expected_hash is not None and a.candidate_hash != expected_hash:
+            raise ValueError("candidate_hash_mismatch")
+        if not a.verified_eligible or revision is None:
+            codes = [r.code for r in [*a.blocking_reasons, *a.missing_evidence]]
+            raise ValueError("release_refused: " + ", ".join(codes))
+        cert = issue_release_certificate(a, revision)
+        store = self._store(project_id)
+        if revision.compiled_pdf is not None:
+            store._put_object(revision.compiled_pdf_sha256, revision.compiled_pdf)
+            review.artifacts[f"v8/accepted-{shared_policy}.json"] = revision.fingerprint.model_dump_json().encode()
+        review.artifacts[_CERTIFICATE] = cert.model_dump_json(indent=2).encode()
+        pointers = {}
+        for key, data in review.artifacts.items():
+            pointers[key] = sha256(data).hexdigest()
+            store._put_object(pointers[key], data)
+
+        def publish(saved):
+            if not _evidence_current(review):
+                raise ValueError("gate3_evidence_changed")
+            _publish_evidence(store, saved, state)
+
+        with self._lock:
+            store.bind_evidence(
+                project_revision_id=a.project_revision_id, expected_version=state.project.version, pointers=pointers,
+                before_commit=publish,
+            )
+        return cert
+
     def get_export_preflight(
         self, project_id: str, *, gate3_report: dict[str, Any] | None = None,
+        compile_tex: bool = False, shared_policy: SharedPolicy = "reject",
+        export_kind: Literal["auto", "verified", "draft"] = "auto",
+        release_certificate: ReleaseCertificate | None = None,
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
-        state = self._current(project_id, None)
-        originals = self._originals(state)
-        validation, result = _evaluate(state, originals)
-        files, edits = result.change_counts(originals) if result else (0, 0)
+        if export_kind not in {"auto", "verified", "draft"}:
+            raise ValueError("Expected auto, verified or draft")
+        review = self._assess_snapshot(
+            project_id, expected_version=expected_version, compile_pdf=compile_tex, shared_policy=shared_policy,
+            expected_plan=expected_plan, gate3_report=gate3_report, check_certificate=export_kind != "draft",
+            release_certificate=release_certificate if export_kind != "draft" else None,
+        )
+        a, state, scores = review.assessment, review.state, review.scores
+        files, edits = review.patch.change_counts(review.originals) if review.patch else (0, 0)
         accepted = [p for p in state.proposals if p.status in {"accept", "custom"}]
-        scores = _gate3_statuses(state, gate3_report)
+        verified = a.verified_eligible and not review.release_failure
         return {
+            **a.model_dump(mode="json"),
             "project_version": state.project.version, "accepted_count": len(accepted),
             "changed_file_count": files, "effective_edit_count": edits, "has_changes": files > 0,
             "accepted_warn_count": sum(p.guard_status == "WARN" for p in accepted),
@@ -1171,9 +1593,11 @@ class PaperStudioService:
             "gate3_fail_count": sum(scores.get(p.id) == "fail" for p in accepted),
             "gate3_stale_count": sum(scores.get(p.id) == "stale" for p in accepted),
             "gate3_unscored_count": sum(p.id not in scores for p in accepted),
-            "can_export": result is not None and validation.status != "BLOCK",
-            "validation": validation.model_dump(mode="json"),
+            "can_export": verified if export_kind == "verified" else a.draft_eligible,
+            "can_export_verified": verified, "release_failure": review.release_failure,
         }
+
+    export_preflight = get_export_preflight
 
     def _signoff_trial(self, state: ProjectState, pid: str) -> tuple[dict[str, Any], str | None]:
         by_id = {p.id: p for p in state.proposals}
@@ -1197,7 +1621,7 @@ class PaperStudioService:
         if any(c.status == "BLOCK" and not c.proposal_id for c in merged.checks):
             outside = state.model_copy(update={"proposals": [p for p in state.proposals if p.id not in group]})
             try:
-                patch = apply_patches(outside, originals, compute_reverse=False)
+                patch = apply_patches(_patch_state(outside, "accepted"), originals, compute_reverse=False)
             except PatchError:
                 trial.proposals = [p for p in proposals if p.id in group]
                 merged, _ = _evaluate(trial, originals, review_ids=group, digests=digests)
@@ -1262,7 +1686,8 @@ class PaperStudioService:
         if p.author_signoff and p.author_signoff.pair_sha256 == digest:
             requested = requested | set(p.author_signoff.codes)
         p.author_signoff = AuthorSignOff(pair_sha256=digest, codes=sorted(requested), reason=reason.strip())
-        return self._commit(state, "acknowledge", proposal_id)
+        return self._commit(state, "acknowledge", proposal_id, rationale=reason.strip(),
+                            proposal_ids=[proposal_id, *sorted(requested_deps)])
 
     def edit_proposal(
         self, project_id: str, proposal_id: str, new_text: str | None = None, *,
@@ -1366,6 +1791,7 @@ class PaperStudioService:
                 if (previous.companion_pdf_sha256 != saved.companion_pdf_sha256
                         or previous.revised_pdf_sha256 != saved.revised_pdf_sha256):
                     self._restore_artifacts(store, saved, previous)
+                _publish_evidence(store, saved, previous)
 
             state = (store.redo if redo else store.undo)(
                 expected_version=previous.project.version, before_commit=publish,
@@ -1382,16 +1808,17 @@ class PaperStudioService:
         self, project_id: str, mode: Mode = "accepted", *, shared_policy: SharedPolicy = "reject",
     ) -> MergedView:
         state = self._current(project_id, None)
-        return render_merged_preview(state, self._originals(state), mode=mode, shared_policy=shared_policy)
+        return render_merged_preview(_patch_state(state, mode), self._originals(state), mode=mode,
+                                     shared_policy=shared_policy)
 
     render_merged_preview = get_merged_view
 
     def validate_project(
         self, project_id: str, *, mode: Mode = "accepted", shared_policy: SharedPolicy = "reject",
+        expected_plan: ExpositionPlan | CompiledPlanResult | None = None, compile_pdf: bool = False,
     ) -> ValidationReport:
-        state = self._current(project_id, None)
-        report, _ = _evaluate(state, self._originals(state), mode=mode, shared_policy=shared_policy)
-        return report
+        return self.assess_candidate(project_id, mode=mode, shared_policy=shared_policy,
+                                     expected_plan=expected_plan, compile_pdf=compile_pdf).validation
 
     def materialize_and_reingest(
         self, project_id: str, *, mode: Mode = "accepted", compile_pdf: bool = False,
@@ -1411,46 +1838,28 @@ class PaperStudioService:
         expected_plan: ExpositionPlan | CompiledPlanResult | None = None,
     ) -> ExportResult:
         """Publish only the exact revision validated here, never a pending preview."""
-        from .v8.materialize import _materialize_snapshot, _reviewed_pdf
+        from .v8.materialize import _reviewed_pdf
 
         if export_kind not in {"auto", "verified", "draft"}:
             raise ValueError("Expected auto, verified or draft")
-        state = self._current(project_id, expected_version)
-        originals = self._originals(state)
-        validation, result = _evaluate(state, originals, shared_policy=shared_policy, compute_reverse=True)
-        if result is None or validation.status == "BLOCK":
-            return ExportResult(success=False, output_dir=str(output_dir), validation=validation)
-        reviewed_pdf = None
-        if compile_tex and release_certificate and export_kind != "draft":
-            try:
-                reviewed_pdf = _reviewed_pdf(self, state, shared_policy, release_certificate.candidate_hash)
-            except (ValueError, OSError):
-                reviewed_pdf = None
-            if reviewed_pdf is None:
-                if export_kind == "verified":
-                    failure = _blocked(PatchError("release_refused", "missing_or_stale_reviewed_pdf"))
-                    return ExportResult(success=False, output_dir=str(output_dir),
-                                        validation=_combine([validation, failure]))
-                release_certificate = None
-        revision = _materialize_snapshot(state, originals, result, validation, mode="accepted",
-                                         shared_policy=shared_policy, compile_pdf=compile_tex,
-                                         reviewed_pdf=reviewed_pdf, expected_plan=expected_plan)
-        if (reviewed_pdf is not None and export_kind == "auto"
-                and release_certificate.candidate_hash != revision.fingerprint.candidate_hash):
-            # An automatic fallback must not pair new draft sources with a
-            # reviewed rendering belonging to a different acceptance subset.
-            revision = _materialize_snapshot(state, originals, result, validation, mode="accepted",
-                                             shared_policy=shared_policy, compile_pdf=True,
-                                             expected_plan=expected_plan)
-        validation = revision.validation
-        digest = revision.fingerprint.candidate_hash
-        reason = _release_failure(state, revision, release_certificate, gate3_report)
-        if validation.status == "BLOCK" or (export_kind == "verified" and reason):
+        review = self._assess_snapshot(
+            project_id, expected_version=expected_version, compile_pdf=compile_tex, shared_policy=shared_policy,
+            expected_plan=expected_plan, gate3_report=gate3_report, check_certificate=export_kind != "draft",
+            release_certificate=release_certificate if export_kind != "draft" else None,
+        )
+        state, originals, result = review.state, review.originals, review.patch
+        revision, release_certificate = review.revision, review.certificate
+        a, reason = review.assessment, review.release_failure
+        validation, digest = a.validation, a.candidate_hash
+        if not a.draft_eligible or (export_kind == "verified" and reason):
             if validation.status != "BLOCK":
-                validation = _combine([validation, _blocked(PatchError("release_refused", reason))])
-            return ExportResult(success=False, output_dir=str(output_dir), validation=validation,
-                                candidate_hash=digest, compiler_status=revision.compiler_status,
-                                compiler_log=revision.compiler_log)
+                why = a.blocking_reasons[0].code if not a.draft_eligible else reason
+                validation = _combine([validation, _blocked(PatchError("release_refused", why))])
+            return ExportResult(
+                success=False, output_dir=str(output_dir), validation=validation, candidate_hash=digest,
+                compiler_status=revision.compiler_status if revision else "not_requested",
+                compiler_log=revision.compiler_log if revision else "",
+            )
         draft = export_kind == "draft" or bool(reason)
         kind = "draft" if draft else "verified"
         manifest = {
@@ -1459,9 +1868,6 @@ class PaperStudioService:
             "claim_audit_certified": revision.claim_audit.certified,
             "certificate": None if draft else release_certificate.model_dump(mode="json"),
         }
-        reserved = {"release_manifest.json", "unverified_draft_warning.txt"}
-        if any(f.path.split("/")[0].casefold() in reserved for f in state.files):
-            raise ValueError("Manuscript overlaps reserved release metadata paths")
         # Never compile a second PDF after checking the attestation. Even build
         # timestamps can change its hash. Publish the warning and source together.
         target = _destination(output_dir)
@@ -1491,7 +1897,10 @@ class PaperStudioService:
             _write(tree / "release_manifest.json", json.dumps(manifest, indent=2).encode())
             with self._lock:
                 self._current(project_id, state.project.version)
-                if not draft and compile_tex and _reviewed_pdf(self, state, shared_policy, digest) != reviewed_pdf:
+                if not draft and not _evidence_current(review):
+                    failure = _blocked(PatchError("release_refused", "release_evidence_changed"))
+                    return ExportResult(success=False, output_dir=str(target), validation=failure)
+                if not draft and compile_tex and _reviewed_pdf(self, state, shared_policy, digest) != revision.compiled_pdf:
                     failure = _blocked(PatchError("release_refused", "reviewed_pdf_changed"))
                     return ExportResult(success=False, output_dir=str(target), validation=failure)
                 _publish(tree, target)

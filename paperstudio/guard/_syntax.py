@@ -116,6 +116,24 @@ _CITE_CMD = (
     r"(?i:(?:auto|par|paren|text|foot|footfull|full|smart|super|side|short|long|online|no)?"
     r"cite(?:[pt]|al[pt]|author|year(?:par)?|title|num|page|s|pnum|yearnp|np|url|date)?)"
 )
+_STRUCTURAL_COMMAND = re.compile(
+    rf"\\(?:{_CITE_CMD}|begin|end|documentclass|usepackage|input|include|includeonly|"
+    r"part|chapter|(?:sub)*section|(?:sub)?paragraph|appendix|title|author|date|maketitle|"
+    r"label|[eEcCpCvV]?[rR]ef|eqref|autoref|pageref|nameref|[Cc]refrange|"
+    r"bibitem|bibliography|bibliographystyle|addbibresource|printbibliography|"
+    r"text(?:normal|rm|up|it|bf|md|sl|sf|tt|sc)?|emph|underline|bfseries|itshape|"
+    r"caption|subcaption|centering|includegraphics|item|toprule|midrule|bottomrule|"
+    r"cmidrule|hline|cline|multicolumn|multirow|footnote|url|href|path|"
+    r"small|large|Large|tiny|normalsize|noindent|par|newline|newpage|clearpage|"
+    r"vspace|hspace|newcommand|renewcommand|providecommand|DeclareMathOperator|def)"
+)
+
+
+def is_structural_command(term: str) -> bool:
+    """Exclude formatting and document syntax, while retaining user-defined math macros."""
+    return term.startswith("\\") and _STRUCTURAL_COMMAND.fullmatch(term) is not None
+
+
 _LINK = re.compile(
     r"\\(?P<op>label|(?:[eEcCpCvV]?[rR]ef|eqref|autoref|pageref|nameref|[Cc]refrange|Cref|"
     rf"vref|Vref)|{_CITE_CMD}|bibitem)\*?"

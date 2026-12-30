@@ -21,46 +21,68 @@ const TRACK_OPTIONS: Array<{ id: string; en: string; zh: string }> = [
   { id: 'nature_science_ai4s', en: 'Nature / AI4S (n=20)', zh: 'Nature / AI4S (20篇)' },
 ];
 
+function normalizeInitialTrack(raw?: string): string {
+  const s = (raw || '').toLowerCase().trim();
+  if (TRACK_OPTIONS.some((t) => t.id === s)) return s;
+  if (s.includes('arch') || s.includes('mech') || s.includes('system')) return 'architecture_mechanism';
+  if (s.includes('gen') || s.includes('vis') || s.includes('cv') || s.includes('diffus')) return 'generative_vision';
+  if (s.includes('llm') || s.includes('rl') || s.includes('emp') || s.includes('nlp')) return 'llm_rl_empirical';
+  if (s.includes('nature') || s.includes('sci') || s.includes('bio') || s.includes('ai4s')) return 'nature_science_ai4s';
+  return 'theory';
+}
+
 interface Props {
   projectId: string;
+  projectVersion?: number;
   initialTrack?: string;
 }
 
 export const V9SemanticAuditPanel: React.FC<Props> = ({
   projectId,
+  projectVersion = 0,
   initialTrack = 'theory',
 }) => {
   const { lang } = useI18n();
   const isEn = lang === 'en';
-  const [track, setTrack] = useState<string>(
-    TRACK_OPTIONS.some((t) => t.id === initialTrack) ? initialTrack : 'theory',
-  );
+  const [track, setTrack] = useState<string>(() => normalizeInitialTrack(initialTrack));
   const [mode, setMode] = useState<'preview' | 'accepted'>('preview');
   const [data, setData] = useState<V9AuditResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const load = async (trk: string, md: 'preview' | 'accepted') => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.getV9Audit(projectId, trk, md);
-      setData(res);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    void load(track, mode);
-  }, [projectId, track, mode]);
+    setTrack(normalizeInitialTrack(initialTrack));
+  }, [initialTrack, projectId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setError(null);
+    api
+      .getV9Audit(projectId, track, mode, controller.signal)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((e) => {
+        if (!active || (e instanceof DOMException && e.name === 'AbortError')) return;
+        setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [projectId, projectVersion, track, mode, refreshTick]);
 
   const b0 = data?.baseline_before;
   const b1 = data?.baseline_after;
   const f0 = data?.semantic_flow_before;
   const f1 = data?.semantic_flow_after;
+  const isInvalidDecoy = f1?.validity_status === 'low_entropy_repetition';
 
   return (
     <div className="bpl-root" style={{ marginBottom: 14 }}>
@@ -70,13 +92,13 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
             <div className="bpl-kicker">
               <Layers size={13} />{' '}
               {isEn
-                ? 'Paper Studio v9.0 · 179-Paper 3-Layer Semantic Flow, Baseline Deliverability & Subtraction Audit'
-                : 'Paper Studio v9.0 · 179 篇三层语义流、整稿交付硬错与全稿减法审计'}
+                ? 'Paper Studio v10.0 · Whole-Manuscript Deliverability & Exploratory Lexical Diagnostics'
+                : 'Paper Studio v10.0 · 全多文件交付硬错检查与探索性词法/减法诊断'}
             </div>
             <h2 className="bpl-title">
               {isEn
-                ? 'Proposition-Level Deliverability, Semantic Escalation & Clean Symbol Forensics'
-                : '整稿基线交付门控 · 分布语义流 · 标点分层与减法体检'}
+                ? 'Multi-File Baseline Deliverability & Anti-Gaming Exploratory Diagnostics'
+                : '全多文件基线交付门控 · 反作弊探索性诊断（非主质量评分）'}
             </h2>
           </div>
 
@@ -113,11 +135,17 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
               type="button"
               className="btn btn-sm"
               disabled={loading}
-              onClick={() => void load(track, mode)}
+              onClick={() => setRefreshTick((v) => v + 1)}
             >
               <RefreshCw size={12} /> {isEn ? 'Refresh' : '刷新'}
             </button>
           </div>
+        </div>
+
+        <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 6 }}>
+          {isEn
+            ? 'Epistemic disclosure: Layer 2/3 lexical & punctuation distributions below are exploratory diagnostics ONLY and earn zero direct credit in v10 candidate selection.'
+            : '认识论说明：下方 Layer 2/3 词法与标点统计仅作探索性诊断探针，在 v10.0 候选举荐中权重为 0，绝不冒充认知理解质量。'}
         </div>
 
         {error && (
@@ -126,9 +154,26 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
           </div>
         )}
 
+        {data?.materialization_error && (
+          <div className="bpl-empty-note" style={{ color: 'var(--crimson)', marginTop: 10 }}>
+            <ShieldAlert size={13} />{' '}
+            {isEn
+              ? `Materialization failed (NOT falling back to original): ${data.materialization_error}`
+              : `改后手稿物化失败（已禁止静默回退原稿）：${data.materialization_error}`}
+          </div>
+        )}
+
+        {isInvalidDecoy && (
+          <div className="bpl-empty-note" style={{ color: 'var(--crimson)', marginTop: 10 }}>
+            <AlertTriangle size={13} />{' '}
+            {isEn
+              ? 'Anti-Goodhart alert: severe low-entropy repetition detected. Lexical flow diagnostics invalidated.'
+              : '反作弊告警：检测到严重低熵重复文本，词法流指标已作废。'}
+          </div>
+        )}
+
         {data && b0 && b1 && f0 && f1 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
-            {/* Top summary strip */}
             <div
               style={{
                 display: 'grid',
@@ -138,7 +183,7 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
             >
               <div className="bpl-move-card" style={{ borderColor: b1.deliverable_clean ? 'var(--emerald)' : 'var(--crimson)' }}>
                 <div className="bpl-muted" style={{ fontSize: 11.5 }}>
-                  {isEn ? 'Layer 0 · Whole-Paper Deliverability' : 'Layer 0 · 整稿硬错交付状态'}
+                  {isEn ? 'Layer 0 · Whole-Paper Deliverability' : 'Layer 0 · 全多文件硬错交付状态'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, fontWeight: 600 }}>
                   {b1.deliverable_clean ? (
@@ -159,14 +204,14 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 </div>
                 <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                   {isEn
-                    ? `Tabular-only figs: ${b0.tabular_only_figure_count} → ${b1.tabular_only_figure_count} · Appendix tags: ${b0.appendix_tag_unique_main} → ${b1.appendix_tag_unique_main}`
-                    : `纯文字假图: ${b0.tabular_only_figure_count} → ${b1.tabular_only_figure_count} · 附录标签: ${b0.appendix_tag_unique_main} → ${b1.appendix_tag_unique_main}`}
+                    ? `Coverage: ${b1.coverage_status ?? 'complete'} · Tabular figs: ${b0.tabular_only_figure_count} → ${b1.tabular_only_figure_count} · Missing assets: ${b1.missing_graphic_assets?.length ?? 0}`
+                    : `覆盖: ${b1.coverage_status ?? 'complete'} · 假图: ${b0.tabular_only_figure_count} → ${b1.tabular_only_figure_count} · 缺图文件: ${b1.missing_graphic_assets?.length ?? 0}`}
                 </div>
               </div>
 
               <div className="bpl-move-card">
                 <div className="bpl-muted" style={{ fontSize: 11.5 }}>
-                  {isEn ? 'Layer 2 · Q1→Q4 Primitive Persistence' : 'Layer 2 · 首尾核心原语贯穿率'}
+                  {isEn ? 'Exploratory · Q1→Q4 Lexical Overlap' : '探索诊断 · 首尾词法重合率'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4 }}>
                   <strong className="bpl-mono" style={{ fontSize: 17 }}>
@@ -176,14 +221,14 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 </div>
                 <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                   {isEn
-                    ? '134-Classic 5-track invariant: 32.4% (Controls: 27.7%)'
-                    : '134 篇经典跨赛道不变中位: 32.4%（对照: 27.7%）'}
+                    ? 'Diagnostic ref: 32.4% classics vs 27.7% controls (verify semantic identity!)'
+                    : '参考中位: 经典 32.4% / 对照 27.7%（须以语义推演连续性为准）'}
                 </div>
               </div>
 
               <div className="bpl-move-card">
                 <div className="bpl-muted" style={{ fontSize: 11.5 }}>
-                  {isEn ? 'Layer 2 · Semantic Escalation Ratio' : 'Layer 2 · 语义阶梯递进比'}
+                  {isEn ? 'Exploratory · Escalation Ratio' : '探索诊断 · 局部/远距递进比'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4 }}>
                   <strong className="bpl-mono" style={{ fontSize: 17 }}>
@@ -192,8 +237,8 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 </div>
                 <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                   {isEn
-                    ? '134-Classic median: 1.44 (Controls: 1.37; higher = less distant repetition)'
-                    : '134 篇经典中位: 1.44（对照: 1.37，越高越不跨节原地重复）'}
+                    ? `Validity: ${f1.validity_status ?? 'valid'} · Distant pairs: ${f1.flow.distant_pair_count ?? 0}`
+                    : `有效性: ${f1.validity_status ?? 'valid'} · 远距段对: ${f1.flow.distant_pair_count ?? 0}`}
                 </div>
               </div>
 
@@ -213,13 +258,12 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 </div>
                 <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                   {isEn
-                    ? `Eval adverbs: ${f1.symbols.eval_adverbs_1k}/1k · Init However: ${f1.symbols.sent_init_however_1k}/1k · Comma-free: ${f1.symbols.comma_free_sent_pct}%`
-                    : `评价副词: ${f1.symbols.eval_adverbs_1k}/1k · 句首However: ${f1.symbols.sent_init_however_1k}/1k · 无逗号句: ${f1.symbols.comma_free_sent_pct}%`}
+                    ? `Eval adverbs: ${f1.symbols.eval_adverbs_1k}/1k · Pivot openers: ${f1.symbols.sent_init_pivot_family_1k ?? f1.symbols.sent_init_however_1k}/1k · Comma-free: ${f1.symbols.comma_free_sent_pct}%`
+                    : `评价副词: ${f1.symbols.eval_adverbs_1k}/1k · 句首转折族: ${f1.symbols.sent_init_pivot_family_1k ?? f1.symbols.sent_init_however_1k}/1k · 无逗号句: ${f1.symbols.comma_free_sent_pct}%`}
                 </div>
               </div>
             </div>
 
-            {/* Baseline defects & Subtraction findings side-by-side */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
               <div className="bpl-move-card">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 8 }}>
@@ -231,12 +275,14 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 {b1.defects.length === 0 ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--emerald)' }}>
                     <CheckCircle2 size={14} />
-                    {isEn ? 'Zero inherited baseline blockers or fake tabular figures.' : '整稿无断链图号、无纯文字假图、无附录断崖。'}
+                    {isEn
+                      ? 'Zero inherited baseline blockers, missing assets, or fake tabular figures.'
+                      : '全多文件无断链图号、无缺图附件、无纯文字假图、无附录断崖。'}
                   </div>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
                     {b1.defects.map((d) => (
-                      <li key={d.defect_id}>
+                      <li key={d.stable_key || d.defect_id}>
                         <span className={`pill ${d.severity === 'BLOCK' ? 'pill-red' : 'pill-warn'}`} style={{ marginRight: 6 }}>
                           {d.severity}
                         </span>
@@ -252,21 +298,21 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 8 }}>
                   <Scissors size={14} />
                   {isEn
-                    ? `Layer 5 · Subtraction & Voice Findings (${f1.subtraction_findings.length})`
-                    : `Layer 5 · 全稿减法、冗余与声线体检 (${f1.subtraction_findings.length})`}
+                    ? `Layer 5 · Subtraction & Anti-Gaming Findings (${f1.subtraction_findings.length})`
+                    : `Layer 5 · 减法、冗余与反作弊诊断 (${f1.subtraction_findings.length})`}
                 </div>
                 {f1.subtraction_findings.length === 0 ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--emerald)' }}>
                     <CheckCircle2 size={14} />
                     {isEn
-                      ? 'Clean subtraction discipline: no bloat, evaluative-adverb inflation, or title-duplicate questions.'
-                      : '全稿减法与克制声线全部通过：无膨胀、无评价副词堆砌、无标题重复设问。'}
+                      ? 'No expansion bloat, evaluative-adverb inflation, or anti-gaming flags.'
+                      : '无膨胀、无评价副词堆砌、无反作弊告警。'}
                   </div>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
                     {f1.subtraction_findings.map((sf, idx) => (
                       <li key={`${sf.code}-${idx}`}>
-                        <span className="pill pill-warn" style={{ marginRight: 6 }}>
+                        <span className={`pill ${sf.severity === 'BLOCK' ? 'pill-red' : 'pill-warn'}`} style={{ marginRight: 6 }}>
                           <AlertTriangle size={10} /> {sf.code}
                         </span>
                         <span>{sf.message}</span>

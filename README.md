@@ -7,95 +7,82 @@
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v9.0.0-0f172a?style=flat-square" alt="Version v9.0.0">
+  <img src="https://img.shields.io/badge/Version-v10.0.0-0f172a?style=flat-square" alt="Version v10.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/3--Layer%20Study-134%20Classics%20%2B%2045%20Controls%20(179)-7c3aed?style=flat-square" alt="179-Paper 3-Layer Study">
-  <img src="https://img.shields.io/badge/Tests-1177%20Passing-16a34a?style=flat-square" alt="1159 Backend + 18 Frontend Tests Passing">
+  <img src="https://img.shields.io/badge/Empirical%20Corpus-134%20Classics%20%2B%2045%20Controls%20(179)-7c3aed?style=flat-square" alt="179-Paper Empirical Corpus">
+  <img src="https://img.shields.io/badge/Tests-1356%20Passing-16a34a?style=flat-square" alt="1334 Backend + 22 Frontend Tests Passing">
   <img src="https://img.shields.io/badge/Local--First-Zero%20Telemetry-0f172a?style=flat-square" alt="Local-First">
 </p>
 
-**English** · [简体中文](./README.zh-CN.md) · [v9.0 Three-Layer Standard (EN)](./docs/V9_THREE_LAYER_STANDARD.md) · [v9.0 三层标准 (中文)](./docs/V9_THREE_LAYER_STANDARD.zh-CN.md) · [Schema 2.2 Snapshot Handbook](./BEST_PAPER_WRITING_STANDARD.md) · [Architecture](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
+**English** · [简体中文](./README.zh-CN.md) · [v10.0 First-Principles Constitution (EN)](./docs/V10_FIRST_PRINCIPLES_STANDARD.md) · [v10.0 第一性原理标准 (中文)](./docs/V10_FIRST_PRINCIPLES_STANDARD.zh-CN.md) · [Data-Synchronized 179-Paper Study (EN)](./docs/V9_THREE_LAYER_STANDARD.md) · [Architecture](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
 
 </div>
 
 ---
 
 > **Why does a deeper plain ResNet have *higher* training error when it strictly contains the shallow solution?**
-> That single concrete paradox makes a reader pause, form a prediction, and *want* to see the next formula.
+> **Why do two batches cut a four-test bandit guarantee from 5 tests to 4 when waiting improves neither individual optimum?**
+> Great papers do not rely on decorative metaphors or rhetorical hype. They equip readers with a compact **executable mental model** whose predictions make the next formula feel inevitable.
 >
-> **The Best Paper** (*Paper Studio v9.0*) upgrades scientific paper optimization from sentence polishing to **proposition-level 360° structural, visual, proof, and voice reconstruction**, backed by a **179-paper (134 SHA-256 verified classics + 45 ordinary arXiv controls) three-layer empirical study** and a **1:1 bilateral PDF review workbench**. Instead of local adjective swaps that leave broken diagrams, proof cliffs, and word bloat intact, v9.0 pairs **Layer 0 Whole-Manuscript Deliverability Auditing**, **Layer 1 Proposition `ClaimGraph` & Epistemic Conservation**, **Layer 2 Constrained Dual-Gate Structural Competition**, **Layer 3 Math-Driven Vector Visual Contracts (`safe_eval_math_assertion` + live TikZ/`tectonic`/`pdflatex` compilation)**, and **Layer 4–5 Proof Self-Containment, Distributional Semantic Flow, Symbol Forensics & Mandatory Subtraction**.
+> **The Best Paper** (*Paper Studio v10.0*) is a local-first, anti-Goodhart scientific exposition and structural reconstruction workbench backed by a **data-synchronized 179-paper empirical corpus (134 SHA-256 verified classics + 45 ordinary arXiv controls)**, **first-class structural AST transactions**, **cryptographic `CandidateAssessment` & `ReleaseCertificate` delivery**, **an immutable operation-level `RationaleLedger`**, **16-decoy evaluator calibration**, and a **1:1 bilateral PDF review studio** with zero fake green badges.
 
 <p align="center">
   <img src="./docs/assets/studio-v8-dual-pdf-u4.png" alt="Paper Studio 1:1 Bilateral Original-vs-Revised PDF Review Workbench" width="96%" />
   <br />
-  <sub><b>1:1 Bilateral Original-vs-Revised PDF Workbench:</b> real Tectonic-compiled PDFs side by side with synchronized scrolling, Okabe-Ito Left Accent Bar overlays, inline red→green diffs, live v9.0 Three-Layer Semantic Audit Panel (EN / 中文), and one-click Agent refinement prompts.</sub>
-</p>
-
-<p align="center">
-  <img src="./docs/assets/studio-v8-tournament-en.png" alt="Paper Studio Architecture Tournament, Isolated Discovery & Many-to-Many Provenance (1440x900 EN Paper)" width="96%" />
-  <br />
-  <sub><b>Whole-Paper Architecture Tournament & Provenance Console (EN · Paper · 1440×900):</b> compare full structural routes (including <code>R0_original</code> and fidelity-eliminated candidates) with disposable prototypes, isolated <code>PROPOSED_NOT_MEASURED</code> discovery blueprints, and cryptographic <code>H_C</code> release fingerprints.</sub>
+  <sub><b>1:1 Bilateral Original-vs-Revised PDF Workbench:</b> bit-for-bit reproducible Tectonic-compiled PDFs side by side with synchronized scrolling, Okabe-Ito overlays, inline red→green diffs, live v10.0 Rationale Ledger & Cryptographic Release Badge, and one-click Agent refinement prompts.</sub>
 </p>
 
 ---
 
-## What Changed in v9.0: From Sentence Polishing (Tier 3) to Proposition-Level 360° Reconstruction (Tier 4–5)
+## What Changed in v10.0: Anti-Goodhart First-Principles Architecture & Cryptographic Trust
 
-Our own strict blind post-mortem of v8.0 exposed why local prose polishing hits a Tier 3 ceiling: it can add local intuition while leaving inherited baseline defects (tabular-only placeholder figures, diagrammatic boundary bugs, dangling figure references, opaque appendix-tag walls, missing main-body proof transitions) and uncompensated word bloat untouched. **Paper Studio v9.0** closes every one of those gaps with five deterministic + LLM-led engineering layers (`paperstudio/v9/`):
+In our joint Codex (`Astra 6.3 Ultra`) + Antigravity (`Neon`) red-team audit of v9.0, we proved **13+ concrete exploits** (a 300-sentence repetition decoy beating real papers, a 1mm empty TikZ shim bypassing figure checks, synthetic server green badges without a real certificate, multi-file `\input` audit blindness, Gate 3 post-export hash-swap, and 214 regex-corrupted corpus operators). **Paper Studio v10.0** permanently eliminates every one of them and upgrades the system from heuristic checklists to first-principles scientific exposition:
 
-| Bottleneck in Surface/Local Editing | How **Paper Studio v9.0** Solves It |
+| Structural Failure in v9 / Surface Editing | How **Paper Studio v10.0** Fixes It Permanently |
 |---|---|
-| **Inherited Defects Hide Behind "0 Edit Regressions"** — dangling `Figure 4`/`Figure 5`, fake tabular figures, and 40+ opaque appendix tags survive untouched | **Layer 0 Whole-Manuscript Baseline Audit (`baseline_audit.py`)**: separates *incremental edit fidelity* from *whole-manuscript deliverability*. Explicitly blocks dangling `\ref`, hardcoded missing `Figure N`/`Table N` (while properly allowing qualified `Appendix~Figure~N`), layout hacks, and appendix-tag cliffs, and flags tabular-only fake figures. |
-| **Silent Epistemic Escalation & Unchecked Proof Transitions** — prose gets smoother while hypotheses silently turn into theorems or key proof steps remain unstated | **Layer 1 & 4 `ClaimGraph` & Epistemic Conservation (`claim_graph.py`)**: enforces acyclic dependency DAGs, tracks narrative debt-payoff latency, requires indispensable proof obligations in the main body, and strictly forbids escalating epistemic strength (`open_problem < definition < future_prediction < mechanistic_hypothesis < data_supported_inference < empirical_observation < proved_theorem`) or dropping assumptions/limitations. |
-| **Fake Text-Box Figures & Unverified Diagram Math** — decorative multi-box pipelines or slot-allocation bugs (`d=0` overflow) slip past prose-only checks | **Layer 3 Math-Driven Vector Visual Contracts (`visual_spec.py`)**: hard-rejects `DECORATIVE_PIPELINE_BOXES` (`0.0%` in 134 classics vs. `20.0%` in controls!), evaluates numerical boundary assertions (`d=0`, `d=s`, degenerate limits) via a strictly whitelisted, bounded AST interpreter (`safe_eval_math_assertion`), verifies TikZ structure, and compiles real vector PDFs via `pdflatex` or `tectonic`. |
-| **Local Bloat, Hype Adverbs & Cross-Section Repetition** — adding `+8.6%` prose, `Surprisingly/Remarkably`, title-duplicate questions, and 4× rate recaps | **Layer 2 & 5 Distributional Semantic Flow, Symbol Forensics & Subtraction Pass (`semantic_flow.py`)**: measures zero-LLM `Q1→Q4` primitive persistence and Escalation Ratio, runs LaTeX-aware symbol forensics (distinguishing ResNet/Attention mid-sentence `, however,` from sentence-initial `However,`), enforces the Parenthesis Deletion Test, catches evaluative adverbs and title-duplicate questions, and flags uncompensated bloat (`> +5%`). |
-| **Structural Routes Never Compete Under Hard Gates** — macro reordering stays a plan instead of a verified candidate | **Layer 2 Constrained Dual-Gate Structural Competition (`reconstruction.py`)**: ranks full structural candidates against `R0_original` under five mandatory gates (`incremental_fidelity`, `epistemic_conservation`, `reverse_verified`, `visual_boundary`, `within_page_limit`) plus paired 4-version ablation (`A_original`, `B_surface_only`, `C_structure_only`, `D_full_360_v9`). |
+| **Fake Green Badges & Split-Brain Pipelines** — server synthesized a fake certificate dict, and `export` allowed uncertified drafts silently | **Single-Source Cryptographic Trust (`service.assess_candidate` + `service.certify_release`)**: every revision is fingerprinted by a 7-part `candidate_hash` ($H_C$) with bit-for-bit reproducible `SOURCE_DATE_EPOCH` LaTeX/Tectonic builds. `export --export-kind verified` strictly refuses uncertified outputs; drafts are explicitly marked `UNVERIFIED DRAFT`. |
+| **Template Monopoly & Manufactured Drama** — forcing ResNet-style paradoxes or fake analogies onto incremental papers | **12 Scientifically Eligible Routes + 7-Test Default-Off Analogy Gate (`paperstudio/v10/eligibility.py`)**: selects the smallest scientifically licensed route (`Controlled Incremental Discovery` is first-class!) and rejects unsupported folklore (`"everyone assumed X"`) or decorative analogies that fail structural isomorphism. |
+| **Goodharting Lexical & Heuristic Evaluators** — 300-sentence repetition, cosmetic drama, and empty TikZ shims inflated proxy scores | **16-Decoy Evaluator Calibration Gate + 9-Dim Pure-LLM Cognitive Engine + Four-Gate Non-Scalar Selection (`paperstudio/v10/eval_engine.py`, `v9/reconstruction.py`)**: lexical/punctuation metrics carry **ZERO** weight in candidate selection. Blind evaluators MUST pass adversarial decoy calibration (negative decoy FPR $\le 15\%$, scientific regression recall $\ge 85\%$, A/A bias $\le 15\%$) before ranking candidates; `R0_original` or `inconclusive` can always win. |
+| **Opaque Mega-Section Edits ("Improved clarity.")** — reviewers couldn't inspect why each structural change happened or whether every node was accounted for | **Immutable Hash-Bound Operation-Level `RationaleLedger` (`paperstudio/editorial/rationale_ledger.py`)**: every substantive edit binds exact original/revised excerpts, SHA-256 hashes, source evidence refs, reader misconception, intervention mechanism, preserved scientific invariants, rejected alternatives, and falsifiable reader predictions. Generic boilerplate is hard-rejected. |
+| **Cross-Section Move Deadlocks & Multi-File Blindness** — moving Related Work swallowed trailing sections, and `\input{}` subfiles escaped auditing | **First-Class `MOVE_SECTION_SUBTREE` + Multi-File Expansion (`v8/compiler.py`, `v8/materialize.py`, `v9/baseline_audit.py`)**: moves entire section subtrees cleanly across 6 destination positions, expands `\input`/`\include` recursively across all audits, verifies assets/citations and rejects 1mm empty TikZ shims, and binds author-signed Tier 4–5 rewrites to exact node SHA-256 hashes (`EVIDENCE_CORRECTED`). |
+| **Corpus & Standard Data Drift** — 214 regex-corrupted operators (`"the the proposed method"`), 265 empty tags, and doc-vs-JSON stat mismatches | **Reproducible Zero-Drift Corpus Repair (`scripts/repair_v10_corpus_and_standard.py`)**: rebuilt all **612 anonymized operators** directly from the 134 primary Pass A + Pass B JSONs (`0` corruptions, `0` empty `bottleneck_tags`, `0` empty guards) and generated data-synchronized `docs/V9_THREE_LAYER_STANDARD*.md` and `docs/V10_FIRST_PRINCIPLES_STANDARD*.md`. |
 
 ---
 
-## 179-Paper Three-Layer Empirical Study (134 Classics vs. 45 Controls · 0 Missing)
+## 179-Paper Empirical Corpus (Data-Synchronized · Zero Transcription Drift)
 
-Packaged directly in `paperstudio/corpus/data/semantic_symbol_laws_v9.json` and exposed via `paperstudio standard --v9 --type <track>` and `GET /api/v9/laws`:
+Every statistic below is computed directly from `paperstudio/corpus/data/semantic_symbol_laws_v9.json` (**134 SHA-256 verified landmark PDFs** from 1948–2026 across 5 tracks vs. **45 ordinary arXiv controls**; **0 missing**). All quantitative bands are strictly **exploratory diagnostic priors**, NEVER scalar quality rewards:
 
-1. **Layer 1 — Deep Semantic Genome (179/179 Full-Prose Readers, all 6 ordinal scores $q < 10^{-10}$):**
-   - **Primitive Radiation** (`4.43` vs `2.69`, $\delta = +0.873$), **Intuition Before Formalism** (`4.32` vs `2.71`, $\delta = +0.840$), **Figure–Prose Complementarity** (`4.25` vs `2.78`, $\delta = +0.785$), **Prediction-Error Strength** (`4.14` vs `2.53`, $\delta = +0.779$), **Semantic Escalation Discipline** (`4.29` vs `2.91`, $\delta = +0.761$), **Epistemic Honesty Calibration** (`4.21` vs `3.04`, $\delta = +0.684$).
-   - **Zero Decorative Pipeline Boxes** (`0.0%` Classics vs `20.0%` Controls, $q < 10^{-4}$); **Single Unifying Primitive** (`85.8%` vs `46.7%` Multi-Module Pipelines, $q < 10^{-8}$); **Zero Incremental Gap-Fill Hooks** (`0.0%` vs `42.2%`, $q < 10^{-12}$); **Markov `PRIMITIVE_SWAP → INTUITION_BRIDGE / FIRST_PAYOFF`** (`89.6%`).
-2. **Layer 2 — Zero-LLM Distributional Semantic Flow (Track-Invariant Universal Laws):**
-   - **`Q1 → Q4` Core Primitive Persistence:** **`32.39%`** vs. **`27.72%`** ($\delta = +0.458$, $q < 10^{-4}$, **5-track Kruskal–Wallis $p_{\text{KW}} = 0.9976$**).
-   - **Escalation Ratio (Local Cohesion / Distant Redundancy):** **`1.440`** vs. **`1.369`** ($\delta = +0.269$, $q = 0.0345$).
-3. **Layer 3 — 42-Dimension Symbol & Rhythm Forensics (7 BH-FDR Universal Laws + 18 Kruskal–Wallis $q < 0.01$ Track Differentiators):**
-   - Lower sentence-initial `However,` (`0.49` vs `0.87`/1k, $\delta = -0.418$, $q = 0.0012$), higher semantic parenthetical asides `()` (`9.07` vs `5.63`/1k, $\delta = +0.359$, $q = 0.0068$), em-dashes `—` (`0.54` vs `0.18`/1k, $\delta = +0.300$, $q = 0.0328$), main-body `?` (`1` vs `0`, $\delta = +0.275$, $q = 0.0331$), explicit hypothesis voice ($\delta = +0.254$, $q = 0.0368$), ultra-short $\le 8$-word punch sentences ($\delta = +0.273$, $q = 0.0384$), and comma-free declarative sentences ($\delta = +0.272$, $q = 0.0384$).
-   - **18 features stratify the 5 tracks at $q < 0.01$** (e.g., Theory uses `31.03` formula `()`/1k and late Related Work; Architecture/Nature use `17.2–18.2` hyphenated compounds/1k and `0` median questions; LLM/RL Empirical uses `2.5` median questions).
+1. **Layer 1 — Deep Semantic Genome (134 Classics vs. 45 Controls, all 6 dimensions BH $q < 10^{-4}$):**
+   - **Primitive Radiation:** **`4.679`** vs. `2.956` ($\delta = +0.824$) · **Prediction-Error Strength:** **`4.381`** vs. `2.089` ($\delta = +0.875$) · **Intuition Before Formalism:** **`4.507`** vs. `3.022` ($\delta = +0.791$) · **Figure–Prose Complementarity:** **`4.388`** vs. `2.622` ($\delta = +0.743$) · **Semantic Escalation:** **`4.291`** vs. `2.822` ($\delta = +0.722$) · **Epistemic Honesty Calibration:** **`4.284`** vs. `3.467` ($\delta = +0.477$).
+   - **Anti-Template Reality:** The 134 classics span **98 distinct introduction move sequences** (top sequence appears only 9/134 times) and **60 distinct `hook × topology × figure-role` combinations**; **26/134** classics have no early figure at all; **3.0%** (`4/134`) use legitimate controlled incremental hooks; **0.0%** use decorative pipeline boxes (vs. **20.0%** in controls); **78.4%** (`98/125`) of transitions out of `PRIMITIVE_SWAP` move immediately to `INTUITION_BRIDGE` (43) or `FIRST_PAYOFF` (55).
+2. **Layer 2 — Exploratory Distributional Flow Diagnostics (0 Weight in Selection):**
+   - `Q1 → Q4` Lexical Primitive Persistence: **`32.39%`** vs. `27.72%` ($\delta = +0.458$) · Escalation Ratio: **`1.4395`** overall (**`1.3945`** median in `llm_rl_empirical`) vs. `1.369` ($\delta = +0.269$).
+3. **Layer 3 — 42-Dimension Symbol & Rhythm Stratification:**
+   - **13 features** differentiate the 5 research tracks at Kruskal–Wallis BH $q < 0.01$ (**18 features** at $q < 0.05$).
+   - **Page-1 `?` Count Does NOT Measure Curiosity:** `questions_page1` median is **`0.0`** in classics vs. **`0.0`** in controls ($\delta = 0.013$, $q = 0.9259$). Curiosity is measured by **reader-generated questions on manuscript prefixes**, never author question marks.
 
 ---
 
-## Real End-to-End Validation: 3-Way Dual-Model Air-Gapped Blind Evaluation
+## Real End-to-End Validation: Calibrated Dual-Harness Blind Evaluation (`ORIG` vs. `v9.1` vs. `v10.0`)
 
-### 1. v9.0 360° Five-Surgery Reconstruction on a 45-Page ICML Theory Submission (*Synchronization in Top-Quantile Arm Identification*)
+We ran the complete **Paper Studio v10.0** pipeline (`open` → `freeze_baseline` → `register_scientific_reference` → real `validate_project` + cryptographic `acknowledge_proposal` → `RationaleLedger` → live Tectonic PDF + live standalone TikZ `MathVisualSpec` compilation → `ClaimGraph` conservation → 16-decoy calibration → air-gapped dual-harness blind evaluation → cryptographic `ReleaseCertificate` → `export --export-kind verified --compile`) on a real unseen 45-page ICML theory submission (*The Sample Cost of Synchronization in Top-Quantile Arm Identification*):
 
-We ran a **full Tier 4–5 five-surgery reconstruction** on a real unseen 45-page ICML theory paper:
-- **Deterministic Layer 0–5 Transformation:** `deliverable_clean: False (2 BLOCK, 1 WARN) → True (0 BLOCK, 0 WARN)`; tabular-only fake figures `3 → 0` (replaced with 2 compiled, visually verified vector TikZ diagrams: Page-1 2-panel Decision Tree + 5-Partition Impossibility Chart, and §4 Unified Commitment/Cancellation Timeline + Menu-Exponent Derivation fixing the original Fig. 2 `d=0` slot-overflow bug!); opaque main-body appendix tags `40 → 5`; added §3.2 4-Stage Algorithm Table 2, promoted formal `Proposition 1` (deadline-cancellation ablation), closed both main-body proof gaps (`t > l* ⇒ n_{t-1} ≤ n_{l*} ≤ z` and `Z_i = min(P_i/H_0, z_{i+1}) ⇒ z_{i+1+r} ≥ 4^r z`), and kept net length strictly flat (`+0.23%` vs. v8.0's `+8.57%` bloat; `0.0` evaluative adverbs).
-- **Honest Two-Round Adversarial Verification:** In Round 1, blind Codex (Astra 6.3 Ultra) caught localized rewrite precision slips (e.g., `"separate minima each have order s"` vs. `"maximum of separate minima"`, `D_J = J^{1-d/s}` vs. `D_J ≥ J^{1-d/s}`, and distinguishing `s - w_i` full-rate slots from `s - max(0, t_i - d)` unpaid post-`t_i` slots). Fixing all 12 localized catches yielded a **100% unanimous 4/4 sweep** in Round 2 across **4 physically air-gapped, position-swapped evaluators** (2 fresh Codex Astra 6.3 Ultra + 2 fresh Antigravity Neon; zero metadata leakage, `0%` position bias):
+- **Cryptographic Release Provenance:** Single bit-for-bit `candidate_hash` (`5d08571d77095e84...`) verified identically across materialization, 6-transaction `RationaleLedger` (`100%` changed-node coverage), `ClaimGraph` conservation (`PASS`), live standalone TikZ compilation of both Figure 1 and Figure 2 (`compiled`), Gate 3 per-edit consensus (`6/6` verified, `0` factual fails, mean `9.4/10`), `assess --compile-pdf` (`verified_eligible=True`, `0 BLOCK`), `v9-audit` (`deliverable_clean=True`, `0 BLOCK`, net word delta **`+4.93%`**, `0.0` evaluative adverbs), and `export --export-kind verified --compile` (`VERIFIED RELEASE`).
+- **16-Decoy Evaluator Calibration Gate (Blind Codex Astra 6.3 Ultra):** Negative decoy false-preference rate **`0.0%` (`0/9`)**, scientific-regression veto recall **`100.0%` (`4/4`)**, A/A control position bias **`0.0%` (`0/2`)**, positive clarity control **`100.0%` (`1/1`)** → **`calibration_passed = True`**.
+- **Two-Round Air-Gapped Dual-Harness Blind Evaluation (Swapped Orders · Zero Leakage · 0% Position Bias):** In Round 1 (`4/4` unanimous sweep `v10.0 > v9.1 > ORIG`), strict blind Codex caught 6 subtle mathematical phrasing imprecisions in our newly added intuition bridges (and vetoed `v9.1` for dropping `ORIG L335` and overclaiming causal attribution in §5). Fixing all 6 phrasing details yielded a **clean 2/2 Round-2 sweep (`6/6` cumulative across R1 + R2) with ZERO factual vetoes on `v10.0`**:
 
-| 3-Way Blind Metric (4 Air-Gapped Evaluators · Swapped Orders · Zero Leakage) | Original | v8.0 (Local Polish) | **v9.1 360° (5 Surgeries)** | Δ vs. Original |
-|---|---:|---:|---:|---:|
-| **Ranked #1 Overall (Codex ×2 + Antigravity ×2)** | 0 / 4 | 0 / 4 | **4 / 4 (100% Sweep)** | **Unanimous** |
-| **Whole-Manuscript Factual Veto** | 0 / 4 | 0 / 4 | **0 / 4 (Clean)** | — |
-| **5 Closed-Book Comprehension Tasks (`PASS` Rate)** | `4 / 20` (`20%`) | `4 / 20` (`20%`) | **`20 / 20` (`100% PASS`)** | **`+80 pp`** |
-| **5 Closed-Book Comprehension Mean (0–10)** | `4.73` | `5.04` | **`9.14`** *(Codex `9.05`, AGY `9.22`)* | **`+4.41`** |
-| **ICML Overall Rating (1–10)** | `5.13` | `4.90` | **`7.40`** *(Codex `6.35`, AGY `8.45`)* | **`+2.27`** |
-| **Refactoring Tier (1–5)** | `2.65` | `2.60` | **`4.35`** *(Codex `4.15`, AGY `4.55`)* | **`+1.70`** |
-| **Scientific Fidelity & Proof Checkability (0–10)** | `5.15` | `5.23` | **`7.95`** | **`+2.80`** |
-| **Curiosity Pull & Momentum (0–10)** | `5.23` | `5.45` | **`8.73`** | **`+3.50`** |
-| **Memorability & Unifying Primitive (0–10)** | `5.28` | `5.38` | **`8.90`** | **`+3.62`** |
-| **Visual & Structural Clarity (0–10)** | `3.78` | `3.35` | **`8.55`** | **`+4.77`** |
-| **Author Voice Restraint (0–10)** | `8.05` | `4.88` *(regressed)* | **`8.30`** *(beats Orig!)* | **`+0.25`** *(+3.42 vs v8)* |
+| Air-Gapped Blind Metric (Round 2 · Swapped Orders · Zero Leakage) | Original (`ORIG`) | Prior `v9.1 360°` | **Paper Studio `v10.0`** | Δ vs. Original | Δ vs. `v9.1` |
+|---|---:|---:|---:|---:|---:|
+| **Ranked #1 Overall (Codex R2 + Antigravity R2)** | 0 / 2 | 0 / 2 | **2 / 2 (6/6 across R1+R2)** | **Unanimous** | **Unanimous** |
+| **Factual Veto** | 0 / 2 | 1 / 2 *(Codex veto)* | **0 / 2 (Zero Veto)** | Clean | **Fixed veto** |
+| **Formula Inevitability (`0–10`)** | `6.65` *(7.5 / 5.8)* | `8.20` *(8.6 / 7.8)* | **`9.45`** *(Codex `9.4`, AGY `9.5`)* | **`+2.80`** | **`+1.25`** |
+| **5 Closed-Book Tasks (`PASS` Rate)** | `7 / 10` (`70%`) | `9 / 10` (`90%`) | **`10 / 10` (`100% PASS`)** | **`+30 pp`** | **`+10 pp`** |
+| **5 Closed-Book Tasks Mean (`0–10`)** | `7.06` *(8.00 / 6.12)* | `8.42` *(8.54 / 8.30)* | **`9.79`** *(Codex `9.76`, AGY `9.82`)* | **`+2.73`** | **`+1.37`** |
+| **ICML Overall Rating (`1–10`)** | `6.70` *(7.0 / 6.4)* | `7.20` *(6.5 / 7.9)* | **`8.60`** *(Codex `8.0`, AGY `9.2`)* | **`+1.90`** | **`+1.40`** |
+| **v10 Four-Gate Net Cognitive Index (`0–4`)** | `2.8345` | — | **`3.8252`** *(Promoted)* | **`+0.9907`** | — |
 
-> **Honest Disclosure:** All automated blind evaluations are `model_simulation` (not human peer review or 48–72h human delayed-recall trials, which are supported separately via `paperstudio blind probe`). Because standalone main-body `.tex` trials intentionally omit the external appendix proofs, Codex conservatively caps standalone ICML overall ratings around `6.3–6.4` without full appendix certification while awarding `9.05/10` (`10/10 PASS`) on all five main-body comprehension & verification tasks.
-
-### 2. Prior Unseen Multi-Domain Validation (`arXiv:2603.20987`, `2510.21945`, `2410.11842`, `2507.23428`)
-
-Previously verified end-to-end across 4 unseen arXiv manuscripts spanning Theory, Diffusion Transformer Interpretability, Architecture, and AI4Science (`4/4` sweep on `U4 arXiv:2603.20987` with `0%` position bias, `+3.50` Curiosity, `+4.25` Boundary Honesty; `29 Rev / 6 Tie / 1 Orig` across 36 prior cross-domain trials).
+> **Honest Epistemic Disclosure:** All automated blind evaluations above are **`model_simulation`** on standalone main-body `.tex` manuscripts (explicitly distinguished from real human peer review and 24–72h human delayed-recall trials, which require verified enrollment & timestamped recall via `paperstudio blind probe`).
 
 ---
 
@@ -105,38 +92,39 @@ Previously verified end-to-end across 4 unseen arXiv manuscripts spanning Theory
 git clone https://github.com/xiemonb666/The-Best-Paper.git
 cd The-Best-Paper
 
-# Base installation (CLI + Bilingual Web Studio + v9.0 5-Layer Engine + Lossless Patcher)
+# Base installation (CLI + Bilingual Web Studio + v10.0 Engine + Lossless Patcher)
 pip install .
 
 # Optional: enable 1:1 PDF visual overlay rendering & PyMuPDF layout metrics (AGPL-3.0 extra)
 pip install ".[pdf]"
 
-# Check Python, PyMuPDF, LaTeX compiler (tectonic/pdflatex), v9.0 179-paper laws & frontend bundle
+# Check Python, PyMuPDF, LaTeX compiler (tectonic/pdflatex), v10 assets & frontend bundle
 paperstudio doctor
 
-# Print the v9.0 179-paper Three-Layer Scientific Writing Constitution for your track
-paperstudio standard --v9 --type theory
+# Print the v10.0 First-Principles Constitution & synchronized 179-paper track diagnostics
+paperstudio standard --v10 --type theory
 
-# Run Layer 0 Deliverability + Layer 2/5 Semantic Flow & Subtraction Audit on any .paperproject
+# Open a paper, inspect baseline defects, generate 16 calibration decoys, assess & launch Web Studio
 paperstudio open examples/mini_residual_study/main.tex --project ./mini.paperproject
 paperstudio v9-audit ./mini.paperproject --track architecture_mechanism
+paperstudio v10-decoys ./mini.paperproject --out ./decoys
+paperstudio assess ./mini.paperproject --json
 paperstudio studio ./mini.paperproject
 ```
 
 ---
 
-## Project Layout & Engineering Verification
+## Engineering Architecture & Verification
 
-- **`paperstudio/v9/` (New in v9.0):**
-  - `baseline_audit.py` — Layer 0 Whole-Manuscript Deliverability & inherited defect auditor.
-  - `claim_graph.py` — Layer 1 & 4 Proposition DAG, Proof Obligations, Debt-Payoff Latency & Epistemic Conservation.
-  - `visual_spec.py` — Layer 3 Math-Driven Vector Visual Contracts, whitelisted bounded AST `safe_eval_math_assertion`, decorative pipeline veto & TikZ (`pdflatex`/`tectonic`) compiler.
-  - `reconstruction.py` — Layer 2 Dual-Gate Constrained Candidate Ranking (`R0_original` always eligible) & Paired 4-Version Ablation scorer.
-  - `semantic_flow.py` — Layer 2 & 5 Zero-LLM Distributional Semantic Flow, LaTeX-Aware 42-Dim Symbol Forensics, Parenthesis Deletion Test & Subtraction Pass.
-- **`paperstudio/v8/`, `corpus/`, `ingest/`, `guard/`, `citation/`, `patch/`, `storage/`, `editorial/`, `eval/`, `server/`, `cli.py` (32 commands):** Reversible structural AST compiler, P1 materialized re-ingestion & 7-part fingerprint $H_C$, packaged `semantic_symbol_laws_v9.json` (179-paper 3-layer laws) + `deep_craft_dossiers_v8.json` (134 classics) + `transferable_operators_v8.json` (612 anonymized operators), CrossRef/OpenAlex/arXiv citation verifier, SQLite WAL undo/redo, and FastAPI `/api/v9/laws` + `/api/projects/{id}/v9-audit`.
-- **Bilingual Web Studio (`frontend/`):** React + TypeScript + locally bundled KaTeX/Inter/JetBrains Mono (zero CDN calls), EN/中文 switcher, Paper/Warm/Dark themes, new **`V9SemanticAuditPanel`** (Layer 0 Deliverability before/after + Layer 2 Flow + Layer 5 Subtraction & Voice), `V8TournamentPanel`, 1:1 synchronized Dual-PDF canvas, and Blind Lab Dashboard.
-- **Verification:** **`1,159`** backend pytest (including **89 v9.0 unit/API/CLI/live-TikZ tests** + **14 v8.0 counterfactual tests**) + **`18`** frontend Vitest (**`1,177` total passing, 0 failed**), `ruff check` 0 warnings, `paperstudio package-skill` verified (`dist/paper-studio-skill-v9.0.0.zip`), and live `1440×900` EN/中文 browser QA passing with 0 console errors and 0 HTTP 4xx/5xx responses.
+- **`paperstudio/v10/` (New in v10.0):**
+  - `eligibility.py` — 12 Scientifically Eligible Exposition Routes, 6-step anti-folklore eligibility gate, and 7-test default-off analogy gate.
+  - `eval_engine.py` — Sealed `FrozenScientificReference`, 16 adversarial decoy families, `calibrate_evaluator` Gate 2 blocker, 9-dim cognitive packet builder, and single-transaction counterfactual attribution ($\Delta_i$, $I_{ij}$).
+  - `orchestrator.py` — Revision-bound `ReconstructionOrchestrator` coordinating frozen baselines, candidate materialization, `RationaleLedger` verification, `EvaluationSuite`, Four-Gate selection, and cryptographic `ReleaseCertificate` handoff.
+- **`paperstudio/editorial/rationale_ledger.py` (New in v10.0):** Immutable hash-bound operation-level editorial rationale ledger and coverage verifier.
+- **`paperstudio/v9/`, `v8/`, `guard/`, `patch/`, `storage/`, `corpus/`, `eval/`, `server/`, `cli.py`:** Provenance-aware scientific guards, first-class `MOVE_SECTION_SUBTREE`, bit-for-bit reproducible `SOURCE_DATE_EPOCH` LaTeX compilation, multi-file `\input` auditing, repaired 612-operator corpus (`0` corruptions), SQLite WAL decision-event rationale audit trail, and FastAPI `/api/v10/{standard,assessment,certify,ledger}` endpoints.
+- **Bilingual Web Studio v10 (`frontend/`):** React + TypeScript + locally bundled KaTeX/Inter/JetBrains Mono (zero CDN calls), EN/中文 switcher, Paper/Warm/Dark themes, new **`V10RationaleLedgerPanel`** (cryptographic Verified Release vs. Unverified Draft status, 16-decoy Calibration metrics, expandable atomic edit rationales with preserved invariants & falsifiable predictions), updated `V9SemanticAuditPanel` (explicit `Exploratory Diagnostic` framing), and 1:1 synchronized Dual-PDF canvas.
+- **Verification:** **`1,334`** backend pytest (including **180+ dedicated v10.0 P0/P1 trust, anti-Goodhart, corpus, server, CLI, orchestrator, and quickstart tests**) + **`22`** frontend Vitest (**`1,356` total passing, 0 failed**), `ruff check paperstudio tests scripts` **0 warnings**, clean wheel installation verified, and live Web Studio v10 browser QA verified in EN & 中文 with 0 console/HTTP errors.
 
 ## License
 
-MIT License — see [LICENSE](./LICENSE). Third-party scholarly papers in the 179-paper empirical benchmark are cited by metadata/URL/SHA-256 only; zero copyrighted PDFs are redistributed. Optional PyMuPDF rendering (`pip install ".[pdf]"`) is a separate AGPL-3.0 dependency installed only when opted in.
+MIT License — see [LICENSE](./LICENSE). Third-party scholarly papers in the 179-paper empirical corpus are cited by metadata/URL/SHA-256 only; zero copyrighted PDFs are redistributed. Optional PyMuPDF rendering (`pip install ".[pdf]"`) is a separate AGPL-3.0 dependency installed only when opted in.

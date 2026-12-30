@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import re
 import sqlite3
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
 from typing import Callable, Iterator
 from uuid import uuid4
@@ -87,6 +88,38 @@ BEGIN SELECT RAISE(ABORT, 'Decision history is append-only'); END;
 """
 
 
+_EVENT_COLUMNS = {
+    "rationale": "TEXT NOT NULL DEFAULT ''",
+    "actor": "TEXT NOT NULL DEFAULT 'author'",
+    "candidate_hash": "TEXT NOT NULL DEFAULT ''",
+    "proposal_ids": "TEXT NOT NULL DEFAULT '[]'",
+}
+_TRANSIENT_FIELDS = {"can_undo", "can_redo", "project_revision_id", "evidence_pointers"}
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Run under the writer lock. Old databases remain readable before the first write."""
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(decision_events)")}
+    for name, definition in _EVENT_COLUMNS.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE decision_events ADD COLUMN {name} {definition}")
+    db.execute("""CREATE TABLE IF NOT EXISTS revision_evidence (
+        revision_id TEXT NOT NULL REFERENCES revisions(id),
+        artifact_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY (revision_id, artifact_path)
+    )""")
+
+
+def _validate_pointer(path: str, digest: str) -> None:
+    key = PurePosixPath(path)
+    if (not key.parts or key.is_absolute() or ".." in key.parts or key.as_posix() != path
+            or "\\" in path or ":" in path or "\x00" in path):
+        raise ValueError("Expected a relative evidence artifact path")
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Invalid evidence SHA-256 digest")
+
+
 class ProjectStore:
     def __init__(self, project_dir: str | Path):
         self.project_dir = Path(project_dir).resolve()
@@ -111,6 +144,8 @@ class ProjectStore:
             else:
                 # Acquire the writer lock before observing and checking the version.
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            if create or write:
+                _migrate(db)
             yield db
 
     def _object_path(self, digest: str) -> Path:
@@ -214,7 +249,7 @@ class ProjectStore:
                     (position, source.id, source.sha256, source.model_dump_json()),
                 )
             # Initial and pre-v7 revisions keep source metadata in source_files.
-            payload = state.model_dump_json(exclude={"can_undo", "can_redo", "files"})
+            payload = state.model_dump_json(exclude=_TRANSIENT_FIELDS | {"files"})
             self._append_revision(db, payload, 0)
             project = state.project
             db.execute(
@@ -241,7 +276,7 @@ class ProjectStore:
 
     def _load(self, db: sqlite3.Connection) -> ProjectState:
         row = db.execute(
-            """SELECT p.*, r.state_json, EXISTS(
+            """SELECT p.*, t.revision_id, r.state_json, EXISTS(
                    SELECT 1 FROM timeline WHERE depth > p.depth
                ) AS can_redo
                FROM project p JOIN timeline t ON t.depth = p.depth
@@ -255,6 +290,15 @@ class ProjectStore:
         state.project.project_dir = str(self.project_dir)
         state.project.version = row["version"]
         state.project.updated_at = datetime.fromisoformat(row["updated_at"])
+        state.project_revision_id = row["revision_id"]
+        state.evidence_pointers = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revision_evidence'").fetchone():
+            for path, digest in db.execute(
+                "SELECT artifact_path, sha256 FROM revision_evidence WHERE revision_id = ?",
+                (state.project_revision_id,),
+            ):
+                _validate_pointer(path, digest)
+                state.evidence_pointers[path] = digest
         state.can_undo = row["depth"] > 0
         state.can_redo = bool(row["can_redo"])
         return state
@@ -263,11 +307,45 @@ class ProjectStore:
         with self._transaction() as db:
             return self._load(db)
 
-    def save(
-        self, state: ProjectState, *, action: str, expected_version: int, proposal_id: str | None = None,
+    def bind_evidence(
+        self, *, project_revision_id: str, pointers: dict[str, str], expected_version: int,
         before_commit: Callable[[ProjectState], None] | None = None,
     ) -> ProjectState:
-        return self._change(action, expected_version, state, proposal_id, before_commit=before_commit)
+        """Attach content-addressed artifacts to the current revision without creating an edit."""
+        # Verify immutable objects outside the SQLite writer lock. The revision
+        # and optimistic version are checked under that lock after verification.
+        pointers = pointers.copy()
+        for path, digest in pointers.items():
+            _validate_pointer(path, digest)
+        for digest in set(pointers.values()):
+            self.read_object(digest)
+        with self._transaction(write=True) as db:
+            state = self._load(db)
+            if state.project.version != expected_version:
+                raise VersionConflict(expected_version, state.project.version)
+            if state.project_revision_id != project_revision_id:
+                raise ValueError("Evidence belongs to a different project revision")
+            for path, digest in pointers.items():
+                db.execute(
+                    """INSERT INTO revision_evidence (revision_id, artifact_path, sha256)
+                       VALUES (?, ?, ?) ON CONFLICT(revision_id, artifact_path)
+                       DO UPDATE SET sha256 = excluded.sha256""",
+                    (project_revision_id, path, digest),
+                )
+                state.evidence_pointers[path] = digest
+            if before_commit is not None:
+                before_commit(state)
+            return state
+
+    def save(
+        self, state: ProjectState, *, action: str, expected_version: int, proposal_id: str | None = None,
+        rationale: str = "", actor: str = "author", candidate_hash: str = "", proposal_ids: list[str] | None = None,
+        before_commit: Callable[[ProjectState], None] | None = None,
+    ) -> ProjectState:
+        return self._change(
+            action, expected_version, state, proposal_id, rationale=rationale, actor=actor,
+            candidate_hash=candidate_hash, proposal_ids=proposal_ids, before_commit=before_commit,
+        )
 
     def sync_sources(
         self, state: ProjectState, objects: dict[str, bytes], *, expected_version: int
@@ -292,6 +370,10 @@ class ProjectStore:
         state: ProjectState | None = None,
         proposal_id: str | None = None,
         *,
+        rationale: str = "",
+        actor: str = "author",
+        candidate_hash: str = "",
+        proposal_ids: list[str] | None = None,
         objects: dict[str, bytes] | None = None,
         before_commit: Callable[[ProjectState], None] | None = None,
     ) -> ProjectState:
@@ -329,7 +411,7 @@ class ProjectStore:
                     "version": version, "updated_at": now, "project_dir": str(self.project_dir),
                 })
                 payload = state.model_copy(update={"project": project}).model_dump_json(
-                    exclude={"can_undo", "can_redo"}
+                    exclude=_TRANSIENT_FIELDS
                 )
                 # Validate potentially mutated nested models once, keeping a
                 # detached snapshot instead of fetching the same JSON again.
@@ -346,6 +428,10 @@ class ProjectStore:
                 project_id=head["id"],
                 action=action,
                 proposal_id=proposal_id,
+                proposal_ids=proposal_ids if proposal_ids is not None else ([proposal_id] if proposal_id else []),
+                actor=actor,
+                rationale=rationale,
+                candidate_hash=candidate_hash,
                 version=version,
                 before_revision_id=head["revision_id"],
                 after_revision_id=target[0],
@@ -357,13 +443,16 @@ class ProjectStore:
             )
             db.execute(
                 """INSERT INTO decision_events
-                   (version, id, project_id, action, proposal_id, before_revision_id, after_revision_id, created_at)
+                   (version, id, project_id, action, proposal_id, before_revision_id, after_revision_id,
+                    created_at, rationale, actor, candidate_hash, proposal_ids)
                    VALUES (:version, :id, :project_id, :action, :proposal_id, :before_revision_id,
-                           :after_revision_id, :created_at)""",
-                event.model_dump(mode="json"),
+                           :after_revision_id, :created_at, :rationale, :actor, :candidate_hash, :proposal_ids)""",
+                {**event.model_dump(mode="json"), "proposal_ids": json.dumps(event.proposal_ids)},
             )
             if state is None:
                 saved = self._load(db)
+            else:
+                saved.project_revision_id = target[0]
             if before_commit is not None:
                 before_commit(saved)
             return saved
@@ -371,4 +460,9 @@ class ProjectStore:
     def history(self) -> list[DecisionEvent]:
         with self._transaction() as db:
             rows = db.execute("SELECT * FROM decision_events ORDER BY version")
-            return [DecisionEvent.model_validate(dict(row)) for row in rows]
+            events = []
+            for row in rows:
+                data = dict(row)
+                data["proposal_ids"] = json.loads(data.get("proposal_ids", "[]"))
+                events.append(DecisionEvent.model_validate(data))
+            return events

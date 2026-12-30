@@ -35,6 +35,7 @@ export interface Anchor {
   right_context: string;
   pdf_page: number | null;
   pdf_rects: number[][];
+  pdf_page_rects?: Record<string, number[][]>;
   pdf_match_confidence?: 'exact' | 'sentence_span' | 'approximate' | 'unmatched' | null;
 }
 
@@ -56,6 +57,10 @@ export interface PatchOp {
   anchor: Anchor;
   new_text: string;
   target_anchor: Anchor | null;
+  op_id?: string;
+  rationale_id?: string;
+  claim_ids?: string[];
+  role?: string;
 }
 
 export interface ValidationCheck {
@@ -118,6 +123,7 @@ export interface Proposal {
   author_signoff?: AuthorSignOff | null;
   after_pdf_page?: number | null;
   after_pdf_rects?: number[][];
+  after_pdf_page_rects?: Record<string, number[][]>;
   after_pdf_match_confidence?: 'exact' | 'sentence_span' | 'approximate' | 'unmatched' | null;
   reader_expectation_before: string;
   reader_expectation_gap: string;
@@ -827,6 +833,7 @@ export interface AlignmentEdge {
   original_pdf_page?: number | null;
   revised_pdf_page?: number | null;
   localization_confidence: string;
+  provenance_kind?: 'compiled' | 'inferred_fallback';
 }
 
 export interface TournamentRouteItem {
@@ -875,6 +882,87 @@ export interface ReleaseCertificate {
   blind_eval_run_id?: string | null;
   issued_at?: string;
   invalidated_reason?: string | null;
+  synthetic_unverified?: boolean;
+  missing_evidence?: string[];
+}
+
+export interface V10CandidateAssessment {
+  candidate_hash: string;
+  project_revision_id?: string;
+  mode: 'preview' | 'accepted';
+  materialization_status: string;
+  guard_status: CheckStatus;
+  baseline_clean: boolean;
+  claim_audit_certified: boolean;
+  coherence_verdict?: string;
+  compilation_status?: string;
+  draft_eligible: boolean;
+  verified_eligible: boolean;
+  blocking_reasons: Array<{ code: string; message: string; proposal_id?: string | null }>;
+  missing_evidence: Array<{ code: string; message: string }>;
+}
+
+export interface V10AtomicRationaleRecord {
+  edit_id: string;
+  transaction_id: string;
+  candidate_hash: string;
+  category: string;
+  source_node_ids: string[];
+  revised_node_ids: string[];
+  claim_ids: string[];
+  original_excerpt: string;
+  revised_excerpt: string;
+  original_claim_disposition: string;
+  rationale: {
+    observed_problem: string;
+    source_evidence?: Array<{ ref_kind: string; ref_id: string; page_or_section?: string; quote?: string }>;
+    reader_knowledge_before?: string;
+    likely_misinterpretation?: string;
+    intervention: string;
+    mechanism_of_improvement: string;
+    expected_reader_knowledge_after?: string;
+    upstream_dependencies?: string[];
+    downstream_obligations?: string[];
+    scientific_invariants: string[];
+    alternative_considered?: string;
+    reason_for_rejecting_alternative?: string;
+    cost_and_risk?: string;
+    falsifiable_reader_prediction?: string;
+    verification_status: string;
+    counterfactual_delta?: number | null;
+  };
+}
+
+export interface V10EditorialTransaction {
+  transaction_id: string;
+  title: string;
+  route_id?: string;
+  candidate_hash: string;
+  global_intent: string;
+  atomic_edits: V10AtomicRationaleRecord[];
+  global_consistency_obligations?: string[];
+  author_decision: string;
+  author_decision_reason?: string;
+}
+
+export interface V10RationaleLedger {
+  schema_version: string;
+  project_id: string;
+  revision_id: string;
+  candidate_hash: string;
+  transactions: V10EditorialTransaction[];
+}
+
+export interface V10EvaluatorCalibration {
+  evaluator_id: string;
+  model_families: string[];
+  total_trials: number;
+  negative_decoy_false_preference_rate: number;
+  scientific_regression_recall: number;
+  positive_control_pass_rate?: number | null;
+  aa_position_bias_rate: number;
+  calibration_passed: boolean;
+  failure_reasons: string[];
 }
 
 export interface FullProjectPayload {
@@ -899,6 +987,9 @@ export interface FullProjectPayload {
   } | null;
   v8_alignment_edges?: AlignmentEdge[];
   v8_release_certificate?: ReleaseCertificate | null;
+  v10_assessment?: V10CandidateAssessment | null;
+  v10_rationale_ledger?: V10RationaleLedger | null;
+  v10_calibration?: V10EvaluatorCalibration | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {
     before: PdfPageRender[];
@@ -912,6 +1003,7 @@ export interface FullProjectPayload {
 
 export interface V9BaselineDefect {
   defect_id: string;
+  stable_key?: string;
   code: string;
   severity: 'BLOCK' | 'WARN' | 'INFO';
   category: string;
@@ -933,16 +1025,25 @@ export interface V9BaselineAudit {
   dangling_latex_refs: string[];
   hardcoded_missing_figures: number[];
   hardcoded_missing_tables: number[];
+  missing_graphic_assets?: string[];
+  unresolved_citations?: string[];
+  coverage_status?: 'complete' | 'partial_missing_includes' | 'entrypoint_only';
+  included_files?: string[];
+  missing_included_files?: string[];
   defects: V9BaselineDefect[];
 }
 
 export interface V9SemanticFlowAudit {
   schema_version: string;
+  measurement_role?: 'exploratory_diagnostic';
+  validity_status?: 'valid' | 'insufficient_evidence' | 'unsupported_language' | 'low_entropy_repetition';
   track: string;
   net_word_delta_pct: number | null;
   flow: {
     word_count: number;
     paragraph_count: number;
+    distant_pair_count?: number;
+    unique_sentence_ratio?: number;
     q1_to_q4_primitive_persistence_pct: number;
     escalation_ratio: number;
     para_local_cohesion: number;
@@ -955,6 +1056,7 @@ export interface V9SemanticFlowAudit {
     word_count: number;
     sentence_count: number;
     sent_init_however_1k: number;
+    sent_init_pivot_family_1k?: number;
     mid_sent_however_1k: number;
     mid_to_total_however_pct: number | null;
     semantic_parens_1k: number;
@@ -980,6 +1082,8 @@ export interface V9SemanticFlowAudit {
     classic_p50?: number;
     track_classic_p50?: number;
     control_p50: number;
+    advisory_only?: boolean;
+    not_a_quality_score?: boolean;
     status: string;
   }>;
 }
@@ -990,6 +1094,7 @@ export interface V9AuditResponse {
   mode: string;
   track: string;
   candidate_hash: string;
+  materialization_error?: string | null;
   baseline_before: V9BaselineAudit;
   baseline_after: V9BaselineAudit;
   semantic_flow_before: V9SemanticFlowAudit;

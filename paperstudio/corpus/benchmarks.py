@@ -1117,38 +1117,33 @@ def get_v9_three_layer_standard(paper_type: str = "overall") -> dict[str, Any]:
 
 
 def format_v9_three_layer_prompt_en(paper_type: str = "overall") -> str:
-    """Concise English-first v9.0 3-Layer Proposition-Level Constitution for LLM prompts."""
+    """Concise English-first 179-paper 3-Layer Exploratory Diagnostic Reference (reconciled with JSON!)."""
     std = get_v9_three_layer_standard(paper_type)
     trk = std["track"]
     lines = [
-        f"=== PAPER STUDIO v9.0 · 179-PAPER THREE-LAYER SCIENTIFIC WRITING CONSTITUTION (track={trk}) ===",
+        f"=== PAPER STUDIO · 179-PAPER THREE-LAYER SCIENTIFIC WRITING REFERENCE (track={trk}) ===",
         "Empirical basis: 134 primary-source classics vs 45 ordinary arXiv controls (0 missing).",
-        "Core Principle: Elevate the editing unit from a sentence to a PROPOSITION & ITS DEPENDENCY GRAPH.",
+        "EPISTEMIC RULE: Treat all corpus distributions as EXPLORATORY DIAGNOSTICS, never hard quotas or templates.",
+        "Corpus Diversity Fact: 134 classics span 98 distinct exact intro move sequences (max frequency 9/134) and",
+        "60 distinct hook x topology x figure-role combinations; only 5/134 combine PARADOX_CONTRADICTION + PARADOX_PROOF Fig 1.",
         "",
-        "LAYER 1 — DEEP SEMANTIC GENOME LAWS (Cliff's delta +0.48 to +0.88, q_FDR < 1e-6):",
-        "  1. Reject INCREMENTAL_GAP_FILL (53.3% controls vs 3.0% classics): anchor Page 1 in a verified",
-        "     UNIFYING_REDUCTION, GRAND_BOTTLENECK_BREAKTHROUGH, BARRIER_BREAK, DETECTIVE_ANOMALY, or PARADOX.",
-        "  2. Compress into a SINGLE_STAR_PRIMITIVE (70.9%) or DUAL_TENSION_AXIS (14.9%), not a",
-        "     MULTI_MODULE_PIPELINE (35.6% controls vs 8.2% classics; 0% in Theory classics).",
-        "  3. Close the Introduction Payoff Gap: after PRIMITIVE_SWAP, ALWAYS deliver an INTUITION_BRIDGE",
-        "     (56.7% vs 22.2%, +34.5%) and a concrete FIRST_PAYOFF (79.1% vs 31.1%, +48.0%) — never jump",
-        "     straight into generic contribution bullets.",
-        "  4. Zero Decorative Pipeline Boxes (0.0% in 134 classics vs 20.0% controls): Figure 1 MUST execute",
-        "     a PRIMITIVE_BLUEPRINT, PARADOX_PROOF, MECHANISM_VS_BASELINE, or CONCEPTUAL_TOY_INTUITION.",
+        "LAYER 1 — SEMANTIC GENOME OBSERVATIONS (134 Classics vs 45 Controls, exact JSON figures):",
+        "  1. Hook distribution: UNIFYING_REDUCTION (32), GRAND_BOTTLENECK_BREAKTHROUGH (29), IMPOSSIBILITY_OR_BARRIER_BREAK (24),",
+        "     HIDDEN_MECHANISM_DETECTIVE (18), PARADOX_CONTRADICTION (15), SCALING_OR_EMERGENCE_ANOMALY (12), INCREMENTAL_GAP_FILL (4 = 3.0% vs 53.3% controls).",
+        "  2. Topology: 95/134 single-primitive + 20/134 dual-axis (85.8% combined); 11 multi-module pipelines & 8 diagnostic suites are also valid.",
+        "  3. Early payoff vs premature closure: FIRST_PAYOFF separates strongly (79.1% vs 31.1%), whereas closes_debt_by_page2 does NOT (79.1% vs 86.7%, p=0.368).",
+        "     After PRIMITIVE_SWAP, 98/125 (78.4%) transitions deliver an immediate INTUITION_BRIDGE (43) or FIRST_PAYOFF (55).",
+        "  4. Zero Decorative Pipeline Boxes (0.0% in 134 classics vs 20.0% controls); 26/134 classics have no early figure.",
+        "  5. Ordinal means (JSON): primitive_radiation 4.679 vs 2.956 (delta=0.824); prediction_error_strength 4.381 vs 2.089 (delta=0.875).",
         "",
-        "LAYER 2 — DISTRIBUTIONAL SEMANTIC FLOW (Zero-LLM Mathematical Invariants):",
-        "  - Q1->Q4 Core Primitive Persistence: 32.39% classics vs 27.72% controls (delta=+0.458, q<1e-4, 5-track pKW=0.998).",
-        "  - Semantic Escalation Ratio (local cohesion / distant redundancy): 1.440 vs 1.369 (delta=+0.269, q=0.035).",
-        "    Rule: Re-invoke the core primitive across sections, NEVER repeat the same summary prose verbatim.",
+        "LAYER 2 — DISTRIBUTIONAL SEMANTIC FLOW (Exploratory Diagnostics — NEVER primary quality scores!):",
+        "  - Q1->Q4 lexical persistence: 32.39% classics vs 27.72% controls (delta=+0.458, q<1e-4).",
+        "  - Escalation ratio: 1.4395 overall (1.3945 LLM/RL median) vs 1.3690 controls (delta=+0.269, q=0.0345).",
+        "  - True continuity is INFERENTIAL (same scientific object gaining new deductive/experimental roles), NOT lexical repetition.",
         "",
-        "LAYER 3 — 7 BH-FDR MICRO-SYMBOL PROJECTIONS OF SEMANTIC OPERATIONS (Advisory Diagnostics):",
-        "  - Low sentence-initial 'However,' (0.47 vs 0.87/1k, delta=-0.418, q=0.0012): use propositional collision",
-        "    or mid-sentence ', however,' (100% mid-sentence in ResNet, Attention, GCN, VGG, PReLU, AlphaGeometry).",
-        "  - High semantic offloading parentheses (9.07 vs 5.63/1k, q=0.0068): offload glosses/caveats to secondary",
-        "    channel while obeying the Parenthesis Deletion Safety Test (NEVER hide theorem quantifiers/assumptions!).",
-        "  - Surgical em-dashes (0.54 vs 0.18/1k, q=0.033), 1-3 falsifiable questions (q=0.033), explicit",
-        "    'we hypothesize/conjecture' calibration (q=0.037), <=8-word atomic brakes (8.6%, q=0.038), and",
-        "    comma-free direct declaratives (31.7%, q=0.038). Keep evaluative adverbs near 0.",
+        "LAYER 3 — MICRO-SYMBOL DIAGNOSTICS (13 features at q<0.01; 18 features at q<0.05 across tracks):",
+        "  - Literal Page-1 question marks have ZERO separation (median 0 vs 0, delta=0.013, q=0.9259): measure reader-generated questions instead.",
+        "  - Keep evaluative adverbs ('Surprisingly,', 'Crucially,') near 0; obey Parenthesis Deletion Safety (never hide theorem conditions inside parentheses).",
     ]
     prof = std.get("track_profile")
     macro = std.get("track_macro_quantiles")
@@ -1167,3 +1162,48 @@ def format_v9_three_layer_prompt_en(paper_type: str = "overall") -> str:
             *[f"    * {rl}" for rl in prof["red_lines_en"]],
         ])
     return "\n".join(lines)
+
+
+def format_v10_first_principles_prompt_en(paper_type: str = "overall") -> str:
+    """Paper Studio v10.0 First-Principles Scientific Exposition Constitution (Anti-Goodhart & Executable Mental Models)."""
+    base_ref = format_v9_three_layer_prompt_en(paper_type)
+    v10_lines = [
+        "",
+        "=== PAPER STUDIO v10.0 · FIRST-PRINCIPLES EXECUTABLE MENTAL MODEL CONSTITUTION ===",
+        "1. CORE TARGET — EXECUTABLE MENTAL MODEL:",
+        "   Give the reader a compact operational model with which they can independently anticipate a failure,",
+        "   derive a consequence, predict an experiment, or feel that a pivotal formula answers the exact question",
+        "   they just formed. Every passage must earn its space by either (a) updating justified belief I(H; X_t | X_{<t})",
+        "   or (b) reducing the cognitive cost of correctly applying previously established knowledge.",
+        "",
+        "2. 12 SCIENTIFICALLY ELIGIBLE ROUTES (NEVER force one template; 'Controlled Incremental Discovery' is first-class!):",
+        "   (1) Constructive paradox (feasible baseline vs worse observed outcome),",
+        "   (2) Executable adversarial game (distinct opposing objectives + update + equilibrium),",
+        "   (3) Structural deletion & replacement (removed component -> explicit conservation obligations),",
+        "   (4) Physical bottleneck inversion (proxy cost diverges from measured bottleneck),",
+        "   (5) Exact mathematical reduction (explicit invariant/cancellation under stated assumptions),",
+        "   (6) Constructive reparameterization (change of variables exposes tractable structure),",
+        "   (7) Phenomenon discovery (reproducible trajectory/regime; keep observation separate from unproven cause),",
+        "   (8) Mechanism discrimination (competing hypotheses make opposing predictions under intervention),",
+        "   (9) Representation of structural constraint (explicit geometric/algebraic requirement),",
+        "   (10) Measurement & abstraction (unifying countable abstraction),",
+        "   (11) System-level capability demonstration (rigorously scoped benchmark capability),",
+        "   (12) Controlled incremental discovery (clean axis isolation WITHOUT fabricated drama or false consensus).",
+        "",
+        "3. ANALOGY DEFAULT-OFF GATE (7 FALSIFIABLE TESTS — if ANY test fails, use precise literal exposition!):",
+        "   (a) Role correspondence (every actor/variable maps cleanly without conflation),",
+        "   (b) Transition execution (predicts a concrete state update),",
+        "   (c) Counterfactual transfer (perturbing a prior/objective predicts the matching technical shift),",
+        "   (d) Failure prediction (a real failure mode derives from the mapped mechanism),",
+        "   (e) Equilibrium/invariant conditions stated explicitly,",
+        "   (f) Boundary disclosure (explicitly state where the analogy stops applying),",
+        "   (g) Wins blind ablation against equally clear literal exposition.",
+        "",
+        "4. WHOLE-PAPER INFERENTIAL CONTINUITY & FORMULA INEVITABILITY:",
+        "   - Do NOT front-load Page 1 and abandon §3-§5 into unmotivated proof teleprompting or magic constants.",
+        "   - Before every pivotal equation or theorem, state the exact mathematical requirement it resolves so",
+        "     readers expect its dominant dependencies before seeing the symbols.",
+        "   - Every substantive edit MUST carry an auditable rationale (observed problem, reader misconception,",
+        "     global upstream/downstream dependencies, preserved scientific invariants, and falsifiable reader test).",
+    ]
+    return base_ref + "\n" + "\n".join(v10_lines)

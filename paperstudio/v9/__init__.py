@@ -1,13 +1,14 @@
-"""Paper Studio v9.0 — Proposition-Level Scientific Reconstruction Engine.
+"""Paper Studio v10.0 — Proposition-Level Scientific Reconstruction & Anti-Goodhart Engine.
 
-Five-layer scientific writing & structural verification engine distilled from
-the 179-paper (134 verified classics + 45 controls) three-layer empirical study:
+Upgraded from v9.0 with whole-manuscript multi-file coverage, anti-gaming diagnostics,
+bidirectional proposition/polarity/scope/quantifier conservation, multi-axis visual contracts,
+and Four-Gate Non-Scalar Selection:
 
-- ``baseline_audit``: Layer 0 Whole-Manuscript Baseline Deliverability Audit.
-- ``claim_graph``: Layer 1 & 4 Proposition DAG, Epistemic Conservation, Proof Obligations.
-- ``visual_spec``: Layer 3 Mathematical Visual Contracts, Safe AST Boundary Assertions & TikZ Checks.
-- ``reconstruction``: Layer 2 Constrained Dual-Gate Structural Competition & 4-Version Ablation.
-- ``semantic_flow``: Layer 2 & 5 Distributional Semantic Flow, Symbol Forensics & Subtraction Pass.
+- ``baseline_audit``: Layer 0 Whole-Manuscript Multi-File & Asset Deliverability Audit.
+- ``claim_graph``: Layer 1 & 4 Proposition DAG, Bidirectional Conservation, Proof Obligations.
+- ``visual_spec``: Layer 3 Mathematical Visual Contracts, SVG/TikZ Parsing & Non-Tautological Assertions.
+- ``reconstruction``: Layer 2 Four-Gate Anti-Goodhart Selection & 4-Version Factorial Ablation.
+- ``semantic_flow``: Layer 2 & 5 Exploratory Distributional Flow, Symbol Forensics & Anti-Gaming Checks.
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from __future__ import annotations
 from paperstudio.v9.baseline_audit import (
     BaselineAuditReport,
     BaselineDefect,
+    CoverageStatus,
     audit_manuscript_baseline,
+    expand_latex_includes,
 )
 from paperstudio.v9.claim_graph import (
     EPISTEMIC_STRENGTH_RANK,
@@ -23,6 +26,7 @@ from paperstudio.v9.claim_graph import (
     ClaimAuditFinding,
     ClaimGraph,
     ClaimGraphAuditReport,
+    ConclusionProvenance,
     DebtPayoffLink,
     EpistemicStatus,
     ProofObligation,
@@ -35,16 +39,21 @@ from paperstudio.v9.reconstruction import (
     AblationVersionResult,
     CandidateMetrics,
     CandidateRankingDecision,
+    CognitiveReaderProfile,
     FourVersionAblationReport,
     StructuralCandidate,
+    V10CandidateRecord,
+    V10SelectionDecision,
     rank_v9_candidates_constrained,
     score_four_version_ablation,
+    select_v10_candidate_four_gate,
 )
 from paperstudio.v9.semantic_flow import (
     CleanSymbolForensics,
     DistributionalFlowMetrics,
     SubtractionFinding,
     V9SemanticFlowAudit,
+    ValidityStatus,
     audit_subtraction_and_voice,
     compute_clean_symbol_forensics,
     compute_distributional_semantic_flow,
@@ -56,6 +65,7 @@ from paperstudio.v9.visual_spec import (
     BoundaryCheckOutcome,
     MathVisualSpec,
     VisualSemanticRole,
+    VisualVerificationDimensions,
     VisualVerificationReport,
     safe_eval_math_assertion,
     verify_visual_spec,
@@ -63,11 +73,14 @@ from paperstudio.v9.visual_spec import (
 
 __all__ = [
     # Layer 0
+    "CoverageStatus",
     "BaselineDefect",
     "BaselineAuditReport",
+    "expand_latex_includes",
     "audit_manuscript_baseline",
     # Layer 1 & 4
     "EpistemicStatus",
+    "ConclusionProvenance",
     "EPISTEMIC_STRENGTH_RANK",
     "AtomicClaim",
     "DebtPayoffLink",
@@ -83,6 +96,7 @@ __all__ = [
     "BoundaryAssertion",
     "MathVisualSpec",
     "BoundaryCheckOutcome",
+    "VisualVerificationDimensions",
     "VisualVerificationReport",
     "safe_eval_math_assertion",
     "verify_visual_spec",
@@ -91,11 +105,16 @@ __all__ = [
     "StructuralCandidate",
     "CandidateRankingDecision",
     "rank_v9_candidates_constrained",
+    "CognitiveReaderProfile",
+    "V10CandidateRecord",
+    "V10SelectionDecision",
+    "select_v10_candidate_four_gate",
     "AblationVersion",
     "AblationVersionResult",
     "FourVersionAblationReport",
     "score_four_version_ablation",
     # Layer 2 & 5
+    "ValidityStatus",
     "DistributionalFlowMetrics",
     "CleanSymbolForensics",
     "SubtractionFinding",

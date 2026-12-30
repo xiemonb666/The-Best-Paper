@@ -55,8 +55,8 @@ export const V8TournamentPanel: React.FC<Props> = ({
             <div className="bpl-kicker">
               <GitBranch size={13} />{' '}
               {isEn
-                ? 'Paper Studio v8.0 · LLM-Led Scientific Argument Compiler & Discovery Workbench'
-                : 'Paper Studio v8.0 · 大模型主导科学论证编译器与导师级共创台'}
+                ? 'Paper Studio v10.0 · Whole-Paper Architecture Compiler & Discovery Workbench'
+                : 'Paper Studio v10.0 · 全稿结构事务编译器与导师级科学共创台'}
             </div>
             <h2 className="bpl-title">
               {isEn
@@ -66,21 +66,32 @@ export const V8TournamentPanel: React.FC<Props> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            {releaseCertificate && (
+            {releaseCertificate &&
+            releaseCertificate.export_kind === 'verified' &&
+            !releaseCertificate.synthetic_unverified ? (
               <span
-                className={`pill ${releaseCertificate.export_kind === 'verified' ? 'pill-ok' : 'pill-warn'}`}
-                title={`Candidate H_C: ${releaseCertificate.candidate_hash}`}
+                className="pill pill-ok"
+                title={`Verified Release Certificate H_C: ${releaseCertificate.candidate_hash}`}
               >
-                {releaseCertificate.export_kind === 'verified' ? (
+                <ShieldCheck size={12} /> {isEn ? 'Verified Release' : '已签章验证版'}{' '}
+                <code>{releaseCertificate.candidate_hash.slice(0, 8)}</code>
+              </span>
+            ) : (
+              <span
+                className="pill pill-warn"
+                title={
+                  releaseCertificate?.missing_evidence?.join(' · ') ||
+                  'No persisted release_certificate.json issued for accepted candidate'
+                }
+              >
+                <ShieldAlert size={12} />{' '}
+                {isEn ? 'Unverified Draft (No Certificate)' : '未验证草稿（未签章）'}
+                {releaseCertificate?.candidate_hash ? (
                   <>
-                    <ShieldCheck size={12} /> {isEn ? 'Verified Release' : '已签章验证版'}{' '}
+                    {' '}
                     <code>{releaseCertificate.candidate_hash.slice(0, 8)}</code>
                   </>
-                ) : (
-                  <>
-                    <ShieldAlert size={12} /> {isEn ? 'Unverified Draft' : '未验证草稿'}
-                  </>
-                )}
+                ) : null}
               </span>
             )}
             <div className="seg-control">
@@ -122,8 +133,8 @@ export const V8TournamentPanel: React.FC<Props> = ({
             {routes.length === 0 ? (
               <div className="bpl-empty-note">
                 {isEn
-                  ? 'No v8.0 Architecture Tournament routes recorded yet. Run `paperstudio v8-tournament <project>` to generate end-to-end prototypes and blind-reader transfer evaluations.'
-                  : '当前项目尚未生成 v8.0 全稿架构竞技场方案。运行 `paperstudio v8-tournament <project>` 即可生成多路线端到端高保真原型与盲读迁移报告。'}
+                  ? 'No materialized Architecture Tournament results persisted yet. Export a packet via `paperstudio v8-tournament <project>` or run the v10 orchestrator to materialize and evaluate competing routes.'
+                  : '当前项目尚未持久化多架构竞选结果。可通过 `paperstudio v8-tournament <project>` 导出任务包或运行 v10 编排器物化并盲评竞争路线。'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -380,6 +391,11 @@ export const V8TournamentPanel: React.FC<Props> = ({
                         <td className="bpl-mono">{ed.edge_id}</td>
                         <td>
                           <span className="pill pill-blue">{ed.relation_type}</span>
+                          {ed.provenance_kind === 'inferred_fallback' && (
+                            <span className="pill pill-warn" style={{ marginLeft: 4 }}>
+                              {isEn ? 'Inferred (uncompiled)' : '推断映射（未经编译）'}
+                            </span>
+                          )}
                         </td>
                         <td className="bpl-mono">
                           p.{ed.original_pdf_page ?? '—'} → p.{ed.revised_pdf_page ?? '—'}

@@ -526,6 +526,97 @@ def _added_without(before: str, after: str) -> bool:
 _CLAUSES = re.compile(
     r"[。；;!?]|\.(?=\s|$)|,(?!\d)|\n\s*\n|\n(?=[ \t]*[A-Z]\b)|\b(?i:and|but|whereas|while|yet)\b"
 )
+_STATEMENT_BREAK = re.compile(r"(?<=[.!?。！？])\s+|\r?\n[ \t]*\r?\n")
+
+
+def _statements(text: str) -> list[str]:
+    return [part.strip() for part in _STATEMENT_BREAK.split(text) if part.strip()]
+
+
+def align_relocations(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Pair whole statements cut and pasted across contexts of one proposal.
+
+    Keep rewrites local. Only a pure extraction from one context and a pure
+    insertion into another can be pooled, and only complete matching units
+    cancel. Changed payloads still undergo the full source-to-target guard.
+    """
+    if len(pairs) < 2:
+        return pairs
+    kept, removed, inserted = [], [], []
+    for before, after in pairs:
+        old, new = _statements(before), _statements(after)
+        if old == new:
+            kept.append((before, after))
+            continue
+        if len(old) > len(new) and _is_subsequence(new, old):
+            removed.extend((Counter(old) - Counter(new)).elements())
+        elif len(new) > len(old) and _is_subsequence(old, new):
+            inserted.extend((Counter(new) - Counter(old)).elements())
+        else:
+            kept.append((before, after))
+    if not removed or not inserted:
+        return pairs
+    # Never match a naked numerical/negation/citation fragment across
+    # claims. Its enclosing clauses, or the merged guard, must adjudicate it.
+    if any(not (s.endswith((".", "!", "?", "。", "！", "？")) or
+                s.startswith(("\\begin{", "\\[", "$$", "\\section{", "# ")))
+           for s in removed + inserted):
+        return pairs
+    kept.append(("\n\n".join(removed), "\n\n".join(inserted)))
+    return kept
+
+
+def _reordered_statements(before: str, after: str) -> bool:
+    old, new = _statements(before), _statements(after)
+    if len(old) > 1 and old != new and Counter(old) == Counter(new):
+        return True
+    # A semicolon or conjunction may join independent assertions. Require
+    # a predicate on each side so swapping nested quantifiers never passes.
+    for separator in (";", " and "):
+        if separator not in before or separator not in after:
+            continue
+        def clauses(text):
+            parts = [part.strip() for part in text.strip().removesuffix(".").split(separator)]
+            return [part[0].lower() + part[1:] if _QUANT.match(part) else part for part in parts]
+
+        previous, current = clauses(before), clauses(after)
+        if (Counter(previous) == Counter(current)
+                and all(_FORMULA_PREDICATE.search(part) for part in previous)):
+            return True
+    return False
+
+
+def _quantifier_transfer(before: str, after: str) -> bool:
+    """Detect opposite scopes reassigned to otherwise identical assertions."""
+    def roles(text):
+        result = Counter()
+        for clause in _CLAUSES.split(text):
+            quantifiers = tuple(bool(q["all"]) for q in _QUANT.finditer(clause))
+            if quantifiers:
+                claim = " ".join(_QUANT.sub(" ", clause).casefold().split())
+                result[claim, quantifiers] += 1
+        return result
+
+    old, new = roles(before), roles(after)
+    return bool({claim for claim, _ in old - new} & {claim for claim, _ in new - old})
+
+
+def _predicate_reversal(before: str, after: str) -> bool:
+    """Match an explicit opposite predicate to the same subject and context."""
+    def predicates(text):
+        result = Counter()
+        for clause in _CLAUSES.split(text):
+            match = _FORMULA_PREDICATE.search(clause)
+            if match:
+                context = " ".join((clause[:match.start()] + " " + clause[match.end():]).split())
+                result[context, bool(match["positive"])] += 1
+        return result
+
+    if not _FORMULA_PREDICATE.search(before) or not _FORMULA_PREDICATE.search(after):
+        return False
+    old, new = predicates(before), predicates(after)
+    added = new - old
+    return any((claim, not positive) in added for claim, positive in old - new)
 
 
 def _polarities(text: str, pattern: re.Pattern) -> Counter:
@@ -544,15 +635,21 @@ def _polarities(text: str, pattern: re.Pattern) -> Counter:
 
 def negation_binding_changed(before: str, after: str) -> bool:
     """Detect a transfer between retained claims, including across paragraphs."""
+    before, after = _plain(before), _plain(after)
+    if _predicate_reversal(before, after):
+        return True
     if not _NEGATION.search(before) or not _NEGATION.search(after):
         return False
-    return _polarity_transfer(_plain(before), _plain(after), _NEGATION)
+    return _polarity_transfer(before, after, _NEGATION)
 
 
 def _polarity_transfer(before: str, after: str, pattern: re.Pattern) -> bool:
     old, new = (_polarities(text, pattern) for text in (before, after))
     removed, added = old - new, new - old
-    return {polarity for key, polarity in removed if (key, not polarity) in added} == {True, False}
+    # One retained predicate switching polarity is sufficient evidence. A
+    # paraphrase of the receiving clause need not have the same verb stem.
+    flipped = {polarity for key, polarity in removed if (key, not polarity) in added}
+    return bool(flipped) if pattern is _NEGATION else flipped == {True, False}
 
 
 def _formula_bindings(text: str, syntax, signatures: list[str]) -> Counter:
@@ -585,7 +682,12 @@ def _hidden_claim(before: str, after: str, old_text: str, new_text: str) -> bool
     return any(word in removed for body in added for word in _WORD.findall(body))
 
 
-def _citation_bindings(text: str) -> Counter:
+_HEADING_PREFIX = re.compile(
+    r"(?m)^[ \t]*(?:#{1,6}[ \t]+[^\n]*|\\(?:chapter|(?:sub)*section|paragraph)\*?\s*\{[^{}]*\})"
+)
+
+
+def _citation_bindings(text: str, clauses: set[str] | None = None) -> Counter:
     text = text.replace("\x00", " ")
     parts, groups = [], []
     end = 0
@@ -597,12 +699,14 @@ def _citation_bindings(text: str) -> Counter:
     if not groups:
         return bindings
     parts.append(text[end:])
-    for clause in _CLAUSES.split("".join(parts)):
+    for clause in _CLAUSES.split(_HEADING_PREFIX.sub("\n\n", "".join(parts))):
         slots = _PLACEHOLDER.findall(clause)
-        if not slots:
+        if not slots and clauses is None:
             continue
-        claim = " ".join(_PLACEHOLDER.sub(" ", clause).casefold().split())
+        claim = " ".join(_PLACEHOLDER.sub(" ", clause).replace("~", " ").casefold().split())
         if claim:
+            if clauses is not None:
+                clauses.add(claim)
             for slot, index in enumerate(slots):
                 for key in groups[int(index)]:
                     bindings[claim, slot, key] += 1
@@ -610,11 +714,34 @@ def _citation_bindings(text: str) -> Counter:
 
 
 def citation_binding_changed(before: str, after: str) -> bool:
-    """Detect exchanged sources while allowing reorderings of intact claims."""
-    old, new = _citation_bindings(before), _citation_bindings(after)
+    """Detect a retained key changing claims, including a one-way transfer."""
+    prior, current = set(), set()
+    old, new = _citation_bindings(before, prior), _citation_bindings(after, current)
     removed, added = old - new, new - old
     changed = {(claim, slot) for claim, slot, _ in removed} & {(claim, slot) for claim, slot, _ in added}
     exchanged = {key for _, _, key in removed} & {key for _, _, key in added}
+    if not exchanged:
+        return False
+    # Include *uncited* clauses in the alignment. A retained assertion
+    # losing a source to a second retained assertion needs no reciprocal
+    # swap. Ignore citation group/slot reshuffling within the same claim.
+    lost = Counter((claim, key) for claim, _, key in removed.elements())
+    gained = Counter((claim, key) for claim, _, key in added.elements())
+    removed_claims, added_claims = lost - gained, gained - lost
+    sources = {key for claim, key in removed_claims if claim in current}
+    targets = {key for claim, key in added_claims if claim in prior}
+    if (sources & {key for _, key in added_claims} or targets & {key for _, key in removed_claims}):
+        return True
+    # A rewritten source and target can both lack exact anchors. A direct
+    # switch from e.g. convergence to divergence is still incompatible.
+    def polarities(claims):
+        return Counter((key, bool(m["positive"])) for claim, key in claims.elements()
+                       if (m := _FORMULA_PREDICATE.search(claim)))
+
+    left, right = polarities(removed_claims), polarities(added_claims)
+    flipped = right - left
+    if any((key, not positive) in flipped for key, positive in left - right):
+        return True
     if len(exchanged) < 2:
         return False
     # One changed sentence should not erase the evidence from an intact one.
@@ -791,7 +918,12 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         checks.append(finding("reference_change", "WARN", "Recheck changed labels, references and citations in context."))
 
     if old.cites and new.cites and citation_binding_changed(old_text, new_text):
-        risk("citation_binding_drift", "Citations were exchanged between claims. Verify the supporting sources.")
+        risk("citation_binding_drift", "A citation now supports a different claim. Verify the source.")
+    # Order-sensitive token streams are comparable *within* assertions.
+    # Never sort individual quantifiers or operands across claim boundaries.
+    if (not checks and _reordered_statements(old_text, new_text)
+            and Counter(old.math) == Counter(new.math)):
+        return report([], proposal=proposal)
     a, b = (normalize(_prose(t)) for t in (old_text, new_text))
     if _DOCUMENT_NUMBER.findall(a) != _DOCUMENT_NUMBER.findall(b):
         checks.append(finding("numbered_reference_change", "WARN", "Check the numbered cross-reference."))
@@ -872,7 +1004,8 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         qualified = extra_without > 0 and _added_without(a, core)
         if qualified:
             core = _WITHOUT.sub("", core, count=extra_without)
-        if ((extra_without > 0 and not qualified) or len(_NEGATION.findall(a)) != len(_NEGATION.findall(core))
+        if (_predicate_reversal(a, core) or (extra_without > 0 and not qualified)
+                or len(_NEGATION.findall(a)) != len(_NEGATION.findall(core))
                 or _NEGATION.search(a) and _polarity_transfer(a, core, _NEGATION)):
             risk("negation_drift", "The polarity of a statement changed.")
         elif added or qualified:
@@ -925,7 +1058,7 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             variables = [[(v[1], bool(q["all"])) for q in _QUANT.finditer(t) if (v := _DOMAIN.match(t, q.end()))]
                          for t in (a, b)]
             removed, added = Counter(variables[0]) - Counter(variables[1]), Counter(variables[1]) - Counter(variables[0])
-            if (any((v, not role) in added for v, role in removed)
+            if (_quantifier_transfer(a, b) or any((v, not role) in added for v, role in removed)
                     or variables[0] != variables[1] and Counter(variables[0]) == Counter(variables[1])):
                 risk("quantifier_binding", "The quantifiers now bind different variables.")
         compared = b

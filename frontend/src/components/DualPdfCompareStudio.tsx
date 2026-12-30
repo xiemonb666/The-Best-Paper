@@ -263,24 +263,60 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       const idx = proposalIndexMap.get(p.id) ?? 0;
       const meta = classifyProposal(p);
       const outcome = getRightSideOutcome(p, renderedIdSet, renderedCompileMode);
-      const isApprox = p.match_confidence === 'approximate';
+      const beforeApprox = p.match_confidence === 'approximate';
+      const afterApprox = (p.after_pdf_match_confidence ?? p.match_confidence) === 'approximate';
 
-      const srcAnc = p.source_anchors.find((a) => a.pdf_page && a.pdf_rects && a.pdf_rects.length > 0);
-      if (srcAnc && srcAnc.pdf_page) {
-        const list = rawBefore.get(srcAnc.pdf_page) ?? [];
+      // v10 fix: Render ALL source anchors across pages (not just source_anchors.find() first anchor!)
+      const beforeRectsByPage = new Map<number, number[][]>();
+      for (const anc of p.source_anchors) {
+        if (anc.pdf_page_rects && Object.keys(anc.pdf_page_rects).length > 0) {
+          for (const [pgKey, rects] of Object.entries(anc.pdf_page_rects)) {
+            const pgNum = Number(pgKey);
+            if (pgNum > 0 && Array.isArray(rects) && rects.length > 0) {
+              const bucket = beforeRectsByPage.get(pgNum) ?? [];
+              bucket.push(...rects);
+              beforeRectsByPage.set(pgNum, bucket);
+            }
+          }
+        } else if (anc.pdf_page && anc.pdf_rects && anc.pdf_rects.length > 0) {
+          const bucket = beforeRectsByPage.get(anc.pdf_page) ?? [];
+          bucket.push(...anc.pdf_rects);
+          beforeRectsByPage.set(anc.pdf_page, bucket);
+        }
+      }
+      for (const [pgNum, rects] of beforeRectsByPage.entries()) {
+        const list = rawBefore.get(pgNum) ?? [];
         list.push({
           proposal: p,
           index: idx,
-          lineRects: buildTightLineRects(srcAnc.pdf_rects),
-          outerRects: buildOuterPassageFrames(srcAnc.pdf_rects),
+          lineRects: buildTightLineRects(rects),
+          outerRects: buildOuterPassageFrames(rects),
           meta,
           outcome,
-          isApprox,
+          isApprox: beforeApprox,
         });
-        rawBefore.set(srcAnc.pdf_page, list);
+        rawBefore.set(pgNum, list);
       }
 
-      if (p.after_pdf_page && p.after_pdf_rects && p.after_pdf_rects.length > 0) {
+      // v10 fix: Render ALL after_pdf_page_rects pages (not only min page!) with after_pdf_match_confidence!
+      if (p.after_pdf_page_rects && Object.keys(p.after_pdf_page_rects).length > 0) {
+        for (const [pgKey, rects] of Object.entries(p.after_pdf_page_rects)) {
+          const pgNum = Number(pgKey);
+          if (pgNum > 0 && Array.isArray(rects) && rects.length > 0) {
+            const list = rawAfter.get(pgNum) ?? [];
+            list.push({
+              proposal: p,
+              index: idx,
+              lineRects: buildTightLineRects(rects),
+              outerRects: buildOuterPassageFrames(rects),
+              meta,
+              outcome,
+              isApprox: afterApprox,
+            });
+            rawAfter.set(pgNum, list);
+          }
+        }
+      } else if (p.after_pdf_page && p.after_pdf_rects && p.after_pdf_rects.length > 0) {
         const list = rawAfter.get(p.after_pdf_page) ?? [];
         list.push({
           proposal: p,
@@ -289,7 +325,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           outerRects: buildOuterPassageFrames(p.after_pdf_rects),
           meta,
           outcome,
-          isApprox,
+          isApprox: afterApprox,
         });
         rawAfter.set(p.after_pdf_page, list);
       }

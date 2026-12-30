@@ -39,6 +39,7 @@ from paperstudio.citation.verifier import citation_spans, load_citation_audit
 from paperstudio.corpus.benchmarks import (
     format_composable_operators_prompt,
     format_scientific_codex_prompt_en,
+    format_v10_first_principles_prompt_en,
 )
 from paperstudio.corpus.dossiers import retrieve_anonymized_operators
 from paperstudio.corpus.profiles import get_editorial_brief
@@ -357,6 +358,11 @@ class _NativeProposals(_StrictModel):
 
 class _NativeScores(LLMPerEditScoreBatch):
     manuscript_sha256: str | None = None
+    evaluation_run_id: str = ""
+    trial_id: str = ""
+    candidate_hash: str = ""
+    proposal_hashes: dict[str, str] = Field(default_factory=dict)
+    required_harness_count: int = 1
 
 
 class LLMDiagnosisPeerItem(_StrictModel):
@@ -1151,8 +1157,14 @@ class _Approval:
     def blocks(self, node_id: str, start: int, end: int, *, issue_id: str = "") -> bool:
         if self.block_all:
             return True
-        if issue_id and self.has_active_plan and issue_id not in self.approved_issue_ids:
-            return True
+        if issue_id and self.has_active_plan:
+            if issue_id not in self.approved_issue_ids:
+                return True
+            approved_item = self.approved_by_id.get(issue_id) or {}
+            allowed_scope = str(approved_item.get("allowed_edit_scope") or "paragraph")
+            approved_node_id = str(approved_item.get("node_id") or "")
+            if approved_node_id and allowed_scope in ("exact_span", "paragraph") and node_id != approved_node_id:
+                return True
         return any(
             (lo <= start < hi if start == end else lo < end and start < hi)
             for lo, hi in self.skipped.get(node_id, [])
@@ -1679,11 +1691,46 @@ class PaperAnalysisPipeline:
                 except ValueError:
                     rel_images.append(str(img))
             packet["pairs"] = pairs
-            packet["proposal_hashes"] = {
+            prop_hashes = {
                 p["proposal_id"]: _proposal_pair_hash(p["original"], p["revised"]) for p in pairs
             }
+            proposal_set_hash = hashlib.sha256(
+                json.dumps(
+                    {"manuscript_sha256": packet["manuscript_sha256"], "proposal_hashes": prop_hashes},
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            try:
+                mat_preview = service.materialize_and_reingest(project_id, mode="preview", compile_pdf=False)
+                mat_candidate_hash = mat_preview.fingerprint.candidate_hash
+            except Exception:
+                mat_candidate_hash = proposal_set_hash
+            eval_run_id = hashlib.sha256(
+                f"{packet['manuscript_sha256']}|{mat_candidate_hash}|{json.dumps(prop_hashes, sort_keys=True)}".encode("utf-8")
+            ).hexdigest()[:16]
+            packet["evaluation_run_id"] = eval_run_id
+            packet["candidate_hash"] = mat_candidate_hash
+            packet["proposal_set_hash"] = proposal_set_hash
+            packet["proposal_hashes"] = prop_hashes
             packet["figure_image_paths"] = rel_images
             packet["merged_manuscript_context"] = _score_context(mv, pairs=pairs, nodes=state.nodes)
+            # Persist issued Gate 3 manifest so ingest_native_scores detects ANY post-export tampering!
+            art_dir = proj_root / "artifacts" / "analysis"
+            art_dir.mkdir(parents=True, exist_ok=True)
+            (art_dir / "score_packet_manifest.json").write_text(
+                json.dumps(
+                    {
+                        "evaluation_run_id": eval_run_id,
+                        "manuscript_sha256": packet["manuscript_sha256"],
+                        "candidate_hash": mat_candidate_hash,
+                        "proposal_set_hash": proposal_set_hash,
+                        "proposal_hashes": prop_hashes,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
             return packet
         plan = self.load_diagnosis_plan(state.project.project_dir)
         if plan and plan.get("manuscript_sha256") != packet["manuscript_sha256"]:
@@ -1898,7 +1945,67 @@ class PaperAnalysisPipeline:
         state = service.get_state(project_id)
         batch = _NativeScores.model_validate(payload, strict=True)
         self._check_native_hash(state, batch)
-        return self._save_score_report(state, [("h1::native_host", batch)])
+        current_pairs = {p["proposal_id"]: p for p in _edit_pairs(state, state.proposals)}
+        current_hashes = {
+            pid: _proposal_pair_hash(pair["original"], pair["revised"])
+            for pid, pair in current_pairs.items()
+        }
+        proposal_set_hash = hashlib.sha256(
+            json.dumps(
+                {"manuscript_sha256": manuscript_sha256(state), "proposal_hashes": current_hashes},
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        try:
+            mat_preview = service.materialize_and_reingest(project_id, mode="preview", compile_pdf=False)
+            current_candidate_hash = mat_preview.fingerprint.candidate_hash
+        except Exception:
+            current_candidate_hash = proposal_set_hash
+
+        # P0.2 Anti-Stale-Binding Check 1: Validate caller-supplied proposal_hashes & candidate_hash!
+        if batch.candidate_hash and batch.candidate_hash not in (current_candidate_hash, proposal_set_hash):
+            raise ValueError(
+                "Stale Gate 3 score: candidate_hash does not match the current proposals/manuscript revision."
+            )
+        if batch.proposal_hashes:
+            for item in batch.items:
+                submitted_h = batch.proposal_hashes.get(item.proposal_id)
+                cur_h = current_hashes.get(item.proposal_id)
+                if submitted_h and cur_h and submitted_h != cur_h:
+                    raise ValueError(
+                        f"Stale Gate 3 score for {item.proposal_id}: proposal text changed after packet export."
+                    )
+
+        # P0.2 Anti-Stale-Binding Check 2: Validate against persisted score_packet_manifest.json!
+        manifest_path = Path(state.project.project_dir) / "artifacts" / "analysis" / "score_packet_manifest.json"
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:
+                manifest = {}
+            if batch.evaluation_run_id and manifest.get("evaluation_run_id"):
+                if batch.evaluation_run_id != manifest["evaluation_run_id"]:
+                    raise ValueError(
+                        f"Gate 3 evaluation_run_id {batch.evaluation_run_id!r} does not match issued packet "
+                        f"{manifest['evaluation_run_id']!r}."
+                    )
+            m_hashes = manifest.get("proposal_hashes") or {}
+            if m_hashes and manifest.get("manuscript_sha256") == manuscript_sha256(state):
+                for item in batch.items:
+                    if item.proposal_id in m_hashes and item.proposal_id in current_hashes:
+                        if m_hashes[item.proposal_id] != current_hashes[item.proposal_id]:
+                            raise ValueError(
+                                f"Stale Gate 3 score for {item.proposal_id}: proposal was modified after "
+                                "score packet export (hash mismatch against score_packet_manifest.json)."
+                            )
+
+        return self._save_score_report(
+            state,
+            [("h1::native_host", batch)],
+            evaluation_run_id=batch.evaluation_run_id,
+            candidate_hash=current_candidate_hash,
+            required_harness_count=max(1, batch.required_harness_count),
+        )
 
     def approve_diagnosis_plan(
         self, service, project_id, *, approved_ids: list[str] | None = None,
@@ -2249,9 +2356,14 @@ class PaperAnalysisPipeline:
         warnings.extend(audit.warnings)
         citation_summary = _citation_summary(audit)
         metrics, computed_findings = analyze_document(nodes)
-        internal_contradictions = detect_internal_contradictions(nodes)
+        # Deduplicate Stage 1.5 contradictions (analyze_document already runs detect_internal_contradictions!)
+        internal_contradictions = [
+            f for f in computed_findings if f.get("bottleneck_tag") == "internal_contradiction"
+        ]
+        if not internal_contradictions:
+            internal_contradictions = detect_internal_contradictions(nodes)
+            computed_findings.extend(internal_contradictions)
         citation_findings = list(_citation_findings(nodes, audit, state.project.format == "latex"))
-        computed_findings.extend(internal_contradictions)
         computed_findings.extend(citation_findings)
         structural, local_flags = [], []
         for finding in computed_findings:
@@ -2603,6 +2715,7 @@ class PaperAnalysisPipeline:
                 nodes, paper_type=ptype, domain=domain, pdf_path=before_pdf,
             )
         codex = format_scientific_codex_prompt_en(ptype, domain=domain)
+        v10_constitution = format_v10_first_principles_prompt_en(ptype)
         eff_intensity, eff_intensity_rationale = _resolve_elevation_intensity(
             config.elevation_intensity, best_paper_audit, metrics, None if diagnosing else plan,
         )
@@ -2675,9 +2788,10 @@ class PaperAnalysisPipeline:
             ensure_ascii=False,
         )
         stage3_prompt = (
-            "Audit the scientific argument using 110 verified landmark papers benchmarked against 45 ordinary arXiv controls. "
-            "Treat their distributions as descriptive evidence, never quotas.\n"
-            f"{codex}\n{intensity}"
+            "Audit the scientific argument using the Paper Studio v10.0 First-Principles Constitution "
+            "(134 verified landmark papers benchmarked against 45 ordinary arXiv controls). "
+            "Treat all distributions as exploratory diagnostics, NEVER as quotas or forced templates.\n"
+            f"{codex}\n{v10_constitution}\n{intensity}"
             "Build epistemic_model from grounded node IDs: core_question, central_claim, tension_steps, notation, "
             "claim_evidence_links, figure_roles and skim_stack. Use only claim_id values from the ledger. "
             "Inspect attached images for figure_audit_summary "
@@ -2876,7 +2990,7 @@ class PaperAnalysisPipeline:
                 except Exception:
                     anc = nd.anchor
                 pr_info = peer_by_issue.get(it.issue_id) or {}
-                p_verdict = pr_info.get("peer_verdict", "agree")
+                p_verdict = pr_info.get("peer_verdict") or "not_reviewed"
                 final_dir = pr_info.get("refined_direction_zh") or it.proposed_direction_zh
                 review_label = "Peer review" if english else "复核"
                 peer_note = f" | {review_label} ({p_verdict}): {pr_info.get('peer_comment_zh', '')}" if pr_info else ""
@@ -2998,7 +3112,7 @@ class PaperAnalysisPipeline:
             "feels curiosity, clarity, intellectual pleasure, and lasting scientific recall—WITHOUT EVER altering a single mathematical condition, "
             "quantifier order, number, unit, denominator, citation key (\\cite{...}), label (\\label{...}), or cross-reference (\\ref{...}/\\eqref{...}), "
             "and WITHOUT hiding negative results or inventing fake claims.\n\n"
-            + f"{codex}\n{intensity}"
+            + f"{codex}\n{v10_constitution}\n{intensity}"
             + gate.prompt
             + f"Explanation fields (why_hard_to_read, reader_misconception, how_revised, tradeoff_cost, guard_conditions, reader_expectation_*) MUST be in {expl_lang}.\n"
             "The `revised_text` MUST be publication-ready text in the manuscript's original language (preserving LaTeX syntax/macros/citations if the input is LaTeX!).\n"
@@ -3029,17 +3143,16 @@ class PaperAnalysisPipeline:
             "  * Every `replace` edit must make a skeptical Area Chair AND a cross-field reader BOTH prefer the revised version in blind A/B comparison.\n"
             "- Choose one primary `issue_dimension` per proposal. Cover each of the following moves with a concrete edit "
             "where the manuscript supports it. Prioritize the reader's scientific questions over routine copy-editing.\n"
-            "- curiosity_tension: sharpen the opening by placing a justified expectation beside the actual result that challenges it. "
-            "Ask a genuine ResNet-style question (why does a seemingly sufficient construction fail in practice?) "
-            "or reconsider a premise from first principles as in Attention or FlashAttention (which constraint really "
-            "binds?). If there is no paradox, pose the genuine question. NEVER fabricate conflict or a straw-man baseline.\n"
-            "- formula_clarity: simplify notation and expose visual hierarchy and dominant terms. Before a dense equation or theorem, motivate the problem "
-            "it answers. Immediately after it, explain the physical or geometric meaning of a key term or use a valid "
-            "special case to show what changes. Preserve the formal statement verbatim.\n"
-            "- memory_anchor: bring a manuscript example, counterexample or faithful analogy into focus so the reader "
-            "can picture the mechanism days later. Aim for the precision of GAN's counterfeiter versus police: map "
-            "each role to the mechanism and state the exact boundary where the analogy stops. Prefer a rigorous "
-            "example over a contrived metaphor. Never present illustration as evidence.\n"
+            "- curiosity_tension: sharpen the opening by placing a justified expectation beside the actual result that challenges it "
+            "(constructive paradox, structural deletion, bottleneck inversion, exact reduction, or controlled incremental discovery — "
+            "pick ONLY a route genuinely licensed by the paper's evidence). If no paradox is licensed, pose the genuine research question "
+            "directly. NEVER fabricate conflict, fake consensus, or a straw-man baseline.\n"
+            "- formula_clarity: simplify notation, expose visual hierarchy, and enforce FORMULA INEVITABILITY. Before every pivotal equation "
+            "or theorem, state the exact mathematical requirement it resolves so readers anticipate its dominant dependencies before seeing "
+            "the symbols. Immediately after, verify special cases or dominant terms. Preserve formal statements verbatim.\n"
+            "- memory_anchor: default to precise literal exposition or a sharp worked example from the paper itself. Only introduce an "
+            "analogy if it passes ALL 7 Falsifiable Analogy Tests (role correspondence, state transition, counterfactual transfer, failure "
+            "prediction, invariant condition, explicit boundary disclosure, and blind superiority over literal prose).\n"
             "- prose_clarity: remove a specific obstacle to following the argument while retaining all scope conditions.\n"
             "- keep_strength: include at least 1 `keep` proposal explaining exactly why an already strong node works "
             "(set `revised_text` equal to `target_quote`).\n"
@@ -3556,10 +3669,23 @@ class PaperAnalysisPipeline:
                 retries=0,
             )
             batches.append((f"h{idx_h}::{h_label}", batch))
-        return self._save_score_report(state, batches, config.language_for_explanations)
+        return self._save_score_report(
+            state,
+            batches,
+            config.language_for_explanations,
+            required_harness_count=2 if dual_harness else 1,
+        )
 
     @staticmethod
-    def _save_score_report(state, batches, language="en"):
+    def _save_score_report(
+        state,
+        batches,
+        language="en",
+        *,
+        evaluation_run_id: str = "",
+        candidate_hash: str = "",
+        required_harness_count: int = 1,
+    ):
         by_harness: dict[str, dict[str, Any]] = {}
         per_pid: dict[str, dict[str, Any]] = {}
         expected = {p.id for p in state.proposals}
@@ -3568,6 +3694,13 @@ class PaperAnalysisPipeline:
             pid: _proposal_pair_hash(pair["original"], pair["revised"])
             for pid, pair in pairs_by_pid.items()
         }
+        resolved_candidate_hash = candidate_hash or hashlib.sha256(
+            json.dumps(
+                {"manuscript_sha256": manuscript_sha256(state), "proposal_hashes": proposal_hashes},
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        resolved_run_id = evaluation_run_id or resolved_candidate_hash[:16]
         omitted = set()
         for h_label, batch in batches:
             actual = {it.proposal_id for it in batch.items}
@@ -3598,6 +3731,7 @@ class PaperAnalysisPipeline:
         # Compute consensus & cross-harness disagreements per edit
         edits_scored: list[dict[str, Any]] = []
         disagreements: list[str] = []
+        missing_required_harnesses = max(0, required_harness_count - len(batches))
         for p in state.proposals:
             rec = per_pid.get(p.id)
             if not rec:
@@ -3611,11 +3745,16 @@ class PaperAnalysisPipeline:
             any_unverifiable = any(
                 v.get("evidence_status") == "unverifiable" or v.get("verdict") == "unverifiable" for v in vals
             )
-            all_pass = (not any_unverifiable) and all(v["scientific_fidelity_pass"] for v in vals)
+            harness_incomplete = len(vals) < required_harness_count
+            all_pass = (not any_unverifiable) and (not harness_incomplete) and all(v["scientific_fidelity_pass"] for v in vals)
             gap = round(max(v["overall_edit_score"] for v in vals) - min(v["overall_edit_score"] for v in vals), 2) if len(vals) >= 2 else 0.0
             if not all_pass or gap >= 2.0 or any(v["verdict"] == "revert_recommended" for v in vals):
                 labels = ("mean", "gap", "fidelity") if language == "en" else ("均分", "分差", "保真")
-                fid_tag = "UNVERIFIABLE" if any_unverifiable else ("PASS" if all_pass else "FAIL")
+                fid_tag = (
+                    "INCOMPLETE"
+                    if harness_incomplete
+                    else ("UNVERIFIABLE" if any_unverifiable else ("PASS" if all_pass else "FAIL"))
+                )
                 disagreements.append(
                     f"{p.title} ({labels[0]} {avg_overall}/10, {labels[1]} {gap}, {labels[2]}={fid_tag})"
                 )
@@ -3630,8 +3769,9 @@ class PaperAnalysisPipeline:
                 "kind": p.kind,
                 "is_substantive_edit": p.kind not in ("keep", "scientific_gap"),
                 "section_title": p.section_title,
-                "evidence_status": "unverifiable" if any_unverifiable else "verified",
+                "evidence_status": "unverifiable" if any_unverifiable else ("incomplete" if harness_incomplete else "verified"),
                 "scientific_fidelity_pass_all": all_pass,
+                "revert_recommended_any": any(v["verdict"] == "revert_recommended" for v in vals),
                 "consensus_overall_score": avg_overall,
                 "consensus_dimensions": {
                     "scientific_fidelity": avg_fid,
@@ -3647,22 +3787,34 @@ class PaperAnalysisPipeline:
         if omitted:
             message = "Missing scores for " if language == "en" else "评分缺失："
             disagreements.append(message + ", ".join(sorted(omitted)))
+        if missing_required_harnesses > 0:
+            disagreements.append(
+                f"Incomplete harness coverage: received {len(batches)}/{required_harness_count} required judge harness(es)."
+            )
         substantive = [e for e in edits_scored if e["is_substantive_edit"]]
         unverifiable_total = sum(1 for e in edits_scored if e["evidence_status"] == "unverifiable")
         mode_name = "dual_harness_isolated" if len(batches) >= 2 else "single_harness_isolated"
         report = {
             "evidence_channel": "model_simulation",
+            "evaluation_run_id": resolved_run_id,
+            "candidate_hash": resolved_candidate_hash,
             "manuscript_sha256": manuscript_sha256(state),
             "proposal_hashes": proposal_hashes,
             "review_harness_mode": mode_name,
             "harness_count": len(batches),
+            "required_harness_count": required_harness_count,
+            "missing_required_harnesses": missing_required_harnesses,
+            "complete_consensus": missing_required_harnesses == 0 and not omitted,
             "omitted_proposal_ids": sorted(omitted),
             "harnesses": list(by_harness.values()),
             "total_edits_scored": len(edits_scored),
             "substantive_edits_scored": len(substantive),
+            "substantive_mean_score": round(
+                sum(e["consensus_overall_score"] for e in substantive) / max(1, len(substantive)), 2
+            ) if substantive else None,
             "substantive_factual_fail_count": sum(
                 1 for e in substantive
-                if not e["scientific_fidelity_pass_all"] and e["evidence_status"] != "unverifiable"
+                if not e["scientific_fidelity_pass_all"] and e["evidence_status"] not in ("unverifiable", "incomplete")
             ),
             "unverifiable_count": unverifiable_total,
             "overall_mean_score": round(
@@ -3670,7 +3822,7 @@ class PaperAnalysisPipeline:
             ),
             "factual_fail_count": sum(
                 1 for e in edits_scored
-                if not e["scientific_fidelity_pass_all"] and e["evidence_status"] != "unverifiable"
+                if not e["scientific_fidelity_pass_all"] and e["evidence_status"] not in ("unverifiable", "incomplete")
             ),
             "disagreements_or_flags": disagreements,
             "by_proposal_id": {e["proposal_id"]: e for e in edits_scored},

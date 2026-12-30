@@ -34,12 +34,12 @@ function buildWordHighlights(
   orig: string,
   rev: string,
 ): { origParts: Array<{ text: string; changed: boolean }>; revParts: Array<{ text: string; changed: boolean }> } | null {
-  if (orig.length > 600 || rev.length > 600) return null;
+  if (orig.length > 1800 || rev.length > 1800) return null;
   const tokRe =
     /\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\$\S(?:[^$\\]|\\.)*?\$|\\[a-zA-Z]+\*?(?:\[[^\]]*\]){0,2}(?:\{(?:[^{}]|\{[^{}]*\})*\})?|\S+|\s+/g;
   const a = orig.match(tokRe) ?? [];
   const b = rev.match(tokRe) ?? [];
-  if (a.length < 4 || b.length < 4 || a.length * b.length > 16000) return null;
+  if (a.length < 4 || b.length < 4 || a.length * b.length > 64000) return null;
 
   // Classic LCS DP over non-space-aware tokens (fast on <= 120 tokens)
   const m = a.length;

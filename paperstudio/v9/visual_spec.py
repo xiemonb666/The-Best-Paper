@@ -1,4 +1,4 @@
-"""Vector figure contracts, bounded numerical assertions and optional TikZ checks."""
+"""Vector figure contracts, bounded numerical assertions, SVG/TikZ parsing & multi-axis verification (v10.0)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
@@ -44,6 +45,7 @@ class MathVisualSpec(Schema):
     tikz_source: str = ""
     svg_source: str = ""
     caption: str = ""
+    manuscript_revision_id: str = ""
 
 
 class BoundaryCheckOutcome(Schema):
@@ -57,6 +59,18 @@ class BoundaryCheckOutcome(Schema):
     error: str = ""
 
 
+class VisualVerificationDimensions(Schema):
+    """Explicit separation of visual verification dimensions (never conflated into one blind pass!)."""
+
+    contract_complete: bool = False
+    formula_verified: bool = False
+    data_verified: bool = False
+    geometry_verified: bool = False
+    compiled: bool = False
+    render_inspected: bool = False
+    reader_interpretation_verified: bool = False
+
+
 class VisualVerificationReport(Schema):
     figure_id: str
     passed: bool
@@ -64,9 +78,11 @@ class VisualVerificationReport(Schema):
     failed_assertions: list[BoundaryCheckOutcome] = []
     passed_assertions: list[BoundaryCheckOutcome] = []
     tikz_syntax_ok: bool
+    svg_syntax_ok: bool = True
     compile_status: str
     compile_log: str = ""
     warnings: list[str] = []
+    dimensions: VisualVerificationDimensions = VisualVerificationDimensions()
 
 
 _BINARY = {
@@ -90,6 +106,7 @@ _ALLOWED = {
     ast.UAdd, ast.USub, ast.Not, ast.Compare, ast.BoolOp, ast.And, ast.Or, ast.Call,
     *_BINARY, *_COMPARE,
 }
+_IDENT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*\b")
 
 
 def _number(value: Any) -> int | float:
@@ -104,6 +121,24 @@ def _boolean(value: Any) -> bool:
     if type(value) is not bool:
         raise ValueError("Assertion requires a boolean result")
     return value
+
+
+def _is_tautological_expression(expression: str) -> str | None:
+    """Reject trivial identity tautologies such as `x == x`, `1 == 1`, or `True` (Exploit E2)."""
+    try:
+        tree = ast.parse(expression.strip(), mode="eval")
+    except (SyntaxError, RecursionError):
+        return None
+    body = tree.body
+    if isinstance(body, ast.Constant) and isinstance(body.value, bool):
+        return "Constant boolean tautology"
+    if isinstance(body, ast.Compare) and len(body.ops) == 1 and len(body.comparators) == 1:
+        op = body.ops[0]
+        left_dump = ast.dump(body.left)
+        right_dump = ast.dump(body.comparators[0])
+        if isinstance(op, (ast.Eq, ast.LtE, ast.GtE)) and left_dump == right_dump:
+            return f"Reflexive tautology ({expression.strip()!r})"
+    return None
 
 
 def safe_eval_math_assertion(expression: str, params: dict[str, int | float]) -> bool:
@@ -197,15 +232,44 @@ def _balanced_tikz(source: str) -> bool:
     return found and not stack
 
 
+def _valid_svg(source: str) -> bool:
+    """Parse SVG strictly as XML and verify the root element is <svg> (closes Exploit E2!)."""
+    try:
+        root = ET.fromstring(source.strip())
+    except ET.ParseError:
+        return False
+    tag = root.tag.split("}")[-1].lower()
+    return tag == "svg"
+
+
 def _compile_tikz(source: str, out_pdf_path: Path | None) -> tuple[str, str]:
     pdflatex_exe = shutil.which("pdflatex")
     tectonic_exe = None if pdflatex_exe else shutil.which("tectonic")
     if not pdflatex_exe and not tectonic_exe:
         return "unavailable", "pdflatex/tectonic not found"
-    wrapper = (
-        "\\documentclass[tikz]{standalone}\n\\begin{document}\n"
-        + source + "\n\\end{document}\n"
-    )
+    if "\\documentclass" in source:
+        wrapper = source
+    else:
+        preamble_lines: list[str] = []
+        body_lines: list[str] = []
+        in_body = False
+        for line in source.splitlines():
+            stripped = line.strip()
+            if not in_body and stripped.startswith(("\\usepackage", "\\usetikzlibrary", "\\definecolor", "\\pgfplotsset")):
+                preamble_lines.append(line)
+            else:
+                if "\\begin{tikzpicture}" in stripped:
+                    in_body = True
+                body_lines.append(line)
+        preamble = ("\n".join(preamble_lines) + "\n") if preamble_lines else ""
+        wrapper = (
+            "\\documentclass[tikz]{standalone}\n"
+            "\\usepackage{amsmath,amssymb}\n"
+            + preamble
+            + "\\begin{document}\n"
+            + "\n".join(body_lines)
+            + "\n\\end{document}\n"
+        )
     if pdflatex_exe:
         cmd = [
             pdflatex_exe, "-no-shell-escape", "-halt-on-error", "-interaction=nonstopmode",
@@ -237,50 +301,113 @@ def _compile_tikz(source: str, out_pdf_path: Path | None) -> tuple[str, str]:
 
 
 def verify_visual_spec(
-    spec: MathVisualSpec, *, compile_tikz: bool = False, out_pdf_path: Path | None = None,
+    spec: MathVisualSpec,
+    *,
+    compile_tikz: bool = False,
+    out_pdf_path: Path | None = None,
+    valid_claim_ids: set[str] | None = None,
+    require_assertions: bool = False,
 ) -> VisualVerificationReport:
-    """Check every case. Enable external compilation only for trusted TeX input."""
+    """Verify visual contract, SVG/TikZ source, non-tautological assertions, and compilation."""
     decorative = spec.semantic_role == "DECORATIVE_PIPELINE_BOXES"
     warnings: list[str] = []
     if decorative:
         warnings.append("Decorative pipeline boxes do not establish a claim.")
     if not spec.claim_ids or not all(cid.strip() for cid in spec.claim_ids):
         warnings.append("Missing claim_ids")
+    elif valid_claim_ids is not None:
+        unresolved = [cid for cid in spec.claim_ids if cid not in valid_claim_ids]
+        if unresolved:
+            warnings.append(f"Unresolved claim_ids not present in manuscript ClaimGraph: {', '.join(unresolved)}")
     if not spec.question_answered.strip():
         warnings.append("Missing question_answered")
     if not spec.source_data_or_formula.strip():
         warnings.append("Missing source_data_or_formula")
 
-    passed: list[BoundaryCheckOutcome] = []
-    failed: list[BoundaryCheckOutcome] = []
-    for case in spec.boundary_assertions:
-        actual = None
-        error = ""
-        try:
-            actual = safe_eval_math_assertion(case.expression, case.params)
-        except ValueError as exc:
-            error = str(exc)
-        ok = actual is case.expected
-        outcome = BoundaryCheckOutcome(**case.model_dump(), actual=actual, passed=ok, error=error)
-        (passed if ok else failed).append(outcome)
-
     has_tikz = bool(spec.tikz_source.strip())
+    has_svg = bool(spec.svg_source.strip())
+    # Anti-Exploit E1: A visual specification without ANY visual artifact CANNOT pass!
+    if not has_tikz and not has_svg and spec.semantic_role != "NO_EARLY_FIGURE":
+        warnings.append("Missing visual source: provide valid tikz_source or svg_source")
+
     syntax_ok = not has_tikz or _balanced_tikz(spec.tikz_source)
     if not syntax_ok:
         warnings.append("Unbalanced TikZ groups or missing tikzpicture environment")
-    valid = not warnings and not failed
+
+    svg_ok = not has_svg or _valid_svg(spec.svg_source)
+    if not svg_ok:
+        warnings.append("Malformed SVG XML or non-<svg> root element")
+
+    formula_idents = set(_IDENT_RE.findall(spec.source_data_or_formula)) | set(spec.variables.keys())
+
+    passed: list[BoundaryCheckOutcome] = []
+    failed: list[BoundaryCheckOutcome] = []
+    if require_assertions and not spec.boundary_assertions:
+        warnings.append("Missing mathematical boundary_assertions")
+
+    for case in spec.boundary_assertions:
+        actual = None
+        error = ""
+        tautology = _is_tautological_expression(case.expression)
+        if tautology:
+            error = f"Rejected tautological assertion: {tautology}"
+        else:
+            # Verify assertion parameters relate to formula/variables when both define identifiers
+            if case.params and formula_idents:
+                if not (set(case.params.keys()) & formula_idents):
+                    error = (
+                        f"Assertion parameters {sorted(case.params.keys())} have zero overlap with "
+                        f"source_data_or_formula variables {sorted(formula_idents)[:10]}"
+                    )
+            if not error:
+                try:
+                    actual = safe_eval_math_assertion(case.expression, case.params)
+                except ValueError as exc:
+                    error = str(exc)
+        ok = (not error) and (actual is case.expected)
+        outcome = BoundaryCheckOutcome(**case.model_dump(), actual=actual, passed=ok, error=error)
+        (passed if ok else failed).append(outcome)
+
+    valid_contract = not warnings and not failed
     status, log = "not_requested", ""
     if compile_tikz:
         if not has_tikz:
             status = "no_source"
-        elif not valid:
+            warnings.append("TikZ compilation requested but tikz_source is empty")
+        elif not valid_contract:
             status = "skipped_invalid"
         else:
             status, log = _compile_tikz(spec.tikz_source, out_pdf_path)
             if status != "compiled":
                 warnings.append(log or "TikZ compilation failed")
+
+    # Anti-Exploit E3: When compile_tikz=True, unavailable/no_source/failed MUST NOT pass!
+    compiled_ok = status == "compiled"
+    final_passed = valid_contract and (compiled_ok if compile_tikz else status != "failed")
+
+    dims = VisualVerificationDimensions(
+        contract_complete=not decorative
+        and bool(spec.claim_ids)
+        and bool(spec.question_answered.strip())
+        and bool(spec.source_data_or_formula.strip()),
+        formula_verified=bool(passed) and not failed,
+        data_verified=bool(spec.source_data_or_formula.strip()) and bool(passed) and not failed,
+        geometry_verified=(has_tikz and syntax_ok) or (has_svg and svg_ok),
+        compiled=compiled_ok,
+        render_inspected=False,
+        reader_interpretation_verified=False,
+    )
+
     return VisualVerificationReport(
-        figure_id=spec.figure_id, passed=valid and status != "failed",
-        decorative_rejected=decorative, failed_assertions=failed, passed_assertions=passed,
-        tikz_syntax_ok=syntax_ok, compile_status=status, compile_log=log, warnings=warnings,
+        figure_id=spec.figure_id,
+        passed=final_passed,
+        decorative_rejected=decorative,
+        failed_assertions=failed,
+        passed_assertions=passed,
+        tikz_syntax_ok=syntax_ok,
+        svg_syntax_ok=svg_ok,
+        compile_status=status,
+        compile_log=log,
+        warnings=warnings,
+        dimensions=dims,
     )

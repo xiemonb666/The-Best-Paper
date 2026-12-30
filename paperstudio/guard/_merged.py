@@ -8,11 +8,11 @@ from dataclasses import dataclass, field
 
 from paperstudio.ingest.common import bib_keys
 from paperstudio.models import PatchOp, ProjectState, Proposal, ValidationCheck, ValidationReport
-from paperstudio.patch.engine import effective_ops, is_annotation
+from paperstudio.patch.engine import PatchError, apply_patches, effective_ops, is_annotation
 
-from ._checks import finding, report
+from ._checks import attribute, finding, report
 from ._science import _ALPHA_TOKEN, citation_binding_changed, negation_binding_changed
-from ._syntax import expand_latex_inputs, scan, visible, without_links
+from ._syntax import expand_latex_inputs, is_structural_command, scan, visible, without_links
 
 
 _TERM = r"(?:\\[A-Za-z]+|[A-Za-z][A-Za-z0-9_-]*)"
@@ -112,7 +112,7 @@ def _structure(old: _Document, new: _Document) -> list[ValidationCheck]:
         if code == "unverified_citation" and key in old.bibliography:
             code = "missing_citation"
         introduced = count > old.issues[code, key]
-        uncertain = code in {"unclosed_fence", "unverified_citation", "scan_limit"}
+        uncertain = code == "unverified_citation"
         status = "BLOCK" if introduced and not uncertain else "WARN"
         message = _MESSAGES[code] + (f" ({key})" if key else "") + "."
         if not introduced:
@@ -152,6 +152,8 @@ def _definitions(text: str) -> dict[str, int]:
     for match in _DEFINITION.finditer(text):
         group = match.lastindex
         term = match[group]
+        if is_structural_command(term):
+            continue
         start, end = match.span(group)
         wrapped = text[max(0, start - 2):start].endswith(("$", r"\("))
         if not wrapped and term.isalpha() and not term.isupper():
@@ -175,7 +177,7 @@ def _first_uses(text: str, terms: set[str]) -> dict[str, int]:
             compound_lengths.setdefault(term.partition("-")[0], set()).add(len(term))
 
     def record(term: str, pos: int) -> None:
-        if term not in terms or term in uses:
+        if term not in terms or term in uses or is_structural_command(term):
             return
         # A mathematical $a$ does not turn every English article into a use.
         if term not in _FUNCTION_WORDS or _MATH_PREFIX.search(text, max(0, pos - 64), pos):
@@ -411,6 +413,8 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
             options = ["reorder", "edit_self_contained"]
         elif dep.kind == "requires_definition" and dep.term:
             term = dep.term.strip().strip("$")
+            if is_structural_command(term):
+                continue
             use = uses.get(term)
             if term and use is None and not _USE_TOKEN.fullmatch(term):
                 use = _phrase_use(term, prose)
@@ -440,6 +444,54 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
     return checks
 
 
+_BINDING_CHECKS = {
+    "negation_drift": (negation_binding_changed, "Negation now applies to a different statement."),
+    "citation_binding_drift": (citation_binding_changed, "The citation now supports a different claim."),
+}
+
+
+def _attribute_merged(state: ProjectState, originals: dict[str, bytes], merged: dict[str, bytes],
+                      active: list[Proposal], old: _Document, new: _Document,
+                      checks: list[ValidationCheck]) -> None:
+    """Use leave-one-out replays only for newly introduced hard findings.
+
+    A changed diagnostic count implicates an edit even when another edit
+    independently introduces the same error. Never infer authorship from
+    the order of selected proposals or from their cached validation status.
+    """
+    hard = [check for check in checks if check.status == "BLOCK"]
+    if not active or not hard:
+        return
+
+    selected = [p if p.status == "custom" else p.model_copy(update={"status": "accept"}) for p in active]
+
+    def replay(exclude=None):
+        subset = state.model_copy(update={"proposals": [p for p in selected if p.id != exclude]})
+        return apply_patches(subset, originals, shared_policy="all_occurrences", compute_reverse=False).merged
+
+    owners = [[] for _ in hard]
+    try:
+        if replay() != merged:
+            return
+        for proposal in active:
+            other = old if len(active) == 1 else _document(state, replay(proposal.id))
+            remaining = {(c.code, c.details["key"]): c.details["count"] for c in _structure(old, other)}
+            for check, contributors in zip(hard, owners, strict=True):
+                if check.code in _BINDING_CHECKS:
+                    changed, _ = _BINDING_CHECKS[check.code]
+                    implicated = not changed(old.text, other.text) or changed(other.text, new.text)
+                else:
+                    key = check.code, check.details["key"]
+                    implicated = remaining.get(key, 0) < check.details["count"]
+                if implicated:
+                    contributors.append(proposal)
+    except PatchError:
+        # A subset may not be replayable. Keep the hard finding unattributed.
+        return
+    for check, contributors in zip(hard, owners, strict=True):
+        attribute(check, contributors or active)
+
+
 def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: dict[str, bytes],
                     *, selected_ids: set[str] | None = None,
                     reviewed: dict[str, ValidationReport] | None = None) -> ValidationReport:
@@ -447,6 +499,18 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
     active = _active_proposals(state, originals, selected_ids)
     old, new = _document(state, originals), _document(state, merged)
     checks = _structure(old, new)
+    if old.text != new.text:
+        for code, (changed, message) in _BINDING_CHECKS.items():
+            if changed(old.text, new.text):
+                checks.append(finding(code, "BLOCK", message))
+    _attribute_merged(state, originals, merged, active, old, new, checks)
+    # Only the service's fresh, digest-checked review can cover a finding,
+    # and only when its unique owner accounts for that merged violation.
+    if reviewed:
+        covered = {(pid, c.code) for pid, review in reviewed.items() for c in review.checks
+                   if c.proposal_id == pid and c.code in _BINDING_CHECKS and (
+                       c.status == "BLOCK" or c.status == "WARN" and c.details.get("author_acknowledged") is True)}
+        checks = [c for c in checks if (c.proposal_id, c.code) not in covered]
     candidates = [p for p in active if p.guard_exempt_intent == "global_alpha_renaming"]
     if candidates:
         verified = _verified_alpha(candidates, originals, old, new, state.project.format != "latex")
@@ -457,23 +521,6 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
                     "The edit is not a consistent, capture-free renaming across the manuscript.",
                     proposal_id=proposal.id, resolution_options=["edit_self_contained"],
                 ))
-    # A move can leave both the edited token and the document-wide token
-    # counts unchanged while transferring a negation or citation to another claim.
-    if old.text != new.text:
-        # Only the service's fresh, digest-checked report can establish that this
-        # exact edit already has an attributed finding. Never trust saved checks
-        # or let a single acknowledgement hide an interaction between edits.
-        covered = set()
-        if len(active) == 1 and reviewed and (review := reviewed.get(active[0].id)):
-            covered = {c.code for c in review.checks if c.proposal_id == active[0].id
-                       and (c.status == "BLOCK" or
-                            c.status == "WARN" and c.details.get("author_acknowledged") is True)}
-        if "negation_drift" not in covered and negation_binding_changed(old.text, new.text):
-            checks.append(finding("negation_drift", "BLOCK",
-                                  "Negation now applies to a different statement."))
-        if "citation_binding_drift" not in covered and citation_binding_changed(old.text, new.text):
-            checks.append(finding("citation_binding_drift", "BLOCK",
-                                  "The citation now supports a different claim."))
     after = without_links(new.text)
     before = after if old.text == new.text else without_links(old.text)
     definitions = _definitions(after)

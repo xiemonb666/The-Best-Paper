@@ -44,18 +44,25 @@ export function extractProposalSnippets(
   proposal: Proposal,
   nodeMap: Map<string, MergedBlock>,
 ): { original: string; revised: string; isPureDelete: boolean; isPureInsert: boolean } {
-  const anc = proposal.source_anchors[0];
-  const blk = anc?.node_id ? nodeMap.get(anc.node_id) : undefined;
-  let orig = '';
-  if (blk && anc) {
-    // Use UTF-16 offsets (JS native string indices) to avoid Python-codepoint drift on Unicode math symbols like 𝛼!
+  // v10 fix: Aggregate ALL distinct source_anchors (not just source_anchors[0]!) so multi-op
+  // cross-paragraph surgeries never diff Paragraph 1 against Paragraphs 1-15 concatenated!
+  const seenSpans = new Set<string>();
+  const origParts: string[] = [];
+  for (const anc of proposal.source_anchors) {
+    const blk = anc?.node_id ? nodeMap.get(anc.node_id) : undefined;
+    if (!blk || !anc) continue;
     const baseStart = blk.anchor.utf16_start ?? blk.anchor.char_start;
     const ancStart = anc.utf16_start ?? anc.char_start;
     const ancEnd = anc.utf16_end ?? anc.char_end;
+    const spanKey = `${anc.node_id}:${ancStart}:${ancEnd}`;
+    if (seenSpans.has(spanKey)) continue;
+    seenSpans.add(spanKey);
     const lo = Math.max(0, ancStart - baseStart);
     const hi = Math.min(blk.original_text.length, Math.max(lo, ancEnd - baseStart));
-    orig = blk.original_text.slice(lo, hi) || blk.original_text;
+    const slice = blk.original_text.slice(lo, hi) || blk.original_text;
+    if (slice.trim()) origParts.push(slice.trim());
   }
+  const orig = origParts.join('\n');
   // Never present rejected/deferred proposals as active revised prose!
   if (proposal.status === 'reject' || proposal.status === 'deferred') {
     return { original: orig.trim(), revised: orig.trim(), isPureDelete: false, isPureInsert: false };
