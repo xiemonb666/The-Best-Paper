@@ -25,7 +25,10 @@ _CONDITIONALS = set((
     "if ifcat ifnum ifdim ifodd ifvmode ifhmode ifmmode ifinner ifvoid ifhbox ifvbox "
     "ifx ifeof iftrue iffalse ifcase ifdefined ifcsname iffontchar ifincsname"
 ).split())
-_BRANCH = re.compile(r"\\\\|\\(if[A-Za-z@]*|fi)(?![A-Za-z@])")
+_BRANCH = re.compile(r"\\\\|\\(if[A-Za-z@]*|fi|else|newif)(?![A-Za-z@])")
+_OPERAND = re.compile(r"(?:\s|%[^\r\n]*)*(?:\\[A-Za-z@]+|\\.|.)")
+_CLASS = re.compile(r"\\documentclass(?![A-Za-z@])")
+_DOCUMENT = re.compile(r"\\begin\s*\{document\}")
 _REGISTERS = set((
     "looseness clubpenalty widowpenalty displaywidowpenalty brokenpenalty interlinepenalty "
     "pdfoutput tolerance pretolerance linepenalty hyphenpenalty exhyphenpenalty binoppenalty "
@@ -67,7 +70,8 @@ _NONSPACE = re.compile(r"\S")
 _PROSE_AFTER = re.compile(r"[ \t]*(?![ \t\r\n%]|\\(?:begin|end|section|input|include)\b).")
 _REF = re.compile(r"\\(label|(?:eq|auto|page|c|C|name|v)?ref|[a-zA-Z]*cite[a-zA-Z]*|caption"
                   r"|includegraphics)\*?(?![a-zA-Z@])")
-_TOKEN = re.compile(r"\\\((?:[^\\]|\\(?!\)))*\\\)|\$(?!\$)(?:[^$\\]|\\.)+\$"
+_TOKEN = re.compile(r"\\\((?:[^\\]|\\(?!\)))*\\\)|"
+                    r"\$(?!\$)(?:[^$\\\r\n]|\\.|(?>\r\n?|\n)(?![ \t]*[\r\n]))+\$"
                     r"|\\([a-zA-Z@]+\*?|.)|%[^\r\n]*|\$\$|(?>\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)")
 _OPAQUE = re.compile(r"\\\\|\\%|\\verb\*?([^a-zA-Z\s]).*?\1|%[^\r\n]*")
 
@@ -77,6 +81,7 @@ class _LatexProject(Manuscript):
         super().__init__(path, "latex")
         self.graphics_dirs: list[str] = []
         self.expansions = 0
+        self.finished = False
         self.conditionals = _CONDITIONALS.copy()
         self.inline = _INLINE.copy()
         self.environments = _ENV.copy()
@@ -137,17 +142,45 @@ def _assignment_end(text: str, pos: int, cmd: str) -> int | None:
     return value.end() if value else None
 
 
-def _conditional_end(text: str, pos: int, conditionals: set[str]) -> int | None:
-    """Only primitives and declared switches nest. Argument-taking macros don't."""
+def _conditional_bounds(text: str, pos: int, cmd: str, conditionals: set[str]):
+    """Find the outer else/fi, skipping control sequences used as operands."""
     depth = 1
-    for nested in _BRANCH.finditer(text, pos):
-        if nested[1] == "fi":
+    otherwise = None
+    while True:
+        if cmd in {"ifdefined", "newif"} and (operand := _OPERAND.match(text, pos)):
+            pos = operand.end()
+        nested = _BRANCH.search(text, pos)
+        if not nested:
+            return None
+        cmd, pos = nested[1], nested.end()
+        if cmd == "fi":
             depth -= 1
             if not depth:
-                return nested.end()
-        elif nested[1] in conditionals:
+                return otherwise, nested
+        elif cmd == "else" and depth == 1:
+            otherwise = nested
+        elif cmd in conditionals:
             depth += 1
-    return None
+
+
+def _tikz_end(text: str, pos: int) -> int:
+    """A short TikZ picture may be a group or a single semicolon-terminated path."""
+    while options := _group(text, pos, "["):
+        pos = options[1]
+    if group := _group(text, pos):
+        return group[1]
+    while pos < len(text):
+        if text[pos] == ";":
+            return pos + 1
+        if text[pos] == "\\":
+            if text.startswith((r"\end{", r"\caption{"), pos):
+                return pos
+            pos += 2
+        elif text[pos] == "{" and (group := _group(text, pos)):
+            pos = group[1]
+        else:
+            pos += 1
+    return len(text)
 
 
 def _unclosed_end(text: str, pos: int, cmd: str) -> int:
@@ -229,6 +262,7 @@ def _static_inputs(doc: _LatexProject, text: str):
     """Find literal dependencies even inside environments kept as a single node."""
     conditionals = doc.conditionals.copy()
     pos = 0
+    skip_else = {}
     while token := _TOKEN.search(text, pos):
         pos = token.end()
         cmd = (token[1] or "").rstrip("*")
@@ -242,7 +276,24 @@ def _static_inputs(doc: _LatexProject, text: str):
             conditionals.add(switch[1])
             pos = switch.end()
         elif cmd in conditionals:
-            pos = _conditional_end(text, pos, conditionals) or _unclosed_end(text, pos, cmd)
+            bounds = _conditional_bounds(text, pos, cmd, conditionals)
+            if not bounds:
+                pos = _unclosed_end(text, pos, cmd)
+                continue
+            otherwise, close = bounds
+            if cmd == "iftrue":
+                if otherwise:
+                    skip_else[otherwise.start()] = close.end()
+            elif cmd == "iffalse" and otherwise:
+                pos = otherwise.end()
+            else:
+                pos = close.end()
+        elif cmd == "else" and token.start() in skip_else:
+            pos = skip_else.pop(token.start())
+        elif cmd == "end" and (arg := _argument(text, pos)):
+            if arg[0] == "document":
+                return
+            pos = arg[1]
         elif cmd == "begin" and (arg := _argument(text, pos)):
             name, pos = arg
             if _ENV.get(name.rstrip("*")) == "code" or name == "comment":
@@ -253,33 +304,29 @@ def _static_inputs(doc: _LatexProject, text: str):
             pos = _args_end(text, pos)
 
 
-def _add_dependency(doc: _LatexProject, path: Path) -> None:
+def _add_dependency(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...]) -> None:
+    """Count uses in opaque blocks, including transitive uses, without emitting prose."""
+    if path in ancestors or len(ancestors) >= 64:
+        return
+    doc.expansions += 1
+    if doc.expansions > 4096:
+        raise ValueError("LaTeX include expansion exceeds 4096 file occurrences")
     dependency = doc.add_file(path)
+    doc.record_occurrence(dependency)
     # Read-only inputs still participate in reference and symbol checks.
     try:
-        doc.result.objects[dependency.id].decode("utf-8")
+        text = doc.result.objects[dependency.id].decode("utf-8")
     except UnicodeDecodeError:
         return
     dependency.encoding = "utf-8"
+    _collect_inputs(doc, path, _OPAQUE.sub(_mask, text), ancestors + (path,))
 
 
-def _collect_inputs(doc: _LatexProject):
-    # Collect after parsing so a regular, editable occurrence always takes priority
-    # over the same file referenced inside a read-only block.
-    queue = [path for path in doc.files if path.suffix.lower() in _INCLUDE_EXTENSIONS]
-    for path in queue:
-        file = doc.files[path]
-        raw = doc.result.objects[file.id]
-        if b"\\input" not in raw and b"\\include" not in raw:
-            continue
-        text = _OPAQUE.sub(_mask, raw.decode("utf-8", errors="replace"))
+def _collect_inputs(doc: _LatexProject, path: Path, text: str, ancestors: tuple[Path, ...]):
+    if _INCLUDE.search(text):
         for name in _static_inputs(doc, text):
-            target = _include_target(doc, path, name)
-            if target and target not in doc.files:
-                if len(queue) >= 4096:
-                    raise ValueError("LaTeX include graph exceeds 4096 source files")
-                _add_dependency(doc, target)
-                queue.append(target)
+            if target := _include_target(doc, path, name):
+                _add_dependency(doc, target, ancestors)
 
 
 def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
@@ -353,12 +400,19 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 pos = declaration.end()
                 info["macro"] = cmd
         elif cmd in doc.conditionals:
-            # Do not follow includes or execute either branch of TeX conditionals.
-            end = _conditional_end(text, pos, doc.conditionals)
-            if end is None:
-                end = _unclosed_end(text, pos, cmd)
+            # Keep the conditional opaque. Only literal boolean branches have known uses.
+            bounds = _conditional_bounds(text, pos, cmd, doc.conditionals)
+            if bounds is None:
+                pos = _unclosed_end(text, pos, cmd)
                 doc.result.warnings.append(f"{file.path}: unclosed conditional \\{cmd}")
-            pos = end
+            else:
+                otherwise, close = bounds
+                if cmd == "iftrue":
+                    stop = otherwise.start() if otherwise else close.start()
+                    _collect_inputs(doc, path, text[pos:stop], ancestors + (path,))
+                elif cmd == "iffalse" and otherwise:
+                    _collect_inputs(doc, path, text[otherwise.end():close.start()], ancestors + (path,))
+                pos = close.end()
             info["conditional"] = cmd
             info["read_only_reason"] = "Review the active conditional branch in the TeX source."
         elif cmd in _STRUCTURE:
@@ -375,7 +429,7 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                     if not include:
                         doc.result.warnings.append(f"{file.path}: unresolved or dynamic include {name!r}")
                     elif include.suffix.lower() in _DRAWING_EXTENSIONS:
-                        _add_dependency(doc, include)
+                        _add_dependency(doc, include, ancestors + (path,))
                         include = None
                 elif cmd in _ASSETS:
                     _asset(doc, path, cmd, name)
@@ -400,7 +454,8 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                         readonly, pos = True, len(text)
                         doc.result.warnings.append(f"{file.path}: unclosed environment {name}")
                     elif not readonly and (_INCLUDE.search(text, pos, close.start()) or
-                                           (kind == "figure" and _DRAWING.search(text, pos, close.start()))):
+                                           (kind in {"figure", "table"} and
+                                            _DRAWING.search(text, pos, close.start()))):
                         # Keep include order and non-overlapping spans even for tables
                         # and other environments split across physical files.
                         open_container, readonly = close.start(), True
@@ -409,8 +464,15 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                             pos = placement[1]
                     else:
                         pos = close.end()
+                    if readonly and open_container is None and kind != "code" and name != "comment":
+                        _collect_inputs(doc, path, text[start:pos], ancestors + (path,))
                 else:
                     info["command"] = cmd
+                    if cmd == "end" and name == "document":
+                        doc.finished = True
+        elif cmd == "tikz":
+            info["command"] = cmd
+            pos = _tikz_end(text, pos)
         elif cmd.isalpha() and (end := _assignment_end(text, pos, cmd)):
             pos = end
             info["command"] = cmd
@@ -455,25 +517,52 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
         pending = pos
         if include:
             _parse(doc, include, ancestors + (path,), containers[-1][1] if containers else container_id)
+        if doc.finished:
+            if _NONSPACE.search(text, pending):
+                emit(pending, len(text), "other", read_only=True, kind_detail="after_document")
+            return
     paragraph(pending, len(text))
+
+
+def _entrypoint(directory: Path) -> Path:
+    main = directory / "main.tex"
+    if main.is_file():
+        return main
+    candidates = [p for p in directory.iterdir() if p.suffix.lower() in {".tex", ".ltx"}
+                  and not p.name.startswith(".") and p.is_file()
+                  and p.resolve().is_relative_to(directory)]
+    if len(candidates) == 1:
+        return candidates[0]
+    ranked = {}
+    included = set()
+    for candidate in candidates:
+        text = _OPAQUE.sub(_mask, candidate.read_text(encoding="utf-8", errors="replace"))
+        ranked[candidate] = bool(_CLASS.search(text)) + bool(_DOCUMENT.search(text))
+        if _INCLUDE.search(text):
+            project = _LatexProject(candidate)
+            for name in _static_inputs(project, text):
+                target = _include_target(project, candidate, name)
+                if target and target != candidate:
+                    included.add(target)
+    if ranked:
+        # The preamble and the document body may live in separate files.
+        roots = ranked.keys() - included or ranked.keys()
+        top = max(ranked[p] for p in roots)
+        winners = [p for p in roots if ranked[p] == top]
+        if len(winners) == 1:
+            return winners[0]
+    raise ValueError("Select a .tex entrypoint or provide a directory with main.tex")
 
 
 def ingest_latex(path: str | Path) -> IngestResult:
     path = Path(path).resolve(strict=True)
     directory = path.is_dir()
     if directory:
-        candidates = list(path.glob("*.tex"))
-        if (path / "main.tex").is_file():
-            path = path / "main.tex"
-        elif len(candidates) == 1:
-            path = candidates[0]
-        else:
-            raise ValueError("Select a .tex entrypoint or provide a directory with main.tex")
+        path = _entrypoint(path)
         if not path.resolve().is_relative_to(path.parent):
             raise ValueError("LaTeX entrypoint outside project directory")
     doc = _LatexProject(path)
     _parse(doc, path)
-    _collect_inputs(doc)
     if directory:
         doc.collect_assets()
     return doc.result

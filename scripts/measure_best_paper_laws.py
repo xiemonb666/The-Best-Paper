@@ -2040,4 +2040,7 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    # Delegate cleanly to the unified Schema 2.1 builder so running this script never downgrades to Schema 1.0
+    from scripts.build_empirical_standard_v7 import main as _build_unified_v71
+
+    _build_unified_v71()

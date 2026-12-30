@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from hashlib import sha256
 from pathlib import Path
@@ -9,7 +10,7 @@ from paperstudio.ingest.common import SourceMap
 from paperstudio.models import (
     PatchOp, Project, ProjectState, Proposal, SourceFile, ValidationReport,
 )
-from paperstudio.patch import apply_patches
+from paperstudio.patch import apply_patches, export
 from paperstudio.patch.export import export_files, restore_export
 
 
@@ -40,6 +41,8 @@ def test_export_and_standalone_reverse(tmp_path):
     report = ValidationReport(status="WARN", change_class="NARROWED")
     exported = export_files(state, originals, result, out, validation=report)
     assert exported.success and exported.compiler_status == "not_requested"
+    assert (exported.changed_file_count, exported.effective_edit_count) == (1, 1)
+    assert exported.compiled_pdf_path is exported.compiled_pdf_sha256 is None
     assert exported.validation.status == "WARN"
     assert exported.validation.change_class == "NARROWED"
     assert (out / "章节/摘要.md").read_bytes() == "# 标题\r\nα🚀\n修订".encode()
@@ -128,6 +131,7 @@ def test_pending_preview_and_invalid_inverse_never_publish(tmp_path):
     accepted = apply_patches(state, originals)
     exported = export_files(state, originals, accepted, out, validation=report)
     assert exported.success and Path(exported.diff_path).read_bytes() == b""
+    assert (exported.changed_file_count, exported.effective_edit_count) == (0, 0)
     assert restore_export(out, tmp_path / "restore") == originals
 
 
@@ -205,6 +209,14 @@ def test_controlled_compilation(tmp_path, monkeypatch, engine):
     assert exported.compiler_status == {"timeout": "timeout", "failure": "failed"}.get(engine, "compiled")
     assert (out / "main.tex").read_bytes() == result.merged[state.files[0].id]
     assert not (out / "main.pdf").exists()
+    if engine in ("failure", "timeout"):
+        assert exported.compiled_pdf_path is exported.compiled_pdf_sha256 is None
+        assert not (out / "compiled").exists()
+    else:
+        assert Path(exported.compiled_pdf_path) == out / "compiled/main.pdf"
+        assert Path(exported.compiled_pdf_path).read_bytes() == b"%PDF-1.4"
+        assert exported.compiled_pdf_sha256 == sha256(b"%PDF-1.4").hexdigest()
+        assert restore_export(out, tmp_path / "restore") == originals
 
 
 @pytest.mark.parametrize("timeout, pdftex", [(False, False), (False, True), (True, False)])
@@ -279,8 +291,6 @@ def test_latexmk_refuses_unsafe_input_or_wrapper(tmp_path, monkeypatch, unsafe):
 
 @pytest.mark.parametrize("network", [False, True])
 def test_compile_preview_local_tectonic(tmp_path, monkeypatch, network):
-    import os
-
     from paperstudio.patch.export import compile_latex_to_pdf
 
     engine = tmp_path / ".local/bin" / ("tectonic.exe" if os.name == "nt" else "tectonic")
@@ -308,3 +318,143 @@ def test_compile_preview_local_tectonic(tmp_path, monkeypatch, network):
     assert status == "compiled" and dest.read_bytes() == b"%PDF-1.7" and files["a"] == source
     with pytest.raises(ValueError, match="Unsafe source path"):
         compile_latex_to_pdf(files, {**paths, "b": Path("../escape")}, paths["a"], dest)
+
+
+@pytest.mark.parametrize("existing", ["Full.pdf", "compiled/Full.pdf", "COMPILED/full.PDF",
+                                      "compiled", "compiled/Full.pdf/asset.png"])
+def test_full_tex_export_avoids_collisions_and_restores_only_inputs(tmp_path, monkeypatch, existing):
+    state, originals, patch = manuscript(tmp_path, latex=True)
+    state.project.entrypoint = state.files[0].path = "source/Full.tex"
+    state.files[1].path = existing
+    pdf = b"%PDF-1.7\ncompiled"
+
+    def compile_tex(tree, entry, *, out_pdf):
+        assert entry == Path("source/Full.tex")
+        assert out_pdf.name == "Full.pdf" and out_pdf.is_relative_to(tree)
+        assert not out_pdf.exists()
+        export._write_pdf(out_pdf, pdf)
+        return "compiled", "ok"
+
+    monkeypatch.setattr(export, "_compile", compile_tex)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = export_files(state, originals, patch, out, validation=ValidationReport(), compile_tex=True)
+    relative = Path(result.compiled_pdf_path).relative_to(out)
+    assert result.compiler_status == "compiled" and result.success
+    assert (out / relative).read_bytes() == pdf
+    assert result.compiled_pdf_sha256 == sha256(pdf).hexdigest()
+    assert (out / existing).read_bytes() == originals[state.files[1].id]
+    assert relative.as_posix() not in result.files
+    if existing == "Full.pdf":
+        assert relative.as_posix() == "compiled/Full.pdf"
+    restored = tmp_path / "restored"
+    assert restore_export(out, restored) == originals
+    assert not (restored / relative).exists()
+
+
+def test_pdf_write_failure_preserves_current_preview(tmp_path, monkeypatch):
+    target = tmp_path / "current.pdf"
+    target.write_bytes(b"old")
+
+    def fail(source, destination):
+        assert source.parent == target.parent and destination == target
+        assert source.read_bytes() == b"%PDF-new" and target.read_bytes() == b"old"
+        raise OSError("publication failed")
+
+    monkeypatch.setattr(export.os, "replace", fail)
+    with pytest.raises(OSError, match="publication failed"):
+        export._write_pdf(target, b"%PDF-new")
+    assert target.read_bytes() == b"old" and list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows executable discovery")
+def test_windows_miktex_discovery_and_quoted_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(export.shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", ".")
+    local = tmp_path / "AppData/Local/Programs/MiKTeX/miktex/bin/x64/pdflatex.exe"
+    local.parent.mkdir(parents=True)
+    local.touch()
+    assert Path(export._executable("pdflatex")) == local
+    explicit = tmp_path / "Quoted TeX/pdflatex.exe"
+    explicit.parent.mkdir()
+    explicit.touch()
+    monkeypatch.setenv("PATH", f'".;";"{explicit.parent}"')
+    assert Path(export._executable("pdflatex")) == explicit
+
+
+def test_latexmk_after_failed_pdflatex_and_quoted_path(tmp_path, monkeypatch):
+    folder = tmp_path / "TeX Live"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join([".", f'"{folder}"', "rel"]))
+    monkeypatch.setattr(export, "_executable", lambda name: str(folder / name)
+                        if name in ("pdflatex", "latexmk") else None)
+    attempts = []
+
+    def run(argv, **kwargs):
+        exe = Path(argv[0]).stem
+        if argv[-1] == "--version":
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"MiKTeX")
+        attempts.append(exe)
+        if exe == "pdflatex":
+            assert "--disable-installer" in argv and "--disable-write18" in argv
+            return subprocess.CompletedProcess(argv, 1)
+        assert exe == "latexmk"
+        assert kwargs["env"]["PATH"] == str(folder)
+        backend = next(s for s in argv if s.startswith("-pdflatex="))
+        assert "--disable-installer" not in backend
+        out = kwargs["cwd"] / "paperstudio-build"
+        (out / "Full.pdf").write_bytes(b"%PDF-fallback")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(export.subprocess, "run", run)
+    target = tmp_path / "result.pdf"
+    status, log = export.compile_latex_to_pdf(
+        {"a": b"source"}, {"a": Path("Full.tex")}, Path("Full.tex"), target)
+    assert status == "compiled" and "pdflatex (failed)" in log
+    assert attempts == ["pdflatex", "latexmk"] and target.read_bytes() == b"%PDF-fallback"
+
+
+@pytest.mark.parametrize("scenario", ["prebuilt", "biber", "console_warning", "missing_biber"])
+def test_subdir_bibliography_and_combined_logs(tmp_path, monkeypatch, scenario):
+    entry = Path("paper/Full.tex")
+    files = {"a": rb"\usepackage{biblatex}"}
+    paths = {"a": entry}
+    if scenario == "prebuilt":
+        files["b"] = b"prebuilt"
+        paths["b"] = entry.with_suffix(".bbl")
+    tools = ["pdflatex"]
+    if scenario == "biber":
+        tools.append("biber")
+    monkeypatch.setattr(export, "_executable",
+                        lambda name: str(tmp_path / name) if name in tools else None)
+    attempts = []
+
+    def run(argv, **kwargs):
+        if argv[-1] == "--version":
+            return subprocess.CompletedProcess(argv, 0, stdout=b"TeX Live")
+        name = Path(argv[0]).stem
+        attempts.append(name)
+        if name == "biber":
+            assert argv[-1] == "./Full.bcf"
+            (kwargs["cwd"] / "Full.bbl").write_bytes(b"resolved")
+        else:
+            out = Path(argv[-2].split("=", 1)[1])
+            (out / "Full.pdf").write_bytes(b"%PDF-sample")
+            (out / "Full.log").write_bytes(b"clean")
+            if scenario == "console_warning":
+                kwargs["stdout"].write(b"LaTeX Warning: There were undefined references.")
+            else:
+                (out / "Full.bcf").write_bytes(b"<control/>")
+            if scenario == "prebuilt":
+                assert (kwargs["cwd"] / "Full.bbl").read_bytes() == b"prebuilt"
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(export.subprocess, "run", run)
+    target = tmp_path / "target.pdf"
+    status, log = export.compile_latex_to_pdf(files, paths, entry, target)
+    if scenario in ("console_warning", "missing_biber"):
+        assert status == "failed" and not target.exists()
+        assert ("Unresolved" if scenario == "console_warning" else "Biber") in log
+    else:
+        assert status == "compiled" and target.read_bytes() == b"%PDF-sample"
+        assert attempts.count("biber") == int(scenario == "biber")

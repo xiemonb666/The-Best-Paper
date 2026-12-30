@@ -19,12 +19,16 @@ class SourceMap:
         self.data = data
         self.sha256 = sha256(data).hexdigest()
         self.text = data.decode("utf-8")
+        self._lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", self.text))]
+        if self.text.isascii():
+            # All three coordinate systems coincide, including the EOF boundary.
+            self._bytes = self._utf16 = range(len(self.text) + 1)
+            return
         self._bytes = array("Q", [0])
         self._utf16 = array("Q", [0])
         for char in self.text:
             self._bytes.append(self._bytes[-1] + len(char.encode("utf-8")))
             self._utf16.append(self._utf16[-1] + 1 + (ord(char) > 0xFFFF))
-        self._lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", self.text))]
 
     def anchor(
         self, source_file_id: str, start: int, end: int, *,
@@ -49,7 +53,7 @@ class SourceMap:
 
 _MEDIA = {
     ".tex": "application/x-tex", ".bib": "application/x-bibtex",
-    ".md": "text/markdown", ".markdown": "text/markdown",
+    ".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain",
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
     ".svg": "image/svg+xml", ".pdf": "application/pdf", ".eps": "application/postscript",
     ".gif": "image/gif", ".webp": "image/webp", ".csv": "text/csv",
@@ -57,20 +61,21 @@ _MEDIA = {
 _ASSETS = {".bib", ".bst", ".sty", ".cls", ".clo", ".bbx", ".cbx", ".bbl",
            ".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif", ".webp",
            ".tikz", ".pgf", ".csv", ".dat", ".tsv", ".tex", ".ltx", ".md", ".markdown"}
-_BIB = re.compile(r"(?im)^[ \t]*@([a-z]+)\s*[{(]\s*([^,\s{}()]+)\s*,")
 
 
 def bib_keys(data: bytes) -> list[str]:
+    # Delay the verifier import until needed. Its guard dependencies also use SourceMap.
+    from paperstudio.citation.verifier import _parse_bib
+
     text = data.decode("utf-8-sig", errors="replace")
-    return [entry[2] for entry in _BIB.finditer(text)
-            if entry[1].lower() not in {"string", "comment", "preamble"}]
+    return [key for _, key, _ in _parse_bib(text, "bibliography", [])]
 
 
 class Manuscript:
     """Keep physical sources unique while recording each use in reading order."""
 
     def __init__(self, path: Path, format: str):
-        self.root = path.parent
+        self.root = path.parent.resolve()
         self.result = IngestResult(format=format, entrypoint=path.name, files=[], nodes=[],
                                    objects={}, warnings=[], bib_keys=[])
         self.files: dict[Path, SourceFile] = {}
@@ -97,8 +102,15 @@ class Manuscript:
         return None
 
     def add_file(self, path: Path, *, editable: bool = False) -> SourceFile:
+        if not path.is_absolute():
+            path = path.resolve()
         if path in self.files:
-            return self.files[path]
+            file = self.files[path]
+            if editable:
+                # An earlier use may have appeared inside an opaque environment.
+                file.read_only = False
+                file.encoding = "utf-8"
+            return file
         data = path.read_bytes()
         ext = path.suffix.lower()
         encoding = "utf-8" if editable or ext == ".bib" else None
@@ -119,13 +131,17 @@ class Manuscript:
             self.result.bib_keys = list(dict.fromkeys([*self.result.bib_keys, *bib_keys(data)]))
         return file
 
+    @staticmethod
+    def record_occurrence(file: SourceFile) -> str:
+        occurrence = f"{file.id}:{len(file.occurrence_ids) + 1}"
+        file.occurrence_ids.append(occurrence)
+        return occurrence
+
     def occurrence(self, path: Path) -> tuple[SourceFile, SourceMap, str]:
         file = self.add_file(path, editable=True)
         if file.id not in self.maps:
             self.maps[file.id] = SourceMap(self.result.objects[file.id])
-        occurrence = f"{file.id}:{len(file.occurrence_ids) + 1}"
-        file.occurrence_ids.append(occurrence)
-        return file, self.maps[file.id], occurrence
+        return file, self.maps[file.id], self.record_occurrence(file)
 
     def emit(self, file: SourceFile, occurrence: str, kind: str, start: int, end: int,
              *, level: int | None = None, **attributes) -> StructuralNode:

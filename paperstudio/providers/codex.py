@@ -16,7 +16,11 @@ from .base import IMAGE_MIME, ModelProvider, ProviderError, Reply
 
 
 _PROXY_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+_CERT_VARS = {"SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+              "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE"}
 _STDERR_CAP = 16 * 1024
+_STDOUT_CAP = 8 * 1024 * 1024
+_CLEANUP_TIMEOUT = 1.0
 _DIAGNOSTIC_CAP = 768
 
 
@@ -28,7 +32,7 @@ def _environment(*, trust_env: bool = False) -> dict[str, str]:
         "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG", "LC_ALL", "CODEX_HOME", "CODEX_API_KEY",
     }
     if trust_env:
-        allowed.update(_PROXY_VARS)
+        allowed.update(_PROXY_VARS | _CERT_VARS)
     return {k: v for k, v in os.environ.items() if k.upper() in allowed}
 
 
@@ -39,6 +43,37 @@ async def _stderr_tail(stream: asyncio.StreamReader) -> bytes:
         tail.extend(chunk)
         del tail[:-_STDERR_CAP]
     return bytes(tail)
+
+
+async def _stdout(stream: asyncio.StreamReader) -> bytes:
+    output = bytearray()
+    while chunk := await stream.read(64 * 1024):
+        if len(output) + len(chunk) > _STDOUT_CAP:
+            raise ProviderError("invalid_output")
+        output.extend(chunk)
+    return bytes(output)
+
+
+async def _kill_process_tree(proc: asyncio.subprocess.Process):
+    # npm and PowerShell launchers can leave the agent holding both pipes open.
+    if os.name == "nt" and getattr(proc, "pid", None):
+        helper = None
+        try:
+            async with asyncio.timeout(_CLEANUP_TIMEOUT):
+                taskkill = Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"
+                helper = await asyncio.create_subprocess_exec(
+                    str(taskkill), "/PID", str(proc.pid), "/T", "/F",
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                    creationflags=0x08000000,  # CREATE_NO_WINDOW
+                )
+                await helper.wait()
+        except (OSError, KeyError, TimeoutError):
+            if helper is not None and helper.returncode is None:
+                with suppress(OSError):
+                    helper.kill()
+    if proc.returncode is None:
+        with suppress(OSError):
+            proc.kill()
 
 
 async def _communicate(proc: asyncio.subprocess.Process, data: bytes) -> tuple[bytes, bytes]:
@@ -53,33 +88,52 @@ async def _communicate(proc: asyncio.subprocess.Process, data: bytes) -> tuple[b
 
     # Keep draining both pipes during cancellation. Waiting for a killed child
     # with paused stream readers can otherwise deadlock on a full pipe.
-    io = None
+    jobs = []
     try:
         if getattr(proc, "stderr", None) is None:
-            return await proc.communicate(data)
-        io = asyncio.gather(proc.stdout.read(), _stderr_tail(proc.stderr), feed())
-        output, stderr, _ = await asyncio.shield(io)
+            output, stderr = await proc.communicate(data)
+            if len(output) > _STDOUT_CAP:
+                raise ProviderError("invalid_output")
+            return output, stderr
+        jobs = [asyncio.create_task(work) for work in (_stdout(proc.stdout), _stderr_tail(proc.stderr), feed())]
+        done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)
+        for task in done:
+            task.result()
         await proc.wait()
-        return output, stderr
+        return jobs[0].result(), jobs[1].result()
     finally:
+        if jobs and jobs[0].done() and not jobs[0].cancelled() and jobs[0].exception() is not None:
+            # An output-limit failure stopped the stdout reader. Resume draining
+            # buffered bytes so asyncio can deliver EOF and close the transport.
+            jobs.append(asyncio.create_task(_stderr_tail(proc.stdout)))
         if proc.returncode is None:
-            with suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
-        if io is not None and not io.done():
-            await io
+            await _kill_process_tree(proc)
+            jobs.append(asyncio.create_task(proc.wait()))
+        if jobs:
+            _, remaining = await asyncio.wait(jobs, timeout=_CLEANUP_TIMEOUT)
+            for task in remaining:
+                task.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
 
 
 def _diagnostic(stderr: bytes, prompt: str, env: dict[str, str]) -> str:
     """Remove CLI prompt echoes, terminal markup, credentials and proxy URLs."""
     text = stderr[-_STDERR_CAP:].decode("utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
-    if 4 <= len(prompt) <= _STDERR_CAP:
-        for echo in (prompt, json.dumps(prompt, ensure_ascii=False)[1:-1],
-                     json.dumps(prompt, ensure_ascii=True)[1:-1]):
+    escaped = json.dumps(prompt, ensure_ascii=True)[1:-1] if len(prompt) <= _STDERR_CAP else None
+    if escaped is None or len(escaped) > _STDERR_CAP:
+        # The transcript may contain an arbitrary clipped or escaped substring
+        # of the manuscript. Only publish known, fixed diagnostic phrases.
+        phrases = ("model unavailable", "unexpected argument --web-search", "authentication failed",
+                   "access denied", "rate limit", "quota exceeded", "connection refused", "timed out",
+                   "certificate verify failed", "permission denied", "invalid api key")
+        lower = text.lower()
+        return next((phrase for phrase in phrases if phrase in lower), "")
+    if len(prompt) >= 4:
+        for echo in (prompt, json.dumps(prompt, ensure_ascii=False)[1:-1], escaped):
             text = text.replace(echo, "[redacted]")
     for key, value in env.items():
-        if value and key.upper() in _PROXY_VARS | {"CODEX_API_KEY", "HOME", "USERPROFILE"}:
+        if value and key.upper() in _PROXY_VARS | _CERT_VARS | {"CODEX_API_KEY", "HOME", "USERPROFILE"}:
             text = text.replace(value, "[redacted]")
     # CLI transcripts may echo multiline input with different line endings.
     lines = [line.strip() for line in text.splitlines() if line.strip() and line.strip().lstrip("> ") not in prompt]
@@ -196,4 +250,7 @@ class CodexCLIProvider(ModelProvider):
             output, stderr = await _communicate(proc, payload)
             if proc.returncode:
                 raise ProviderError("codex_failed", stderr=_diagnostic(stderr or b"", prompt, env))
-            return Reply(output.decode("utf-8"))
+            try:
+                return Reply(output.decode("utf-8"))
+            except UnicodeDecodeError:
+                raise ProviderError("invalid_output") from None

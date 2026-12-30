@@ -18,7 +18,7 @@ def ingest(path: str | Path, *, compare_path: str | Path | None = None,
         raise ValueError("Comparison requires PDF inputs")
     if path.is_dir() or path.suffix.lower() in {".tex", ".ltx"}:
         return ingest_latex(path)
-    if path.suffix.lower() in {".md", ".markdown"}:
+    if path.suffix.lower() in {".md", ".markdown", ".txt"}:
         return ingest_markdown(path)
     if path.suffix.lower() == ".pdf":
         from .pdf import ingest_pdf

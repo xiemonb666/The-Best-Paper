@@ -140,6 +140,11 @@ within these those they you he she them how why nor either neither
 _EXPLICIT_DEFINITION = re.compile(
     r"(?:\}|\*{1,2})?\s*(?:(?i:denotes?|is defined as)\b|:=|\\(?:coloneqq|triangleq)\b|\u2254|\u8868\u793a)"
 )
+_USE_TOKEN = re.compile(r"(?<![\w\\])(?:\\[A-Za-z]+(?!\w)|\w+(?:-\w+)*)")
+_MATH_PREFIX = re.compile(r"(?:\$|\\\()\s*\Z")
+_DEFINING_PREFIX = re.compile(_DEFINE_BEFORE + r"\Z")
+_DEFINING_SUFFIX = re.compile(_DEFINE_AFTER)
+_WORD_CHAR = re.compile(r"\w")
 
 
 def _definitions(text: str) -> dict[str, int]:
@@ -158,26 +163,65 @@ def _definitions(text: str) -> dict[str, int]:
     return definitions
 
 
-def _first_use(term: str, text: str) -> int | None:
-    pattern = rf"(?<![\w\\]){re.escape(term)}(?!\w)"
-    if term in _FUNCTION_WORDS:
+def _first_uses(text: str, terms: set[str]) -> dict[str, int]:
+    """Index all requested symbols in one pass, including uses in e.g. ARC-based."""
+    uses = {}
+    if not terms:
+        return uses
+    # A defined name may itself contain hyphens, as in "GPT-4-based".
+    compound_lengths: dict[str, set[int]] = {}
+    for term in terms:
+        if "-" in term:
+            compound_lengths.setdefault(term.partition("-")[0], set()).add(len(term))
+
+    def record(term: str, pos: int) -> None:
+        if term not in terms or term in uses:
+            return
         # A mathematical $a$ does not turn every English article into a use.
-        pattern = rf"(?:\$|\\\()\s*(?P<symbol>{pattern})"
-        found = re.search(pattern, text)
-        return found.start("symbol") if found else None
-    if found := re.search(pattern, text):
-        return found.start()
+        if term not in _FUNCTION_WORDS or _MATH_PREFIX.search(text, max(0, pos - 64), pos):
+            uses[term] = pos
+
+    for match in _USE_TOKEN.finditer(text):
+        token, start = match[0], match.start()
+        record(token, start)
+        if "-" in token:
+            for part in token.split("-"):
+                record(part, start)
+                for width in compound_lengths.get(part, ()):
+                    end = start + width
+                    if end == match.end() or end < match.end() and text[end] == "-":
+                        record(text[start:end], start)
+                start += len(part) + 1
+        if len(uses) == len(terms):
+            break
+    return uses
+
+
+def _phrase_use(term: str, text: str) -> int | None:
+    """Dependency terms may also be arbitrary phrases, unlike defined symbols."""
+    pos = text.find(term)
+    while pos >= 0:
+        if (not pos or text[pos - 1] != "\\" and not _WORD_CHAR.match(text, pos - 1)) and (
+                not _WORD_CHAR.match(text, pos + len(term))):
+            return pos
+        pos = text.find(term, pos + 1)
     return None
 
 
-def _definition_checks(before: str, after: str, definitions: dict[str, int]) -> list[ValidationCheck]:
+def _definition_checks(before: str, after: str, definitions: dict[str, int],
+                       old: dict[str, int] | None = None,
+                       uses: dict[str, int] | None = None) -> list[ValidationCheck]:
     checks = []
-    old = _definitions(before)
+    if old is None:
+        old = definitions if before == after else _definitions(before)
+    if uses is None:
+        uses = _first_uses(after, old.keys() | definitions.keys())
+    prior_uses = _first_uses(before, old.keys() & definitions.keys()) if before != after else uses
     for term in sorted(old.keys() | definitions.keys()):
-        use = _first_use(term, after)
+        use = uses.get(term)
         if use is None or use >= definitions.get(term, len(after)):
             continue
-        prior = _first_use(term, before)
+        prior = prior_uses.get(term)
         existing = term in old and prior is not None and prior < old[term] and term in definitions
         missing = term not in definitions
         message = (f"The definition of {term} was removed but a use remains." if missing else
@@ -225,6 +269,8 @@ _VARIABLE = re.compile(
 
 
 _MATH_ATOM = re.compile(r"\\[A-Za-z]+|[A-Za-zΑ-Ωα-ω]")
+_TEXT_MATH = re.compile(r"\\(?:text\w*|operatorname)\s*\{")
+_NAMED_MODEL = re.compile(r"\b(?:model|method|system|variant|group|algorithm)\s*(?:\$|\\\()\s*$", re.I)
 
 
 def _alpha_candidate(proposal: Proposal, originals: dict[str, bytes], markdown: bool,
@@ -278,19 +324,18 @@ def _alpha_projection(doc: _Document, mapping: dict[str, str], *, original: bool
         if bare.intersection(_ALPHA_TOKEN.findall(text, cursor, start)):
             return None
         cursor = end
-        formula = text[start:end]
         # Juxtaposition is multiplication in TeX. An unchanged "$xy$" is
         # still a use of x even though a prose tokenizer sees one word.
-        tokens = set(_MATH_ATOM.findall(formula))
+        tokens = set(_MATH_ATOM.findall(text, start, end))
         if tokens & forbidden:
             return None  # capture in the source or an unrenamed occurrence in the result
         affected = tokens & expected
         if affected:
-            if (re.search(r"\\(?:text\w*|operatorname)\s*\{", formula)
-                    or re.search(r"\b(?:model|method|system|variant|group|algorithm)\s*(?:\$|\\\()\s*$",
-                                 text[max(0, start-48):start], re.I)):
+            if (_TEXT_MATH.search(text, start, end)
+                    or _NAMED_MODEL.search(text, max(0, start - 48), start)):
                 return None
             seen.update(affected)
+            formula = text[start:end]
             expressions.append(_MATH_ATOM.sub(lambda m: mapping.get(m[0], m[0]), formula)
                                if original else formula)
     if seen != expected or bare.intersection(_ALPHA_TOKEN.findall(text, cursor)):
@@ -337,9 +382,8 @@ def _position(proposal: Proposal, text: str) -> int | None:
 
 
 def _dependencies(state: ProjectState, selected: set[str], text: str,
-                  definitions: dict[str, int]) -> list[ValidationCheck]:
+                  definitions: dict[str, int], prose: str, uses: dict[str, int]) -> list[ValidationCheck]:
     proposals = {p.id: p for p in state.proposals}
-    prose = without_links(text)
     checks = []
     for dep in state.dependencies:
         source, target = dep.source_proposal_id, dep.target_proposal_id
@@ -367,11 +411,13 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
             options = ["reorder", "edit_self_contained"]
         elif dep.kind == "requires_definition" and dep.term:
             term = dep.term.strip().strip("$")
-            use = _first_use(term, prose) if term else None
+            use = uses.get(term)
+            if term and use is None and not _USE_TOKEN.fullmatch(term):
+                use = _phrase_use(term, prose)
             if term and (use is None or definitions.get(term, len(prose)) <= use):
                 continue
-            if term and (re.search(_DEFINE_BEFORE + r"\Z", prose[:use]) or
-                         re.match(_DEFINE_AFTER, prose[use+len(term):])):
+            if term and (_DEFINING_PREFIX.search(prose, max(0, use - 128), use) or
+                         _DEFINING_SUFFIX.match(prose, use + len(term))):
                 continue
             if target in selected:
                 # A recognized definition provably follows its consumer. If
@@ -386,15 +432,17 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
         else:
             message = f"{source} requires {target}. Accept it or make the edit self-contained."
         checks.append(finding(
-            "dependency_" + dep.kind, status, message + (f" {dep.reason}" if dep.reason else ""),
+            "dependency_" + dep.kind, status, message,
             proposal_id=source, resolution_options=options,
-            details={"source_proposal_id": source, "target_proposal_id": target, "kind": dep.kind},
+            details={"source_proposal_id": source, "target_proposal_id": target, "kind": dep.kind,
+                     "reason": dep.reason},
         ))
     return checks
 
 
 def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: dict[str, bytes],
-                    *, selected_ids: set[str] | None = None) -> ValidationReport:
+                    *, selected_ids: set[str] | None = None,
+                    reviewed: dict[str, ValidationReport] | None = None) -> ValidationReport:
     """Assess the chosen revision, including pending edits only when explicitly selected."""
     active = _active_proposals(state, originals, selected_ids)
     old, new = _document(state, originals), _document(state, merged)
@@ -412,14 +460,28 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
     # A move can leave both the edited token and the document-wide token
     # counts unchanged while transferring a negation or citation to another claim.
     if old.text != new.text:
-        if negation_binding_changed(old.text, new.text):
+        # Only the service's fresh, digest-checked report can establish that this
+        # exact edit already has an attributed finding. Never trust saved checks
+        # or let a single acknowledgement hide an interaction between edits.
+        covered = set()
+        if len(active) == 1 and reviewed and (review := reviewed.get(active[0].id)):
+            covered = {c.code for c in review.checks if c.proposal_id == active[0].id
+                       and (c.status == "BLOCK" or
+                            c.status == "WARN" and c.details.get("author_acknowledged") is True)}
+        if "negation_drift" not in covered and negation_binding_changed(old.text, new.text):
             checks.append(finding("negation_drift", "BLOCK",
                                   "Negation now applies to a different statement."))
-        if citation_binding_changed(old.text, new.text):
+        if "citation_binding_drift" not in covered and citation_binding_changed(old.text, new.text):
             checks.append(finding("citation_binding_drift", "BLOCK",
                                   "The citation now supports a different claim."))
-    before, after = without_links(old.text), without_links(new.text)
+    after = without_links(new.text)
+    before = after if old.text == new.text else without_links(old.text)
     definitions = _definitions(after)
-    checks.extend(_definition_checks(before, after, definitions))
-    checks.extend(_dependencies(state, {p.id for p in active}, new.text, definitions))
+    prior = definitions if before == after else _definitions(before)
+    terms = prior.keys() | definitions.keys()
+    terms.update(dep.term.strip().strip("$") for dep in state.dependencies
+                 if dep.kind == "requires_definition" and dep.term)
+    uses = _first_uses(after, terms)
+    checks.extend(_definition_checks(before, after, definitions, prior, uses))
+    checks.extend(_dependencies(state, {p.id for p in active}, new.text, definitions, after, uses))
     return report(checks)

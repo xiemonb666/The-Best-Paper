@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import ClassVar, Literal
 from urllib.parse import quote
@@ -36,13 +39,54 @@ def _destination(url: str, *, local: bool) -> str:
     return str(parsed).rstrip("/")
 
 
+def _retry_after(header: str | None) -> float | None:
+    if not header:
+        return None
+    try:
+        seconds = float(header)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return min(seconds, 30.0) if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _objects(items) -> list[dict]:
+    if not isinstance(items, list) or not items or not all(isinstance(item, dict) for item in items):
+        raise ProviderError("invalid_response")
+    return items
+
+
+def _object(item) -> dict:
+    if not isinstance(item, dict):
+        raise ProviderError("invalid_response")
+    return item
+
+
+def _text(value) -> str:
+    if not isinstance(value, str) or not value:
+        raise ProviderError("invalid_response")
+    return value
+
+
+def _count(data: dict, key: str) -> int | None:
+    value = data.get(key)
+    if value is not None and (type(value) is not int or not 0 <= value < 2**62):
+        raise ProviderError("invalid_response")
+    return value
+
+
 async def _post(client: httpx.AsyncClient, path: str, body: dict, headers=None) -> dict:
     response = await client.post(path, json=body, headers=headers)
     if response.status_code in (408, 429, 500, 502, 503, 504):
-        raise RetryableError("temporarily_unavailable")
+        raise RetryableError("temporarily_unavailable", retry_after=_retry_after(response.headers.get("Retry-After")))
     if not response.is_success:
         raise ProviderError("request_rejected")
-    payload = response.json()
+    try:
+        payload = response.json()
+    except (ValueError, RecursionError):
+        raise ProviderError("invalid_response") from None
     if not isinstance(payload, dict) or "error" in payload:
         raise ProviderError("invalid_response")
     return payload
@@ -81,10 +125,11 @@ class OllamaProvider(ModelProvider):
     async def _generate(self, prompt: str, schema: dict, timeout: float, *,
                         images: tuple[Path, ...] = ()) -> Reply:
         if os.getenv("OLLAMA_NO_CLOUD") != "1":
-            raise ProviderError("ollama_cloud_not_disabled")
+            raise ProviderError("ollama_cloud_not_disabled", stderr=self.disclosure)
         async with _client(self.base_url, timeout) as client:
             metadata = await _post(client, "/api/show", {"model": self.model})
-            if (not metadata.get("model_info") or metadata.get("remote_model")
+            if (not isinstance(metadata.get("model_info"), dict) or not metadata["model_info"]
+                    or metadata.get("remote_model")
                     or metadata.get("remote_host") or metadata.get("remote")):
                 raise ProviderError("local_model_unverified")
             data = await _post(client, "/api/generate", {
@@ -92,7 +137,7 @@ class OllamaProvider(ModelProvider):
                 **({"images": [data for _, data in _encoded(images)]} if images else {}),
                 "options": {"num_predict": self.max_output_tokens},
             })
-            return Reply(data["response"], data.get("prompt_eval_count"), data.get("eval_count"))
+            return Reply(_text(data.get("response")), _count(data, "prompt_eval_count"), _count(data, "eval_count"))
 
 
 @dataclass(frozen=True)
@@ -157,9 +202,10 @@ class OpenAICompatProvider(_APIProvider):
                 "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "response_format": fmt, limit: self.max_output_tokens,
             }, {"Authorization": "Bearer " + key} if key else {})
-        usage = data.get("usage") or {}
-        return Reply(data["choices"][0]["message"]["content"],
-                     usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        usage = _object(data.get("usage", {}))
+        message = _object(_objects(data.get("choices"))[0].get("message"))
+        return Reply(_text(message.get("content")),
+                     _count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
 
 
 @dataclass(frozen=True)
@@ -180,9 +226,10 @@ class AnthropicProvider(_APIProvider):
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
                 "max_tokens": self.max_output_tokens,
             }, {"x-api-key": self._key(), "anthropic-version": "2023-06-01"})
-        usage = data.get("usage") or {}
-        text = "".join(item["text"] for item in data["content"] if item["type"] == "text")
-        return Reply(text, usage.get("input_tokens"), usage.get("output_tokens"))
+        usage = _object(data.get("usage", {}))
+        text = "".join(_text(item.get("text")) for item in _objects(data.get("content"))
+                       if _text(item.get("type")) == "text")
+        return Reply(_text(text), _count(usage, "input_tokens"), _count(usage, "output_tokens"))
 
 
 @dataclass(frozen=True)
@@ -202,10 +249,11 @@ class GeminiProvider(_APIProvider):
                                      "responseJsonSchema": schema,
                                      "maxOutputTokens": self.max_output_tokens},
             }, {"x-goog-api-key": self._key()})
-        usage = data.get("usageMetadata") or {}
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(p["text"] for p in parts if not p.get("thought"))
-        outputs = usage.get("candidatesTokenCount")
+        usage = _object(data.get("usageMetadata", {}))
+        content = _object(_objects(data.get("candidates"))[0].get("content"))
+        parts = _objects(content.get("parts"))
+        text = "".join(_text(p.get("text")) for p in parts if not p.get("thought"))
+        outputs = _count(usage, "candidatesTokenCount")
         if outputs is not None:
-            outputs += usage.get("thoughtsTokenCount", 0)
-        return Reply(text, usage.get("promptTokenCount"), outputs)
+            outputs += _count(usage, "thoughtsTokenCount") or 0
+        return Reply(_text(text), _count(usage, "promptTokenCount"), outputs)

@@ -51,7 +51,11 @@ import {
   buildSingleAgentPrompt,
   buildWholePaperAgentPrompt,
   copyTextToClipboard,
+  extractProposalSnippets,
+  getEffectiveOps,
 } from './utils/agentPrompt';
+import { decodeBibtexLatex, safeSnippetSlice } from './utils/latexText';
+import { useModalFocusTrap } from './utils/useModalFocusTrap';
 import {
   classifyProposal,
   getDimensionGlyph,
@@ -70,7 +74,42 @@ import type {
   ProjectSummary,
   Proposal,
   ReadingStatus,
+  SignoffPreflight,
 } from './types';
+
+function localizeCitationNote(s: string, isEn: boolean): string {
+  if (!isEn || !s || !/[\u4e00-\u9fff]/.test(s)) return s;
+  return s
+    .replace(/标题不一致/g, 'Title mismatch')
+    .replace(/作者不一致/g, 'Author mismatch')
+    .replace(/年份不一致/g, 'Year mismatch')
+    .replace(/期刊\/会议不一致/g, 'Venue mismatch')
+    .replace(/未在 \.bib 中定义/g, 'Undefined in .bib')
+    .replace(/记录为/g, 'records')
+    .replace(/BibTeX\s*为/g, 'BibTeX has')
+    .replace(/缺失\s*/g, 'Missing ')
+    .replace(/字段/g, 'field')
+    .replace(/相似度/g, 'similarity')
+    .replace(/为/g, 'is')
+    .replace(/（/g, ' (')
+    .replace(/）/g, ')')
+    .replace(/：/g, ': ')
+    .replace(/，/g, ', ');
+}
+
+function localizeStageProgress(raw: string, isEn: boolean): string {
+  if (!isEn || !raw) return raw;
+  if (!/[\u4e00-\u9fff]/.test(raw)) return raw;
+  if (/提取|解析|主张|claim/i.test(raw)) return 'Extracting structure, claims & baselines…';
+  if (/矛盾|forensic|1\.5/i.test(raw)) return 'Checking internal contradictions & empirical priors…';
+  if (/范例|检索|exemplar|corpus/i.test(raw)) return 'Retrieving primary-source exemplars…';
+  if (/叙事|好奇|架构|narrative/i.test(raw)) return 'Mapping whole-paper curiosity arc…';
+  if (/改写|优化|生成|rewrite|proposal/i.test(raw)) return 'Drafting coherent whole-paper elevations…';
+  if (/连贯|缝合|coherence/i.test(raw)) return 'Auditing cross-section coherence & seams…';
+  if (/复核|打分|守卫|audit|guard|score/i.test(raw)) return 'Running isolated Gate 3 audit & Scientific Claim Guard…';
+  if (/完成|complete|done/i.test(raw)) return 'Pipeline completed!';
+  return 'Running scientific elevation pipeline…';
+}
 
 type TabKey = 'workbench' | 'claims' | 'citations' | 'overview' | 'corpus' | 'blind';
 type WorkbenchLayout = 'dual_pdf' | 'pdf' | 'split';
@@ -190,9 +229,12 @@ export default function App() {
   const [regenInstruction, setRegenInstruction] = useState<string>('');
   const [ackOpen, setAckOpen] = useState<boolean>(false);
   const [ackReason, setAckReason] = useState<string>('');
+  const [signoffPreflight, setSignoffPreflight] = useState<SignoffPreflight | null>(null);
   const [attachingPdf, setAttachingPdf] = useState<boolean>(false);
   const [syncingSource, setSyncingSource] = useState<boolean>(false);
   const [scoringEdits, setScoringEdits] = useState<boolean>(false);
+  const [apiKeysByProvider, setApiKeysByProvider] = useState<Record<string, string>>({});
+  const [baseUrlsByProvider, setBaseUrlsByProvider] = useState<Record<string, string>>({});
 
   // Modals: Import, Analyze, Gate 1 Approval, Export
   const [showImport, setShowImport] = useState<boolean>(false);
@@ -239,6 +281,7 @@ export default function App() {
   const [exportCompile, setExportCompile] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<Record<string, unknown> | null>(null);
   const [exportPreflight, setExportPreflight] = useState<ExportPreflight | null>(null);
+  const [loadingExportPreflight, setLoadingExportPreflight] = useState<boolean>(false);
 
   // Corpus browser
   const [corpusQuery, setCorpusQuery] = useState<string>('');
@@ -257,11 +300,19 @@ export default function App() {
     saved_dir: string;
   } | null>(null);
 
-  // Toast
+  // Toast with proper timer cleanup
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const notify = useCallback((text: string, error = false) => {
     setToast({ text, error });
-    window.setTimeout(() => setToast(null), 4400);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const leftScrollRef = useRef<HTMLDivElement>(null);
@@ -269,6 +320,20 @@ export default function App() {
   const quickPdfInputRef = useRef<HTMLInputElement>(null);
   const syncSourceInputRef = useRef<HTMLInputElement>(null);
   const importPlanInputRef = useRef<HTMLInputElement>(null);
+  const importModalRef = useRef<HTMLDivElement>(null);
+  const analyzeModalRef = useRef<HTMLDivElement>(null);
+  const approvalModalRef = useRef<HTMLDivElement>(null);
+  const exportModalRef = useRef<HTMLDivElement>(null);
+  const visiblePagesRef = useRef<{ left: number; right: number }>({ left: 1, right: 1 });
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const refreshEpochRef = useRef<number>(0);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
+  useModalFocusTrap(showImport, () => setShowImport(false), importModalRef);
+  useModalFocusTrap(showAnalyze, () => setShowAnalyze(false), analyzeModalRef);
+  useModalFocusTrap(showApprovalModal, () => setShowApprovalModal(false), approvalModalRef);
+  useModalFocusTrap(showExport, () => setShowExport(false), exportModalRef);
 
   // Sync explanation language default gently with UI toggle
   useEffect(() => {
@@ -303,7 +368,15 @@ export default function App() {
 
   const refreshActive = useCallback(
     async (id: string, mode: 'preview' | 'accepted' = rightMode) => {
-      const [st, mv] = await Promise.all([api.getState(id), api.getMerged(id, mode)]);
+      refreshAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      refreshAbortRef.current = ctrl;
+      const epoch = ++refreshEpochRef.current;
+
+      const [st, mv] = await Promise.all([api.getState(id, ctrl.signal), api.getMerged(id, mode, ctrl.signal)]);
+      if (epoch !== refreshEpochRef.current || ctrl.signal.aborted) {
+        return null;
+      }
       setPayload(st);
       setMerged(mv);
       if (st.citation_audit !== undefined) setCitationAudit(st.citation_audit ?? null);
@@ -332,23 +405,59 @@ export default function App() {
     [rightMode],
   );
 
+  // Run project list bootstrap ONCE (never depend on `L` so toggling EN/中文 never resets `activeId`!)
   useEffect(() => {
     refreshProjects()
       .then((list) => {
-        if (list.length > 0) setActiveId(list[0].id);
+        if (list.length > 0) {
+          setActiveId((cur) => (cur && list.some((p) => p.id === cur) ? cur : list[0].id));
+        }
       })
-      .catch((e) => notify(L(`Failed to connect to local server: ${e.message}`, `连接本地服务失败: ${e.message}`), true));
-  }, [refreshProjects, notify, L]);
+      .catch((e) =>
+        notify(
+          langRef.current === 'en'
+            ? `Failed to connect to local server: ${e.message}`
+            : `连接本地服务失败: ${e.message}`,
+          true,
+        ),
+      );
+  }, [refreshProjects, notify]);
+
+  // Reset ALL project-scoped UI state & single-run external consent whenever active project changes!
+  useEffect(() => {
+    setSelectedRefineIds(new Set());
+    setCitationAudit(null);
+    setProbeData(null);
+    setProbeNodeId('');
+    setApprovalDraftIssues([]);
+    setExportPreflight(null);
+    setExportResult(null);
+    setSignoffPreflight(null);
+    setEditingPid(null);
+    setRegenOpen(false);
+    setAckOpen(false);
+    setAckReason('');
+    setSearchQuery('');
+    setFilterStatus('all');
+    setActiveDimFilter('all');
+    setAnalyzeCfg((prev) => ({ ...prev, consent_granted: prev.provider === 'offline' }));
+  }, [activeId]);
 
   useEffect(() => {
-    if (activeId) {
-      refreshActive(activeId, rightMode)
-        .then((st) => {
-          if (st.pdf_renders.before.length > 0) setLayoutMode('dual_pdf');
-          else setLayoutMode('split');
-        })
-        .catch((e) => notify(e.message, true));
-    }
+    if (!activeId) return;
+    refreshActive(activeId, rightMode)
+      .then((st) => {
+        if (!st) return;
+        if (st.pdf_renders.before.length > 0) setLayoutMode('dual_pdf');
+        else setLayoutMode('split');
+      })
+      .catch((e: unknown) => {
+        if ((e as Error)?.name === 'AbortError') return;
+        notify((e as Error).message, true);
+      });
+    return () => {
+      refreshAbortRef.current?.abort();
+    };
   }, [activeId, rightMode, refreshActive, notify]);
 
   const loadCorpus = useCallback(async () => {
@@ -381,31 +490,44 @@ export default function App() {
   const openExportModal = useCallback(async () => {
     if (!activeId) return;
     setExportResult(null);
+    setExportPreflight(null);
+    setLoadingExportPreflight(true);
     setShowExport(true);
     try {
       const pf = await api.exportPreflight(activeId);
       setExportPreflight(pf);
-    } catch {
+    } catch (e: unknown) {
       setExportPreflight(null);
+      notify((e as Error).message, true);
+    } finally {
+      setLoadingExportPreflight(false);
     }
-  }, [activeId]);
+  }, [activeId, notify]);
 
   const proposals = payload?.state.proposals ?? [];
   const dependencies = payload?.state.dependencies ?? [];
   const claims = payload?.state.claims ?? [];
   const hasPdfPages = (payload?.pdf_renders.before.length ?? 0) > 0;
 
-  // Unified filtered proposals honoring BOTH status filter AND DualPdf dimension filter!
-  const filteredProposals = useMemo(() => {
+  // Hoisted O(1) lookup maps so block/proposal rendering never builds `new Map()` inside loops!
+  const proposalByIdMap = useMemo(() => new Map(proposals.map((p) => [p.id, p])), [proposals]);
+
+  // Status-filtered list passed to DualPdfCompareStudio (which applies activeDimFilter cleanly on top!)
+  const statusFilteredProposals = useMemo(() => {
     return proposals.filter((p) => {
-      if (activeDimFilter !== 'all' && classifyProposal(p).dimension !== activeDimFilter) return false;
       if (filterStatus === 'all') return true;
       if (filterStatus === 'warn') return p.guard_status === 'WARN' || p.guard_status === 'BLOCK';
       if (filterStatus === 'gap') return p.kind === 'scientific_gap';
       if (filterStatus === 'accept') return p.status === 'accept' || p.status === 'custom';
       return p.status === filterStatus;
     });
-  }, [proposals, filterStatus, activeDimFilter, lang]);
+  }, [proposals, filterStatus]);
+
+  // Unified filtered proposals honoring BOTH status filter AND DualPdf dimension filter!
+  const filteredProposals = useMemo(() => {
+    if (activeDimFilter === 'all') return statusFilteredProposals;
+    return statusFilteredProposals.filter((p) => classifyProposal(p).dimension === activeDimFilter);
+  }, [statusFilteredProposals, activeDimFilter]);
 
   const activeProposal = useMemo(
     () => proposals.find((p) => p.id === selectedPid) ?? filteredProposals[0] ?? null,
@@ -434,6 +556,21 @@ export default function App() {
     for (const b of merged?.blocks ?? []) m.set(b.node_id, b);
     return m;
   }, [merged]);
+
+  const blockFirstProposalMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of proposals) {
+      for (const a of p.source_anchors) {
+        if (a.node_id && !m.has(a.node_id)) m.set(a.node_id, p.id);
+      }
+    }
+    return m;
+  }, [proposals]);
+
+  const firstBodyNodeIdx = useMemo(() => {
+    const nodes = payload?.state.nodes ?? [];
+    return nodes.findIndex((x) => x.type === 'abstract' || x.type === 'section' || x.type === 'heading');
+  }, [payload?.state.nodes]);
 
   // Section Outline TOC for quick manuscript navigation
   const sectionOutline = useMemo(() => {
@@ -502,18 +639,8 @@ export default function App() {
   }, [searchQuery, proposals, merged?.blocks, proposalIndexMap]);
 
   const activeSpanTexts = useMemo(() => {
-    if (!activeProposal) return { original: '', revised: '' };
-    const anc = activeProposal.source_anchors[0];
-    const blk = anc?.node_id ? nodeMap.get(anc.node_id) : undefined;
-    let orig = '';
-    if (blk && anc) {
-      const lo = Math.max(0, anc.char_start - blk.anchor.char_start);
-      const hi = Math.min(blk.original_text.length, Math.max(lo, anc.char_end - blk.anchor.char_start));
-      orig = blk.original_text.slice(lo, hi) || blk.original_text;
-    }
-    const ops = activeProposal.custom_ops.length ? activeProposal.custom_ops : activeProposal.suggested_ops;
-    const rev = ops.length > 0 ? ops.map((o) => o.new_text).join('\n') : orig;
-    return { original: orig, revised: rev };
+    if (!activeProposal) return { original: '', revised: '', isPureDelete: false, isPureInsert: false };
+    return extractProposalSnippets(activeProposal, nodeMap);
   }, [activeProposal, nodeMap]);
 
   const activeLinkedClaims = useMemo(() => {
@@ -534,6 +661,7 @@ export default function App() {
         nodeMap,
         exemplars: payload.exemplars,
         analysis: payload.analysis,
+        lang,
       });
       const ok = await copyTextToClipboard(text);
       if (ok) {
@@ -573,6 +701,7 @@ export default function App() {
       nodeMap,
       exemplars: payload.exemplars,
       analysis: payload.analysis,
+      lang,
     });
     const ok = await copyTextToClipboard(text);
     if (ok) {
@@ -594,6 +723,7 @@ export default function App() {
       nodeMap,
       exemplars: payload.exemplars,
       analysis: payload.analysis,
+      lang,
     });
     const ok = await copyTextToClipboard(text);
     if (ok) {
@@ -614,6 +744,7 @@ export default function App() {
       setRegenOpen(false);
       setAckOpen(false);
       setAckReason('');
+      setSignoffPreflight(null);
       const targetProp = proposals.find((p) => p.id === pid);
       const targetNodeId = targetProp?.source_anchors[0]?.node_id ?? null;
       requestAnimationFrame(() => {
@@ -707,7 +838,13 @@ export default function App() {
       const list = filteredProposals;
       if (!list.length) return;
       const curIdx = list.findIndex((p) => p.id === activeProposal?.id);
-      const activeIsVisible = curIdx >= 0;
+      const activeIsVisible =
+        curIdx >= 0 &&
+        (layoutMode !== 'dual_pdf' ||
+          !activeProposal ||
+          (!activeProposal.source_anchors.some((a) => a.pdf_page) && !activeProposal.after_pdf_page) ||
+          activeProposal.source_anchors.some((a) => a.pdf_page === visiblePagesRef.current.left) ||
+          activeProposal.after_pdf_page === visiblePagesRef.current.right);
       if (e.key.toLowerCase() === 'j') {
         e.preventDefault();
         scrollToProposal(list[(curIdx + 1 + list.length) % list.length].id);
@@ -718,6 +855,7 @@ export default function App() {
         e.key.toLowerCase() === 'a' &&
         activeIsVisible &&
         activeProposal &&
+        activeProposal.status !== 'custom' &&
         activeProposal.kind !== 'keep' &&
         activeProposal.kind !== 'scientific_gap'
       ) {
@@ -730,28 +868,74 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [
+    activeId,
+    tab,
+    layoutMode,
+    searchOpen,
+    showImport,
+    showAnalyze,
+    showExport,
+    showApprovalModal,
+    payload?.state.can_undo,
+    payload?.state.can_redo,
+    filteredProposals,
+    activeProposal,
+    scrollToProposal,
+    refreshActive,
+    notify,
+    L,
+  ]);
 
+  // Bidirectional co_required + transitive requires_definition dependency closure!
   const missingPrereqs = useMemo(() => {
     if (!activeProposal) return [];
-    const byId = new Map(proposals.map((p) => [p.id, p]));
-    return dependencies
-      .filter((d) => d.source_proposal_id === activeProposal.id && (d.kind === 'requires_definition' || d.kind === 'co_required'))
-      .map((d) => ({ dep: d, target: byId.get(d.target_proposal_id) }))
-      .filter((x): x is { dep: typeof dependencies[number]; target: Proposal } =>
-        Boolean(x.target && x.target.status !== 'accept' && x.target.status !== 'custom'),
-      );
-  }, [activeProposal, dependencies, proposals]);
+    const seen = new Set<string>([activeProposal.id]);
+    const queue: string[] = [activeProposal.id];
+    const collected: Array<{ dep: typeof dependencies[number]; target: Proposal }> = [];
+
+    while (queue.length > 0) {
+      const curId = queue.shift()!;
+      for (const d of dependencies) {
+        let nextId: string | null = null;
+        if (d.source_proposal_id === curId && (d.kind === 'requires_definition' || d.kind === 'co_required')) {
+          nextId = d.target_proposal_id;
+        } else if (d.target_proposal_id === curId && d.kind === 'co_required') {
+          nextId = d.source_proposal_id;
+        }
+        if (!nextId || seen.has(nextId)) continue;
+        seen.add(nextId);
+        const target = proposalByIdMap.get(nextId);
+        if (target) {
+          queue.push(nextId);
+          if (target.status !== 'accept' && target.status !== 'custom') {
+            collected.push({ dep: d, target });
+          }
+        }
+      }
+    }
+    return collected;
+  }, [activeProposal, dependencies, proposalByIdMap]);
 
   async function handleDecide(
     prop: Proposal,
     decision: 'accept' | 'reject' | 'deferred' | 'pending',
     extraAccepts: string[] = [],
+    revertToSuggested = false,
   ) {
     if (!activeId) return;
+    if (prop.status === 'custom' && decision === 'accept' && !revertToSuggested) {
+      notify(
+        L(
+          'Custom edit is already saved & accepted. Use "Restore AI Suggestion" if you want to discard custom text.',
+          '当前已采纳您的手改版本；如需丢弃手改并恢复 AI 建议，请点击「恢复 AI 建议」。',
+        ),
+      );
+      return;
+    }
     try {
-      const nextDec = prop.status === decision ? 'pending' : decision;
-      await api.decide(activeId, prop.id, nextDec, extraAccepts);
+      const nextDec = !revertToSuggested && prop.status === decision ? 'pending' : decision;
+      await api.decide(activeId, prop.id, nextDec, extraAccepts, revertToSuggested);
       await refreshActive(activeId);
       const lbl = STATUS_LABELS[nextDec] ? (isEn ? STATUS_LABELS[nextDec].en : STATUS_LABELS[nextDec].zh) : nextDec;
       notify(`#${proposalIndexMap.get(prop.id)} → ${lbl}`);
@@ -809,6 +993,15 @@ export default function App() {
     }
   }
 
+  function buildProviderRuntimeConfig(extra: Record<string, unknown> = {}) {
+    const providerKey = apiKeysByProvider[analyzeCfg.provider] ?? '';
+    const providerBaseUrl = baseUrlsByProvider[analyzeCfg.provider] ?? '';
+    if (analyzeCfg.provider === 'offline') {
+      return { ...analyzeCfg, api_key: '', base_url: '', peer_provider: 'none', peer_model: '', ...extra };
+    }
+    return { ...analyzeCfg, api_key: providerKey, base_url: providerBaseUrl, ...extra };
+  }
+
   async function handleScoreEdits() {
     if (!activeId) return;
     if (analyzeCfg.provider === 'offline') {
@@ -822,9 +1015,21 @@ export default function App() {
       setShowAnalyze(true);
       return;
     }
+    if (!analyzeCfg.consent_granted) {
+      notify(
+        L(
+          'Confirm external/local-model consent in "Analyze" before running Gate 3 scoring.',
+          '运行 Gate 3 独立打分前，请先在「分析」弹窗中勾选本次调用授权。',
+        ),
+        true,
+      );
+      setShowAnalyze(true);
+      return;
+    }
     setScoringEdits(true);
     try {
-      const res = await api.scoreEdits(activeId, analyzeCfg);
+      const cfg = buildProviderRuntimeConfig();
+      const res = await api.scoreEdits(activeId, cfg);
       await refreshActive(activeId);
       notify(
         L(
@@ -836,6 +1041,7 @@ export default function App() {
       notify(L(`Per-edit scoring failed: ${(e as Error).message}`, `独立打分失败: ${(e as Error).message}`), true);
     } finally {
       setScoringEdits(false);
+      setAnalyzeCfg((prev) => ({ ...prev, consent_granted: prev.provider === 'offline' }));
     }
   }
 
@@ -857,7 +1063,10 @@ export default function App() {
         ),
       );
       if (runNow) {
-        const nextCfg = { ...analyzeCfg, workflow_stage: 'full_optimize' as const, approved_issue_ids: approvedIds };
+        const nextCfg = buildProviderRuntimeConfig({
+          workflow_stage: 'full_optimize',
+          approved_issue_ids: approvedIds,
+        });
         setAnalyzeCfg((prev) => ({ ...prev, workflow_stage: 'full_optimize' }));
         if (nextCfg.provider !== 'offline' && !nextCfg.consent_granted) {
           setShowAnalyze(true);
@@ -910,7 +1119,7 @@ export default function App() {
 
   async function handleCopyCitationFixPrompt() {
     if (!payload || !citationAudit) return;
-    const text = buildCitationFixAgentPrompt(citationAudit, payload.state);
+    const text = buildCitationFixAgentPrompt(citationAudit, payload.state, lang);
     const ok = await copyTextToClipboard(text);
     notify(
       ok
@@ -944,6 +1153,18 @@ export default function App() {
     }
   }
 
+  async function handleOpenAck(prop: Proposal) {
+    if (!activeId) return;
+    setAckOpen(true);
+    setSignoffPreflight(null);
+    try {
+      const pf = await api.signoffPreflight(activeId, prop.id);
+      setSignoffPreflight(pf);
+    } catch {
+      setSignoffPreflight(null);
+    }
+  }
+
   async function handleAcknowledge(prop: Proposal) {
     if (!activeId) return;
     if (!ackReason.trim()) {
@@ -951,9 +1172,11 @@ export default function App() {
       return;
     }
     try {
-      await api.acknowledgeProposal(activeId, prop.id, ackReason.trim());
+      const acceptDeps = signoffPreflight?.missing_dependencies ?? missingPrereqs.map((m) => m.target.id);
+      await api.acknowledgeProposal(activeId, prop.id, ackReason.trim(), undefined, acceptDeps);
       setAckOpen(false);
       setAckReason('');
+      setSignoffPreflight(null);
       await refreshActive(activeId);
       notify(L('Author sign-off recorded (bound to span SHA-256).', '已记录作者科学签核（绑定当前文本指纹，改文后自动重新校验）'));
     } catch (e: unknown) {
@@ -1001,9 +1224,14 @@ export default function App() {
       notify(L('Choose an LLM provider in "Analyze" before regenerating.', '请先在「运行分析」中选择非离线模型后再重写建议。'), true);
       return;
     }
+    if (!analyzeCfg.consent_granted) {
+      notify(L('Authorize the selected model in "Analyze" first.', '请先在「分析」弹窗中勾选本次模型调用授权。'), true);
+      setShowAnalyze(true);
+      return;
+    }
     try {
       setAnalyzing(true);
-      await api.regenerateProposal(activeId, prop.id, regenInstruction, analyzeCfg);
+      await api.regenerateProposal(activeId, prop.id, regenInstruction, buildProviderRuntimeConfig());
       setRegenOpen(false);
       setRegenInstruction('');
       await refreshActive(activeId);
@@ -1012,6 +1240,7 @@ export default function App() {
       notify((e as Error).message, true);
     } finally {
       setAnalyzing(false);
+      setAnalyzeCfg((prev) => ({ ...prev, consent_granted: prev.provider === 'offline' }));
     }
   }
 
@@ -1068,7 +1297,10 @@ export default function App() {
     try {
       await api.analyzeStream(activeId, cfg, (evt) => {
         if (evt.event === 'progress') {
-          setAnalyzeProgress({ msg: String(evt.message || ''), pct: Number(evt.percent || 0) });
+          setAnalyzeProgress({
+            msg: localizeStageProgress(String(evt.message || ''), langRef.current === 'en'),
+            pct: Number(evt.percent || 0),
+          });
         } else if (evt.event === 'error') {
           notify(String(evt.message || L('Analysis failed', '分析失败')), true);
         } else if (evt.event === 'complete') {
@@ -1081,7 +1313,7 @@ export default function App() {
       });
       const fresh = await refreshActive(activeId);
       await refreshProjects();
-      if (cfg.workflow_stage === 'diagnose_only' && fresh.diagnosis_plan?.issues?.length) {
+      if (cfg.workflow_stage === 'diagnose_only' && fresh?.diagnosis_plan?.issues?.length) {
         setApprovalDraftIssues(fresh.diagnosis_plan.issues);
         setShowApprovalModal(true);
       }
@@ -1090,6 +1322,7 @@ export default function App() {
     } finally {
       setAnalyzing(false);
       setAnalyzeProgress(null);
+      setAnalyzeCfg((prev) => ({ ...prev, consent_granted: prev.provider === 'offline' }));
     }
   }
 
@@ -1099,10 +1332,12 @@ export default function App() {
       notify(L('Read the data-flow disclosure and check consent first.', '请先阅读数据去向与费用披露，并勾选同意授权。'), true);
       return;
     }
+    const providerKey = apiKeysByProvider[analyzeCfg.provider] ?? '';
+    const providerBaseUrl = baseUrlsByProvider[analyzeCfg.provider] ?? '';
     const safeCfg =
       analyzeCfg.provider === 'offline'
-        ? { ...analyzeCfg, peer_provider: 'none', peer_model: '' }
-        : { ...analyzeCfg };
+        ? { ...analyzeCfg, api_key: '', base_url: '', peer_provider: 'none', peer_model: '' }
+        : { ...analyzeCfg, api_key: providerKey, base_url: providerBaseUrl };
     await executeAnalysisWithConfig(safeCfg);
   }
 
@@ -1147,18 +1382,20 @@ export default function App() {
 
   function buildOriginalSegments(blk: MergedBlock): Array<{ text: string; proposal_ids: string[] }> {
     const orig = blk.original_text;
-    const nodeStart = blk.anchor.char_start;
-    const nodeEnd = blk.anchor.char_end;
+    const nodeStart = blk.anchor.utf16_start ?? blk.anchor.char_start;
+    const nodeEnd = blk.anchor.utf16_end ?? blk.anchor.char_end;
     const spans: Array<{ lo: number; hi: number; pid: string }> = [];
     for (const p of proposals) {
       for (const a of p.source_anchors) {
         if (a.source_file_id !== blk.anchor.source_file_id) continue;
         if (a.occurrence_id && blk.anchor.occurrence_id && a.occurrence_id !== blk.anchor.occurrence_id) continue;
-        const overlaps = a.char_start < nodeEnd && a.char_end > nodeStart;
-        const sameNodePoint = a.node_id === blk.node_id && a.char_start === a.char_end;
+        const ancStart = a.utf16_start ?? a.char_start;
+        const ancEnd = a.utf16_end ?? a.char_end;
+        const overlaps = ancStart < nodeEnd && ancEnd > nodeStart;
+        const sameNodePoint = a.node_id === blk.node_id && ancStart === ancEnd;
         if (!overlaps && !sameNodePoint) continue;
-        const lo = Math.max(0, Math.min(orig.length, a.char_start - nodeStart));
-        const hi = Math.max(lo, Math.min(orig.length, a.char_end - nodeStart));
+        const lo = Math.max(0, Math.min(orig.length, ancStart - nodeStart));
+        const hi = Math.max(lo, Math.min(orig.length, ancEnd - nodeStart));
         spans.push({ lo, hi, pid: p.id });
       }
     }
@@ -1191,7 +1428,7 @@ export default function App() {
         (activeProposal.source_anchors.some((a) => a.node_id === blk.node_id) ||
           blk.segments.some((s) => s.proposal_ids.includes(activeProposal.id))),
     );
-    const propMap = new Map(proposals.map((p) => [p.id, p]));
+    const propMap = proposalByIdMap;
     const isEquation = blk.type === 'equation';
     const origSegments = buildOriginalSegments(blk);
     const hasSegments = origSegments.some((s) => s.proposal_ids.length > 0);
@@ -1281,7 +1518,7 @@ export default function App() {
     );
     const firstBlockPid =
       blk.segments.find((s) => s.proposal_ids.length > 0)?.proposal_ids[0] ??
-      proposals.find((p) => p.source_anchors.some((a) => a.node_id === blk.node_id))?.id;
+      blockFirstProposalMap.get(blk.node_id);
     const isEquation = blk.type === 'equation';
 
     return (
@@ -1603,8 +1840,10 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Semantic Focus Diff Card */}
-                {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && activeSpanTexts.revised && (
+                {/* Semantic Focus Diff Card (also shown for pure delete!) */}
+                {activeProposal.kind !== 'keep' &&
+                  activeProposal.kind !== 'scientific_gap' &&
+                  (activeSpanTexts.isPureDelete || Boolean(activeSpanTexts.revised)) && (
                   <div className="compare-card">
                     <div className="compare-card-head">
                       <span>{L('Sentence Diff', '逐句对照')}</span>
@@ -1781,20 +2020,40 @@ export default function App() {
                         {activeProposal.guard_status === 'BLOCK' && (
                           <div style={{ marginTop: 8 }}>
                             {!ackOpen ? (
-                              <button className="btn btn-sm" onClick={() => setAckOpen(true)}>
+                              <button className="btn btn-sm" onClick={() => handleOpenAck(activeProposal)}>
                                 <ShieldCheck size={13} /> {L('Sign Off Verified Heuristic Alert', '作者已核实科学等价，签署放行')}
                               </button>
                             ) : (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                {signoffPreflight && signoffPreflight.hard_blockers.length > 0 && (
+                                  <div style={{ fontSize: 11.5, color: 'var(--crimson)' }}>
+                                    {L(
+                                      `Hard structural blocker(s) cannot be signed off: ${signoffPreflight.hard_blockers.join(', ')}. Fix the edit text first.`,
+                                      `存在硬性结构拦截（${signoffPreflight.hard_blockers.join(', ')}），无法签核放行，请先修正改稿文本。`,
+                                    )}
+                                  </div>
+                                )}
+                                {signoffPreflight && signoffPreflight.missing_dependencies.length > 0 && (
+                                  <div style={{ fontSize: 11.5, color: 'var(--warn)' }}>
+                                    {L(
+                                      `Sign-off will also accept ${signoffPreflight.missing_dependencies.length} co-required prerequisite(s).`,
+                                      `确认签核时将一并采纳 ${signoffPreflight.missing_dependencies.length} 条联动前置依赖。`,
+                                    )}
+                                  </div>
+                                )}
                                 <input
                                   type="text"
-                                  style={{ width: '100%', padding: '6px 9px', borderRadius: 6, border: '1px solid var(--border-strong)', fontSize: 12 }}
+                                  className="inline-input"
                                   placeholder={L('State why scientific scope/quantifiers are preserved…', '填写核实说明（例：仅新增范围澄清句，未改变量词）')}
                                   value={ackReason}
                                   onChange={(e) => setAckReason(e.target.value)}
                                 />
                                 <div className="action-row" style={{ marginTop: 2 }}>
-                                  <button className="btn btn-sm btn-primary" onClick={() => handleAcknowledge(activeProposal)}>
+                                  <button
+                                    className="btn btn-sm btn-primary"
+                                    disabled={Boolean(signoffPreflight && (signoffPreflight.hard_blockers.length > 0 || !signoffPreflight.can_sign_with_dependencies))}
+                                    onClick={() => handleAcknowledge(activeProposal)}
+                                  >
                                     {L('Confirm Sign-Off', '确认科学签核')}
                                   </button>
                                   <button className="btn btn-sm" onClick={() => setAckOpen(false)}>
@@ -1897,7 +2156,7 @@ export default function App() {
                     <div className="diag-label">{L('Regenerate with Custom Instruction', '按您的要求重新生成替代改写')}</div>
                     <input
                       type="text"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border-strong)' }}
+                      className="inline-input"
                       placeholder={L('e.g., Keep original symbols; add one intuition sentence before Eq. (2)…', '例：保留原有术语，仅在公式前补一句自然语言动机…')}
                       value={regenInstruction}
                       onChange={(e) => setRegenInstruction(e.target.value)}
@@ -1929,12 +2188,26 @@ export default function App() {
                   {localToolsOpen && (
                     <div className="optional-local-body">
                       {activeProposal.kind !== 'keep' && activeProposal.kind !== 'scientific_gap' && (
-                        <button
-                          className={`btn btn-sm ${activeProposal.status === 'accept' || activeProposal.status === 'custom' ? 'btn-ok' : ''}`}
-                          onClick={() => handleDecide(activeProposal, 'accept')}
-                        >
-                          <Check size={12} /> {activeProposal.status === 'accept' ? L('Unaccept', '撤销采纳') : L('Accept', '本地采纳')}
-                        </button>
+                        activeProposal.status === 'custom' ? (
+                          <>
+                            <span className="pill pill-ok">
+                              <Check size={11} /> {L('Custom Edit Accepted', '已手改采纳')}
+                            </span>
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => handleDecide(activeProposal, 'accept', [], true)}
+                            >
+                              <RotateCcw size={12} /> {L('Restore AI Suggestion', '恢复 AI 建议')}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            className={`btn btn-sm ${activeProposal.status === 'accept' ? 'btn-ok' : ''}`}
+                            onClick={() => handleDecide(activeProposal, 'accept')}
+                          >
+                            <Check size={12} /> {activeProposal.status === 'accept' ? L('Unaccept', '撤销采纳') : L('Accept', '本地采纳')}
+                          </button>
+                        )
                       )}
                       <button
                         className={`btn btn-sm ${activeProposal.status === 'reject' ? 'btn-danger' : ''}`}
@@ -1945,14 +2218,15 @@ export default function App() {
                       <button
                         className="btn btn-sm"
                         onClick={() => {
-                          const ops = activeProposal.custom_ops.length ? activeProposal.custom_ops : activeProposal.suggested_ops;
-                          setEditDraft(ops[0]?.new_text ?? activeSpanTexts.original);
+                          const ops = getEffectiveOps(activeProposal);
+                          const nonDeleteOp = ops.find((o) => o.op !== 'delete' && o.new_text);
+                          setEditDraft(nonDeleteOp?.new_text ?? activeSpanTexts.revised ?? activeSpanTexts.original);
                           setEditingPid(activeProposal.id);
                         }}
                       >
                         <Edit3 size={12} /> {L('Custom Edit', '手改')}
                       </button>
-                      {activeProposal.custom_ops.length > 0 && (
+                      {activeProposal.custom_ops.length > 0 && activeProposal.status !== 'custom' && (
                         <button className="btn btn-sm" onClick={() => handleResetSuggestion(activeProposal)}>
                           <RotateCcw size={12} /> {L('Reset', '恢复建议')}
                         </button>
@@ -2112,12 +2386,12 @@ export default function App() {
               </div>
               <div className="rationale-card-row">
                 <span style={{ color: 'var(--ink-muted)' }}>{L('Issue: ', '问题：')}</span>
-                <MathText text={p.why_hard_to_read.slice(0, 100) + (p.why_hard_to_read.length > 100 ? '…' : '')} renderMath={true} />
+                <MathText text={safeSnippetSlice(p.why_hard_to_read, 100)} renderMath={true} />
               </div>
               <div className="rationale-card-row" style={{ color: 'var(--emerald)' }}>
                 <span style={{ fontWeight: 600 }}>{L('After: ', '改后：')}</span>
                 <MathText
-                  text={(p.what_changed_summary || p.how_revised).slice(0, 112) + ((p.what_changed_summary || p.how_revised).length > 112 ? '…' : '')}
+                  text={safeSnippetSlice(p.what_changed_summary || p.how_revised, 112)}
                   renderMath={true}
                 />
               </div>
@@ -2546,9 +2820,13 @@ export default function App() {
                   onClick={async () => {
                     if (!activeId) return;
                     setMoreMenuOpen(false);
-                    await api.undo(activeId);
-                    await refreshActive(activeId);
-                    notify(L('Undid last change.', '已撤销上一步'));
+                    try {
+                      await api.undo(activeId);
+                      await refreshActive(activeId);
+                      notify(L('Undid last change.', '已撤销上一步'));
+                    } catch (e: unknown) {
+                      notify((e as Error).message, true);
+                    }
                   }}
                 >
                   <Undo2 size={13} /> {L('Undo (Ctrl+Z)', '撤销 (Ctrl+Z)')}
@@ -2559,9 +2837,13 @@ export default function App() {
                   onClick={async () => {
                     if (!activeId) return;
                     setMoreMenuOpen(false);
-                    await api.redo(activeId);
-                    await refreshActive(activeId);
-                    notify(L('Redid change.', '已重做'));
+                    try {
+                      await api.redo(activeId);
+                      await refreshActive(activeId);
+                      notify(L('Redid change.', '已重做'));
+                    } catch (e: unknown) {
+                      notify((e as Error).message, true);
+                    }
                   }}
                 >
                   <Redo2 size={13} /> {L('Redo (Ctrl+Y)', '重做 (Ctrl+Y)')}
@@ -2573,9 +2855,13 @@ export default function App() {
                     if (!activeId) return;
                     setMoreMenuOpen(false);
                     if (!window.confirm(L('Reset all decisions back to original manuscript? (Undoable)', '确认重置本地全部标记并回到原稿吗？（可通过撤销恢复）'))) return;
-                    await api.restore(activeId);
-                    await refreshActive(activeId);
-                    notify(L('Restored to original state.', '已恢复至原稿状态'));
+                    try {
+                      await api.restore(activeId);
+                      await refreshActive(activeId);
+                      notify(L('Restored to original state.', '已恢复至原稿状态'));
+                    } catch (e: unknown) {
+                      notify((e as Error).message, true);
+                    }
                   }}
                 >
                   <RotateCcw size={13} /> {L('Restore Original', '恢复原稿状态')}
@@ -2664,7 +2950,7 @@ export default function App() {
             <DualPdfCompareStudio
               beforePages={payload.pdf_renders.before}
               afterPages={payload.pdf_renders.after}
-              proposals={proposals}
+              proposals={statusFilteredProposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
               nodeMap={nodeMap}
@@ -2676,6 +2962,9 @@ export default function App() {
               renderedCompileMode={renderedCompileMode}
               activeDimFilter={activeDimFilter}
               onChangeDimFilter={setActiveDimFilter}
+              onVisiblePageChange={(left, right) => {
+                visiblePagesRef.current = { left, right };
+              }}
               drawerOpen={drawerOpen}
               selectedRefineIds={selectedRefineIds}
               onToggleRefineSelect={toggleRefineSelect}
@@ -2862,9 +3151,13 @@ export default function App() {
                 <button
                   className="btn btn-sm"
                   onClick={async () => {
-                    await api.validate(activeId, rightMode);
-                    await refreshActive(activeId);
-                    notify(L('Scientific Claim Guard refreshed.', '整稿科学守卫已刷新'));
+                    try {
+                      await api.validate(activeId, rightMode);
+                      await refreshActive(activeId);
+                      notify(L('Scientific Claim Guard refreshed.', '整稿科学守卫已刷新'));
+                    } catch (e: unknown) {
+                      notify((e as Error).message, true);
+                    }
                   }}
                 >
                   <RefreshCw size={13} /> {L('Re-Verify Merged Draft', '重新校验合并稿')}
@@ -3056,9 +3349,10 @@ export default function App() {
                       <thead>
                         <tr>
                           <th style={{ width: 130 }}>{L('Key & Count', '引用键 & 次数')}</th>
-                          <th style={{ width: 130 }}>{L('Status', '核查结论')}</th>
+                          <th style={{ width: 140 }}>{L('Status', '核查结论')}</th>
                           <th>{L('BibTeX Record', 'BibTeX 原记录')}</th>
                           <th>{L('Registry Match & Notes', '权威库比对与差异说明')}</th>
+                          <th style={{ width: 88 }}>{L('Locate', '定位')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3070,68 +3364,92 @@ export default function App() {
                                 e.verification_status === 'SUSPECT_HALLUCINATION' ||
                                 e.verification_status === 'METADATA_MISMATCH' ||
                                 e.verification_status === 'UNDEFINED_KEY' ||
+                                e.verification_status === 'NO_CONFIDENT_MATCH' ||
                                 e.local_issues.length > 0
                               );
                             }
                             return true;
                           })
-                          .map((e) => (
-                            <tr key={e.key}>
-                              <td>
-                                <code>{e.key}</code>
-                                <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                  {e.cited_in_body ? L(`Cited ${e.cite_count}×`, `正文引用 ${e.cite_count} 次`) : L('Unused', '未在正文引用')}
-                                </div>
-                              </td>
-                              <td>
-                                <span
-                                  className={`pill ${
-                                    e.verification_status === 'VERIFIED'
-                                      ? 'pill-ok'
-                                      : e.verification_status === 'SUSPECT_HALLUCINATION' || e.verification_status === 'UNDEFINED_KEY'
-                                        ? 'pill-red'
-                                        : e.verification_status === 'METADATA_MISMATCH'
-                                          ? 'pill-warn'
-                                          : ''
-                                  }`}
-                                >
-                                  {e.verification_status}
-                                </span>
-                              </td>
-                              <td>
-                                <div style={{ fontWeight: 600 }}>
-                                  {(e.raw_title || L('(missing title)', '（无标题记录）')).replace(/[{}]/g, '')}
-                                </div>
-                                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                                  {(e.raw_authors || '').replace(/[{}]/g, '')} {e.raw_year ? `(${e.raw_year})` : ''} {e.raw_venue ? `· ${e.raw_venue}` : ''}
-                                </div>
-                                {e.local_issues.length > 0 && (
-                                  <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 2 }}>{e.local_issues.join(' · ')}</div>
-                                )}
-                              </td>
-                              <td>
-                                {e.matched_title && (
-                                  <div style={{ fontSize: 12 }}>
-                                    <b>{e.matched_source.toUpperCase()}</b>: {e.matched_title} ({e.matched_year})
-                                    {e.matched_url && (
-                                      <>
-                                        {' '}
-                                        <a href={e.matched_url} target="_blank" rel="noreferrer" style={{ color: 'var(--link)' }}>
-                                          Record ↗
-                                        </a>
-                                      </>
-                                    )}
+                          .map((e) => {
+                            const localIssues = (isEn && e.local_issues_en?.length ? e.local_issues_en : e.local_issues).map((x) =>
+                              localizeCitationNote(x, isEn),
+                            );
+                            const mismatches = (isEn && e.mismatches_en?.length ? e.mismatches_en : e.mismatches).map((x) =>
+                              localizeCitationNote(x, isEn),
+                            );
+                            const expl = isEn && e.explanation_en ? e.explanation_en : e.explanation;
+                            const citedNode =
+                              e.cited_node_ids?.[0] ??
+                              payload.state.nodes.find((n) => n.text.includes(e.key))?.id ??
+                              null;
+                            return (
+                              <tr key={e.key}>
+                                <td>
+                                  <code>{e.key}</code>
+                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                    {e.cited_in_body ? L(`Cited ${e.cite_count}×`, `正文引用 ${e.cite_count} 次`) : L('Unused', '未在正文引用')}
                                   </div>
-                                )}
-                                {e.mismatches.length > 0 && (
-                                  <div style={{ fontSize: 11.5, color: 'var(--crimson)', marginTop: 2 }}>{e.mismatches.join('; ')}</div>
-                                )}
-                                {e.explanation && (
-                                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{e.explanation}</div>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
+                                </td>
+                                <td>
+                                  <span
+                                    className={`pill ${
+                                      e.verification_status === 'VERIFIED'
+                                        ? 'pill-ok'
+                                        : e.verification_status === 'SUSPECT_HALLUCINATION' || e.verification_status === 'UNDEFINED_KEY'
+                                          ? 'pill-red'
+                                          : e.verification_status === 'METADATA_MISMATCH' || e.verification_status === 'NO_CONFIDENT_MATCH'
+                                            ? 'pill-warn'
+                                            : ''
+                                    }`}
+                                  >
+                                    {e.verification_status}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ fontWeight: 600 }}>
+                                    {decodeBibtexLatex(e.raw_title) || L('(missing title)', '（无标题记录）')}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                                    {decodeBibtexLatex(e.raw_authors)} {e.raw_year ? `(${e.raw_year})` : ''}{' '}
+                                    {e.raw_venue ? `· ${decodeBibtexLatex(e.raw_venue)}` : ''}
+                                  </div>
+                                  {localIssues.length > 0 && (
+                                    <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 2 }}>{localIssues.join(' · ')}</div>
+                                  )}
+                                </td>
+                                <td>
+                                  {e.matched_title && (
+                                    <div style={{ fontSize: 12 }}>
+                                      <b>{e.matched_source.toUpperCase()}</b>: {e.matched_title} ({e.matched_year})
+                                      {e.matched_url && (
+                                        <>
+                                          {' '}
+                                          <a href={e.matched_url} target="_blank" rel="noreferrer" style={{ color: 'var(--link)' }}>
+                                            Record ↗
+                                          </a>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                  {mismatches.length > 0 && (
+                                    <div style={{ fontSize: 11.5, color: 'var(--crimson)', marginTop: 2 }}>{mismatches.join('; ')}</div>
+                                  )}
+                                  {expl && (!isEn || !/[\u4e00-\u9fff]/.test(expl)) && (
+                                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{expl}</div>
+                                  )}
+                                </td>
+                                <td>
+                                  {citedNode ? (
+                                    <button type="button" className="btn btn-sm" onClick={() => jumpToNode(citedNode)}>
+                                      <ArrowUpRight size={12} /> {L('Locate', '定位')}
+                                    </button>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                       </tbody>
                     </table>
                   </div>
@@ -3444,9 +3762,8 @@ export default function App() {
                   <option value="">{L('Auto-locate first key equation or theorem', '自动定位首个关键公式或定理')}</option>
                   {payload.state.nodes
                     .filter((n, idx) => {
-                      const firstBody = payload.state.nodes.findIndex((x) => x.type === 'abstract' || x.type === 'section' || x.type === 'heading');
                       if (n.type === 'comment' || n.type === 'other') return false;
-                      if (firstBody > 0 && idx < firstBody) return false;
+                      if (firstBodyNodeIdx > 0 && idx < firstBodyNodeIdx) return false;
                       if (/^\s*=\s*-?\d+\s*$/.test(n.text)) return false;
                       return true;
                     })
@@ -3459,9 +3776,13 @@ export default function App() {
                 <button
                   className="btn btn-primary"
                   onClick={async () => {
-                    const res = await api.generateProbe(activeId, probeNodeId || undefined);
-                    setProbeData(res);
-                    notify(L(`Generated ${Object.keys(res.probes).length} isolated blind probes.`, `已生成 ${Object.keys(res.probes).length} 份隔离盲读题签`));
+                    try {
+                      const res = await api.generateProbe(activeId, probeNodeId || undefined);
+                      setProbeData(res);
+                      notify(L(`Generated ${Object.keys(res.probes).length} isolated blind probes.`, `已生成 ${Object.keys(res.probes).length} 份隔离盲读题签`));
+                    } catch (e: unknown) {
+                      notify((e as Error).message, true);
+                    }
                   }}
                 >
                   <Play size={14} /> {L('Generate Probe Pack', '生成盲读材料包')}
@@ -3492,7 +3813,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v7.0</span>
+          <span>Paper Studio v7.1</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>
@@ -3519,8 +3840,8 @@ export default function App() {
         {/* MODAL: Import Paper */}
         {showImport && (
           <div className="modal-backdrop" onClick={() => setShowImport(false)}>
-            <div className="modal-box" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <h2>{L('Import Manuscript (Source + Optional Companion PDF)', '导入论文（支持同步绑定原版 PDF）')}</h2>
+            <div ref={importModalRef} tabIndex={-1} className="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title-import" onClick={(e) => e.stopPropagation()}>
+              <h2 id="modal-title-import">{L('Import Manuscript (Source + Optional Companion PDF)', '导入论文（支持同步绑定原版 PDF）')}</h2>
               <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
                 <button className={`btn btn-sm ${importMode === 'upload' ? 'btn-primary' : ''}`} onClick={() => setImportMode('upload')}>
                   {L('Upload File / Multi-File ZIP', '上传文件 / 多文件 ZIP')}
@@ -3575,11 +3896,11 @@ export default function App() {
           </div>
         )}
 
-        {/* MODAL: Run Analysis (Gate 1 Diagnose-Only OR Full Optimization, Strict Offline Privacy Lock!) */}
+        {/* MODAL: Run Analysis (Gate 1 Diagnose-Only OR Full Optimization, Strict Per-Provider Keys & Scoped Single-Run Consent!) */}
         {showAnalyze && (
           <div className="modal-backdrop" onClick={() => setShowAnalyze(false)}>
-            <div className="modal-box" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <h2>{L('Run Scientific Elevation & Guard Pipeline', '运行科学诊断与全文优化流水线')}</h2>
+            <div ref={analyzeModalRef} tabIndex={-1} className="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title-analyze" onClick={(e) => e.stopPropagation()}>
+              <h2 id="modal-title-analyze">{L('Run Scientific Elevation & Guard Pipeline', '运行科学诊断与全文优化流水线')}</h2>
 
               <div className="grid-2" style={{ gap: 10 }}>
                 <div className="field">
@@ -3646,17 +3967,21 @@ export default function App() {
                     <input
                       type="text"
                       value={analyzeCfg.model}
-                      onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, model: e.target.value })}
+                      onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, model: e.target.value, consent_granted: false })}
                       placeholder={analyzeCfg.provider === 'codex_cli' ? L('Leave blank for Codex CLI default', '留空使用本地 Codex CLI 默认模型') : ''}
                     />
                   </div>
-                  {(analyzeCfg.provider === 'openai_compat' || analyzeCfg.provider === 'ollama') && (
+                  {(analyzeCfg.provider === 'openai_compat' || analyzeCfg.provider === 'ollama' || analyzeCfg.provider === 'anthropic' || analyzeCfg.provider === 'gemini') && (
                     <div className="field">
                       <label>{L('Base URL (optional)', '服务地址 Base URL（可选）')}</label>
                       <input
                         type="text"
-                        value={analyzeCfg.base_url}
-                        onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, base_url: e.target.value })}
+                        value={baseUrlsByProvider[analyzeCfg.provider] ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setBaseUrlsByProvider((prev) => ({ ...prev, [analyzeCfg.provider]: val }));
+                          setAnalyzeCfg((prev) => ({ ...prev, base_url: val, consent_granted: false }));
+                        }}
                         placeholder={analyzeCfg.provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1'}
                       />
                     </div>
@@ -3666,8 +3991,16 @@ export default function App() {
 
               {(analyzeCfg.provider === 'openai_compat' || analyzeCfg.provider === 'anthropic' || analyzeCfg.provider === 'gemini') && (
                 <div className="field">
-                  <label>{L('API Key (optional; reads env var if blank, never persisted)', 'API Key（可选；留空读取本机环境变量，不写入数据库）')}</label>
-                  <input type="password" value={analyzeCfg.api_key} onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, api_key: e.target.value })} placeholder="sk-..." />
+                  <label>{L('API Key (per-provider in memory only; reads env var if blank, never persisted)', 'API Key（按后端隔离且仅存内存；留空读本机环境变量，不写入数据库）')}</label>
+                  <input
+                    type="password"
+                    value={apiKeysByProvider[analyzeCfg.provider] ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setApiKeysByProvider((prev) => ({ ...prev, [analyzeCfg.provider]: val }));
+                    }}
+                    placeholder="sk-..."
+                  />
                 </div>
               )}
 
@@ -3684,7 +4017,7 @@ export default function App() {
                   <select
                     disabled={analyzeCfg.provider === 'offline'}
                     value={analyzeCfg.provider === 'offline' ? 'none' : analyzeCfg.peer_provider}
-                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_provider: e.target.value })}
+                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_provider: e.target.value, consent_granted: false })}
                   >
                     <option value="none">{L('Single Harness (2 Isolated Sessions)', '单 Harness（独立双会话协作）')}</option>
                     <option value="codex_cli">Codex CLI</option>
@@ -3702,7 +4035,7 @@ export default function App() {
                   <input
                     type="text"
                     value={analyzeCfg.peer_model}
-                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_model: e.target.value })}
+                    onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_model: e.target.value, consent_granted: false })}
                     placeholder={L('e.g. gemini-2.5-pro / claude-sonnet-4-20250514', '留空使用该后端默认模型')}
                   />
                 </div>
@@ -3767,9 +4100,9 @@ export default function App() {
         {/* MODAL: Gate 1 Approval Checklist Workbench */}
         {showApprovalModal && (
           <div className="modal-backdrop" onClick={() => setShowApprovalModal(false)}>
-            <div className="modal-box modal-wide" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div ref={approvalModalRef} tabIndex={-1} className="modal-box modal-wide" role="dialog" aria-modal="true" aria-labelledby="modal-title-approval" onClick={(e) => e.stopPropagation()}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
-                <h2 style={{ margin: 0 }}>{L('Gate 1 · Diagnosis Approval Checklist', 'Gate 1 · 修改前问题审批清单')}</h2>
+                <h2 id="modal-title-approval" style={{ margin: 0 }}>{L('Gate 1 · Diagnosis Approval Checklist', 'Gate 1 · 修改前问题审批清单')}</h2>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn btn-sm" onClick={() => importPlanInputRef.current?.click()}>
                     <Upload size={12} /> {L('Import 01_APPROVAL_PLAN.json', '导入审批 JSON')}
@@ -3848,11 +4181,11 @@ export default function App() {
           </div>
         )}
 
-        {/* MODAL: Export (with Preflight 0/N Warning + One-Click Accept PASS!) */}
+        {/* MODAL: Export (with Preflight 0/N Warning, Gate 3 Blocker Status & One-Click Accept PASS!) */}
         {showExport && (
           <div className="modal-backdrop" onClick={() => setShowExport(false)}>
-            <div className="modal-box" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <h2>{L('Lossless Source Export & Final Guard Check', '无损回写导出与整稿科学核验')}</h2>
+            <div ref={exportModalRef} tabIndex={-1} className="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title-export" onClick={(e) => e.stopPropagation()}>
+              <h2 id="modal-title-export">{L('Lossless Source Export & Final Guard Check', '无损回写导出与整稿科学核验')}</h2>
               <p className="diag-body" style={{ marginBottom: 12 }}>
                 {L(
                   'Applies ONLY accepted and custom-edited proposals; every untouched byte is preserved verbatim. Generates unified .diff, byte-exact reverse patch, and an offline HTML report.',
@@ -3860,17 +4193,27 @@ export default function App() {
                 )}
               </p>
 
-              {exportPreflight && (
+              {loadingExportPreflight ? (
+                <div className="guard-box guard-UNVERIFIED" style={{ marginBottom: 12 }}>
+                  {L('Running export preflight checks…', '正在执行导出前整稿预检…')}
+                </div>
+              ) : exportPreflight ? (
                 <div
-                  className={exportPreflight.accepted_count === 0 && exportPreflight.actionable_count > 0 ? 'dep-alert' : 'guard-box'}
+                  className={
+                    exportPreflight.can_export === false
+                      ? 'guard-box guard-BLOCK'
+                      : exportPreflight.accepted_count === 0 && exportPreflight.actionable_count > 0
+                        ? 'dep-alert'
+                        : 'guard-box'
+                  }
                   style={{ marginBottom: 12 }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <span>
                       <b>
                         {L(
-                          `Export Preflight: ${exportPreflight.accepted_count} / ${exportPreflight.actionable_count} actionable edits accepted (${exportPreflight.pending_count} pending)`,
-                          `导出前检查：已采纳 ${exportPreflight.accepted_count} / ${exportPreflight.actionable_count} 处可应用修改（${exportPreflight.pending_count} 处待确认）`,
+                          `Export Preflight: ${exportPreflight.accepted_count} / ${exportPreflight.actionable_count} actionable accepted (${exportPreflight.pending_count} pending · ${exportPreflight.effective_edit_count ?? exportPreflight.accepted_count} effective edits across ${exportPreflight.changed_file_count ?? 0} file(s))`,
+                          `导出前检查：已采纳 ${exportPreflight.accepted_count} / ${exportPreflight.actionable_count} 处（${exportPreflight.pending_count} 待确认 · ${exportPreflight.effective_edit_count ?? exportPreflight.accepted_count} 处实质改动覆盖 ${exportPreflight.changed_file_count ?? 0} 个文件）`,
                         )}
                       </b>
                     </span>
@@ -3880,6 +4223,14 @@ export default function App() {
                       </button>
                     )}
                   </div>
+                  {(exportPreflight.gate3_fail_count ?? 0) > 0 && (
+                    <div style={{ fontSize: 12, marginTop: 4, color: 'var(--crimson)' }}>
+                      {L(
+                        `Blocked: ${exportPreflight.gate3_fail_count} accepted edit(s) failed Gate 3 isolated scientific fidelity verification. Reject, revise, or sign off before exporting.`,
+                        `导出已拦截：有 ${exportPreflight.gate3_fail_count} 处已采纳修改未通过 Gate 3 独立科学保真核验，请先退回、手改或完成签核。`,
+                      )}
+                    </div>
+                  )}
                   {exportPreflight.accepted_count === 0 && exportPreflight.actionable_count > 0 && (
                     <div style={{ fontSize: 12, marginTop: 4 }}>
                       {L(
@@ -3889,7 +4240,7 @@ export default function App() {
                     </div>
                   )}
                 </div>
-              )}
+              ) : null}
 
               <div className="field">
                 <label>{L('Output Directory (blank = auto timestamped folder inside exports/)', '导出目录（留空则自动保存到项目 exports/ 下新目录）')}</label>
@@ -3912,13 +4263,22 @@ export default function App() {
                   <b>{exportResult.success ? L('✓ Lossless Export Succeeded', '✓ 无损导出成功') : L('✕ Export Blocked by Guard', '✕ 导出受科学守卫拦截')}</b>
                   <div style={{ marginTop: 4 }}>Output: <code>{String(exportResult.output_dir || '')}</code></div>
                   <div>Compiler: <code>{String(exportResult.compiler_status || 'not_requested')}</code></div>
+                  {Boolean(exportResult.compiled_pdf_path) && (
+                    <div>Compiled PDF: <code>{String(exportResult.compiled_pdf_path)}</code></div>
+                  )}
                   {Boolean(exportResult.html_report) && <div>Report: <code>{String(exportResult.html_report)}</code></div>}
                 </div>
               )}
 
               <div className="action-row" style={{ justifyContent: 'flex-end' }}>
                 <button className="btn" onClick={() => setShowExport(false)}>{L('Close', '关闭')}</button>
-                <button className="btn btn-ok" onClick={handleExport}>{L('Verify & Export', '执行整稿核验并导出')}</button>
+                <button
+                  className="btn btn-ok"
+                  disabled={loadingExportPreflight || exportPreflight?.can_export === false}
+                  onClick={handleExport}
+                >
+                  {L('Verify & Export', '执行整稿核验并导出')}
+                </button>
               </div>
             </div>
           </div>

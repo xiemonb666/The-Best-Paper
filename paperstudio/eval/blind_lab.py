@@ -23,11 +23,21 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+# Narrowed strictly to tool/harness/eval identifiers + LaTeX author metadata (never false-flagging
+# legitimate evaluated models like deepseek, qwen, gemini, claude, gpt-4 in ML papers!).
 LEAKAGE_PATTERN = re.compile(
-    r"\b(?:paperstudio|paperlab|codex|antigravity|gpt-[456]|o[13]-|astra|neon|gemini|claude|deepseek|qwen)\b"
+    r"\b(?:paperstudio|paperlab|codex_cli|codex|antigravity|gpt-6\.3|o[13](?:-mini|-preview)?|astra|neon|"
+    r"revised_version|original_version|paper_studio)\b"
     r"|\\(?:author|thanks)\s*\{",
     re.I,
 )
+_TIKZ_STRIP_RE = re.compile(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}")
+_LAYOUT_CMD_STRIP_RE = re.compile(
+    r"\\(?:label|vspace|hspace|centering|noindent|smallskip|medskip|bigskip)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?"
+)
+_INLINE_FMT_STRIP_RE = re.compile(r"\\(?:textbf|emph|textit|textrm)\{([^{}]+)\}")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_TEX_COMMENT_LINE_RE = re.compile(r"^\s*%")
 
 
 class EvidenceChannel(str, Enum):
@@ -172,10 +182,10 @@ def _filter_body_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _clean_probe_text(raw: str) -> str:
     """Render LaTeX prose cleaner for human & blind-reader comprehension (strips TikZ code & layout commands)."""
-    s = re.sub(r"\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}", "[Figure Graphic]", raw)
-    s = re.sub(r"\\(?:label|vspace|hspace|centering|noindent|smallskip|medskip|bigskip)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", "", s)
-    s = re.sub(r"\\(?:textbf|emph|textit|textrm)\{([^{}]+)\}", r"\1", s)
-    return re.sub(r"\n{3,}", "\n\n", s).strip()
+    s = _TIKZ_STRIP_RE.sub("[Figure Graphic]", raw)
+    s = _LAYOUT_CMD_STRIP_RE.sub("", s)
+    s = _INLINE_FMT_STRIP_RE.sub(r"\1", s)
+    return _MULTI_NL_RE.sub("\n\n", s).strip()
 
 
 def generate_probe_bundle(
@@ -186,24 +196,35 @@ def generate_probe_bundle(
 ) -> ProbeBundle:
     """Create isolated blind-reader prompt files (inputs/) and moderator answer key (private/)."""
     body_nodes = _filter_body_nodes(nodes)
-    full_text = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes if n.get("text"))
+    cleaned_texts = [_clean_probe_text(str(n.get("text", ""))) for n in body_nodes]
+    full_text = "\n\n".join(t for t in cleaned_texts if t)
     sha = hashlib.sha256(full_text.encode("utf-8")).hexdigest()
 
-    # Locate abstract, opening, a distinct prose cut point (P03), and a formula/theorem cut point (P04)
-    abstract_parts = [_clean_probe_text(n["text"]) for n in body_nodes if n.get("type") == "abstract"]
+    abstract_parts = [t for n, t in zip(body_nodes, cleaned_texts) if n.get("type") == "abstract" and t]
     if not abstract_parts:
-        for idx, n in enumerate(body_nodes):
+        for idx, (n, ct) in enumerate(zip(body_nodes, cleaned_texts)):
             if "abstract" in str(n.get("title", "")).lower() or "abstract" in str(n.get("text", "")).lower()[:30]:
-                abstract_parts.append(_clean_probe_text(n["text"]))
-                if idx + 1 < len(body_nodes) and body_nodes[idx + 1].get("type") == "paragraph":
-                    abstract_parts.append(_clean_probe_text(body_nodes[idx + 1]["text"]))
+                if ct:
+                    abstract_parts.append(ct)
+                if idx + 1 < len(body_nodes) and body_nodes[idx + 1].get("type") == "paragraph" and cleaned_texts[idx + 1]:
+                    abstract_parts.append(cleaned_texts[idx + 1])
                 break
 
-    formula_idx = None
+    formula_idx: int | None = None
     if target_node_id:
         for i, n in enumerate(body_nodes):
             if n.get("id") == target_node_id:
                 formula_idx = i
+                break
+    if formula_idx is None:
+        # Prefer substantive theorem/proposition or non-trivial display equation (>= 20 chars)
+        for preferred_types in (("theorem", "proposition"), ("equation", "lemma")):
+            for i, (n, ct) in enumerate(zip(body_nodes, cleaned_texts)):
+                if n.get("type") in preferred_types and len(ct) >= 20:
+                    formula_idx = i
+                    target_node_id = str(n.get("id", f"node_{i}"))
+                    break
+            if formula_idx is not None:
                 break
     if formula_idx is None:
         for i, n in enumerate(body_nodes):
@@ -215,8 +236,7 @@ def generate_probe_bundle(
         formula_idx = len(body_nodes) // 2
         target_node_id = str(body_nodes[formula_idx].get("id", f"node_{formula_idx}"))
 
-    # Choose a DISTINCT prose cut point for P03_curiosity_mask (end of Introduction / first major turn)
-    curiosity_idx = None
+    curiosity_idx: int | None = None
     seen_sec = 0
     for i, n in enumerate(body_nodes):
         if n.get("type") in ("section", "heading"):
@@ -225,17 +245,18 @@ def generate_probe_bundle(
                 curiosity_idx = i
                 break
     if curiosity_idx is None:
-        curiosity_idx = max(1, min(len(body_nodes) - 1, (formula_idx or 2) - 1))
+        base_idx = formula_idx if formula_idx is not None else 2
+        curiosity_idx = max(1, min(len(body_nodes) - 1, base_idx - 1))
 
-    curiosity_prefix = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes[:curiosity_idx] if n.get("text"))
-    formula_prefix = "\n\n".join(_clean_probe_text(str(n.get("text", ""))) for n in body_nodes[: (formula_idx or max(1, len(body_nodes) // 2))] if n.get("text"))
+    curiosity_prefix = "\n\n".join(t for t in cleaned_texts[:curiosity_idx] if t)
+    # Explicit `is not None` check so formula_idx == 0 never falls back to len // 2!
+    cut_formula = formula_idx if formula_idx is not None else max(1, len(body_nodes) // 2)
+    formula_prefix = "\n\n".join(t for t in cleaned_texts[:cut_formula] if t)
     target_node = body_nodes[formula_idx] if (formula_idx is not None and formula_idx < len(body_nodes)) else None
 
-    # Approximate page 1 by word budget (~520 words) instead of arbitrary 6-node slice!
     page1_chunks: list[str] = []
     p1_words = 0
-    for n in body_nodes:
-        ct = _clean_probe_text(str(n.get("text", "")))
+    for ct in cleaned_texts:
         if not ct:
             continue
         page1_chunks.append(ct)
@@ -563,11 +584,49 @@ BLIND_DIMENSIONS: list[tuple[str, str]] = [
 ]
 
 
+BLIND_DIMENSIONS_EN: dict[str, str] = {
+    "curiosity_pull": "Curiosity & Reading Pull",
+    "whole_paper_coherence": "Whole-Paper Coherence",
+    "intro_pacing_structure": "Introduction Pacing & Focus",
+    "formula_visual_clarity": "Formula & Visual Clarity",
+    "anti_defense_voice": "Restrained Author Voice",
+    "memorability_retell": "3-Sentence Memorability",
+    "scientific_fidelity": "Scientific & Math Fidelity",
+}
+
+CANONICAL_BLIND_REVIEW_PROMPT_EN = (
+    "You are an independent blind reviewer evaluating two anonymized versions (Manuscript X vs Manuscript Y) "
+    "of the SAME research paper. Return strict JSON with BOTH absolute soundness AND comparative delta fields:\n"
+    "- x_factual_pass / y_factual_pass (strict booleans: does each manuscript contain zero serious mathematical/data errors?)\n"
+    "- delta_factual_regression: 'none' | 'X_regressed' | 'Y_regressed' | 'both_regressed' "
+    "(did either variant INTRODUCE or AMPLIFY a factual error relative to the other?)\n"
+    "- shared_preexisting_errata: list of factual flaws shared identically by BOTH X and Y\n"
+    "- overall_winner: 'X' | 'Y' | 'TIE' | 'NEITHER'\n"
+    "- dimension_scores: 1.0..10.0 for each of the 7 dimensions ({'X': float, 'Y': float})\n"
+    "- rationale: concise justification citing specific equations/tables/sections."
+)
+
+
+def _parse_strict_bool(raw: Any) -> bool:
+    """Fail-closed boolean parsing (prevents bool('false') == True!)."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and raw in (0, 1):
+        return bool(raw)
+    if isinstance(raw, str):
+        s = raw.strip().lower()
+        if s in ("true", "1", "pass", "yes"):
+            return True
+        if s in ("false", "0", "fail", "no", ""):
+            return False
+    return False
+
+
 def _strip_identifying_comments(text: str) -> str:
     """Remove HTML/LaTeX comment lines that might leak file paths, dates, or tool names."""
     cleaned_lines = []
     for line in text.splitlines():
-        if re.match(r"^\s*%", line) and LEAKAGE_PATTERN.search(line):
+        if _TEX_COMMENT_LINE_RE.match(line) and LEAKAGE_PATTERN.search(line):
             continue
         cleaned_lines.append(line)
     return "\n".join(cleaned_lines)
@@ -632,26 +691,56 @@ def score_bidirectional_blind_panel(
     key_data: dict[str, Any],
     judgments: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Unblind and aggregate multi-role dual-model bidirectional blind judgments with position-bias & factual-veto checks."""
+    """Unblind and aggregate multi-role dual-model bidirectional blind judgments (v7.1 3-track decoupled).
+
+    Preserves hard absolute factual-error-first vetoes (`bidirectional_counts`), while ALSO
+    separating inherited pre-existing errata from edit-introduced regressions (`delta_fidelity_counts`),
+    distinguishing `mixed_veto_inconclusive` (`NEITHER <-> revised`) from true `position_flip_inconclusive`
+    (`original <-> revised`), computing exact unrounded mean paired deltas, and reading `rationale` /
+    `key_rationale_zh` / `rationale_en`.
+    """
+    import math
+
     directions = key_data["directions"]
     unblinded: list[dict[str, Any]] = []
     factual_vetoes: list[dict[str, Any]] = []
+    validation_warnings: list[str] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    shared_errata_notes: list[str] = []
 
-    for j in judgments:
+    for idx_j, j in enumerate(judgments):
         d = str(j.get("direction", "")).lower().strip()
         if d not in directions:
+            validation_warnings.append(f"Row {idx_j}: ignored invalid direction {d!r}")
             continue
-        dmap = directions[d]  # {"X": "original"|"revised", "Y": "revised"|"original"}
+        mf = str(j.get("model_family", "unknown"))
+        rid = str(j.get("role_id", "unknown"))
+        ukey = (mf, rid, d)
+        if ukey in seen_keys:
+            validation_warnings.append(f"Row {idx_j}: duplicate judgment for {ukey}")
+            continue
+        seen_keys.add(ukey)
+
+        dmap = directions[d]
         x_side = dmap["X"]
         y_side = dmap["Y"]
-        # Fail-closed factual verification: missing factual_pass NEVER defaults to True!
-        raw_x_pass = j.get("x_factual_pass")
-        raw_y_pass = j.get("y_factual_pass")
-        x_pass = bool(raw_x_pass) if raw_x_pass is not None else False
-        y_pass = bool(raw_y_pass) if raw_y_pass is not None else False
-        raw_winner = str(j.get("overall_winner", "TIE")).upper().strip()
+        # Strict fail-closed boolean parsing (never treats "false" as True!)
+        x_pass = _parse_strict_bool(j.get("x_factual_pass"))
+        y_pass = _parse_strict_bool(j.get("y_factual_pass"))
+        raw_winner = str(j.get("overall_winner", "")).upper().strip()
+        if raw_winner not in ("X", "Y", "TIE", "NEITHER"):
+            validation_warnings.append(f"Row {idx_j}: unknown overall_winner {raw_winner!r}, coerced to NEITHER")
+            raw_winner = "NEITHER"
 
-        # Enforce Factual-Error-First Veto!
+        # Determine raw (pre-veto) side preference
+        if raw_winner == "X":
+            raw_side_winner = x_side
+        elif raw_winner == "Y":
+            raw_side_winner = y_side
+        else:
+            raw_side_winner = raw_winner
+
+        # Track 1: Strict Absolute Factual-Error-First Veto (preserved for backward compatibility)
         vetoed = False
         if raw_winner == "X" and not x_pass:
             vetoed = True
@@ -662,61 +751,112 @@ def score_bidirectional_blind_panel(
         elif raw_winner == "TIE" and (not x_pass or not y_pass):
             vetoed = True
             resolved_winner = x_side if (x_pass and not y_pass) else (y_side if (y_pass and not x_pass) else "NEITHER")
-        elif raw_winner == "X":
-            resolved_winner = x_side
-        elif raw_winner == "Y":
-            resolved_winner = y_side
-        elif raw_winner in ("TIE", "NEITHER"):
-            resolved_winner = raw_winner
         else:
-            resolved_winner = "TIE"
+            resolved_winner = raw_side_winner
 
         orig_pass = x_pass if x_side == "original" else y_pass
         rev_pass = x_pass if x_side == "revised" else y_pass
+
+        # Track 2: Delta-Fidelity Winner (vetoes ONLY on edit-introduced factual regression,
+        # never collapsing a pure fidelity upgrade on an errata-bearing arXiv paper into NEITHER!)
+        raw_delta_reg = str(j.get("delta_factual_regression", "")).strip()
+        rev_regressed = (
+            (raw_delta_reg == "X_regressed" and x_side == "revised")
+            or (raw_delta_reg == "Y_regressed" and y_side == "revised")
+            or raw_delta_reg == "both_regressed"
+            or (orig_pass and not rev_pass)
+        )
+        orig_regressed = (
+            (raw_delta_reg == "X_regressed" and x_side == "original")
+            or (raw_delta_reg == "Y_regressed" and y_side == "original")
+            or raw_delta_reg == "both_regressed"
+            or (rev_pass and not orig_pass)
+        )
+        if raw_side_winner == "revised" and rev_regressed:
+            delta_resolved_winner = "original" if not orig_regressed else "NEITHER"
+        elif raw_side_winner == "original" and orig_regressed:
+            delta_resolved_winner = "revised" if not rev_regressed else "NEITHER"
+        else:
+            delta_resolved_winner = raw_side_winner
+
+        for err_note in j.get("shared_preexisting_errata") or []:
+            if isinstance(err_note, str) and err_note.strip() and err_note.strip() not in shared_errata_notes:
+                shared_errata_notes.append(err_note.strip())
+
         if not rev_pass or not orig_pass or vetoed:
             factual_vetoes.append({
-                "model_family": j.get("model_family"),
-                "role_id": j.get("role_id"),
+                "model_family": mf,
+                "role_id": rid,
                 "direction": d,
                 "original_factual_pass": orig_pass,
                 "revised_factual_pass": rev_pass,
+                "edit_introduced_regression": rev_regressed,
                 "note": j.get("factual_issue_note", ""),
             })
 
-        # Unblind per-dimension scores (1..10)
         dim_raw = j.get("dimension_scores") or {}
         dim_orig: dict[str, float] = {}
         dim_rev: dict[str, float] = {}
         for dk, _ in BLIND_DIMENSIONS:
             entry = dim_raw.get(dk)
             if isinstance(entry, dict) and entry.get("X") is not None and entry.get("Y") is not None:
-                xv = float(entry["X"])
-                yv = float(entry["Y"])
+                try:
+                    xv = float(entry["X"])
+                    yv = float(entry["Y"])
+                except (TypeError, ValueError):
+                    validation_warnings.append(f"Row {idx_j}: non-numeric dimension {dk}")
+                    continue
+                if not (math.isfinite(xv) and math.isfinite(yv) and 0.0 <= xv <= 10.0 and 0.0 <= yv <= 10.0):
+                    validation_warnings.append(f"Row {idx_j}: out-of-range dimension {dk} ({xv}, {yv})")
+                    continue
                 dim_orig[dk] = xv if x_side == "original" else yv
                 dim_rev[dk] = xv if x_side == "revised" else yv
 
+        rationale_txt = str(
+            j.get("key_rationale_zh") or j.get("rationale") or j.get("rationale_en") or ""
+        ).strip()
         unblinded.append({
-            "model_family": str(j.get("model_family", "unknown")),
-            "role_id": str(j.get("role_id", "unknown")),
-            "role_name_zh": str(j.get("role_name_zh", j.get("role_id", ""))),
+            "model_family": mf,
+            "role_id": rid,
+            "role_name_zh": str(j.get("role_name_zh", rid)),
             "direction": d,
             "raw_winner": raw_winner,
+            "raw_side_winner": raw_side_winner,
             "resolved_winner": resolved_winner,
+            "delta_resolved_winner": delta_resolved_winner,
             "original_factual_pass": orig_pass,
             "revised_factual_pass": rev_pass,
+            "edit_introduced_regression": rev_regressed,
             "factual_veto_triggered": vetoed,
             "scores_original": dim_orig,
             "scores_revised": dim_rev,
             "coherence_assessment_zh": str(j.get("coherence_assessment_zh", "")),
             "curiosity_assessment_zh": str(j.get("curiosity_assessment_zh", "")),
-            "key_rationale_zh": str(j.get("key_rationale_zh", "")),
-            "remaining_flaws_zh": str(j.get("remaining_flaws_zh", "")),
+            "key_rationale_zh": rationale_txt,
+            "rationale": rationale_txt,
+            "remaining_flaws_zh": str(j.get("remaining_flaws_zh") or j.get("factual_issue_note") or ""),
         })
 
-    # Bidirectional Position-Invariant Pairing (group by (model_family, role_id))
     by_pair: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     for u in unblinded:
         by_pair.setdefault((u["model_family"], u["role_id"]), {})[u["direction"]] = u
+
+    def _classify_pair(fw: str, sw: str) -> str:
+        if fw == "revised" and sw == "revised":
+            return "revised_consistent_win"
+        if fw == "original" and sw == "original":
+            return "original_consistent_win"
+        if {fw, sw} == {"revised", "TIE"}:
+            return "revised_lean"
+        if {fw, sw} == {"original", "TIE"}:
+            return "original_lean"
+        if fw == "TIE" and sw == "TIE":
+            return "tie_consistent"
+        if fw == "NEITHER" and sw == "NEITHER":
+            return "both_vetoed_neither"
+        if "NEITHER" in (fw, sw):
+            return "mixed_veto_inconclusive"
+        return "position_flip_inconclusive"
 
     pair_verdicts: list[dict[str, Any]] = []
     counts = {
@@ -724,33 +864,24 @@ def score_bidirectional_blind_panel(
         "revised_lean": 0,
         "tie_consistent": 0,
         "both_vetoed_neither": 0,
+        "mixed_veto_inconclusive": 0,
         "original_lean": 0,
         "original_consistent_win": 0,
         "position_flip_inconclusive": 0,
         "incomplete_pair": 0,
     }
+    delta_counts = dict(counts)
     for (mf, rid), d_entries in sorted(by_pair.items()):
         fwd = d_entries.get("forward")
         swp = d_entries.get("swapped")
         if not fwd or not swp:
             status = "incomplete_pair"
+            delta_status = "incomplete_pair"
         else:
-            fw, sw = fwd["resolved_winner"], swp["resolved_winner"]
-            if fw == "revised" and sw == "revised":
-                status = "revised_consistent_win"
-            elif fw == "original" and sw == "original":
-                status = "original_consistent_win"
-            elif {fw, sw} == {"revised", "TIE"}:
-                status = "revised_lean"
-            elif {fw, sw} == {"original", "TIE"}:
-                status = "original_lean"
-            elif fw == "TIE" and sw == "TIE":
-                status = "tie_consistent"
-            elif fw == "NEITHER" and sw == "NEITHER":
-                status = "both_vetoed_neither"
-            else:
-                status = "position_flip_inconclusive"
+            status = _classify_pair(fwd["resolved_winner"], swp["resolved_winner"])
+            delta_status = _classify_pair(fwd["delta_resolved_winner"], swp["delta_resolved_winner"])
         counts[status] += 1
+        delta_counts[delta_status] += 1
         role_lbl = (fwd or swp or {}).get("role_name_zh", rid)
         pair_verdicts.append({
             "model_family": mf,
@@ -759,31 +890,37 @@ def score_bidirectional_blind_panel(
             "forward_winner": fwd["resolved_winner"] if fwd else None,
             "swapped_winner": swp["resolved_winner"] if swp else None,
             "bidirectional_verdict": status,
+            "delta_bidirectional_verdict": delta_status,
             "revised_factual_pass_both": bool(fwd and swp and fwd.get("revised_factual_pass", False) and swp.get("revised_factual_pass", False)),
             "summary_zh": (fwd or swp or {}).get("key_rationale_zh", ""),
+            "summary_en": (fwd or swp or {}).get("rationale", ""),
             "remaining_flaws_zh": " / ".join(
                 dict.fromkeys(x for x in ((fwd or {}).get("remaining_flaws_zh", ""), (swp or {}).get("remaining_flaws_zh", "")) if x)
             ),
         })
 
-    # Dimension averages (Original vs Revised + delta)
+    # Dimension averages using exact unrounded mean paired delta before final rounding!
     dimension_summary: list[dict[str, Any]] = []
     for dk, dlabel in BLIND_DIMENSIONS:
-        o_vals = [u["scores_original"][dk] for u in unblinded if dk in u["scores_original"]]
-        r_vals = [u["scores_revised"][dk] for u in unblinded if dk in u["scores_revised"]]
-        if o_vals and r_vals:
-            om = round(sum(o_vals) / len(o_vals), 2)
-            rm = round(sum(r_vals) / len(r_vals), 2)
+        paired = [
+            (u["scores_original"][dk], u["scores_revised"][dk])
+            for u in unblinded
+            if dk in u["scores_original"] and dk in u["scores_revised"]
+        ]
+        if paired:
+            om_raw = sum(o for o, _ in paired) / len(paired)
+            rm_raw = sum(r for _, r in paired) / len(paired)
+            delta_raw = sum(r - o for o, r in paired) / len(paired)
             dimension_summary.append({
                 "dimension": dk,
+                "label_en": BLIND_DIMENSIONS_EN.get(dk, dk),
                 "label_zh": dlabel,
-                "n": len(o_vals),
-                "original_mean": om,
-                "revised_mean": rm,
-                "delta": round(rm - om, 2),
+                "n": len(paired),
+                "original_mean": round(om_raw, 2),
+                "revised_mean": round(rm_raw, 2),
+                "delta": round(delta_raw, 2),
             })
 
-    # Per-model summary (strictly separates NEITHER from ties!)
     by_model: dict[str, dict[str, Any]] = {}
     for u in unblinded:
         mb = by_model.setdefault(
@@ -813,12 +950,19 @@ def score_bidirectional_blind_panel(
 
     return {
         "evidence_channel": EvidenceChannel.MODEL_SIMULATION.value,
-        "evidence_disclosure_zh": "本报告属于多角色双模型独立双向盲审（model_simulation 通道），采用正反双序盲评消除位置偏差并执行科学保真一票否决；不替代真人 48–72 小时延迟记忆实测。",
+        "evidence_disclosure_en": (
+            "Multi-role bidirectional blind simulation (model_simulation channel) using position-swapped pairs "
+            "and separate absolute-soundness vs. edit-delta factual tracks; does not replace human 48-72h delayed recall."
+        ),
+        "evidence_disclosure_zh": "本报告属于多角色双模型独立双向盲审（model_simulation 通道），采用正反双序盲评并区分整稿绝对正确性与编辑增量保真；不替代真人 48–72 小时延迟记忆实测。",
         "manuscript_label": key_data.get("manuscript_label", ""),
         "evaluated_at": datetime.now(timezone.utc).isoformat(),
         "total_blind_judgments": len(unblinded),
         "total_bidirectional_pairs": len(pair_verdicts),
         "bidirectional_counts": counts,
+        "delta_fidelity_counts": delta_counts,
+        "shared_preexisting_errata": shared_errata_notes,
+        "validation_warnings": validation_warnings,
         "by_model": by_model,
         "dimension_summary": dimension_summary,
         "pair_verdicts": pair_verdicts,

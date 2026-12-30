@@ -220,7 +220,9 @@ def test_pdf_locator_tiers_geometry_and_ambiguity(tmp_path):
     assert span[0] == 1 and span[2] == "sentence_span" and len(span[1]) == 1
     assert span[1][0][0] < 50/600 and span[1][0][2] > 360/600
     assert approx[0] == 1 and approx[2] == "approximate"
-    assert missing == duplicate == (None, [], "unmatched")
+    assert missing == (None, [], "unmatched")
+    assert duplicate[0] == 1 and duplicate[2] == "exact"
+    assert locate_many_on_pdf(data, [("Repeated heading", "")])[0] == missing
     assert rotated[0] == 2 and rotated[1][0][0] < 1-70/800 < rotated[1][0][2]
     for _, rects, _ in (exact, span, approx, rotated):
         assert all(0 <= x < u <= 1 and 0 <= y < v <= 1 for x, y, u, v in rects)
@@ -310,6 +312,7 @@ def test_bilateral_pdf_tracks_actual_merged_selection(tmp_path, monkeypatch):
 
     state = preview()
     assert calls == ["Original wording.", "New wording."]
+    assert preview() == state and len(calls) == 2
     item = state.proposals[0]
     assert item.source_anchors[0].pdf_page == 1 and item.after_pdf_page == 2
     assert item.after_pdf_match_confidence == "exact" and len(item.after_pdf_rects) == 1
@@ -318,7 +321,7 @@ def test_bilateral_pdf_tracks_actual_merged_selection(tmp_path, monkeypatch):
     assert (root / "artifacts/render/after_p002.png").exists()
     assert (root / "artifacts/pdf/revised.pdf").exists()
     assert preview("accepted").proposals[0].after_pdf_page == 1
-    assert calls[-1] == "Original wording." and len(calls) == 3
+    assert calls == ["Original wording.", "New wording."]
     assert not (root / "artifacts/render/after_p002.png").exists()
     assert svc.undo(pid).proposals[0].after_pdf_page == 2
     assert (root / "artifacts/render/after_p002.png").exists()
@@ -329,7 +332,7 @@ def test_bilateral_pdf_tracks_actual_merged_selection(tmp_path, monkeypatch):
     assert (root / "artifacts/render/after_p001.png").is_file()
     assert preview().proposals[0].after_pdf_page == 2 and calls[-1] == "Custom wording."
     svc.decide_proposal(pid, "p", "reject")
-    assert preview().proposals[0].after_pdf_page == 1 and calls[-1] == "Original wording."
+    assert preview().proposals[0].after_pdf_page == 1 and len(calls) == 3
     assert tex.read_bytes() == b"Original wording."
 
 

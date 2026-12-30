@@ -442,6 +442,9 @@ def test_digest_rechecked_when_custom_decision_switches_to_suggestion(tmp_path):
     svc.add_proposals(pid, [_change("a", node.anchor, "A did not improve loss.")])
     svc.edit_proposal(pid, "a", "A never improved loss.")
     svc.acknowledge_proposal(pid, "a", "custom review")
-    state = svc.decide_proposal(pid, "a", "accept")
+    with pytest.raises(ValueError, match="custom"):
+        svc.decide_proposal(pid, "a", "accept")
+    assert svc.get_state(pid).proposals[0].status == "custom"
+    state = svc.decide_proposal(pid, "a", "accept", revert_to_suggested=True)
     assert state.proposals[0].author_signoff is None
     assert state.validation.status == "BLOCK"

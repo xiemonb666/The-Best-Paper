@@ -115,6 +115,31 @@ def _write(path: Path, data: bytes) -> None:
         stream.write(data)
 
 
+def _write_pdf(path: Path, data: bytes) -> None:
+    """Replace an existing preview only once the new PDF is fully written."""
+    _check_links(path.absolute())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    staged = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _pdf_path(entry: Path, paths: Iterable[Path]) -> Path:
+    # Reserve a separate directory, including on case-insensitive filesystems.
+    roots = {path.parts[0].casefold() for path in paths}
+    folder = "compiled"
+    suffix = 1
+    while folder in roots:
+        suffix += 1
+        folder = f"compiled-{suffix}"
+    return Path(folder) / entry.with_suffix(".pdf").name
+
+
 def _publish(tree: Path, target: Path) -> None:
     """Publish a verified sibling tree. Never replace an existing file."""
     _destination(target)
@@ -228,6 +253,22 @@ def _executable(name: str) -> str | None:
     """Reject implicit Windows batch wrappers and project-relative commands."""
     suffix = ".exe" if os.name == "nt" else ""
     engine = shutil.which(name + suffix)
+    if not engine and suffix:
+        # A newly installed MiKTeX may not yet be in the parent process's
+        # PATH. shutil.which can also miss quoted entries with spaces.
+        path = os.environ.get("PATH", "")
+        directories = _search_path(path) if '"' in path else []
+        if name in {"pdflatex", "pdftex", "latexmk", "bibtex", "biber"}:
+            roots = [Path.home() / "AppData/Local/Programs"]
+            if program_files := os.environ.get("ProgramFiles"):
+                roots.append(Path(program_files))
+            directories.extend(str(root / "MiKTeX/miktex/bin/x64") for root in roots
+                               if root.is_absolute())
+        for directory in directories:
+            candidate = Path(directory) / (name + suffix)
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                engine = str(candidate)
+                break
     if not engine and name == "tectonic":
         local = Path.home() / ".local" / "bin" / (name + suffix)
         if local.is_file() and os.access(local, os.X_OK):
@@ -235,6 +276,11 @@ def _executable(name: str) -> str | None:
     if engine and (not Path(engine).is_absolute() or Path(engine).name.lower() != name + suffix):
         raise ValueError(f"Refusing an unsafe {name} path or wrapper.")
     return engine
+
+
+def _search_path(value: str) -> list[str]:
+    paths = (item.strip().strip('"') for item in value.split(os.pathsep))
+    return [item for item in paths if Path(item).is_absolute()]
 
 
 _UNRESOLVED = re.compile(
@@ -273,8 +319,7 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
             tree, entrypoint, name, engine, out_pdf, allow_network_bundle,
         )
         attempts.append(f"{name} ({status})\n{log[-8000:]}")
-        # latexmk is a last resort when the direct pdfLaTeX launcher is absent.
-        if status == "compiled" or name != "tectonic":
+        if status == "compiled":
             break
     return status, "\n".join(attempts) or "No local Tectonic, pdflatex or latexmk found."
 
@@ -293,6 +338,12 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
             cwd = Path(tmp) / "src"
             shutil.copytree(tree, cwd, ignore=shutil.ignore_patterns(_DIFF, _REVERSE))
+            # A job named dir/paper.tex will still ask for paper.bbl. Make a
+            # shipped bibliography beside the entrypoint visible from cwd.
+            shipped = cwd / entrypoint.with_suffix(".bbl")
+            root_bbl = cwd / shipped.name
+            if shipped.is_file() and shipped != root_bbl:
+                shutil.copyfile(shipped, root_bbl)
             out = cwd / "paperstudio-build" if name == "latexmk" else Path(tmp) / "build"
             out.mkdir()
             if name == "tectonic":
@@ -317,20 +368,20 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
                     "$makeindex = 'internal paperstudio_refuse %S'; "
                     "$allow_switch = 0; $allow_subdir_creation = 0; @cus_dep_list = ();"
                 )
-                env["PATH"] = os.pathsep.join(
-                    p for p in env.get("PATH", "").split(os.pathsep) if Path(p).is_absolute()
-                )
                 env["NoDefaultCurrentDirectoryInExePath"] = "1"
                 # The pdfLaTeX alias can be absent even with pdfTeX installed.
                 pdftex = _executable("pdftex")
+                paths = [str(Path(pdftex or engine).parent), *_search_path(env.get("PATH", ""))]
+                env["PATH"] = os.pathsep.join(dict.fromkeys(paths))
                 backend = (f"pdftex{suffix} -fmt=pdflatex -progname=pdflatex" if pdftex
                            else f"pdflatex{suffix}")
-                if suffix or "miktex" in (pdftex or engine).lower():
-                    backend += " --disable-installer"
+                if "miktex" in (pdftex or engine).lower():
+                    backend += " --disable-installer --disable-write18 --dont-parse-first-line"
+                else:
+                    backend += " -no-shell-escape -no-parse-first-line"
                 flags = [
                     "-norc", "-pdf", "-bibtex-", "-use-make-", "-e", policy,
-                    f"-pdflatex={backend} %O -no-shell-escape "
-                    "-no-parse-first-line -halt-on-error -interaction=nonstopmode %S",
+                    f"-pdflatex={backend} %O -halt-on-error -interaction=nonstopmode %S",
                     f"-outdir={out.name}",
                 ]
             else:
@@ -338,7 +389,8 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
                     [engine, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
                     cwd=cwd, env=env, timeout=5, check=True, shell=False,
                 )
-                miktex = b"miktex" in version.stdout.lower()
+                banner = (version.stdout or b"") + (version.stderr or b"")
+                miktex = b"miktex" in banner.lower() or "miktex" in engine.lower()
                 if miktex:
                     flags = ["--disable-installer", "--disable-write18", "--dont-parse-first-line"]
                 else:
@@ -366,29 +418,40 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
                     return "failed", tail or f"{name} exited with status {code}."
                 if name == "pdflatex" and index == 0:
                     aux = pdf.with_suffix(".aux")
-                    if not aux.is_file() or not re.search(rb"(?m)^\s*\\bibdata\{", _read(aux)):
+                    bcf = pdf.with_suffix(".bcf")
+                    if not bcf.is_file() and not (
+                        aux.is_file() and re.search(rb"(?m)^\s*\\bibdata\{", _read(aux))
+                    ):
                         continue
                     # Camera-ready submissions can ship a finished .bbl without a database.
-                    if (cwd / pdf.with_suffix(".bbl").name).is_file() and not any(cwd.rglob("*.bib")):
+                    if root_bbl.is_file() and _read(root_bbl).strip() and not any(cwd.rglob("*.bib")):
                         continue
-                    bibtex = _executable("bibtex")
-                    if not bibtex:
-                        return "failed", "BibTeX is required by the manuscript but unavailable."
+                    tool = "Biber" if bcf.is_file() else "BibTeX"
+                    program = _executable(tool.lower())
+                    if not program:
+                        return "failed", f"{tool} is required by the manuscript but unavailable."
                     # Run beside the generated .aux, with source-relative styles/databases
                     # and the distribution's default search paths (trailing separator).
-                    inputs = str(cwd) + os.pathsep
-                    args = ["--disable-installer"] if miktex else []
-                    code, tail = run([bibtex, *args, "./" + aux.name], out,
+                    roots = dict.fromkeys((cwd, cwd / entrypoint.parent))
+                    inputs = os.pathsep.join(map(str, roots)) + os.pathsep
+                    if tool == "Biber":
+                        if re.search(rb"<(?:bcf:)?datasource\b[^>]*>\s*(?:https?|ftp)://",
+                                     _read(bcf), re.I):
+                            return "failed", "Remote Biber data sources are not supported."
+                        args = ["--noconf", "./" + bcf.name]
+                    else:
+                        args = ["--disable-installer"] if miktex else []
+                        args.append("./" + aux.name)
+                    code, tail = run([program, *args], out,
                                      dict(env, BIBINPUTS=inputs, BSTINPUTS=inputs))
                     log.seek(0)
                     warning = _reference_warning(log)
                     bbl = pdf.with_suffix(".bbl")
                     if code or warning or not bbl.is_file() or not _read(bbl).strip():
-                        return "failed", f"BibTeX failed: {warning or tail or 'no bibliography'}"
-            # Tectonic normally hides TeX warnings. Its retained final log is
-            # authoritative, as latexmk's console can include earlier passes.
+                        return "failed", f"{tool} failed: {warning or tail or 'no bibliography'}"
+            # A clean retained log cannot clear a final console-only warning.
             log.seek(0)
-            warning = _reference_warning(log) if not tex_log.is_file() else ""
+            warning = _reference_warning(log)
             for path in (tex_log, pdf.with_suffix(".blg")):
                 if path.is_file():
                     _check_links(path)
@@ -402,8 +465,7 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
             if not data.startswith(b"%PDF-"):
                 return "failed", "Compiler output is not a PDF."
             if out_pdf is not None:
-                out_pdf.parent.mkdir(parents=True, exist_ok=True)
-                out_pdf.write_bytes(data)
+                _write_pdf(out_pdf, data)
             return "compiled", tail
     except subprocess.TimeoutExpired:
         return "timeout", "Local TeX compilation timed out."
@@ -447,6 +509,7 @@ def export_files(
         files.append(_File(id=file.id, path=file.path, original_sha256=file.sha256,
                            merged_sha256=sha256(after).hexdigest()))
     paths = _paths(files)
+    changed_files, effective_edits = result.change_counts(originals)
     manifest = _Manifest(version=1, files=files, snapshot_sha256=_snapshot_hash(files),
                          selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops)
     target = _destination(output_dir)
@@ -465,6 +528,7 @@ def export_files(
         if report.status == "BLOCK":
             return ExportResult(success=False, output_dir=str(target), validation=report)
         status, log = "not_requested", ""
+        pdf_path = pdf_hash = None
         warnings = list(result.warnings)
         if compile_tex:
             if state.project.format != "latex":
@@ -473,12 +537,18 @@ def export_files(
                 entry = Path(state.project.entrypoint)
                 if entry not in paths.values():
                     raise ValueError("LaTeX entrypoint missing from exported files")
-                status, log = _compile(tree, entry)
-                if status != "compiled":
+                pdf_rel = _pdf_path(entry, paths.values())
+                status, log = _compile(tree, entry, out_pdf=tree / pdf_rel)
+                if status == "compiled":
+                    pdf_path = str(target / pdf_rel)
+                    pdf_hash = sha256(_read(tree / pdf_rel)).hexdigest()
+                else:
                     warnings.append(f"TeX verification: {status}")
         _publish(tree, target)
     return ExportResult(
         success=True, output_dir=str(target), diff_path=str(target / _DIFF),
         reverse_path=str(target / _REVERSE), validation=report, compiler_status=status,
         compiler_log=log, files=[f.path for f in files], warnings=warnings,
+        compiled_pdf_path=pdf_path, compiled_pdf_sha256=pdf_hash,
+        changed_file_count=changed_files, effective_edit_count=effective_edits,
     )

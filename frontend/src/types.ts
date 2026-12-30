@@ -90,6 +90,10 @@ export interface Proposal {
   scientific_charm_hook?: string;
   what_changed_summary?: string;
   bundle_id?: string | null;
+  theme_id?: string | null;
+  issue_id?: string | null;
+  supersedes_proposal_id?: string | null;
+  move_position?: string | null;
   reading_status?: ReadingStatus;
   match_confidence?: 'exact' | 'approximate' | 'unmatched' | null;
   category: string;
@@ -358,6 +362,7 @@ export interface CitationEntryAudit {
     | 'VERIFIED'
     | 'METADATA_MISMATCH'
     | 'SUSPECT_HALLUCINATION'
+    | 'NO_CONFIDENT_MATCH'
     | 'UNVERIFIED_OFFLINE'
     | 'LOOKUP_ERROR'
     | 'UNDEFINED_KEY';
@@ -369,6 +374,10 @@ export interface CitationEntryAudit {
   title_similarity: number;
   mismatches: string[];
   explanation: string;
+  explanation_en?: string;
+  local_issues_en?: string[];
+  mismatches_en?: string[];
+  cited_node_ids?: string[];
 }
 
 export interface CitationAuditReport {
@@ -409,9 +418,20 @@ export interface DiscriminativeMetricRow {
   metric: string;
   label_en?: string;
   label_zh?: string;
-  classics_median: number | null;
-  controls_median: number | null;
+  classics_median?: number | null;
+  controls_median?: number | null;
+  classic_median?: number | null;
+  control_median?: number | null;
   cliffs_delta: number | null;
+  cliffs_delta_ci95?: [number, number] | null;
+  p_raw?: number | null;
+  p_adjusted?: number | null;
+  holm_significant?: boolean;
+  is_binary_rate?: boolean;
+  classic_rate_pct?: number | null;
+  control_rate_pct?: number | null;
+  classic_rate_count?: string | null;
+  control_rate_count?: string | null;
   effect_size?: string;
   direction?: string;
   interpretation_en?: string;
@@ -494,18 +514,24 @@ export interface BestPaperAuditReport {
   dropoff_acts: Array<{
     act: number;
     label_zh: string;
+    label_en?: string;
     sections: string[];
     user_tension_per_1k: number;
     target_median: number | null;
     rescue_hint_zh: string;
+    rescue_hint_en?: string;
   }>;
   layout_visual_blueprint: Array<{
     kind: string;
     priority: string;
     title_zh: string;
+    title_en?: string;
     current_zh: string;
+    current_en?: string;
     target_zh: string;
+    target_en?: string;
     agent_action_zh: string;
+    agent_action_en?: string;
   }>;
   sentence_xray: {
     summary: {
@@ -530,9 +556,12 @@ export interface BestPaperAuditReport {
       word_count: number;
       role: string;
       role_label_zh: string;
+      role_label_en?: string;
       pull_score: number;
       reader_effect_zh: string;
+      reader_effect_en?: string;
       rewrite_direction_zh: string;
+      rewrite_direction_en?: string;
       evidence_source: string;
     }>;
   };
@@ -542,11 +571,14 @@ export interface BestPaperAuditReport {
     title_zh: string;
     title_en?: string;
     headline_stat: string;
+    headline_stat_en?: string;
     mechanism_zh: string;
     mechanism_en?: string;
     paper_type_variations?: Record<string, string>;
-    exemplar_proofs?: Array<{ id: string; title: string; metric_fact_zh: string }>;
+    paper_type_variations_en?: Record<string, string>;
+    exemplar_proofs?: Array<{ id: string; title: string; metric_fact_zh: string; metric_fact_en?: string }>;
     when_to_break_law_zh: string;
+    when_to_break_law_en?: string;
   }>;
   scientific_craft_codex?: ScientificCraftLaw[];
   control_group?: {
@@ -597,12 +629,15 @@ export interface CoherenceAuditReport {
   coherence_verdict: 'coherent' | 'minor_seams' | 'fragmented' | 'unstructured_single_section' | string;
   coherence_score_pct: number | null;
   summary_zh: string;
+  summary_en?: string;
   ai_summary_zh?: string;
+  ai_summary_en?: string;
   stitch_proposals_added?: number;
   before_vs_after_continuity: Record<string, number | number[] | null>;
   threads: Array<{
     thread_id: string;
     label_zh: string;
+    label_en?: string;
     proposal_count: number;
     sections: string[];
   }>;
@@ -611,25 +646,33 @@ export interface CoherenceAuditReport {
     severity: string;
     section_title: string;
     node_id: string;
+    origin?: 'edit_introduced' | 'pre_existing' | string;
     description_zh: string;
+    description_en?: string;
     fix_hint_zh: string;
+    fix_hint_en?: string;
   }>;
   ai_thread_audits?: Array<{
     thread_name: string;
     status: 'continuous' | 'minor_seam' | 'broken' | string;
     diagnosis_zh: string;
+    diagnosis_en?: string;
     fix_applied_zh: string;
+    fix_applied_en?: string;
   }>;
 }
 
 export interface BidirectionalBlindReport {
   evidence_channel: string;
   evidence_disclosure_zh: string;
+  evidence_disclosure_en?: string;
   manuscript_label: string;
   evaluated_at: string;
   total_blind_judgments: number;
   total_bidirectional_pairs: number;
   bidirectional_counts: Record<string, number>;
+  delta_fidelity_counts?: Record<string, number>;
+  shared_preexisting_errata?: Array<Record<string, unknown>>;
   by_model: Record<
     string,
     {
@@ -656,12 +699,16 @@ export interface BidirectionalBlindReport {
     model_family: string;
     role_id: string;
     role_name_zh: string;
+    role_name_en?: string;
     forward_winner: string | null;
     swapped_winner: string | null;
     bidirectional_verdict: string;
     revised_factual_pass_both: boolean;
+    delta_fidelity_status?: string;
     summary_zh: string;
+    summary_en?: string;
     remaining_flaws_zh: string;
+    remaining_flaws_en?: string;
   }>;
   factual_vetoes: Array<Record<string, unknown>>;
   leakage_warnings: Array<Record<string, unknown>>;
@@ -740,6 +787,17 @@ export interface DiagnosisPlan {
   [key: string]: unknown;
 }
 
+export interface SignoffPreflight {
+  proposal_id: string;
+  project_version: number;
+  dependency_ids: string[];
+  missing_dependencies: string[];
+  signable_codes: string[];
+  hard_blockers: string[];
+  can_sign: boolean;
+  can_sign_with_dependencies: boolean;
+}
+
 export interface ExportPreflight {
   total_proposals: number;
   actionable_count: number;
@@ -748,6 +806,11 @@ export interface ExportPreflight {
   rejected_count: number;
   deferred_count: number;
   blocked_accepted_count: number;
+  changed_file_count?: number;
+  effective_edit_count?: number;
+  gate3_fail_count?: number;
+  gate3_stale_count?: number;
+  can_export?: boolean;
   has_changes: boolean;
   validation_status: CheckStatus;
 }

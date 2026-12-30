@@ -79,7 +79,7 @@ def test_codex_uses_configured_model_and_keeps_sandbox():
     with patch.object(pl.codex, "_launcher", return_value=("codex",)):
         provider = pl.build_provider_from_config(pl.AnalysisConfig(provider="codex_cli"))
         explicit = pl.build_provider_from_config(pl.AnalysisConfig(provider="codex_cli", model="chosen"))
-    assert provider.model == "" and explicit.model == "chosen"
+    assert provider.model == "configured-default" and explicit.model == "chosen"
     with patch.object(asyncio, "create_subprocess_exec", AsyncMock(return_value=SimpleNamespace(returncode=0))) as proc, \
             patch.object(pl.codex, "_communicate", AsyncMock(return_value=(b"{}", b""))) as send:
         asyncio.run(provider._generate("private", {}, 10))
@@ -110,9 +110,13 @@ Known premise \cite{absent}.
     stale = tmp_path / "stale.json"
     stale.write_text(json.dumps({**plan, "manuscript_sha256": "0" * 64}), encoding="utf8")
     cli("approve", doc.path, "--plan-file", stale, code=1)
-    outcome = json.loads(cli("analyze", doc.path, "--approved-plan", stale, "--intensity", "surgical_polish",
-                             "--lang", "en", "--json"))
-    assert any("stale" in w for w in outcome["warnings"])
+    # v7.1 fail-closed contract: stale approved plan MUST refuse optimization with exit code 1!
+    stale_out = cli("analyze", doc.path, "--approved-plan", stale, "--intensity", "surgical_polish",
+                    "--lang", "en", "--json", code=1)
+    assert "stale" in stale_out.lower()
+    # Re-approving the current plan succeeds cleanly
+    outcome = json.loads(cli("analyze", doc.path, "--intensity", "surgical_polish", "--lang", "en", "--json"))
+    assert outcome["proposals_count"] >= 1
     assert any(p.issue_dimension == "citation_rigor" for p in doc.svc.get_state(doc.pid).proposals)
 
 
@@ -364,7 +368,7 @@ def test_offline_cli_refuses_peers(doc, command):
 
 def test_doctor_and_bidirectional_cli(doc, tmp_path):
     result = json.loads(cli("doctor", "--json"))
-    assert result["benchmark_standard"] == dict(ready=True, schema_version="2.0", classics_n=110, controls_n=45)
+    assert result["benchmark_standard"] == dict(ready=True, schema_version="2.1", classics_n=110, controls_n=43)
     assert result["environment"]["python_version"]
     revised = tmp_path / "rev.md"
     revised.write_text(TEXT.replace("premise", "hypothesis"), "utf8")
@@ -398,6 +402,10 @@ def test_gate_propagates_skipped_prerequisites(doc):
     doc.pipe.ingest_native_diagnosis_plan(*doc.args, {
         "executive_summary_zh": "Intro", "issues": [issue(doc, "A", a), dict(issue(doc, "B", b), approved=False)],
     })
+    # v7.1 fail-closed: unapproved pending_user_approval plan raises ValueError until explicitly approved
+    with pytest.raises(ValueError, match="pending user approval"):
+        doc.pipe.ingest_native_proposals(*doc.args, {"proposals": [edit(doc, a, "New opening.")]})
+    doc.pipe.approve_diagnosis_plan(*doc.args, approved_ids=["A"])
     state = doc.pipe.ingest_native_proposals(*doc.args, {"proposals": [
         edit(doc, a, "New opening.", id_hint="a", depends_on_id_hints=["b"]),
         edit(doc, b, "New definition.", id_hint="b"),

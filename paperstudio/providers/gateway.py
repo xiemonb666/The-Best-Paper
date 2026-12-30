@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Sequence
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TypeVar
 
@@ -25,6 +25,7 @@ from .base import (IMAGE_MIME, Budget, BudgetExceeded, ConsentRequired, ModelPro
                    Reply, RetryableError, RunCancelled, UsageEstimate)
 
 T = TypeVar("T", bound=BaseModel)
+_VALIDATION_OPTIONS = {"extra": "forbid"} if "extra" in inspect.signature(BaseModel.model_validate).parameters else {}
 
 # Only these adapter errors may appear in project state or public exceptions.
 _PUBLIC_ERRORS = frozenset({
@@ -70,16 +71,23 @@ def _finite_number(value: str) -> float:
 
 
 def _parse(model: type[T], raw: str) -> T:
-    # Per-call extra= was added after Pydantic 2.0.
-    opts = {"extra": "forbid"} if "extra" in inspect.signature(model.model_validate_json).parameters else {}
     try:
         parsed = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_finite_number,
                             parse_float=_finite_number)
-        value = model.model_validate_json(raw, strict=True, **opts)
-        if not opts and isinstance(parsed, dict) and set(parsed) - set(model.model_json_schema().get("properties", {})):
+        if (not _VALIDATION_OPTIONS and isinstance(parsed, dict)
+                and set(parsed) - set(model.model_json_schema().get("properties", {}))):
             raise ProviderError("invalid_output")
-        return value
-    except (TypeError, ValidationError, ValueError):
+        try:
+            return model.model_validate(parsed, strict=True, **_VALIDATION_OPTIONS)
+        except ValidationError as exc:
+            # JSON has no native dates, UUIDs, tuples, etc. Preserve Pydantic's
+            # strict JSON handling for these exceptional schemas.
+            if not any(e["type"] in {"date_type", "datetime_type", "time_type", "time_delta_type",
+                                     "uuid_type", "tuple_type", "set_type", "frozen_set_type",
+                                     "bytes_type", "is_instance_of"} for e in exc.errors(include_input=False)):
+                raise
+            return model.model_validate_json(raw, strict=True, **_VALIDATION_OPTIONS)
+    except (TypeError, ValueError, RecursionError):
         raise ProviderError("invalid_output") from None
 
 
@@ -123,22 +131,40 @@ def _snapshot_images(images: Sequence[str | Path] | None):
         yield tuple(paths), fingerprints
 
 
+async def _wait_cancel(cancel: threading.Event | asyncio.Event):
+    if isinstance(cancel, asyncio.Event):
+        await cancel.wait()
+    else:
+        # threading.Event has no async subscription API. Avoid indefinitely
+        # blocking executor threads when a request finishes without cancellation.
+        while not cancel.is_set():
+            await asyncio.sleep(0.25)
+
+
+async def _cancellable(work, cancel):
+    if cancel is None:
+        return await work
+    pending = asyncio.create_task(work)
+    watcher = asyncio.create_task(_wait_cancel(cancel))
+    try:
+        done, _ = await asyncio.wait({pending, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done:
+            watcher.result()
+            raise RunCancelled("cancelled")
+        _check_cancel(cancel)
+        return await pending
+    finally:
+        watcher.cancel()
+        pending.cancel()
+        await asyncio.gather(pending, watcher, return_exceptions=True)
+
+
 async def _dispatch(provider, prompt, layout, timeout, cancel, images) -> Reply:
     """Stop pending HTTP work or terminate the CLI on timeout or cancellation."""
     _check_cancel(cancel)
     kwargs = {"images": images} if images else {}
-    pending = asyncio.create_task(provider._generate(prompt, layout, timeout, **kwargs))
-    try:
-        async with asyncio.timeout(timeout):
-            while cancel is not None and not pending.done():
-                await asyncio.wait({pending}, timeout=0.05)
-                _check_cancel(cancel)
-            return await pending
-    finally:
-        if not pending.done():
-            pending.cancel()
-            with suppress(asyncio.CancelledError):
-                await pending
+    async with asyncio.timeout(timeout):
+        return await _cancellable(provider._generate(prompt, layout, timeout, **kwargs), cancel)
 
 
 class ProviderGateway:
@@ -156,10 +182,11 @@ class ProviderGateway:
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / "provider.sqlite3"
         self.budget = budget or Budget()
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path, timeout=10, isolation_level=None)) as db, db:
             configure_checkpoints(db)
             db.executescript("""
                 PRAGMA journal_mode=WAL;
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS consent(
                     seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS consent_scope ON consent(scope, seq);
@@ -167,11 +194,34 @@ class ProviderGateway:
                     id TEXT PRIMARY KEY, data TEXT NOT NULL, requests INTEGER NOT NULL,
                     tokens INTEGER NOT NULL, cost REAL);
                 CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, result TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS usage_totals(
+                    id INTEGER PRIMARY KEY CHECK(id=1), requests INTEGER NOT NULL,
+                    tokens INTEGER NOT NULL, cost REAL NOT NULL, unpriced_api INTEGER NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS runs_insert AFTER INSERT ON runs BEGIN
+                    UPDATE usage_totals SET requests=requests+NEW.requests, tokens=tokens+NEW.tokens,
+                        cost=cost+COALESCE(NEW.cost,0),
+                        unpriced_api=unpriced_api+(NEW.cost IS NULL AND json_extract(NEW.data,'$.tier')='EXTERNAL_API');
+                END;
+                CREATE TRIGGER IF NOT EXISTS runs_update AFTER UPDATE ON runs BEGIN
+                    UPDATE usage_totals SET requests=requests+(NEW.requests-OLD.requests),
+                        tokens=tokens+(NEW.tokens-OLD.tokens),
+                        cost=cost+(COALESCE(NEW.cost,0)-COALESCE(OLD.cost,0)),
+                        unpriced_api=unpriced_api+(NEW.cost IS NULL AND json_extract(NEW.data,'$.tier')='EXTERNAL_API')
+                            -(OLD.cost IS NULL AND json_extract(OLD.data,'$.tier')='EXTERNAL_API');
+                END;
             """)
+            # One-time migration under the same write lock as trigger creation.
+            if db.execute("SELECT 1 FROM usage_totals").fetchone() is None:
+                db.execute("""
+                    INSERT INTO usage_totals SELECT 1, COALESCE(SUM(requests),0), COALESCE(SUM(tokens),0),
+                        COALESCE(SUM(cost),0),
+                        COUNT(*) FILTER (WHERE cost IS NULL AND json_extract(data,'$.tier')='EXTERNAL_API')
+                    FROM runs
+                """)
 
     @contextmanager
     def _db(self, *, write=False):
-        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=10, isolation_level=None)) as db, db:
             configure_checkpoints(db)
             if write:
                 db.execute("BEGIN IMMEDIATE")
@@ -212,8 +262,7 @@ class ProviderGateway:
         if provider.tier == "LOCAL_OFFLINE":
             return
         requests, tokens, cost, unknown = db.execute("""
-            SELECT COALESCE(SUM(requests),0), COALESCE(SUM(tokens),0),
-                   COALESCE(SUM(cost),0), COUNT(*)-COUNT(cost) FROM runs
+            SELECT requests,tokens,cost,unpriced_api FROM usage_totals WHERE id=1
         """).fetchone()
         if limits.max_requests is not None and requests >= limits.max_requests:
             raise BudgetExceeded("request_limit")
@@ -284,7 +333,8 @@ class ProviderGateway:
     async def _run_attempts(self, provider, task, prompt, schema: type[T], prompt_version, timeout,
                             retries, cancel, images, digest) -> T:
         layout = _schema(schema)
-        key = _sha(json.dumps([_scope(provider), digest, task, provider.model, prompt_version, layout],
+        key = _sha(json.dumps([_scope(provider), digest, task, provider.model, prompt_version, layout,
+                               provider.max_output_tokens, getattr(provider, "response_format", None)],
                               sort_keys=True))
         estimate = self.estimate(provider, prompt, schema)
         if images and provider.tier != "LOCAL_OFFLINE":
@@ -299,6 +349,7 @@ class ProviderGateway:
             if cached is not None:
                 return cached
             retry = False
+            retry_after = None
             stderr = ""
             try:
                 reply = await _dispatch(provider, prompt, layout, timeout, cancel, images)
@@ -312,12 +363,15 @@ class ProviderGateway:
                 raise
             except (TimeoutError, httpx.TimeoutException):
                 error, retry = "timeout", True
-            except (RetryableError, httpx.NetworkError):
+            except (RetryableError, httpx.NetworkError) as exc:
                 error, retry = "temporarily_unavailable", True
+                retry_after = getattr(exc, "retry_after", None)
             except ProviderError as exc:
                 error = exc.code if exc.code in _PUBLIC_ERRORS else "provider_failed"
                 if provider.name == "codex_cli" and error == "codex_failed":
                     stderr = exc.stderr
+                elif provider.name == "ollama" and error == "ollama_cloud_not_disabled":
+                    stderr = provider.disclosure
             except Exception:
                 error = "provider_failed"
             else:
@@ -328,4 +382,5 @@ class ProviderGateway:
             self._finish(run, key)
             if not retry or attempt == retries:
                 raise ProviderError(error, stderr=stderr) from None
-            await asyncio.sleep(min(0.1 * 2 ** min(attempt, 5), 2))
+            delay = min(0.1 * 2 ** min(attempt, 5), 2)
+            await _cancellable(asyncio.sleep(max(delay, retry_after or 0)), cancel)

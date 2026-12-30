@@ -1,12 +1,14 @@
 """Local object integrity and mock-only registry checks."""
 
 import hashlib
+import json
 from pathlib import Path
 
 import httpx
 import pytest
 
 from paperstudio.citation import load_citation_audit, save_citation_audit, verify_project_citations
+from paperstudio.ingest.common import bib_keys
 from paperstudio.models import SourceFile
 from paperstudio.service import PaperStudioService
 
@@ -75,7 +77,7 @@ def test_doi_arxiv_openalex_and_budget(tmp_path):
     seen = []
 
     def handler(request):
-        assert request.headers["User-Agent"] == "PaperStudio/4.0 (scientific-citation-audit)"
+        assert request.headers["User-Agent"] == "PaperStudio/7.1 (scientific-citation-audit)"
         seen.append(request.url.host)
         if request.url.host == "api.crossref.org":
             assert request.url.path == "/works/10.1234/test"
@@ -85,7 +87,8 @@ def test_doi_arxiv_openalex_and_budget(tmp_path):
             return httpx.Response(200, text="""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
                 <id>https://arxiv.org/abs/2401.12345</id><title>How Networks Learn</title>
                 <author><name>Ana Müller</name></author><published>2023-01-01</published></entry></feed>""")
-        assert request.url.host == "api.openalex.org" and request.url.params["per-page"] == "3"
+        assert request.url.host == "api.openalex.org" and request.url.params["per-page"] == "10"
+        assert request.url.params["filter"] == "title.search:How Networks Learn"
         return httpx.Response(200, json={"results": [{"display_name": "How Networks Learn",
             "publication_year": 2024, "authorships": [{"author": {"display_name": "Ana Müller"}}]}]})
 
@@ -96,26 +99,31 @@ def test_doi_arxiv_openalex_and_budget(tmp_path):
     assert len(seen) == 3 and report.verified_count == 2 and report.mismatch_count == 1
     assert doi.verification_status == "METADATA_MISMATCH" and len(doi.mismatches) == 2
     assert "2021" in doi.explanation and "Taylor" in doi.explanation
-    assert pre.matched_source == "arxiv" and "1 年" in pre.explanation
+    assert pre.matched_source == "arxiv" and "1 year" in pre.explanation
     assert oa.matched_source == "openalex" and oa.title_similarity == 1
     assert unused.verification_status == skip.verification_status == "UNVERIFIED_OFFLINE"
 
 
 @pytest.mark.parametrize(("result", "status"), [
-    ("empty", "SUSPECT_HALLUCINATION"), ("weak", "SUSPECT_HALLUCINATION"),
+    ("empty", "NO_CONFIDENT_MATCH"), ("weak", "NO_CONFIDENT_MATCH"),
     ("moderate", "METADATA_MISMATCH"), ("strong", "VERIFIED"),
     ("http", "LOOKUP_ERROR"), ("timeout", "LOOKUP_ERROR"), ("invalid", "LOOKUP_ERROR"),
 ])
-def test_search_fallback_never_confuses_errors_with_absence(tmp_path, result, status):
+def test_search_fallback_never_confuses_errors_with_absence(tmp_path, result, status, monkeypatch):
     state = _state(tmp_path, r"\cite{ref}", _bib())
+    monkeypatch.setattr("paperstudio.citation.verifier._arxiv_next", 0)
 
     def handler(request):
         if request.url.host == "api.openalex.org":
             return httpx.Response(200, json={"results": []})
-        assert request.url.host == "api.crossref.org" and request.url.params["rows"] == "3"
-        assert "muller" in request.url.params["query.bibliographic"]
+        if request.url.host == "export.arxiv.org":
+            assert request.url.params["search_query"] == 'ti:"How Networks Learn"'
+            return httpx.Response(200, text="<feed/>")
+        assert request.url.host == "api.crossref.org" and request.url.params["rows"] == "10"
+        assert request.url.params["query.author"] == "muller"
+        assert request.url.params["query.title"] == "How Networks Learn"
         if result == "http":
-            return httpx.Response(503)
+            return httpx.Response(503, headers={"Retry-After": "0"})
         if result == "timeout":
             raise httpx.ReadTimeout("timeout")
         if result == "invalid":
@@ -130,7 +138,9 @@ def test_search_fallback_never_confuses_errors_with_absence(tmp_path, result, st
     assert report.suspect_hallucination_count == int(status == "SUSPECT_HALLUCINATION")
 
 
-def test_reject_atom_dtd(tmp_path):
+def test_reject_atom_dtd(tmp_path, monkeypatch):
+    monkeypatch.setattr("paperstudio.citation.verifier._arxiv_next", 0)
+    monkeypatch.setattr("paperstudio.citation.verifier._ARXIV_INTERVAL", 0)
     state = _state(tmp_path, r"\cite{ref}", _bib(extra="eprint={2401.11111}"))
     transport = httpx.MockTransport(lambda _: httpx.Response(200, text='<!DOCTYPE feed><feed/>'))
     with httpx.Client(transport=transport) as client:
@@ -155,3 +165,60 @@ See \cite*{ref}, \citeauthor{ref} and \parencite[Sec. 2]{ref}. % \cite{comment}
     report = verify_project_citations(service.get_state(project.id))
     assert report.total_bib_entries == 1 and report.undefined_keys == []
     assert report.entries[0].cite_count == 3 and report.entries[0].raw_doi == "10.1234/test"
+
+
+def test_shared_bib_inventory_cross_file_strings_and_comment_delimiters(tmp_path):
+    refs = r'''% @misc{ghost, year=2000}
+        @article{a, title="Brace } and 95% confidence", % } @article{fake,
+          author={A "quoted" name}, journal=series # " " # feb, year=2024}
+        @misc(b, % ) ignored
+          title={100% of "this" result}, howpublished=conf)
+        @comment{ignore @misc{nope,}}
+        @misc{c, title="A {nested {result}}"} @misc{d, title=jan}'''
+    assert bib_keys(refs.encode()) == ["a", "b", "c", "d"]
+    state = _state(tmp_path, r"\cite{a,b,c,d}", refs,
+                   '@string{series = conf # " Letters"} @string{conf="Workshop"}')
+    report = verify_project_citations(state)
+    assert not report.warnings and not report.undefined_keys
+    a, b, c, d = report.entries
+    assert a.raw_title == "Brace } and 95% confidence" and a.raw_venue == "Workshop Letters February"
+    assert b.raw_title == '100% of "this" result' and b.raw_venue == "Workshop"
+    assert c.raw_title == "A {nested {result}}" and d.raw_title == "January"
+
+
+def test_priority_is_stable_and_cache_is_bound_to_manifest(tmp_path, monkeypatch):
+    state = _state(tmp_path, r"\cite{a,b} \cite{b}", _bib("a", "doi={10.1234/a}") + _bib("b", "doi={10.1234/b}"))
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json={"message": _record()})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        report = verify_project_citations(state, online=True, max_online=1, http_client=client)
+    assert requests == ["/works/10.1234/b"]
+    assert [e.key for e in report.entries] == ["a", "b"]
+    assert "online_limit" in report.entries[0].reason_codes
+    root = Path(state.project.project_dir)
+    cache = save_citation_audit(root, report)
+    payload = json.loads(cache.read_bytes())
+    assert len(payload["bib_sha256"]) == len(payload["manuscript_sha256"]) == 64
+    assert load_citation_audit(root, state=state) == report
+    state.files.reverse()
+    assert load_citation_audit(root, state=state) == report
+    state.files[0].sha256 = "0" * 64
+    assert load_citation_audit(root, state=state) is None
+    fresh = verify_project_citations(state)
+    assert fresh.bib_sha256 != report.bib_sha256
+    assert fresh.manuscript_sha256 != report.manuscript_sha256
+    assert "Cannot read" in fresh.warnings[0]
+
+    def fail_publish(*args):
+        raise OSError("simulated write failure")
+
+    before = set(cache.parent.iterdir())
+    monkeypatch.setattr("paperstudio.citation.verifier.os.replace", fail_publish)
+    with pytest.raises(OSError, match="simulated write failure"):
+        save_citation_audit(root, fresh)
+    assert set(cache.parent.iterdir()) == before
+    assert load_citation_audit(root) == report

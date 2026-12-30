@@ -122,7 +122,7 @@ def test_static_includes_follow_wrappers_and_drawing_dependencies(tmp_path):
     files = {file.path: file for file in doc.files}
     assert set(files) == {"paper.tex", "shared.tex", "nested.tex", "fig.tikz", "styles.pgf", "body.tex"}
     assert all(files[name].read_only for name in ("shared.tex", "nested.tex", "fig.tikz", "styles.pgf"))
-    assert not files["body.tex"].read_only and len(files["body.tex"].occurrence_ids) == 1
+    assert not files["body.tex"].read_only and len(files["body.tex"].occurrence_ids) == 2
     assert any(n.text == "Visible." and not n.read_only for n in doc.nodes)
     assert not doc.warnings
 

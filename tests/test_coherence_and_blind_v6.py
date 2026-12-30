@@ -123,33 +123,33 @@ def test_coherence_charter_and_ledger_propagation() -> None:
 
 
 def test_coherence_detects_question_flood_caption_dup_and_dangling_anaphora() -> None:
-    p_prev_orig = "The majority vote of three intervals can be two disjoint intervals. Thus we do not always recover a concept that explains the sample."
-    p_next_orig = "To recover such a concept, we require a proper compression scheme whose output always lies in the class."
+    p_prev_orig = "Averaging three local linear fits can violate monotonicity across boundaries. Thus we do not always recover a surrogate that preserves convexity."
+    p_next_orig = "To recover such a surrogate, we require a constrained spline estimator whose output always stays inside the convex cone."
     fig_orig = (
-        "\\begin{figure}[t]\\caption{A cycle sample omitting one point with all labels zero.}\\end{figure}"
+        "\\begin{figure}[t]\\caption{A synthetic calibration grid omitting one corner node with zero residual bias.}\\end{figure}"
     )
     p_after_fig = (
-        "Consider the indicator functions of single points on a cycle, and a sample containing every point except one with all labels zero. "
-        "The unique consistent concept is the indicator of the missing point, yet retaining one preceding point suffices."
+        "Consider piecewise linear probes on a uniform grid, and a sample containing every grid node except one corner with zero observed bias. "
+        "The unique interpolating surrogate is the impulse at the missing corner, yet keeping one adjacent boundary probe suffices."
     )
     nodes = [
         _node("s1", "section", "\\section{Introduction}", title="Introduction"),
         _node("p1", "paragraph", p_prev_orig),
         _node("p2", "paragraph", p_next_orig),
-        _node("f1", "figure", fig_orig, title="Cycle Figure"),
+        _node("f1", "figure", fig_orig, title="Grid Figure"),
         _node("p3", "paragraph", p_after_fig),
     ]
 
     # Inject all 3 AI regressions in merged preview!
     p1_broken = (
-        "Can three intervals fail? What happens to majority vote? Why does it split? "
-        "For example, [0,1], [0,3], [2,3] yield two disjoint intervals. Does that stay inside the class? "
-        "No! How many examples are needed? Why does that matter? What is the cost? "
-        "Where does properness fail? Can side information help? Is polynomial size possible?"
-    )  # removed word 'concept' AND flooded 11 '?'!
+        "Can three local fits fail? What happens to simple averaging? Why does it break? "
+        "For example, adjacent bins yield non-monotone slopes. Does that stay inside the cone? "
+        "No! How many probes are needed? Why does that matter? What is the cost? "
+        "Where does convexity fail? Can side constraints help? Is linear scaling possible?"
+    )  # removed word 'surrogate' AND flooded 11 '?'!
     f1_dup = (
-        "\\begin{figure}[t]\\caption{Consider the indicator functions of single points on a cycle, and a sample containing every point except one with all labels zero. "
-        "The unique consistent concept is the indicator of the missing point, yet retaining one preceding point suffices.}\\end{figure}"
+        "\\begin{figure}[t]\\caption{Consider piecewise linear probes on a uniform grid, and a sample containing every grid node except one corner with zero observed bias. "
+        "The unique interpolating surrogate is the impulse at the missing corner, yet keeping one adjacent boundary probe suffices.}\\end{figure}"
     )
     mv = _merged(nodes, {"p1": p1_broken, "f1": f1_dup})
     audit = audit_merged_manuscript_coherence(nodes, mv, [], [])
@@ -161,11 +161,11 @@ def test_coherence_detects_question_flood_caption_dup_and_dangling_anaphora() ->
 
     # Now verify clean surgical edit passes with zero of those seams!
     p1_clean = (
-        "For instance, the majority vote of $[0,1]$, $[0,3]$, and $[2,3]$ is $[0,1]\\cup[2,3]$. "
-        "Thus we recover all labels, but not always a concept that explains them."
+        "For instance, averaging three monotone linear fits over adjacent bins can bend upward at the seam. "
+        "Thus we match every sample value, but not always a surrogate that preserves convexity."
     )
     f1_clean = (
-        "\\begin{figure}[t]\\caption{Cycle counterexample: white circles are observed zeros, dashed circle is the missing point, and the filled circle marks the single retained example.}\\end{figure}"
+        "\\begin{figure}[t]\\caption{Calibration grid counterexample: white circles are observed zero-bias nodes, dashed circle is the omitted corner, and the filled circle marks the single retained probe.}\\end{figure}"
     )
     mv_clean = _merged(nodes, {"p1": p1_clean, "f1": f1_clean})
     audit_clean = audit_merged_manuscript_coherence(nodes, mv_clean, [], [])

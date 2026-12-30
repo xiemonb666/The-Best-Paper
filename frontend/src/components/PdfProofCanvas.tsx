@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { buildOuterPassageFrames, classifyProposal, getDimensionGlyph, getDimensionLabel } from '../utils/issueTaxonomy';
+import { safeSnippetSlice } from '../utils/latexText';
 import { describeGuardCheck } from './GuardGlossary';
 import { MathText } from './MathText';
 import type { ExemplarRecord, MergedBlock, PdfPageRender, Proposal } from '../types';
@@ -97,6 +98,25 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const hoverCloseTimer = useRef<number | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(820);
+
+  React.useEffect(() => {
+    return () => {
+      if (hoverCloseTimer.current) window.clearTimeout(hoverCloseTimer.current);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.clientWidth > 200) setContainerWidth(el.clientWidth);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const { byPage, unmatchedProposals, annotatedPages } = useMemo(() => {
     const map = new Map<number, PageAnnotation[]>();
@@ -110,6 +130,10 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
       }
       const pg = anchorWithPdf.pdf_page;
       const rects = buildOuterPassageFrames(anchorWithPdf.pdf_rects);
+      if (rects.length === 0) {
+        unmatched.push(p);
+        continue;
+      }
       const first = rects[0];
       const anchorX = Math.max(...rects.map((r) => r[2]));
       const anchorY = (first[1] + first[3]) / 2;
@@ -296,7 +320,9 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
         {pages.map((pg) => {
           const items = byPage.get(pg.page) ?? [];
           const cardYs = layoutMarginCards(items);
-          const pageWidthPx = Math.round(700 * (zoom / 100));
+          const marginReserve = showMargin ? 304 : 48;
+          const baseWidth = Math.min(700, Math.max(380, containerWidth - marginReserve));
+          const pageWidthPx = Math.round(baseWidth * (zoom / 100));
 
           return (
             <div key={pg.page} data-pdf-page={pg.page} className="pdf-spread-row">
@@ -413,10 +439,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
                           </div>
                           <div className="margin-callout-title">{p.title || p.category}</div>
                           <div className="margin-callout-preview">
-                            <MathText
-                              text={p.why_hard_to_read.slice(0, 58) + (p.why_hard_to_read.length > 58 ? '…' : '')}
-                              renderMath={true}
-                            />
+                            <MathText text={safeSnippetSlice(p.why_hard_to_read, 58)} renderMath={true} />
                           </div>
                         </button>
                       );
@@ -474,7 +497,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
               {firstEx && (
                 <div className="hover-ref-note">
                   <b>{isEn ? `Exemplar · ${firstEx.id}` : `顶会原论文借鉴 · ${firstEx.id}`}</b> ({firstEx.venue}):{' '}
-                  {firstEx.transferable_move.slice(0, 100)}…
+                  {safeSnippetSlice(firstEx.transferable_move, 100)}
                 </div>
               )}
               {hoveredProposal.guard_checks.length > 0 && (
@@ -493,7 +516,7 @@ export const PdfProofCanvas: React.FC<PdfProofCanvasProps> = ({
               {semanticAuditByPid[hoveredProposal.id] && (
                 <div className="hover-subnote">
                   <span>{isEn ? `Semantic Audit (${semanticAuditByPid[hoveredProposal.id].verdict}): ` : `独立复核（${semanticAuditByPid[hoveredProposal.id].verdict}）：`}</span>
-                  {semanticAuditByPid[hoveredProposal.id].explanation.slice(0, 100)}
+                  {safeSnippetSlice(semanticAuditByPid[hoveredProposal.id].explanation, 100)}
                 </div>
               )}
             </div>

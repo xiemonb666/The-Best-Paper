@@ -40,7 +40,9 @@ class RunCancelled(ProviderError):
 
 
 class RetryableError(ProviderError):
-    pass
+    def __init__(self, code: str, *, retry_after: float | None = None, stderr: str = ""):
+        super().__init__(code, stderr=stderr)
+        self.retry_after = retry_after
 
 
 def _nonnegative(value: float | None) -> None:

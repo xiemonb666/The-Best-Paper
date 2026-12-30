@@ -2,20 +2,35 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Iterator
+from typing import Callable, Iterator
 from uuid import uuid4
+
+from pydantic import BaseModel, Field
 
 from paperstudio.models import DecisionEvent, ProjectState, SourceFile
 
 from ._sqlite import configure_checkpoints
+
+
+class _Manifest(BaseModel):
+    """Read only source metadata, skipping nodes and proposals in the revision."""
+
+    files: list[SourceFile] = Field(default_factory=list)
+
+
+_LINK_UNAVAILABLE = {
+    errno.EACCES, errno.EPERM, errno.EXDEV, errno.ENOSYS, errno.ENOTSUP, errno.EMLINK,
+    errno.EINVAL, errno.EOPNOTSUPP,
+}
 
 
 class VersionConflict(ValueError):
@@ -112,31 +127,66 @@ class ProjectStore:
             raise ValueError(f"Corrupt source object: SHA-256 mismatch for {sha256}")
         return data
 
-    def _put_object(self, digest: str, data: bytes) -> None:
+    @contextmanager
+    def _stage_object(self, digest: str, data: bytes) -> Iterator[Path | None]:
         path = self._object_path(digest)
         if path.exists():
             self.read_object(digest)
+            yield None
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Publish complete files before committing the manifest. A failed creation
-        # can leave a valid unreferenced object, safe to reuse on the next try.
+        # Keep a private, durable copy on the target filesystem. No writer lock
+        # is needed for copying, verifying existing bytes, or syncing the file.
         stream = NamedTemporaryFile(dir=path.parent, delete=False)
         try:
             with stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            try:
-                # Windows rename fails on an existing target, even on volumes
-                # without hard links. POSIX rename would overwrite that target.
-                if os.name == "nt":
-                    os.rename(stream.name, path)
-                else:
-                    os.link(stream.name, path)
-            except FileExistsError:
-                self.read_object(digest)
+            yield Path(stream.name)
         finally:
             Path(stream.name).unlink(missing_ok=True)
+
+    def _publish_object(self, digest: str, staged: Path) -> None:
+        path = self._object_path(digest)
+        try:
+            try:
+                os.link(staged, path)
+                return
+            except (AttributeError, NotImplementedError):
+                pass
+            except OSError as exc:
+                if exc.errno not in _LINK_UNAVAILABLE:
+                    raise
+            # Filesystems without hard links can use the staged copy directly.
+            # A same-directory rename keeps partially written bytes invisible.
+            if path.exists():
+                self.read_object(digest)
+                return
+            os.rename(staged, path)
+        except FileExistsError:
+            self.read_object(digest)
+
+    def _put_object(self, digest: str, data: bytes) -> None:
+        """Publish a standalone object (e.g. a rendered PDF)."""
+        with self._stage_object(digest, data) as staged:
+            if staged is not None:
+                self._publish_object(digest, staged)
+
+    @contextmanager
+    def _stage_objects(
+        self, state: ProjectState | None, objects: dict[str, bytes] | None
+    ) -> Iterator[dict[str, Path]]:
+        staged: dict[str, Path] = {}
+        with ExitStack() as stack:
+            if state is not None and objects is not None:
+                self._validate_objects(state, objects)
+                unique = {source.sha256: objects[source.id] for source in state.files}
+                for digest, data in unique.items():
+                    path = stack.enter_context(self._stage_object(digest, data))
+                    if path is not None:
+                        staged[digest] = path
+            yield staged
 
     @staticmethod
     def _validate_objects(state: ProjectState, objects: dict[str, bytes]) -> None:
@@ -151,17 +201,21 @@ class ProjectStore:
                 raise ValueError(f"Source size or SHA-256 mismatch: {source.path}")
 
     def create(self, state: ProjectState, objects: dict[str, bytes]) -> ProjectState:
-        self._validate_objects(state, objects)
-        with self._transaction(create=True) as db:
+        if not isinstance(objects, dict):
+            raise ValueError("Expected a complete mapping of source file IDs to bytes")
+        with self._stage_objects(state, objects) as staged, self._transaction(create=True) as db:
             if db.execute("SELECT 1 FROM project").fetchone():
                 raise FileExistsError(f"Project already exists: {self.project_dir}")
+            for digest, path in staged.items():
+                self._publish_object(digest, path)
             for position, source in enumerate(state.files):
-                self._put_object(source.sha256, objects[source.id])
                 db.execute(
                     "INSERT INTO source_files VALUES (?, ?, ?, ?)",
                     (position, source.id, source.sha256, source.model_dump_json()),
                 )
-            self._append_revision(db, state, 0)
+            # Initial and pre-v7 revisions keep source metadata in source_files.
+            payload = state.model_dump_json(exclude={"can_undo", "can_redo", "files"})
+            self._append_revision(db, payload, 0)
             project = state.project
             db.execute(
                 "INSERT INTO project VALUES (1, ?, ?, ?, 0)",
@@ -170,14 +224,8 @@ class ProjectStore:
             return self._load(db)
 
     @staticmethod
-    def _append_revision(db: sqlite3.Connection, state: ProjectState, depth: int) -> None:
+    def _append_revision(db: sqlite3.Connection, payload: str, depth: int) -> None:
         revision_id = str(uuid4())
-        # The initial manifest remains in source_files. Keep later manifests
-        # alongside their nodes so undo/redo needs no migration or file writes.
-        exclude = {"can_undo", "can_redo"}
-        if depth == 0:
-            exclude.add("files")
-        payload = state.model_dump_json(exclude=exclude)
         db.execute("INSERT INTO revisions VALUES (?, ?)", (revision_id, payload))
         db.execute("INSERT INTO timeline VALUES (?, ?)", (depth, revision_id))
 
@@ -185,6 +233,11 @@ class ProjectStore:
     def _sources(db: sqlite3.Connection) -> list[SourceFile]:
         rows = db.execute("SELECT metadata FROM source_files ORDER BY position")
         return [SourceFile.model_validate_json(row[0]) for row in rows]
+
+    def _revision_files(self, db: sqlite3.Connection, revision_id: str) -> list[SourceFile]:
+        row = db.execute("SELECT state_json FROM revisions WHERE id = ?", (revision_id,)).fetchone()
+        manifest = _Manifest.model_validate_json(row[0])
+        return manifest.files if "files" in manifest.model_fields_set else self._sources(db)
 
     def _load(self, db: sqlite3.Connection) -> ProjectState:
         row = db.execute(
@@ -211,9 +264,10 @@ class ProjectStore:
             return self._load(db)
 
     def save(
-        self, state: ProjectState, *, action: str, expected_version: int, proposal_id: str | None = None
+        self, state: ProjectState, *, action: str, expected_version: int, proposal_id: str | None = None,
+        before_commit: Callable[[ProjectState], None] | None = None,
     ) -> ProjectState:
-        return self._change(action, expected_version, state, proposal_id)
+        return self._change(action, expected_version, state, proposal_id, before_commit=before_commit)
 
     def sync_sources(
         self, state: ProjectState, objects: dict[str, bytes], *, expected_version: int
@@ -223,11 +277,13 @@ class ProjectStore:
             raise ValueError("Expected a complete mapping of source file IDs to bytes")
         return self._change("sync_external_source", expected_version, state, objects=objects.copy())
 
-    def undo(self, *, expected_version: int) -> ProjectState:
-        return self._change("undo", expected_version)
+    def undo(self, *, expected_version: int,
+             before_commit: Callable[[ProjectState], None] | None = None) -> ProjectState:
+        return self._change("undo", expected_version, before_commit=before_commit)
 
-    def redo(self, *, expected_version: int) -> ProjectState:
-        return self._change("redo", expected_version)
+    def redo(self, *, expected_version: int,
+             before_commit: Callable[[ProjectState], None] | None = None) -> ProjectState:
+        return self._change("redo", expected_version, before_commit=before_commit)
 
     def _change(
         self,
@@ -237,8 +293,15 @@ class ProjectStore:
         proposal_id: str | None = None,
         *,
         objects: dict[str, bytes] | None = None,
+        before_commit: Callable[[ProjectState], None] | None = None,
     ) -> ProjectState:
-        with self._transaction(write=True) as db:
+        if objects is not None and state is not None:
+            if not self.db_path.is_file():
+                raise FileNotFoundError(self.db_path)
+            paths = {source.path for source in state.files}
+            if not paths or len(paths) != len(state.files):
+                raise ValueError("Expected a nonempty source manifest with unique paths")
+        with self._stage_objects(state, objects) as staged, self._transaction(write=True) as db:
             head = db.execute(
                 "SELECT p.*, t.revision_id FROM project p JOIN timeline t USING(depth)"
             ).fetchone()
@@ -255,19 +318,24 @@ class ProjectStore:
                 if state.project.version != expected_version:
                     raise VersionConflict(state.project.version, head["version"])
                 if objects is None:
-                    if state.files != self._load(db).files:
+                    if state.files != self._revision_files(db, head["revision_id"]):
                         raise ValueError("Source manifest is immutable during ordinary saves")
                 else:
-                    paths = {source.path for source in state.files}
-                    if not paths or len(paths) != len(state.files):
-                        raise ValueError("Expected a nonempty source manifest with unique paths")
-                    self._validate_objects(state, objects)
-                    for source in state.files:
-                        self._put_object(source.sha256, objects[source.id])
+                    for digest, path in staged.items():
+                        self._publish_object(digest, path)
                 db.execute("DELETE FROM timeline WHERE depth > ?", (depth,))
                 depth += 1
-                project = state.project.model_copy(update={"version": version, "updated_at": now})
-                self._append_revision(db, state.model_copy(update={"project": project}), depth)
+                project = state.project.model_copy(update={
+                    "version": version, "updated_at": now, "project_dir": str(self.project_dir),
+                })
+                payload = state.model_copy(update={"project": project}).model_dump_json(
+                    exclude={"can_undo", "can_redo"}
+                )
+                # Validate potentially mutated nested models once, keeping a
+                # detached snapshot instead of fetching the same JSON again.
+                saved = ProjectState.model_validate_json(payload)
+                saved.can_undo = True
+                self._append_revision(db, payload, depth)
             else:
                 depth += -1 if action == "undo" else 1
             target = db.execute("SELECT revision_id FROM timeline WHERE depth = ?", (depth,)).fetchone()
@@ -294,7 +362,11 @@ class ProjectStore:
                            :after_revision_id, :created_at)""",
                 event.model_dump(mode="json"),
             )
-            return self._load(db)
+            if state is None:
+                saved = self._load(db)
+            if before_commit is not None:
+                before_commit(saved)
+            return saved
 
     def history(self) -> list[DecisionEvent]:
         with self._transaction() as db:

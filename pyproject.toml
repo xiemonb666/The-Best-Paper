@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paperstudio"
-version = "7.0.0"
+version = "7.1.0"
 description = "Paper Studio: Local-first scientific paper writing, claim verification, and reading-experience workbench."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,10 +29,11 @@ pdf = [
 ]
 dev = [
   "pytest>=8.0",
+  "ruff>=0.6",
 ]
 
 [project.scripts]
-paperstudio = "paperstudio.cli:app"
+paperstudio = "paperstudio.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["paperstudio*"]
@@ -43,6 +44,8 @@ paperstudio = [
   "corpus/data/*.csv",
   "corpus/data/legacy_v3/*.csv",
   "corpus/data/legacy_v3/*.md",
+  "resources/*",
+  "resources/**/*",
   "server/static/*",
   "server/static/**/*",
 ]

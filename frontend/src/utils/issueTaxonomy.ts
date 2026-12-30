@@ -342,7 +342,9 @@ export function getRightSideOutcome(
     };
   }
   const notAppliedInAcceptedPdf =
-    (renderedProposalIds && renderedProposalIds.size > 0 && !renderedProposalIds.has(p.id)) ||
+    (renderedProposalIds !== undefined &&
+      renderedProposalIds !== null &&
+      !renderedProposalIds.has(p.id)) ||
     (renderedCompileMode === 'accepted' && p.status === 'pending');
   if (notAppliedInAcceptedPdf) {
     return {
@@ -372,15 +374,23 @@ export function buildTightLineRects(rects: number[][]): number[][] {
   const valid = rects.filter((r) => r.length >= 4 && r[2] > r[0] && r[3] > r[1]);
   if (valid.length === 0) return [];
 
-  // Separate left-column, right-column, and full-width fragments BEFORE merging lines
-  const crossesCenter = valid.some((r) => r[0] < 0.44 && r[2] > 0.56);
-  const groups: number[][][] = crossesCenter
-    ? [valid]
-    : [
-        valid.filter((r) => r[2] <= 0.52),
-        valid.filter((r) => r[0] >= 0.48),
-        valid.filter((r) => r[2] > 0.52 && r[0] < 0.48),
-      ].filter((g) => g.length > 0);
+  // Strictly disjoint 3-way column partition (left, right, spanning) so [0.48, 0.52] is NEVER duplicated
+  // and a single full-width heading NEVER collapses left/right separation for the rest of the passage!
+  const leftCol: number[][] = [];
+  const rightCol: number[][] = [];
+  const wideSpan: number[][] = [];
+  for (const r of valid) {
+    if (r[0] < 0.44 && r[2] > 0.56) {
+      wideSpan.push(r);
+    } else if (r[2] <= 0.505) {
+      leftCol.push(r);
+    } else if (r[0] >= 0.495) {
+      rightCol.push(r);
+    } else {
+      wideSpan.push(r);
+    }
+  }
+  const groups: number[][][] = [leftCol, rightCol, wideSpan].filter((g) => g.length > 0);
 
   const out: number[][] = [];
   for (const grp of groups) {
@@ -426,13 +436,21 @@ export function buildOuterPassageFrames(rects: number[][]): number[][] {
   const valid = rects.filter((r) => r.length >= 4 && r[2] > r[0] && r[3] > r[1]);
   if (valid.length === 0) return [];
 
-  const crossesCenter = valid.some((r) => r[0] < 0.45 && r[2] > 0.55);
-  const leftCol = valid.filter((r) => r[2] <= 0.53);
-  const rightCol = valid.filter((r) => r[0] >= 0.47);
-  const colGroups: number[][][] =
-    !crossesCenter && leftCol.length > 0 && rightCol.length > 0 && leftCol.length + rightCol.length === valid.length
-      ? [leftCol, rightCol]
-      : [valid];
+  const leftCol: number[][] = [];
+  const rightCol: number[][] = [];
+  const wideSpan: number[][] = [];
+  for (const r of valid) {
+    if (r[0] < 0.44 && r[2] > 0.56) {
+      wideSpan.push(r);
+    } else if (r[2] <= 0.505) {
+      leftCol.push(r);
+    } else if (r[0] >= 0.495) {
+      rightCol.push(r);
+    } else {
+      wideSpan.push(r);
+    }
+  }
+  const colGroups: number[][][] = [leftCol, rightCol, wideSpan].filter((g) => g.length > 0);
 
   const out: number[][] = [];
   const PAD_X = 0.005;

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import accumulate
 import re
 from typing import Literal
 
@@ -50,6 +52,17 @@ class PatchResult:
     selected_ids: set[str]
     edits: dict[str, list[_Edit]]
     warnings: list[str]
+
+    def change_counts(self, originals: dict[str, bytes]) -> tuple[int, int]:
+        """Count changed files and effective physical splices, excluding net-zero files."""
+        changed = {fid for fid, data in self.merged.items() if data != originals[fid]}
+        count = 0
+        for fid in changed:
+            for edit in self.edits.get(fid, ()):
+                a = edit.anchor
+                before = b"" if edit.insert else originals[fid][a.byte_start:a.byte_end]
+                count += edit.text.encode("utf-8") != before
+        return len(changed), count
 
 
 def effective_ops(proposal: Proposal) -> list[PatchOp]:
@@ -106,24 +119,43 @@ def validate_span(source: SourceMap, anchor: Anchor) -> None:
 
 
 _DOCUMENT_END = re.compile(r"\\end\s*\{document\}")
+_BARE_LF = re.compile(r"(?<!\r)\n")
 
 
 def _move_destination(
-    source: SourceMap, nodes: list[StructuralNode], target: Anchor, text: str,
+    source: SourceMap, nodes: list[StructuralNode], target: Anchor, text: str, *, after: bool,
 ) -> tuple[Anchor, str]:
     """Resolve heading-relative moves in the destination's physical source."""
     headings = {"section", "heading"}
     for index, node in enumerate(nodes):
         a = node.anchor
-        if node.type not in headings or (target.node_id and target.node_id != node.id):
+        if target.node_id and target.node_id != node.id:
             continue
         if target.occurrence_id and target.occurrence_id != a.occurrence_id:
+            continue
+        if node.type not in headings:
+            if after and ((a.char_start, a.char_end) == (target.char_start, target.char_end)
+                          or target.node_id and target.char_start == target.char_end
+                          and target.char_start in (a.char_start, a.char_end)):
+                validate_span(source, a)
+                if node.read_only:
+                    raise PatchError("read_only", f"Move destination {node.id}")
+                point = source.anchor(target.source_file_id, a.char_end, a.char_end,
+                                      occurrence_id=a.occurrence_id, node_id=node.id)
+                # Paragraph anchors omit the separator. A move originally
+                # expressed as "text + blank line" now needs it on the left.
+                if text and not text.startswith(("\r", "\n")):
+                    text = "\n\n" + text.removesuffix("\r\n\r\n").removesuffix("\n\n")
+                return point, text
             continue
         if a.char_start == target.char_start or (
             target.node_id and a.char_start <= target.char_start <= a.char_end
         ):
             break
     else:
+        if after and target.char_start < target.char_end:
+            target = source.anchor(target.source_file_id, target.char_end, target.char_end,
+                                   occurrence_id=target.occurrence_id, node_id=target.node_id)
         return target, text
 
     validate_span(source, a)
@@ -206,6 +238,7 @@ def _inverse(file_id: str, source: SourceMap, merged: bytes, edits: list[_Edit])
 def apply_patches(
     state: ProjectState, originals: dict[str, bytes], *,
     mode: Mode = "accepted", shared_policy: SharedPolicy = "reject",
+    compute_reverse: bool = True,
 ) -> PatchResult:
     """Merge a decision snapshot without mutating the state or source bundle."""
     if mode not in ("accepted", "preview"):
@@ -219,9 +252,11 @@ def apply_patches(
             raise PatchError("stale_source", file.path)
 
     maps: dict[str, SourceMap] = {}
+    crlf = set()
     edits: dict[str, list[_Edit]] = defaultdict(list)
     occurrences = {file.id: set(file.occurrence_ids) for file in state.files}
     protected = defaultdict(list)
+    protected_ids = {}
     by_file = defaultdict(list)
     for node in state.nodes:
         fid = node.anchor.source_file_id
@@ -230,6 +265,13 @@ def apply_patches(
             occurrences.setdefault(fid, set()).add(node.anchor.occurrence_id)
         if node.read_only:
             protected[fid].append(node)
+            protected_ids[fid, node.id] = node
+    # Repeated includes and nested read-only regions can overlap. Prefix
+    # maxima let us skip only intervals guaranteed to have ended already.
+    ends = {}
+    for fid, spans in protected.items():
+        spans.sort(key=lambda node: node.anchor.char_start)
+        ends[fid] = list(accumulate((n.anchor.char_end for n in spans), max))
 
     def checked(anchor: Anchor) -> SourceMap:
         fid = anchor.source_file_id
@@ -240,6 +282,9 @@ def apply_patches(
         if fid not in maps:
             try:
                 maps[fid] = SourceMap(originals[fid])
+                data = originals[fid]
+                if b"\r\n" in data and data.count(b"\r\n") == data.count(b"\n"):
+                    crlf.add(fid)
             except UnicodeDecodeError as exc:
                 raise PatchError("read_only", f"Non-UTF-8 file {files[fid].path}") from exc
         validate_span(maps[fid], anchor)
@@ -252,26 +297,39 @@ def apply_patches(
         file = files[fid]
         if file.read_only or file.encoding is None:
             raise PatchError("read_only", file.path)
-        for node in protected[fid]:
+        spans = protected[fid]
+        named = protected_ids.get((fid, edit.anchor.node_id))
+        start = bisect_right(ends.get(fid, ()), edit.start)
+        for index in range(start, len(spans)):
+            node = spans[index]
             lo, hi = node.anchor.char_start, node.anchor.char_end
+            if lo > edit.start and lo >= edit.end:
+                break
             if (edit.insert and edit.start == edit.anchor.char_end == lo
                     and state.project.format == "latex"
                     and _DOCUMENT_END.fullmatch(maps[fid].text, lo, hi)):
+                if named is node:
+                    named = None
                 continue
             if (node.id == edit.anchor.node_id or lo <= edit.start < hi or
                     edit.start < lo < edit.end):
                 raise PatchError("read_only", f"{file.path} node {node.id}")
+        if named is not None:
+            raise PatchError("read_only", f"{file.path} node {named.id}")
         if len(occurrences[fid]) > 1:
             if shared_policy == "reject":
                 raise PatchError("shared_source", f"{file.path} requires shared_policy='all_occurrences'")
             shared.add(file.path)
+        if fid in crlf and "\n" in edit.text:
+            edit.text = _BARE_LF.sub("\r\n", edit.text)
         edits[fid].append(edit)
 
-    def insert(pid: str, target: Anchor, text: str, *, move: bool):
+    def insert(proposal: Proposal, target: Anchor, text: str, *, move: bool):
         if move:
             fid = target.source_file_id
-            target, text = _move_destination(maps[fid], by_file[fid], target, text)
-        add(_Edit(pid, target, True, text, move_destination=move))
+            target, text = _move_destination(maps[fid], by_file[fid], target, text,
+                                             after=proposal.move_position == "after")
+        add(_Edit(proposal.id, target, True, text, move_destination=move))
 
     selected = set()
     for proposal in state.proposals:
@@ -299,12 +357,12 @@ def apply_patches(
             if op.target_anchor is not None:
                 checked(op.target_anchor)
             if op.op == "insert":
-                insert(pid, op.target_anchor or op.anchor, op.new_text, move=move)
+                insert(proposal, op.target_anchor or op.anchor, op.new_text, move=move)
             elif op.op == "delete":
                 add(_Edit(pid, op.anchor, False, ""))
                 if op.target_anchor is not None:
                     text = source.text[op.anchor.char_start:op.anchor.char_end]
-                    insert(pid, op.target_anchor, text, move=True)
+                    insert(proposal, op.target_anchor, text, move=True)
             elif op.op == "replace" and op.target_anchor is None:
                 add(_Edit(pid, op.anchor, op.anchor.char_start == op.anchor.char_end, op.new_text))
             else:
@@ -314,7 +372,8 @@ def apply_patches(
     reverse = []
     for fid, group in edits.items():
         merged[fid] = _splice(maps[fid], group)
-        reverse.extend(_inverse(fid, maps[fid], merged[fid], group))
+        if compute_reverse:
+            reverse.extend(_inverse(fid, maps[fid], merged[fid], group))
     warnings = [f"Editing all occurrences of {path}" for path in sorted(shared)]
     return PatchResult(merged, reverse, selected, dict(edits), warnings)
 

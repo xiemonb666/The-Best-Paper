@@ -42,8 +42,41 @@ class _Mark:
     end: int
     proposal_id: str
     source_start: int
-    occurrence: str = ""
     role: str = ""
+
+
+class _MarkSweep:
+    """Visit intervals in output coordinates and deletion points in source coordinates."""
+
+    def __init__(self, marks: list[_Mark]):
+        self.intervals = sorted((m for m in marks if m.start < m.end), key=lambda m: m.start)
+        self.points = sorted((m for m in marks if m.start == m.end), key=lambda m: m.source_start)
+        self.i = self.j = 0
+        self.active: list[_Mark] = []
+
+    def spans(self, node: StructuralNode, left: int, right: int, trailing: bool):
+        if left < right:
+            while self.i < len(self.intervals) and self.intervals[self.i].start < right:
+                self.active.append(self.intervals[self.i])
+                self.i += 1
+            self.active = [mark for mark in self.active if mark.end > left]
+            for mark in self.active:
+                if mark.start < right:
+                    yield (max(left, mark.start) - left, min(right, mark.end) - left,
+                           mark.proposal_id, mark.role)
+        # Several adjacent cuts can collapse onto one output offset. Keep
+        # each on its original block, including blocks emptied by deletion.
+        anchor = node.anchor
+        while self.j < len(self.points) and self.points[self.j].source_start < anchor.char_start:
+            self.j += 1
+        k = self.j
+        while k < len(self.points):
+            mark = self.points[k]
+            if mark.source_start >= anchor.char_end + int(trailing):
+                break
+            offset = min(right - left, max(0, mark.start - left))
+            yield offset, offset, mark.proposal_id, mark.role
+            k += 1
 
 
 def _display_nodes(state: ProjectState, originals: dict[str, bytes],
@@ -133,7 +166,8 @@ def render_merged_preview(
     Segment coordinates are local Python character offsets into each block.
     Deleted spans are represented by zero-width segments at the cut.
     """
-    result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy)
+    result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy,
+                           compute_reverse=False)
     return project_merged_view(state, originals, result, mode=mode)
 
 
@@ -154,8 +188,8 @@ def project_merged_view(
             role = ""
             if edit.proposal_id in moves:
                 role = "move_dst" if edit.insert else "move_src"
-            marks[fid].append(_Mark(edit.out_start, edit.out_end, edit.proposal_id, edit.start,
-                                    role=role))
+            marks[fid, ""].append(_Mark(edit.out_start, edit.out_end, edit.proposal_id, edit.start,
+                                        role=role))
 
     for proposal in state.proposals:
         ops = operations[proposal.id]
@@ -186,14 +220,18 @@ def project_merged_view(
             projection = projections[fid]
             start = projection.boundary(anchor.char_start, highlight_start=True)
             end = projection.boundary(anchor.char_end)
-            marks[fid].append(_Mark(start, max(start, end), proposal.id, anchor.char_start,
-                                    anchor.occurrence_id, role if proposal.id in moves else ""))
+            marks[fid, anchor.occurrence_id].append(_Mark(
+                start, max(start, end), proposal.id, anchor.char_start,
+                role if proposal.id in moves else ""))
 
     nodes = _display_nodes(state, originals, result.edits)
     starts = {(n.anchor.source_file_id, n.anchor.occurrence_id, n.anchor.char_start)
               for n in nodes if n.anchor.char_start != n.anchor.char_end}
-    blocks = []
-    for node in nodes:
+    # Logical reading order can interleave files or revisit an included
+    # source. Use independent monotone cursors and restore reading order.
+    sweeps = {}
+    blocks = [None] * len(nodes)
+    for index, node in sorted(enumerate(nodes), key=lambda pair: pair[1].anchor.char_start):
         anchor = node.anchor
         fid = anchor.source_file_id
         projection = projections[fid]
@@ -205,22 +243,16 @@ def project_merged_view(
         if trailing:
             right = projection.insertions.get(anchor.char_end, right)
         text = texts[fid][left:right]
-        spans = []
-        for mark in marks[fid]:
-            if mark.occurrence and mark.occurrence != anchor.occurrence_id:
-                continue
-            start, end = max(left, mark.start), min(right, mark.end)
-            if start < end:
-                spans.append((start - left, end - left, mark.proposal_id, mark.role))
-            elif mark.start == mark.end and (
-                anchor.char_start <= mark.source_start < anchor.char_end
-                or trailing and mark.source_start == anchor.char_end
-            ):
-                offset = min(len(text), max(0, mark.start - left))
-                spans.append((offset, offset, mark.proposal_id, mark.role))
-        blocks.append(MergedBlock(node_id=node.id, type=node.type, anchor=anchor,
-                                  title=node.title, original_text=node.text, text=text,
-                                  metadata=node.metadata, segments=_sweep(text, spans, proposals)))
+        key = fid, anchor.occurrence_id
+        if key not in sweeps:
+            group = marks[key]
+            if anchor.occurrence_id:
+                group = group + marks[fid, ""]
+            sweeps[key] = _MarkSweep(group)
+        spans = list(sweeps[key].spans(node, left, right, trailing))
+        blocks[index] = MergedBlock(node_id=node.id, type=node.type, anchor=anchor,
+                                    title=node.title, original_text=node.text, text=text,
+                                    metadata=node.metadata, segments=_sweep(text, spans, proposals))
     return MergedView(mode=mode, blocks=blocks, selected_ids=sorted(result.selected_ids),
                       files={file.path: texts[file.id] for file in state.files if file.id in texts},
                       warnings=result.warnings)

@@ -1,10 +1,12 @@
 """Map review spans onto the original PDF in normalized PNG coordinates."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import cached_property
+from operator import itemgetter
 from pathlib import Path
 import re
 from typing import Literal
@@ -89,34 +91,91 @@ _SYMBOLS.update({
 })
 
 
-def strip_latex_for_pdf_match(text: str) -> str:
-    text = re.sub(r"(?<![\\\d])%[^\r\n]*", " ", text)
-    text = re.sub(r"\\begin\s*\{(tikzpicture|pgfpicture|axis|groupplot)\}.*?\\end\s*\{\1\}",
-                  " ", text, flags=re.S)
-    text = re.sub(r"\\(?:draw|filldraw|path|node|coordinate|addplot)\b[^;]*;", " ", text)
-    text = re.sub(r"\\begin\{(?:minipage|tabular\*?|array)\}(?:\s*\[[^\]]*\])?\s*\{[^{}]*\}",
-                  " ", text)
-    text = re.sub(r"\\(?:begin\{[^{}]+\}|caption\*?|section\*?)\s*\[[^\]]*\]", " ", text)
-    text = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r" \1 / \2 ", text)
+_HIDDEN = (
+    re.compile(r"(?<![\\\d])%[^\r\n]*"),
+    re.compile(r"\\begin\s*\{(tikzpicture|pgfpicture|axis|groupplot)\}.*?\\end\s*\{\1\}", re.S),
+    re.compile(r"\\(?:draw|filldraw|path|node|coordinate|addplot)\b[^;]*;"),
+    re.compile(r"\\begin\{(?:minipage|tabular\*?|array)\}(?:\s*\[[^\]]*\])?\s*\{[^{}]*\}"),
+    re.compile(r"\\(?:begin\{[^{}]+\}|caption\*?|section\*?)\s*\[[^\]]*\]"),
+)
+_FRACTION = re.compile(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+_ESCAPE = re.compile(r"\\([%&#_$])")
+_COMMAND = re.compile(r"\\([a-zA-Z@]+)\*?|\\.|[~{}$]")
+_PUNCTUATION = re.compile(r"\s+([.,;:!?])")
+_HYPHEN_BREAK = re.compile(r"(?<=\w)-\s*\n\s*(?=\w)")
+_TOKEN = re.compile(r"[\u3400-\u9fff]|(?:(?![\u3400-\u9fff])[^\W_])+")
+_DIGITS = re.compile(r"\d+")
+_MATH_SPACE = re.compile(r"[\s_^{}]|[.,;:]$")
+_DISPLAY = re.compile(r"\s*(?:\${1,2}.*?\${1,2}|\\\(.*?\\\)|\\\[.*?\\\])\s*[.,;]?\s*", re.S)
+_MATH_SYMBOL = re.compile(r"[=≈≠≤≥<>∑∏∫±√∞∈→∼≡+×·]")
+_EXPRESSION = re.compile(r"[\w)]\s*[_^]|\b\w\s*[-/−*]\s*\w\b")
+_REFERENCE = re.compile(r"\\(?:[a-zA-Z]*cite|[a-zA-Z]*ref)\b")
+_SCRIPT = re.compile(r"[_^]")
+
+
+def _visible_text(text: str) -> str:
+    for pattern in _HIDDEN:
+        text = pattern.sub(" ", text)
+    text = _FRACTION.sub(r" \1 / \2 ", text)
     text = _DROP.sub(" ", text)
-    text = re.sub(r"\\([%&#_$])", r"\1", text)
-    text = re.sub(r"\\([a-zA-Z@]+)\*?|\\.|[~{}^_$]",
-                  lambda m: _SYMBOLS.get(m[1], " "), text)
-    text = re.sub(r"\s+([.,;:!?])", r"\1", text)
+    text = _ESCAPE.sub(r"\1", text)
+    return _COMMAND.sub(lambda m: _SYMBOLS.get(m[1], " "), text)
+
+
+def _clean_text(visible: str) -> str:
+    text = _PUNCTUATION.sub(r"\1", _SCRIPT.sub(" ", visible))
     return " ".join(normalize("NFKC", text).split())
+
+
+def strip_latex_for_pdf_match(text: str) -> str:
+    return _clean_text(_visible_text(text))
 
 
 def _tokens(text):
     text = normalize("NFKC", text).casefold().replace("\xad", "")
-    text = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", text)
-    return re.findall(r"[\u3400-\u9fff]|(?:(?![\u3400-\u9fff])[^\W_])+", text)
+    return _TOKEN.findall(_HYPHEN_BREAK.sub("", text))
 
 
-def _math_tokens(text):
+def _normalize_math(text):
     # PDF producers disagree about spaces between math glyphs and about minus signs.
     text = normalize("NFKC", text).replace("−", "-").replace("≤", "<=").replace("≥", ">=")
     text = text.replace("≠", "!=").replace("∗", "*").replace("⋅", "·")
-    return list(re.sub(r"[\s_^{}]|[.,;:]$", "", text))
+    return text
+
+
+def _math_tokens(text):
+    return list(_MATH_SPACE.sub("", _normalize_math(text)))
+
+
+_SUPERSCRIPTS = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+")
+_SUBSCRIPTS = re.compile(r"[₀₁₂₃₄₅₆₇₈₉₊₋]+")
+_NON_SYMBOL = re.compile(r"[^\w=≈≠≤≥<>∑∏∫±√∞∈→∼≡+×·%*/!^-]+")
+_SYMBOLIC_SUBSCRIPT = re.compile(r"_(?![+-]?\d)")
+_OPERATOR = re.compile(r"[=≈≠≤≥<>∑∏∫±√∞∈→∼≡+×·%*/^_-]|!=")
+
+
+def _operator_positions(text):
+    # NFKC folds both ² and ₂ to 2. Preserve the script first, and compare
+    # positions as well as signs so moving an operator cannot pass as exact.
+    text = _SUPERSCRIPTS.sub(r"^\g<0>", text)
+    text = _SUBSCRIPTS.sub(r"_\g<0>", text)
+    compact = _NON_SYMBOL.sub("", _normalize_math(text))
+    # Preserve conventional PDF ligation of symbolic indices (x_i -> xi).
+    compact = _SYMBOLIC_SUBSCRIPT.sub("", compact)
+    return [(m.start(), m[0]) for m in _OPERATOR.finditer(compact)]
+
+
+def _span_text(streams, spans):
+    parts = []
+    for number, start, end in spans:
+        stream = streams[number]
+        first, last = stream.offsets[start][0], stream.offsets[end-1][1]
+        for i in range(first, last + 1):
+            word = stream.words[i]
+            if i > first and parts[-1].endswith("-") and stream.words[i-1][5:7] != word[5:7]:
+                parts.append("\n")
+            parts.append(word[4])
+    return _HYPHEN_BREAK.sub("", " ".join(parts))
 
 
 class _Stream:
@@ -148,6 +207,13 @@ class _Words(_Stream):
     def math(self):
         return _Words(self.words, math=True)
 
+    def nearby_tokens(self, first, last):
+        # Offsets can span two words at a hyphenated line break. Context is
+        # measured in PDF words even when the match uses individual glyphs.
+        lo = bisect_left(self.offsets, first - 40, key=itemgetter(1))
+        hi = bisect_left(self.offsets, last + 41, key=itemgetter(0))
+        return self.tokens[lo:hi]
+
 
 def _rectangles(page, boxes, fitz):
     # Merge before rotation. Do not bridge gutters or neighbouring lines.
@@ -176,7 +242,9 @@ def _rectangles(page, boxes, fitz):
 
 def _candidates(stream, query, *, math=False):
     n = len(query)
-    exact = [i for i in stream.index.get(query[0], ()) if stream.tokens[i:i+n] == query]
+    probe = min(range(n), key=lambda j: len(stream.index.get(query[j], ())))
+    exact = [i - probe for i in stream.index.get(query[probe], ())
+             if i >= probe and stream.tokens[i-probe:i-probe+n] == query]
     if math:
         # A prefix of a longer number or variable is not an exact formula.
         for i in exact:
@@ -194,6 +262,7 @@ def _candidates(stream, query, *, math=False):
         compact = "".join(query)
         if len(compact) < 6:
             return
+        digits = _DIGITS.findall(compact)
         for start, word in enumerate(stream.tokens):
             if not word.startswith(query[0][0]):
                 continue
@@ -204,7 +273,7 @@ def _candidates(stream, query, *, math=False):
                     break
                 if abs(len(candidate)-len(compact)) > 1:
                     continue
-                if re.findall(r"\d+", candidate) != re.findall(r"\d+", compact):
+                if _DIGITS.findall(candidate) != digits:
                     continue
                 score = SequenceMatcher(None, compact, candidate, autojunk=False).ratio()
                 if score >= .88:
@@ -212,9 +281,10 @@ def _candidates(stream, query, *, math=False):
         return
     # Matching bigrams vote for a local window. Never align unrelated page ends.
     votes = Counter()
-    for j, token in enumerate(query[:-1]):
-        for i in stream.index.get(token, ()):
-            if stream.tokens[i+1:i+2] == query[j+1:j+2]:
+    for j in range(n - 1):
+        following = query[j+1]
+        for i in stream.index.get(query[j], ()):
+            if i + 1 < len(stream.tokens) and stream.tokens[i+1] == following:
                 votes[i-j] += 1
     margin = max(5, n // 3)
     seen = set()
@@ -248,6 +318,7 @@ class _Candidate:
 
 
 def _windows(pages, query, math):
+    terms = set(query)
     for number, page in enumerate(pages):
         for score, start, end, tier in _candidates(page, query, math=math):
             yield _Candidate(score, tier, ((number, start, end),))
@@ -267,9 +338,9 @@ def _windows(pages, query, math):
                 # highlights without changing the score penalty for those gaps.
                 a, b = cut, cut
                 if tier != "exact":
-                    while a > start and stream.tokens[a-1] not in query:
+                    while a > start and stream.tokens[a-1] not in terms:
                         a -= 1
-                    while b < end and stream.tokens[b] not in query:
+                    while b < end and stream.tokens[b] not in terms:
                         b += 1
                     if a == start or b == end:
                         continue
@@ -302,12 +373,12 @@ def _choose(choices, preferred_page):
 
 
 def _locate(doc, pages, raw, context, fitz, preferred_page) -> Match:
-    clean = strip_latex_for_pdf_match(raw)
+    visible = _visible_text(raw)
+    clean = _clean_text(visible)
     query = _tokens(clean)
     math = bool(
-        re.fullmatch(r"\s*(?:\${1,2}.*?\${1,2}|\\\(.*?\\\)|\\\[.*?\\\])\s*[.,;]?\s*", raw, re.S)
-        or (len(query) <= 4 and (re.search(r"[=≈≠≤≥<>∑∏∫±√∞∈→∼≡+×·]", clean)
-                                 or re.search(r"[\w)]\s*[_^]|\b\w\s*[-/−*]\s*\w\b", raw)))
+        _DISPLAY.fullmatch(raw)
+        or (len(query) <= 4 and (_MATH_SYMBOL.search(clean) or _EXPRESSION.search(raw)))
     )
     surrounding = set(_tokens(strip_latex_for_pdf_match(context))) - set(query)
     if math:
@@ -319,15 +390,19 @@ def _locate(doc, pages, raw, context, fitz, preferred_page) -> Match:
     if not query:
         return Match({}, "unmatched")
     streams = [p.math for p in pages] if math else pages
+    operators = _operator_positions(visible)
     choices = []
     for hit in _windows(streams, query, math):
+        if hit.tier == "exact" and operators != _operator_positions(_span_text(streams, hit.spans)):
+            # A token match locates the passage, but flattened scripts or a
+            # conflicting sign cannot certify the same scientific statement.
+            hit = _Candidate(hit.score - .2, "approximate", hit.spans)
         support = set()
         if surrounding:
             for number, start, end in hit.spans:
                 stream = streams[number]
                 first, last = stream.offsets[start][0], stream.offsets[end-1][1]
-                nearby = stream.words[max(0, first-40):last+41]
-                support.update(surrounding.intersection(_tokens(" ".join(w[4] for w in nearby))))
+                support.update(surrounding.intersection(pages[number].nearby_tokens(first, last)))
         choices.append(_Candidate(hit.score + min(.12, .02 * len(support)), hit.tier, hit.spans))
     winner = _choose(choices, preferred_page)
     if winner is None:
@@ -344,7 +419,7 @@ def _locate(doc, pages, raw, context, fitz, preferred_page) -> Match:
             local = [r for r in hits if any(r.intersects(fitz.Rect(w[:4])) for w in boxes)]
             if local and all(any(r.intersects(fitz.Rect(w[:4])) for r in local) for w in boxes):
                 boxes = local
-            elif re.search(r"\\(?:[a-zA-Z]*cite|[a-zA-Z]*ref)\b", raw):
+            elif _REFERENCE.search(raw):
                 tier = "sentence_span"
         rects = _rectangles(page, boxes, fitz)
         if not rects:
@@ -371,7 +446,7 @@ def locate_many_on_pdf(pdf_bytes: bytes, queries: list[tuple[str, str]], *,
             preferred = preferred_pages[i] if preferred_pages is not None else previous
             match = _locate(doc, pages, raw, context, fitz, preferred)
             results.append(match)
-            previous = max(match.page_rects, default=None)
+            previous = max(match.page_rects, default=previous)
         return results
 
 

@@ -35,9 +35,11 @@ export interface SemanticSentenceUnit {
 }
 
 const ABBREVIATIONS = new Set([
-  'e.g.', 'i.e.', 'etc.', 'vs.', 'cf.', 'al.', 'dr.', 'prof.', 'mr.', 'ms.',
+  'e.g.', 'i.e.', 'etc.', 'vs.', 'vs', 'cf.', 'al.', 'dr.', 'prof.', 'mr.', 'ms.',
   'fig.', 'figs.', 'eq.', 'eqs.', 'sec.', 'secs.', 'thm.', 'thms.', 'lem.',
-  'prop.', 'cor.', 'def.', 'defs.', 'rem.', 'alg.', 'tab.', 'app.', 'no.', 'vol.',
+  'prop.', 'cor.', 'def.', 'defs.', 'rem.', 'alg.', 'tab.', 'app.', 'no.', 'nos.',
+  'vol.', 'vols.', 'w.r.t.', 'i.i.d.', 's.t.', 'a.k.a.', 'p.', 'pp.', 'ch.', 'chaps.',
+  'approx.', 'resp.',
 ]);
 
 interface ProtectedSpan {
@@ -239,30 +241,44 @@ function tokenSet(s: string): Set<string> {
   return new Set(norm.split(' ').filter((w) => w.length >= 2 || /[\u4e00-\u9fff]/.test(w)));
 }
 
-/** Semantic similarity between two sentences (combines token Jaccard + Dice + math/citation key overlap). */
-function sentenceSimilarity(a: string, b: string): number {
-  const na = normalizeForCompare(a);
-  const nb = normalizeForCompare(b);
-  if (!na && !nb) return 1;
-  if (na === nb) return 1;
-  const sa = tokenSet(a);
-  const sb = tokenSet(b);
-  if (sa.size === 0 || sb.size === 0) return 0;
+interface SentenceFeatures {
+  trimmed: string;
+  norm: string;
+  tokens: Set<string>;
+  citeKeys: Set<string>;
+  isDisplayMath: boolean;
+}
+
+function buildSentenceFeatures(text: string, isDisplayMath: boolean): SentenceFeatures {
+  const norm = normalizeForCompare(text);
+  const tokens = norm
+    ? new Set(norm.split(' ').filter((w) => w.length >= 2 || /[\u4e00-\u9fff]/.test(w)))
+    : new Set<string>();
+  const citeKeys = new Set(text.match(/\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:eq|c|C|auto|page)?ref)\*?(?:\[[^\]]*\]){0,2}\{[^}]+\}/g) ?? []);
+  return { trimmed: text.trim(), norm, tokens, citeKeys, isDisplayMath };
+}
+
+function featureSimilarity(a: SentenceFeatures, b: SentenceFeatures): number {
+  if (!a.norm && !b.norm) return 1;
+  if (a.norm === b.norm) return 1;
+  if (a.tokens.size === 0 || b.tokens.size === 0) return 0;
   let inter = 0;
-  for (const w of sa) {
-    if (sb.has(w)) inter++;
+  for (const w of a.tokens) {
+    if (b.tokens.has(w)) inter++;
   }
-  const dice = (2 * inter) / (sa.size + sb.size);
-  // Bonus for shared \cite / \ref / math identifiers
-  const keysA = new Set(a.match(/\\(?:cite|ref|eqref|cref)\{[^}]+\}/g) ?? []);
-  const keysB = new Set(b.match(/\\(?:cite|ref|eqref|cref)\{[^}]+\}/g) ?? []);
+  const dice = (2 * inter) / (a.tokens.size + b.tokens.size);
   let keyBonus = 0;
-  if (keysA.size > 0 && keysB.size > 0) {
+  if (a.citeKeys.size > 0 && b.citeKeys.size > 0) {
     let kInter = 0;
-    for (const k of keysA) if (keysB.has(k)) kInter++;
-    keyBonus = 0.15 * (kInter / Math.max(keysA.size, keysB.size));
+    for (const k of a.citeKeys) if (b.citeKeys.has(k)) kInter++;
+    keyBonus = 0.15 * (kInter / Math.max(a.citeKeys.size, b.citeKeys.size));
   }
   return Math.min(1, dice + keyBonus);
+}
+
+/** Semantic similarity between two sentences (combines token Dice + math/citation key overlap). */
+function sentenceSimilarity(a: string, b: string): number {
+  return featureSimilarity(buildSentenceFeatures(a, false), buildSentenceFeatures(b, false));
 }
 
 /**
@@ -278,9 +294,9 @@ function extractSharedClauseContext(
   // Never slice inside formulas or very short sentences
   if (orig.length < 48 || rev.length < 48) return null;
 
-  // Tokenize keeping whitespace chunks AND keeping $...$, \(...\), \cmd{...} atomic!
+  // Tokenize keeping whitespace chunks AND keeping $...$, \(...\), \citep[...][...]{...} atomic!
   const atomicRe =
-    /\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$(?:[^$\\]|\\.)+\$|\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?|\S+|\s+/g;
+    /\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$(?:[^$\\]|\\.)+\$|\\[a-zA-Z]+\*?(?:\[[^\]]*\]){0,2}(?:\{(?:[^{}]|\{[^{}]*\})*\})?|\S+|\s+/g;
   const a = orig.match(atomicRe) ?? [];
   const b = rev.match(atomicRe) ?? [];
   if (a.length < 8 || b.length < 8) return null;
@@ -344,12 +360,80 @@ export function alignSemanticSentenceUnits(original: string, revised: string): S
   const m = origSegs.length;
   const n = revSegs.length;
 
+  // Precompute per-sentence features ONCE (eliminates O(m*n) repeated regex + Set construction)
+  const origFeats = origSegs.map((s) => buildSentenceFeatures(s.text, s.isDisplayMath));
+  const revFeats = revSegs.map((s) => buildSentenceFeatures(s.text, s.isDisplayMath));
+
+  // Fast bounded path for very large passages (m*n > 4000 -> trim exact prefix/suffix, then banded or coarse fallback)
+  if (m * n > 4000) {
+    let pre = 0;
+    while (pre < m && pre < n && origFeats[pre].trimmed === revFeats[pre].trimmed) pre++;
+    let suf = 0;
+    while (suf < m - pre && suf < n - pre && origFeats[m - 1 - suf].trimmed === revFeats[n - 1 - suf].trimmed) suf++;
+    const out: SemanticSentenceUnit[] = [];
+    for (let k = 0; k < pre; k++) {
+      out.push({
+        id: `pre-${k}`,
+        kind: 'unchanged',
+        kindLabel: '未改动',
+        originalSentences: [origSegs[k].text],
+        revisedSentences: [revSegs[k].text],
+        isFormula: origSegs[k].isDisplayMath,
+      });
+    }
+    const midOrig = origSegs.slice(pre, m - suf);
+    const midRev = revSegs.slice(pre, n - suf);
+    if (midOrig.length > 0 || midRev.length > 0) {
+      if (midOrig.length * midRev.length <= 4000) {
+        const midUnits = alignSemanticSentenceUnits(
+          midOrig.map((s) => s.text).join('\n'),
+          midRev.map((s) => s.text).join('\n'),
+        );
+        midUnits.forEach((u, idx) => out.push({ ...u, id: `mid-${idx}` }));
+      } else {
+        out.push({
+          id: 'block-large-0',
+          kind: 'block_rewrite',
+          kindLabel: '整段重构',
+          originalSentences: midOrig.map((s) => s.text),
+          revisedSentences: midRev.map((s) => s.text),
+        });
+      }
+    }
+    for (let k = m - suf; k < m; k++) {
+      const rk = n - suf + (k - (m - suf));
+      out.push({
+        id: `suf-${k}`,
+        kind: 'unchanged',
+        kindLabel: '未改动',
+        originalSentences: [origSegs[k].text],
+        revisedSentences: [revSegs[rk].text],
+        isFormula: origSegs[k].isDisplayMath,
+      });
+    }
+    return out;
+  }
+
   // DP alignment supporting:
   //   (1,1) match/rewrite, (1,2) split, (2,1) merge, (1,0) delete, (0,1) insert
   type MoveOp = '1:1' | '1:2' | '2:1' | '1:0' | '0:1';
   const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(-1e9));
   const bt: (MoveOp | null)[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(null));
   dp[0][0] = 0;
+
+  // Precompute pair similarities only once
+  const simGrid: Float32Array[] = Array.from({ length: m }, (_, i) => {
+    const row = new Float32Array(n);
+    for (let j = 0; j < n; j++) {
+      row[j] =
+        origFeats[i].isDisplayMath !== revFeats[j].isDisplayMath
+          ? -0.25
+          : featureSimilarity(origFeats[i], revFeats[j]);
+    }
+    return row;
+  });
+
+  const allowUnrelated11 = m === 1 && n === 1;
 
   for (let i = 0; i <= m; i++) {
     for (let j = 0; j <= n; j++) {
@@ -371,40 +455,43 @@ export function alignSemanticSentenceUnits(original: string, revised: string): S
           bt[i][j] = '0:1';
         }
       }
-      // 1:1 align
+      // 1:1 align — require minimum similarity >= 0.14 on multi-sentence passages so cross-position moves are NOT masked!
       if (i > 0 && j > 0) {
-        const sim =
-          origSegs[i - 1].isDisplayMath !== revSegs[j - 1].isDisplayMath
-            ? -0.25
-            : sentenceSimilarity(origSegs[i - 1].text, revSegs[j - 1].text);
-        const exactBonus = origSegs[i - 1].text.trim() === revSegs[j - 1].text.trim() ? 0.45 : 0;
-        const sc = dp[i - 1][j - 1] + sim + exactBonus - 0.08;
-        if (sc > dp[i][j]) {
-          dp[i][j] = sc;
-          bt[i][j] = '1:1';
+        const sim = simGrid[i - 1][j - 1];
+        if (allowUnrelated11 || sim >= 0.14) {
+          const exactBonus = origFeats[i - 1].trimmed === revFeats[j - 1].trimmed ? 0.45 : 0;
+          const sc = dp[i - 1][j - 1] + sim + exactBonus - 0.08;
+          if (sc > dp[i][j]) {
+            dp[i][j] = sc;
+            bt[i][j] = '1:1';
+          }
         }
       }
       // 1:2 split (1 original -> 2 revised)
-      if (i > 0 && j > 1 && !origSegs[i - 1].isDisplayMath && !revSegs[j - 2].isDisplayMath && !revSegs[j - 1].isDisplayMath) {
-        const combined = `${revSegs[j - 2].text} ${revSegs[j - 1].text}`;
-        const sim = sentenceSimilarity(origSegs[i - 1].text, combined);
-        if (sim >= 0.34) {
-          const sc = dp[i - 1][j - 2] + sim * 1.15 - 0.1;
-          if (sc > dp[i][j]) {
-            dp[i][j] = sc;
-            bt[i][j] = '1:2';
+      if (i > 0 && j > 1 && !origFeats[i - 1].isDisplayMath && !revFeats[j - 2].isDisplayMath && !revFeats[j - 1].isDisplayMath) {
+        if (simGrid[i - 1][j - 2] >= 0.1 || simGrid[i - 1][j - 1] >= 0.1) {
+          const combined = `${revSegs[j - 2].text} ${revSegs[j - 1].text}`;
+          const sim = featureSimilarity(origFeats[i - 1], buildSentenceFeatures(combined, false));
+          if (sim >= 0.34) {
+            const sc = dp[i - 1][j - 2] + sim * 1.15 - 0.1;
+            if (sc > dp[i][j]) {
+              dp[i][j] = sc;
+              bt[i][j] = '1:2';
+            }
           }
         }
       }
       // 2:1 merge (2 original -> 1 revised)
-      if (i > 1 && j > 0 && !origSegs[i - 2].isDisplayMath && !origSegs[i - 1].isDisplayMath && !revSegs[j - 1].isDisplayMath) {
-        const combined = `${origSegs[i - 2].text} ${origSegs[i - 1].text}`;
-        const sim = sentenceSimilarity(combined, revSegs[j - 1].text);
-        if (sim >= 0.34) {
-          const sc = dp[i - 2][j - 1] + sim * 1.15 - 0.1;
-          if (sc > dp[i][j]) {
-            dp[i][j] = sc;
-            bt[i][j] = '2:1';
+      if (i > 1 && j > 0 && !origFeats[i - 2].isDisplayMath && !origFeats[i - 1].isDisplayMath && !revFeats[j - 1].isDisplayMath) {
+        if (simGrid[i - 2][j - 1] >= 0.1 || simGrid[i - 1][j - 1] >= 0.1) {
+          const combined = `${origSegs[i - 2].text} ${origSegs[i - 1].text}`;
+          const sim = featureSimilarity(buildSentenceFeatures(combined, false), revFeats[j - 1]);
+          if (sim >= 0.34) {
+            const sc = dp[i - 2][j - 1] + sim * 1.15 - 0.1;
+            if (sc > dp[i][j]) {
+              dp[i][j] = sc;
+              bt[i][j] = '2:1';
+            }
           }
         }
       }

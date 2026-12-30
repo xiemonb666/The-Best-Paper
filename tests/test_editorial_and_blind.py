@@ -326,8 +326,8 @@ def test_model_proposal_grounding_and_regeneration(tmp_path: Path):
                 next_day_lab_question="", checkpoints=[], narrative_routes=[], good_paragraphs_to_keep=[],
             )
         if task == "stage5_proposals":
-            assert prompt_version == "v6.2" and "figure_visual" in prompt
-            assert "8 to 16" in prompt and kwargs["images"] == []
+            assert prompt_version == "v7.1" and "figure_visual" in prompt
+            assert kwargs["images"] == []
             return schema(proposals=[item.model_dump(exclude={"exemplar_ids"})])
         assert task.startswith("regen_")
         assert item.issue_dimension in prompt and item.scientific_charm_hook in prompt
@@ -411,7 +411,7 @@ def test_corpus_synthesis_counts_and_boundaries():
         for example in item["examples"]:
             assert example["when_it_fails"] == corpus.get(example["id"]).when_it_fails
     assert set(result["paper_type_adaptations"]) == {
-        "theory", "architecture", "mechanism", "empirical", "systems", "algorithm",
+        "theory", "architecture", "mechanism", "empirical", "systems", "algorithm", "nature_science_ai4s",
     }
     with patch.object(corpus, "list_all", return_value=[]):
         empty = synthesize_corpus_principles(corpus)

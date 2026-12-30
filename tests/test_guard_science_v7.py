@@ -134,7 +134,8 @@ def test_scope_of_example_exemption():
     before = "For illustration, take $x=2$."
     after = "For illustration, take $z=3$."
     assert guard_change(before, after).status == "BLOCK"
-    assert guard_change(before, after, proposal=example).status == "PASS"
+    assert guard_change(before, after, proposal=example).status == "BLOCK"
+    assert guard_change(before, before + " Also take $z=3$.", proposal=example).status == "PASS"
     assert guard_change("Consider $x$.", "Consider $x$. For example, $x=3$.", proposal=example).status == "PASS"
     for unsafe in ["Now $z>3$.", "Now $z=3.", "Now $z=3$ does not hold."]:
         assert guard_change(before, unsafe, proposal=example).status == "BLOCK"

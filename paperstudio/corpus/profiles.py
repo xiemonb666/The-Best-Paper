@@ -86,15 +86,38 @@ EDITORIAL_PROFILES: dict[str, Any] = {
         },
         "systems": {
             "label": "AI 系统 / 硬件感知 (Systems)",
+            "label_en": "AI Systems & Hardware-Aware Algorithms",
             "entry": "从真实硬件瓶颈（带宽、片上缓存、通信、批大小=1 延迟）切入，指出理论代理指标为何与真实端到端耗时背离。",
+            "entry_en": "Enter from the physical hardware bottleneck (memory bandwidth, SRAM/HBM, communication, batch-1 latency) and show why theoretical FLOPs diverge from wall-clock time.",
             "turn": "把硬件层次参数与算法访存/调度步骤放到同一视图中，证明或实测系统改进来自消除真正瓶颈而非牺牲精度或隐藏预处理。",
+            "turn_en": "Place hardware hierarchy parameters alongside memory-access/scheduling steps, demonstrating that wall-clock gains come from eliminating the true bottleneck without hiding preprocessing or degrading accuracy.",
             "figure": "硬件存储层次/带宽数据 + 端到端耗时拆解同图对照，标明硬件型号、精度、批大小、序列长度与基线实现版本。",
+            "figure_en": "Pair hardware hierarchy/bandwidth diagrams with end-to-end latency breakdowns specifying GPU model, precision, batch size, sequence length, and baseline kernel version.",
             "guard": "区分核函数加速与端到端训练加速、FLOPs 减少与真实耗时下降、吞吐与尾延迟；明确标出加速失效的区间。",
+            "guard_en": "Distinguish kernel speedup from end-to-end training speedup, FLOP reduction from wall-clock gain, and throughput from tail latency; explicitly state regimes where speedup vanishes.",
             "default_bottlenecks": [
                 "proxy_vs_real_metric",
                 "systems_hardware_grounding",
                 "paradox_motivation",
                 "skeptical_objection_preemption",
+            ],
+        },
+        "nature_science_ai4s": {
+            "label": "AI for Science / 自然科学与物理建模 (AI4S)",
+            "label_en": "AI for Science & Scientific Modeling",
+            "entry": "先用清晰无行话语言锚定具体物理/生物/化学对象、守恒量与观测尺度，再交代现有数值或学习方法在哪个尺度/机制上失效。",
+            "entry_en": "Anchor the exact physical, biological, or chemical system, conservation laws, and measurement scale before identifying where prior numerical or ML methods break down.",
+            "turn": "将物理对称性、算子结构或先验约束精确绑定到模型自由度，用受控基准与机理探针证明收益来自物理结构而非参数堆叠。",
+            "turn_en": "Bind physical symmetries, operator structure, or domain constraints directly to model degrees of freedom, and isolate structural gains from parameter count via controlled benchmarks and mechanism probes.",
+            "figure": "并列呈现物理场/谱/误差演化与定量指标，明确网格分辨率、参数量、边界条件、不确定度与失效工况。",
+            "figure_en": "Pair physical field/spectral visualizations with quantitative error curves, explicitly stating grid resolution, parameter counts, boundary conditions, uncertainty, and failure regimes.",
+            "guard": "严格区分同网格多分辨率评估与零样本跨网格迁移、仿真误差与真实湿实验/观测验证、渐近参数阶与实际运行耗时。",
+            "guard_en": "Strictly distinguish same-grid multi-resolution comparisons from zero-shot cross-grid transfer, simulation accuracy from experimental validation, and asymptotic parameter scaling from runtime.",
+            "default_bottlenecks": [
+                "proxy_vs_real_metric",
+                "figure_caption_self_contained",
+                "component_ablation_discipline",
+                "honest_negative_result",
             ],
         },
     },
@@ -158,6 +181,15 @@ EDITORIAL_PROFILES: dict[str, Any] = {
 }
 
 
+_VENUE_ALIASES = {
+    "NIPS": "NEURIPS",
+    "NEURIPS": "NEURIPS",
+    "NATURE": "NATURE_SCIENCE",
+    "SCIENCE": "NATURE_SCIENCE",
+    "NATURE_SCIENCE": "NATURE_SCIENCE",
+}
+
+
 def get_editorial_brief(
     paper_type: str = "theory",
     domain: str = "general",
@@ -167,13 +199,27 @@ def get_editorial_brief(
     ptype = paper_type.lower().strip()
     dom = domain.lower().strip()
     ven_raw = venue.strip()
-    ven_key = ven_raw.upper().replace("NIPS", "NEURIPS")
+    ven_upper = ven_raw.upper()
+    ven_key = _VENUE_ALIASES.get(ven_upper, ven_upper)
 
     type_info = EDITORIAL_PROFILES["types"].get(ptype)
     if type_info is None:
-        ptype = "theory"
-        type_info = EDITORIAL_PROFILES["types"]["theory"]
-        type_fallback = True
+        if ptype in ("ai_for_science", "ai4s", "nature", "science", "nature_science"):
+            ptype = "nature_science_ai4s"
+            type_info = EDITORIAL_PROFILES["types"]["nature_science_ai4s"]
+            type_fallback = False
+        elif ptype == "architecture_mechanism":
+            ptype = "architecture"
+            type_info = EDITORIAL_PROFILES["types"]["architecture"]
+            type_fallback = False
+        elif ptype == "llm_rl_empirical":
+            ptype = "empirical"
+            type_info = EDITORIAL_PROFILES["types"]["empirical"]
+            type_fallback = False
+        else:
+            ptype = "theory"
+            type_info = EDITORIAL_PROFILES["types"]["theory"]
+            type_fallback = True
     else:
         type_fallback = False
 

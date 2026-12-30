@@ -30,7 +30,8 @@ MatchConfidence = Literal["exact", "approximate", "unmatched"]
 ISSUE_DIMENSIONS = (
     "curiosity_tension", "clarity_expression", "formula_math", "visual_figure",
     "coherence_flow", "anti_defense", "citation_bib", "scientific_rigor",
-    "keep_strength", "macro_architecture",
+    "keep_strength", "macro_architecture", "formula_clarity", "figure_visual",
+    "memory_anchor", "over_defense", "repetition_bloat", "prose_clarity", "citation_rigor",
 )
 ProposalKind = Literal["replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap"]
 NodeType = Literal[
@@ -82,6 +83,13 @@ class Revision(Entity):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+def _check_rects(rects: list[list[float]], pages: dict[int, list[list[float]]]) -> None:
+    for group in (rects, *pages.values()):
+        for rect in group:
+            if len(rect) != 4 or not (0 <= rect[0] <= rect[2] <= 1 and 0 <= rect[1] <= rect[3] <= 1):
+                raise ValueError("PDF rectangles must be normalized [x0, y0, x1, y1]")
+
+
 class Anchor(Schema):
     """Zero-based half-open offsets. Lines and PDF pages start at one."""
 
@@ -107,17 +115,22 @@ class Anchor(Schema):
 
     @model_validator(mode="after")
     def check_ranges(self) -> Anchor:
-        for unit in ("byte", "char", "utf16", "line"):
-            if getattr(self, f"{unit}_end") < getattr(self, f"{unit}_start"):
-                raise ValueError(f"reversed {unit} range")
-        for rect in [*self.pdf_rects, *(r for page in self.pdf_page_rects.values() for r in page)]:
-            if len(rect) != 4 or not (0 <= rect[0] <= rect[2] <= 1 and 0 <= rect[1] <= rect[3] <= 1):
-                raise ValueError("PDF rectangles must be normalized [x0, y0, x1, y1]")
+        if self.byte_end < self.byte_start:
+            raise ValueError("reversed byte range")
+        if self.char_end < self.char_start:
+            raise ValueError("reversed char range")
+        if self.utf16_end < self.utf16_start:
+            raise ValueError("reversed utf16 range")
+        if self.line_end < self.line_start:
+            raise ValueError("reversed line range")
+        if self.pdf_rects or self.pdf_page_rects:
+            _check_rects(self.pdf_rects, self.pdf_page_rects)
         return self
 
 
 class StructuralNode(Entity):
     type: NodeType
+    section_number: str | None = None
     parent_id: str | None = None
     order_index: Offset = 0
     label: str | None = None
@@ -229,6 +242,10 @@ def canonical_issue_dimension(value: str) -> str:
 
 
 class Proposal(Entity):
+    theme_id: str | None = None
+    issue_id: str | None = None
+    supersedes_proposal_id: str | None = None
+    move_position: Literal["before", "after"] = "before"
     bundle_id: str | None = None
     reading_status: ReadingStatus = "unread"
     guard_exempt_intent: Literal["none", "illustrative_toy_example", "global_alpha_renaming"] = "none"
@@ -266,6 +283,13 @@ class Proposal(Entity):
     reader_expectation_before: str = ""
     reader_expectation_gap: str = ""
     reader_takeaway_after: str = ""
+
+
+    @model_validator(mode="after")
+    def check_after_rects(self) -> Proposal:
+        if self.after_pdf_rects or self.after_pdf_page_rects:
+            _check_rects(self.after_pdf_rects, self.after_pdf_page_rects)
+        return self
 
 
 class DecisionEvent(Entity):
@@ -348,6 +372,8 @@ class SkimStackAudit(Schema):
 
 
 class PaperEpistemicModel(Schema):
+    competing_hypotheses: list[dict[str, Any]] = Field(default_factory=list)
+    baseline_reductions: list[dict[str, Any]] = Field(default_factory=list)
     core_question: str = ""
     central_claim: str = ""
     tension_steps: list[EpistemicTensionStep] = Field(default_factory=list)
@@ -398,6 +424,10 @@ class ProjectState(Schema):
 
 
 class ExportResult(Schema):
+    compiled_pdf_path: str | None = None
+    compiled_pdf_sha256: str | None = None
+    changed_file_count: int = 0
+    effective_edit_count: int = 0
     success: bool
     output_dir: str
     diff_path: str | None = None

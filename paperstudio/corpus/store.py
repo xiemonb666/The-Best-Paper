@@ -132,6 +132,23 @@ def _infer_v3_award_tags(row: dict[str, str]) -> list[str]:
     return list(dict.fromkeys(tags))
 
 
+_TRACK_TO_TYPES: dict[str, list[str]] = {
+    "theory": ["theory"],
+    "architecture_mechanism": ["architecture", "mechanism", "systems"],
+    "generative_vision": ["architecture", "mechanism", "empirical"],
+    "llm_rl_empirical": ["empirical", "algorithm"],
+    "nature_science_ai4s": ["nature_science_ai4s", "empirical", "mechanism"],
+}
+
+_TRACK_TO_DOMAINS: dict[str, list[str]] = {
+    "theory": ["optimization", "statistics"],
+    "architecture_mechanism": ["general", "systems", "language", "vision"],
+    "generative_vision": ["generative", "vision", "multimodal"],
+    "llm_rl_empirical": ["language", "rl"],
+    "nature_science_ai4s": ["ai_for_science"],
+}
+
+
 class ExemplarCorpus:
     """In-memory SQLite FTS5 + structured index over curated & legacy exemplars."""
 
@@ -142,6 +159,18 @@ class ExemplarCorpus:
         self._conn.row_factory = sqlite3.Row
         self._load_all()
         self._build_fts_index()
+
+    def close(self) -> None:
+        conn = getattr(self, "_conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            self._conn = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def _load_all(self) -> None:
         # 1. Load curated_v4 primary-source close readings (both Antigravity & Codex files + peer review upgrades)
@@ -194,6 +223,15 @@ class ExemplarCorpus:
                     if status not in ("dual_verified", "candidate_primary_verified", "sha_identity_verified", "legacy_v3_unreviewed"):
                         status = "candidate_primary_verified"
                     tier = "curated_v4"
+                group_slug = str(item.get("group") or "")
+                mapped_types = item.get("paper_types") or _TRACK_TO_TYPES.get(group_slug) or ([group_slug] if group_slug else [])
+                mapped_domains = item.get("domains") or _TRACK_TO_DOMAINS.get(group_slug) or ([group_slug] if group_slug else [])
+                f_loc = str(formula.get("key_location", "")).strip()
+                f_body = f"{formula.get('pre_formula_question', '')} {formula.get('post_formula_insight', '')}".strip()
+                formula_craft_str = f"{f_loc}: {f_body}".strip(": ") if (f_loc or f_body) else ""
+                fig_loc = str(fig.get("key_location", "")).strip()
+                fig_body = str(fig.get("first_focal_point", "")).strip()
+                figure_craft_str = f"{fig_loc}: {fig_body}".strip(": ") if (fig_loc or fig_body) else ""
                 rec = ExemplarRecord(
                     id=eid,
                     code=item.get("code", eid),
@@ -204,8 +242,8 @@ class ExemplarCorpus:
                     venue=item.get("venue") or item.get("group", "verified_corpus"),
                     year=_parse_int(item.get("year")),
                     award_status=item.get("award_status", ""),
-                    paper_types=item.get("paper_types") or ([item["group"]] if item.get("group") else []),
-                    domains=item.get("domains") or ([item["group"]] if item.get("group") else []),
+                    paper_types=mapped_types,
+                    domains=mapped_domains,
                     bottleneck_tags=item.get("bottleneck_tags", []),
                     source_url=item.get("source_url", ""),
                     pdf_sha256=item.get("pdf_sha256", ""),
@@ -215,8 +253,8 @@ class ExemplarCorpus:
                     quote_page=_parse_int(intro.get("quote_page")),
                     opening_move=intro.get("opening_hook", ""),
                     turning_point=intro.get("turning_point", ""),
-                    formula_craft=f"{formula.get('key_location', '')}: {formula.get('pre_formula_question', '')} {formula.get('post_formula_insight', '')}".strip(),
-                    figure_craft=f"{fig.get('key_location', '')}: {fig.get('first_focal_point', '')}".strip(),
+                    formula_craft=formula_craft_str,
+                    figure_craft=figure_craft_str,
                     limitations_and_honesty=item.get("limitations_and_honesty", ""),
                     transferable_move=item.get("transferable_move", ""),
                     when_it_fails=item.get("when_it_fails", ""),
@@ -337,6 +375,9 @@ class ExemplarCorpus:
     def get(self, exemplar_id: str) -> ExemplarRecord | None:
         return self._records.get(exemplar_id)
 
+    def get_many(self, exemplar_ids: list[str]) -> dict[str, ExemplarRecord]:
+        return {eid: rec for eid in exemplar_ids if (rec := self._records.get(eid)) is not None}
+
     def list_all(self, tier: str | None = None) -> list[ExemplarRecord]:
         items = list(self._records.values())
         if tier:
@@ -370,18 +411,19 @@ class ExemplarCorpus:
         editorial engine never forces an irrelevant classic onto a paper.
         """
         fts_ranks: dict[str, float] = {}
-        if query.query_text.strip():
-            # Build safe FTS5 OR query from alphanumeric/CJK tokens
-            tokens = [
-                t.strip('"\'()*:^')
-                for t in query.query_text.replace("/", " ").replace("-", " ").split()
-                if len(t.strip('"\'()*:^')) >= 2
-            ]
+        if query.query_text.strip() and self._conn is not None:
+            # Build safe FTS5 OR query sanitizing internal quotes & operators
+            tokens = []
+            for raw_tok in query.query_text.replace("/", " ").replace("-", " ").split():
+                cleaned = raw_tok.replace('"', "").replace("'", "").strip("()*:^")
+                if len(cleaned) >= 2 and cleaned.upper() not in ("AND", "OR", "NOT", "NEAR"):
+                    tokens.append(cleaned)
             if tokens:
                 fts_expr = " OR ".join(f'"{t}"' for t in tokens[:12])
                 try:
                     rows = self._conn.execute(
-                        "SELECT id, bm25(exemplars_fts) AS rank FROM exemplars_fts WHERE exemplars_fts MATCH ? LIMIT 40",
+                        "SELECT id, bm25(exemplars_fts) AS rank FROM exemplars_fts "
+                        "WHERE exemplars_fts MATCH ? ORDER BY rank LIMIT 40",
                         (fts_expr,),
                     ).fetchall()
                     for r in rows:
@@ -401,7 +443,13 @@ class ExemplarCorpus:
             allowed_tiers = set(query.tiers)
             candidates = [c for c in candidates if c.tier in allowed_tiers]
         if query.verified_only:
-            candidates = [c for c in candidates if c.status in ("dual_verified", "candidate_primary_verified", "sha_identity_verified")]
+            # Prefer close-read verified exemplars when bottleneck tags are targeted; keep sha_identity_verified visible for general browsing
+            allowed_statuses = (
+                ("dual_verified", "candidate_primary_verified")
+                if query.bottleneck_tags
+                else ("dual_verified", "candidate_primary_verified", "sha_identity_verified")
+            )
+            candidates = [c for c in candidates if c.status in allowed_statuses]
 
         for rec in candidates:
             score = 0.0
@@ -449,3 +497,14 @@ class ExemplarCorpus:
             hits=top_hits,
             empty_reason=empty_reason,
         )
+
+
+_DEFAULT_CORPUS: ExemplarCorpus | None = None
+
+
+def get_default_corpus() -> ExemplarCorpus:
+    """Return a shared read-only default ExemplarCorpus (avoids repeated FTS5 rebuilds & connection leaks)."""
+    global _DEFAULT_CORPUS
+    if _DEFAULT_CORPUS is None:
+        _DEFAULT_CORPUS = ExemplarCorpus()
+    return _DEFAULT_CORPUS

@@ -254,7 +254,109 @@ export const GUARD_GLOSSARY: Record<string, GuardMeta> = {
     explainEn: 'A section uses a concept before the section that defines it.',
     structural: true,
   },
+  complexity_drift: {
+    titleZh: '时间/空间复杂度阶变化',
+    titleEn: 'Asymptotic Complexity Drift',
+    explainZh: '渐近复杂度记号（如 O(·) / Ω(·) / Θ(·)）与原文不一致，请逐符号核对推导。',
+    explainEn: 'Asymptotic complexity bounds (O(·) / Ω(·) / Θ(·)) changed between original and revised text.',
+  },
+  metric_qualifier_drift: {
+    titleZh: '评估指标或数据集划分限定词变化',
+    titleEn: 'Metric / Dataset Split Qualifier Drift',
+    explainZh: '指标名称或划分限定词（如 training/test、in-distribution/OOD、Accuracy/Error）被改动或省略。',
+    explainEn: 'Metric identity or dataset split qualifier (e.g., training vs. test, ID vs. OOD, Accuracy vs. Error) changed or was dropped.',
+  },
+  citation_binding_drift: {
+    titleZh: '引用文献与具体主张绑定错位',
+    titleEn: 'Citation-to-Claim Binding Drift',
+    explainZh: '引用键所归属的主张、方法或对比对象在改稿中发生了变动，请核对文献归属。',
+    explainEn: 'The claim or method attributed to a citation key shifted in the revision; verify attribution.',
+  },
+  comparison_binding_drift: {
+    titleZh: '方法对比主客体归属变化',
+    titleEn: 'Comparison Subject/Baseline Drift',
+    explainZh: '比较语句中的主方法与对比基线（如 A faster than B）归属发生变化或翻转。',
+    explainEn: 'Subject and baseline roles in a comparative claim (e.g., A faster than B) shifted or swapped.',
+  },
+  hidden_latex_comment_drift: {
+    titleZh: 'LaTeX % 注释隐藏原文语义',
+    titleEn: 'Semantics Hidden Inside LaTeX % Comment',
+    explainZh: '改稿通过新增 % 注释隐藏了原本可见的条件、负结果或科学陈述。',
+    explainEn: 'Revision placed substantive original text or conditions behind a LaTeX % comment.',
+  },
+  comment_semantics_removed: {
+    titleZh: '原文关键条件被注释屏蔽',
+    titleEn: 'Substantive Clause Commented Out',
+    explainZh: '原文中的条件或负结果在改稿中被注释掉，编译输出中将会消失。',
+    explainEn: 'An original condition or negative result was commented out and would vanish from compiled output.',
+  },
+  literal_section_number_mismatch: {
+    titleZh: '硬编码章节编号与实际节号冲突（硬性拦截）',
+    titleEn: 'Hardcoded Section Number Mismatch (Hard Block)',
+    explainZh: '正文硬编码的 Section N 与 LaTeX 实际章节编号不一致，请改用 \\ref{...} 或修正编号。',
+    explainEn: 'A hardcoded "Section N" reference contradicts the actual LaTeX section number; use \\ref{...} instead.',
+    structural: true,
+  },
+  invalid_anchor: {
+    titleZh: '源码锚点失效（硬性拦截）',
+    titleEn: 'Invalid Source Anchor (Hard Block)',
+    explainZh: '该建议绑定的源码文件位置或字节指纹已失效，请重新同步源码后再试。',
+    explainEn: 'The source file offset or span SHA-256 anchor is no longer valid.',
+    structural: true,
+  },
+  invalid_patch: {
+    titleZh: '补丁操作非法（硬性拦截）',
+    titleEn: 'Invalid Patch Operation (Hard Block)',
+    explainZh: '补丁区间越界或结构损坏，系统已拒绝应用以保护原稿。',
+    explainEn: 'Patch span is out of bounds or malformed and was rejected to protect the manuscript.',
+    structural: true,
+  },
+  read_only: {
+    titleZh: '尝试修改只读受保护区（硬性拦截）',
+    titleEn: 'Read-Only Protected Region (Hard Block)',
+    explainZh: '该区域（如导言宏、代码/TikZ 或 \\end{document} 之后）为只读保护区，禁止改写。',
+    explainEn: 'Target lies inside a read-only protected region (preamble, TikZ/code, or post-document).',
+    structural: true,
+  },
+  patch_conflict: {
+    titleZh: '两条已采纳修改区间重叠（硬性拦截）',
+    titleEn: 'Overlapping Patch Conflict (Hard Block)',
+    explainZh: '两条已选中的修改覆盖了同一段源码区间，请保留其中一条或合并手改。',
+    explainEn: 'Two selected edits overlap the same source span; keep only one or merge via custom edit.',
+    structural: true,
+  },
+  shared_file_conflict: {
+    titleZh: '共享 \\input 文件多处引用冲突（硬性拦截）',
+    titleEn: 'Shared \\input Multi-Inclusion Conflict (Hard Block)',
+    explainZh: '目标文件被多次 \\input/\\include 引入，直接修改会同时改变所有引用处。',
+    explainEn: 'Target file is included multiple times via \\input/\\include; editing it affects all inclusion sites.',
+    structural: true,
+  },
+  gate3_fidelity_fail: {
+    titleZh: 'Gate 3 独立复核科学保真未通过',
+    titleEn: 'Gate 3 Isolated Fidelity Check Failed',
+    explainZh: '独立上下文语义复核发现本条改写存在潜在科学事实漂移，已拦截一键采纳与导出。',
+    explainEn: 'Independent isolated semantic review flagged potential scientific drift; blocked from batch-accept and export.',
+  },
 };
+
+function formatDetailContext(details: Record<string, unknown> | undefined, lang: UiLang): string {
+  if (!details) return '';
+  const parts: string[] = [];
+  if (typeof details.key === 'string' && details.key.trim()) {
+    parts.push(lang === 'en' ? `key: ${details.key}` : `键: ${details.key}`);
+  }
+  if (typeof details.term === 'string' && details.term.trim()) {
+    parts.push(lang === 'en' ? `term: ${details.term}` : `术语: ${details.term}`);
+  }
+  if (details.before !== undefined && details.after !== undefined) {
+    parts.push(`${String(details.before)} → ${String(details.after)}`);
+  }
+  if (typeof details.section === 'string' && details.section.trim()) {
+    parts.push(lang === 'en' ? `section: ${details.section}` : `章节: ${details.section}`);
+  }
+  return parts.length > 0 ? ` (${parts.join(' · ')})` : '';
+}
 
 export function describeGuardCheck(
   code: string,
@@ -267,12 +369,14 @@ export function describeGuardCheck(
   const summaryEn = typeof details?.summary_en === 'string' && details.summary_en.trim() ? details.summary_en : null;
   const beforeTokens = Array.isArray(details?.before_tokens) ? details.before_tokens.map(String) : [];
   const afterTokens = Array.isArray(details?.after_tokens) ? details.after_tokens.map(String) : [];
+  const baseExplain =
+    lang === 'en'
+      ? summaryEn ?? meta?.explainEn ?? fallbackMessage
+      : summaryZh ?? meta?.explainZh ?? fallbackMessage;
+  const ctx = summaryEn || summaryZh ? '' : formatDetailContext(details, lang);
   return {
     title: meta ? (lang === 'en' ? meta.titleEn : meta.titleZh) : code,
-    explain:
-      lang === 'en'
-        ? summaryEn ?? meta?.explainEn ?? fallbackMessage
-        : summaryZh ?? meta?.explainZh ?? fallbackMessage,
+    explain: `${baseExplain}${ctx}`,
     structural: Boolean(meta?.structural),
     beforeTokens,
     afterTokens,

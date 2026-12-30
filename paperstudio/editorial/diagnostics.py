@@ -1,8 +1,17 @@
-"""Offline deterministic reading-experience & structural diagnostics.
+"""Offline deterministic reading-experience, structural & forensic contradiction diagnostics (v7.1).
 
 All metrics and findings emitted by this module are strictly tagged
 `evidence_source = "computed"` — transparent, reproducible, zero network calls,
 and zero invented scores.
+
+v7.1 upgrades:
+- Stage 1.5 Pre-Edit Internal Contradiction Detection (p-value threshold contradictions,
+  percentage vs percentage-point traps, zero-extra-parameter vs table parameter increases,
+  universal "consistently outperforms" claims contradicted by table cells).
+- O(P) 4-gram inverted-index cross-paragraph repetition detector shared with `coherence.py`.
+- Comma-aware numeric parsing (`369,665` / `369{,}665`), precomputed O(1) table extrema,
+  zero duplicate `_references`/`_introduction` scans, and module-level compiled regexes.
+- Bilingual English + Chinese finding fields so EN mode never leaks Chinese.
 """
 
 from __future__ import annotations
@@ -21,7 +30,18 @@ from paperstudio.models import StructuralNode
 
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
-SENTENCE_SPLIT_RE = re.compile(r"(?<![A-Z][a-z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<!et al\.)(?<!Fig\.)(?<!Eq\.)(?<!Sec\.)(?<!Thm\.)[.!?。！？]+(?:\s+|$)")
+_WORD_OR_CJK_RE = re.compile(r"[a-zA-Z]+|[\u4e00-\u9fff]")
+_LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?")
+_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
+_HEADING_PREFIX_RE = re.compile(
+    r"^(?:#+\s*|\\(?:sub)*section\*?\s*\{|(?:\d+(?:\.\d+)*|[IVX]+)[.)、]?\s+)"
+)
+SENTENCE_SPLIT_RE = re.compile(
+    r"(?<![A-Z]\.)(?<![A-Z][a-z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<!et al\.)(?<!w\.r\.t\.)"
+    r"(?<!i\.i\.d\.)(?<!s\.t\.)(?<!vs\.)(?<!Fig\.)(?<!Figs\.)(?<!Eq\.)(?<!Eqs\.)"
+    r"(?<!Sec\.)(?<!Secs\.)(?<!Thm\.)(?<!Prop\.)(?<!Def\.)(?<!No\.)"
+    r"[.!?。！？]+(?:\s+|$)"
+)
 
 HEDGE_RE = DEFENSIVE_PHRASE_RE
 EMPTY_SUPERLATIVE_RE = _UNIFIED_EMPTY_SUPERLATIVE_RE
@@ -48,17 +68,109 @@ DEFINE_CUE_RE = re.compile(
     re.I,
 )
 
+_PROSE = {
+    "paragraph", "abstract", "list", "theorem", "lemma", "proposition", "corollary",
+    "definition", "assumption", "proof",
+}
+_INTRO = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
+_METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
+_TENSION = re.compile(
+    r"[?？]|\b(?:however|yet|surprisingly|paradox\w*|why|despite|contrary|challenge\w*|gaps?|fail\w*|degrad\w*)\b"
+    r"|然而|为何|为什么|尽管|反而|矛盾|悖论|挑战|失效|退化",
+    re.I,
+)
+_MATH = re.compile(r"(?<!\\)\$\$(.+?)\$\$|(?<!\\)\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
+_SYMBOL = re.compile(
+    r"(?:\\(?:mathcal|mathbf|mathbb|mathsf|mathrm|mathfrak|boldsymbol|tilde|hat|bar|vec)\s*\{\s*"
+    r"([A-Za-z])\s*\})|(?<![A-Za-z\\])([A-Za-z])(?![A-Za-z])|"
+    r"\\(alpha|beta|gamma|delta|epsilon|theta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|psi|omega)(?![A-Za-z])",
+    re.I,
+)
+_CLUTTER = re.compile(
+    r"[_^]\s*\{[^{}]*[_^]\s*\{|[_^]\s*\{[^{}]*,[^{}]*\}\s*[_^]\s*\{[^{}]*,[^{}]*\}"
+    r"|\\(?:tilde|bar|hat|vec|widehat|widetilde)\s*\{\s*\\(?:tilde|bar|hat|vec|widehat|widetilde)\b"
+)
+_STOP = set(
+    "a an the of in on and or as for at by to from with is are has have been be was were that this these "
+    "those we our it its can may which when each than then also using use not do both into such".split()
+)
+_RELATED = re.compile(r"^(?:related work|background|prior work)\b|^(?:相关工作|背景)", re.I)
+_SYNTHESIS = re.compile(
+    r"\b(?:unlike|in contrast|whereas|however|differ\w*|orthogonal|gaps?|ax[ie]s|categor\w+)\b"
+    r"|不同|然而|相比|区别|差异|类别|不足",
+    re.I,
+)
+_REF = re.compile(r"\\(?:[cC]|auto)?ref\*?\s*\{([^{}]+)\}")
+_REF_CITE_STRIP = re.compile(r"\\(?:[a-zA-Z]*ref|[a-zA-Z]*cite\w*|label)\*?\s*\{[^{}]*\}")
+_LABEL_STRIP = re.compile(r"\\label\{[^}]*\}")
+_TABULAR_BODY_RE = re.compile(r"\\begin\{tabular\*?\}(.*?)\\end\{tabular\*?\}", re.S)
+_TAB_RULE_RE = re.compile(r"\\(?:toprule|midrule|bottomrule|hline)\b")
+_CELL_FMT_RE = re.compile(r"\\(?:textbf|mathbf|emph|underline)\s*\{")
+_ALPHA_RE = re.compile(r"[A-Za-z]")
+_ARROW_DIR_RE = re.compile(r"\\(?:up|down)arrow|[↑↓]")
+_LOWER_HEADER_RE = re.compile(r"\b(?:error|latency|loss|perplexity|rmse|mae|fid|sfid|lower is better)\b", re.I)
+_HIGHER_HEADER_RE = re.compile(r"\b(?:accuracy|acc|auc|throughput|f1|psnr|ssim|higher is better)\b", re.I)
+# Comma/brace-aware number regex (parses 369,665 and 369{,}665 as a single number!)
+_NUMBER = re.compile(
+    r"(?<![\w:])[-+]?(?:\d{1,3}(?:(?:,|\{,\})\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?!\w)"
+)
+_BOLD = re.compile(
+    r"\\(?:textbf|mathbf)\s*\{\s*\$?\s*([-+]?(?:\d{1,3}(?:(?:,|\{,\})\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+))"
+)
+_MATH_STRIP_ENV_RE = re.compile(r"\\(?:begin|end|label|text|operatorname|ref)\{[^{}]*\}")
+_MATH_OPS_RE = re.compile(r"\\(?:sum|prod|int)(?![a-zA-Z])")
+_WHITESPACE_RE = re.compile(r"\s")
+_QUANT_CONTEXT_RE = re.compile(r"\d|%|O\(|\\Omega|\\Theta|vs\.|compared to|than ", re.I)
+_WEAK_EQ_LEAD_RE = re.compile(
+    r"(?:we (?:now )?(?:have|obtain|derive|present|define)|as follows|is given by|shown below)\s*:?\s*$",
+    re.I,
+)
+_POST_EQ_CHECK_RE = re.compile(
+    r"\b(?:when|if|where|notice|note|implies|reduces to|equals|limit|extreme|special case|"
+    r"bound|term|interpret|intuitively|specifically|observe|for example|meaning)\b",
+    re.I,
+)
+_TABLE_CHECK_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
+    ("units", "单位", re.compile(r"%|\b(?:ms|sec|s|hz|gb|mb|kb|fps|flops|units?|unitless|seconds?|points?|params?|parameters?)\b|单位", re.I)),
+    ("uncertainty/error bars", "标准差或误差范围", re.compile(r"\\pm(?![a-zA-Z])|±|\b(?:std|sd|se|ci|variance|confidence|error bars?|standard deviation)\b|标准差", re.I)),
+    ("sample size or seeds", "样本量或种子数", re.compile(r"\bn\s*=\s*\d|\d+\s*(?:runs?|samples?|seeds?|trials?)\b|样本量", re.I)),
+    ("baseline comparison", "基线对照", re.compile(r"\b(?:baseline\w*|control|reference|vs)\b|\\[a-z]*cite|基线|对照", re.I)),
+]
+
+# Pre-Edit Forensic Internal Contradiction Detectors (v7.1)
+_PVAL_EXACT_RE = re.compile(
+    r"\bp\s*=\s*(\d+(?:\.\d+)?)\s*(?:\\times|×|x|\*)\s*10\^\{?(-?\d+)\}?|\bp\s*=\s*(\d+(?:\.\d+)?[eE][+-]?\d+)",
+    re.I,
+)
+_PVAL_BOUND_RE = re.compile(
+    r"\bp\s*[<≤]\s*(?:(\d+(?:\.\d+)?)\s*(?:\\times|×|x|\*)\s*)?10\^\{?(-?\d+)\}?|\bp\s*[<≤]\s*(\d+(?:\.\d+)?[eE][+-]?\d+)",
+    re.I,
+)
+_PVAL_ALL_SCOPE_RE = re.compile(r"\b(?:all\s+(?:cases|comparisons|settings|tests|groups)|every\s+(?:case|comparison|setting)|consistently|across\s+all)\b", re.I)
+_PCT_PAIR_CLAIM_RE = re.compile(
+    r"from\s+(\d+(?:\.\d+)?)\s*\\%?\s*to\s+(\d+(?:\.\d+)?)\s*\\%?[^.]{0,60}?(\d+(?:\.\d+)?)\s*\\%(?!\s*(?:point|pp|relative))",
+    re.I,
+)
+_NO_EXTRA_PARAMS_RE = re.compile(
+    r"\b(?:no\s+(?:additional|extra|new)\s+parameters?|without\s+(?:adding|increasing)\s+(?:any\s+)?parameters?|"
+    r"zero\s+parameter\s+(?:increase|overhead)|same\s+number\s+of\s+parameters?)\b",
+    re.I,
+)
+_PARAM_NUM_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*([MBK])\b")
+
+
+def _parse_num_str(raw: str) -> float:
+    return float(raw.replace("{,}", "").replace(",", ""))
+
 
 def _snap_span_end(text: str, limit: int) -> int:
     """Snap a highlight span end to a sentence or word boundary (never mid-word)."""
     if len(text) <= limit:
         return len(text)
-    # Prefer ending cleanly at a sentence boundary near `limit`
     for sep in (". ", "! ", "? ", "。", "\n"):
         pos = text.rfind(sep, max(40, limit // 2), limit + 1)
         if pos != -1:
             return pos + (1 if sep != "\n" else 0)
-    # Otherwise back up to whitespace so we never split a word or LaTeX macro
     ws = text.rfind(" ", max(20, limit // 2), limit + 1)
     if ws != -1:
         return ws
@@ -93,7 +205,13 @@ def _is_preamble_node(node: StructuralNode, idx: int, first_body_idx: int) -> bo
         return True
     stripped = node.text.lstrip()
     if idx < first_body_idx and (
-        stripped.startswith(("\\pdfoutput", "\\documentclass", "\\usepackage", "\\newcommand", "\\renewcommand", "\\DeclareMathOperator", "\\def\\", "\\makeatletter", "\\newtheorem", "="))
+        stripped.startswith(
+            (
+                "\\pdfoutput", "\\documentclass", "\\usepackage", "\\newcommand",
+                "\\renewcommand", "\\DeclareMathOperator", "\\def\\", "\\makeatletter",
+                "\\newtheorem", "=",
+            )
+        )
         or (len(stripped) < 12 and stripped.startswith(("[", "=")))
     ):
         return True
@@ -112,27 +230,13 @@ def split_sentences(text: str) -> list[str]:
 
 
 def count_words(text: str) -> int:
-    # Remove LaTeX commands before counting natural words
-    stripped = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", text)
-    en = len(EN_WORD_RE.findall(stripped))
-    cjk = len(CJK_CHAR_RE.findall(stripped))
-    return en + cjk
-
-
-_PROSE = {"paragraph", "abstract", "list", "theorem", "lemma", "proposition", "corollary",
-          "definition", "assumption", "proof"}
-_INTRO = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
-_METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
-_TENSION = re.compile(
-    r"[?？]|\b(?:however|yet|surprisingly|paradox\w*|why|despite|contrary|challenge\w*|gaps?|fail\w*|degrad\w*)\b"
-    r"|然而|为何|为什么|尽管|反而|矛盾|悖论|挑战|失效|退化", re.I,
-)
+    stripped = _LATEX_CMD_RE.sub(" ", text)
+    return len(EN_WORD_RE.findall(stripped)) + len(CJK_CHAR_RE.findall(stripped))
 
 
 def _heading(node: StructuralNode) -> str:
     title = node.title or node.text
-    return re.sub(r"^(?:#+\s*|\\(?:sub)*section\*?\s*\{|(?:\d+(?:\.\d+)*|[IVX]+)[.)、]?\s+)",
-                  "", title.strip()).strip()
+    return _HEADING_PREFIX_RE.sub("", title.strip()).rstrip("}").strip()
 
 
 def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, list[StructuralNode]]:
@@ -152,13 +256,13 @@ def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, l
 
 
 def _references(nodes: list[StructuralNode]) -> set[str]:
-    refs = set()
+    refs: set[str] = set()
     for node in nodes:
         if node.type in ("comment", "code"):
             continue
-        text = re.sub(r"(?<!\\)%[^\n]*", "", node.text)
-        for group in re.findall(r"\\(?:[cC]|auto)?ref\*?\s*\{([^{}]+)\}", text):
-            refs.update(key.strip() for key in group.split(",") if key.strip())
+        text = _COMMENT_RE.sub("", node.text)
+        for m in _REF.finditer(text):
+            refs.update(key.strip() for key in m.group(1).split(",") if key.strip())
     return refs
 
 
@@ -167,84 +271,328 @@ def _orphan(node: StructuralNode, refs: set[str]) -> bool:
     return not any(label in refs for label in labels)
 
 
-_MATH = re.compile(r"(?<!\\)\$\$(.+?)\$\$|(?<!\\)\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
-_SYMBOL = re.compile(
-    r"(?:\\(?:mathcal|mathbf|mathbb|mathsf|mathrm|mathfrak|boldsymbol|tilde|hat|bar|vec)\s*\{\s*"
-    r"([A-Za-z])\s*\})|(?<![A-Za-z\\])([A-Za-z])(?![A-Za-z])|"
-    r"\\(alpha|beta|gamma|delta|epsilon|theta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|psi|omega)(?![A-Za-z])", re.I
-)
-_CLUTTER = re.compile(
-    r"[_^]\s*\{[^{}]*[_^]\s*\{|[_^]\s*\{[^{}]*,[^{}]*\}\s*[_^]\s*\{[^{}]*,[^{}]*\}"
-    r"|\\(?:tilde|bar|hat|vec|widehat|widetilde)\s*\{\s*\\(?:tilde|bar|hat|vec|widehat|widetilde)\b"
-)
-_STOP = set("a an the of in on and or as for at by to from with is are has have been be was were that this these "
-            "those we our it its can may which when each than then also using use not do both into such".split())
-_RELATED = re.compile(r"^(?:related work|background|prior work)\b|^(?:相关工作|背景)", re.I)
-_SYNTHESIS = re.compile(r"\b(?:unlike|in contrast|whereas|however|differ\w*|orthogonal|gaps?|ax[ie]s|categor\w+)\b"
-                        r"|不同|然而|相比|区别|差异|类别|不足", re.I)
-_REF = re.compile(r"\\(?:[cC]|auto)?ref\*?\s*\{([^{}]+)\}")
-_NUMBER = re.compile(r"(?<![\w:])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?!\w)")
-_BOLD = re.compile(r"\\(?:textbf|mathbf)\s*\{\s*\$?\s*([-+]?(?:\d+(?:\.\d+)?|\.\d+))")
+def find_cross_paragraph_repetitions(
+    nodes: list[StructuralNode],
+    *,
+    stop_at_refs: bool = False,
+    return_pair_count: bool = False,
+) -> Any:
+    """O(P) 4-gram inverted-index cross-paragraph repetition finder (replaces O(P^2) scans).
+
+    Returns list of `(later_node, matched_earlier_node_id, gram_overlap, content_jaccard)`,
+    or `(hits, total_pair_count)` when `return_pair_count=True`.
+    """
+    from paperstudio.editorial.pdf_metrics import REF_SECTION_RE, is_top_level_heading
+
+    top_lvl = detect_min_body_heading_level(nodes) if stop_at_refs else 2
+    # Inverted index: 4-gram -> list of prior paragraph indices; plus content-token buckets for >=30w Jaccard
+    gram_postings: dict[tuple[str, str, str, str], list[int]] = {}
+    token_postings: dict[str, list[int]] = {}
+    stored: list[tuple[str, int, set[tuple[str, str, str, str]], set[str]]] = []
+    hits: list[tuple[StructuralNode, str, float, float]] = []
+    total_pairs = 0
+
+    for node in nodes:
+        if stop_at_refs and is_top_level_heading(node, top_lvl) and REF_SECTION_RE.match(_heading(node)):
+            break
+        if node.type not in ("paragraph", "abstract", "list"):
+            continue
+        words = _WORD_OR_CJK_RE.findall(node.text.lower())
+        n_words = len(words)
+        if n_words < 25:
+            continue
+        grams = set(zip(words, words[1:], words[2:], words[3:]))
+        content = set(words) - _STOP
+        if not grams:
+            continue
+
+        # Candidate filtering via 4-gram postings + rare content-token postings (exact verification)
+        cand_counts: dict[int, int] = {}
+        for g in grams:
+            for prev_idx in gram_postings.get(g, ()):
+                cand_counts[prev_idx] = cand_counts.get(prev_idx, 0) + 1
+        tok_counts: dict[int, int] = {}
+        if n_words >= 30 and content:
+            for tok in content:
+                plist = token_postings.get(tok)
+                if plist and len(plist) <= 24:
+                    for prev_idx in plist:
+                        tok_counts[prev_idx] = tok_counts.get(prev_idx, 0) + 1
+
+        candidate_ids = set(cand_counts.keys()) | {
+            pid for pid, cnt in tok_counts.items() if cnt >= 4
+        }
+        best: tuple[float, str, float, float] | None = None
+        for prev_idx in candidate_ids:
+            other_id, old_len, old_grams, old_content = stored[prev_idx]
+            ov = len(grams & old_grams) / max(1, min(len(grams), len(old_grams)))
+            inter = len(content & old_content)
+            jac = inter / max(1, len(content) + len(old_content) - inter)
+            if ov >= 0.30 or (min(old_len, n_words) >= 30 and jac >= 0.42):
+                total_pairs += 1
+                score = max(ov, jac)
+                if best is None or score > best[0]:
+                    best = (score, other_id, ov, jac)
+        if best is not None:
+            hits.append((node, best[1], best[2], best[3]))
+
+        cur_idx = len(stored)
+        stored.append((node.id, n_words, grams, content))
+        for g in grams:
+            gram_postings.setdefault(g, []).append(cur_idx)
+        for tok in content:
+            token_postings.setdefault(tok, []).append(cur_idx)
+    if return_pair_count:
+        return hits, total_pairs
+    return hits
 
 
-def _table_checks(node, flag):
-    text = re.sub(r"(?<!\\)%[^\n]*", "", node.text)
-    body = re.search(r"\\begin\{tabular\*?\}(.*?)\\end\{tabular\*?\}", text, re.S)
+def _parse_pval_match(m: re.Match[str]) -> float | None:
+    try:
+        if m.group(1) and m.group(2):
+            return float(m.group(1)) * (10.0 ** int(m.group(2)))
+        if m.group(2) and not m.group(1):
+            return 10.0 ** int(m.group(2))
+        if m.group(3):
+            return float(m.group(3))
+    except (ValueError, OverflowError):
+        return None
+    return None
+
+
+def detect_internal_contradictions(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
+    """Stage 1.5 Pre-Edit Forensic Internal Contradiction Check (v7.1).
+
+    Surfaces glaring self-contradictions ALREADY present in the source manuscript BEFORE
+    Gate 1 generates `guard_conditions`, so errors like `p = 2.2e-15` vs `p < 10^-15`
+    or `"no extra parameters"` vs `130M -> 131M` are flagged as `scientific_gap` for
+    author adjudication instead of being locked in as protected invariants!
+    """
+    contradictions: list[dict[str, Any]] = []
+    first_body = _first_body_index(nodes)
+    section_name = ""
+
+    # 1. Scan for p-value threshold contradictions within a 6-node window
+    recent_pvals: list[tuple[int, str, float, str]] = []  # (idx, node_id, val, raw)
+    # 2. Check for "no additional parameters" vs parameter-count tables showing distinct M/B values
+    zero_param_claims: list[tuple[StructuralNode, str, re.Match[str]]] = []
+    table_param_pairs: list[tuple[str, float, float, str]] = []
+
+    for idx, node in enumerate(nodes):
+        if node.type in ("comment", "code") or _is_preamble_node(node, idx, first_body):
+            continue
+        if node.type in ("section", "heading"):
+            section_name = _heading(node) or section_name
+            continue
+        text = node.text
+        if not text.strip():
+            continue
+
+        # 1a. Record exact p-values
+        for pm in _PVAL_EXACT_RE.finditer(text):
+            val = _parse_pval_match(pm)
+            if val is not None and 0.0 < val < 1.0:
+                recent_pvals.append((idx, node.id, val, pm.group(0)))
+
+        # 1b. Check sweeping "p < threshold" bounds against nearby exact p-values
+        if _PVAL_ALL_SCOPE_RE.search(text):
+            for bm in _PVAL_BOUND_RE.finditer(text):
+                bound = _parse_pval_match(bm)
+                if bound is None:
+                    continue
+                for p_idx, p_nid, p_val, p_raw in recent_pvals:
+                    if 0 <= idx - p_idx <= 8 and p_val > bound * 1.001:
+                        contradictions.append({
+                            "node_id": node.id,
+                            "section_title": section_name,
+                            "category": "内部统计矛盾待作者核定",
+                            "category_en": "Internal Statistical Contradiction (Author Adjudication Required)",
+                            "bottleneck_tag": "internal_contradiction",
+                            "issue_dimension": "scientific_rigor",
+                            "severity": "high",
+                            "char_start": bm.start(),
+                            "char_end": bm.end(),
+                            "matched_text": bm.group(0),
+                            "why": f"正文宣称全部比较满足 {bm.group(0)}，但邻近节点 {p_nid} 报告了精确值 {p_raw}（大于该阈值）。",
+                            "why_en": f"Claim states {bm.group(0)} across all cases, contradicting nearby exact value {p_raw} in node {p_nid}.",
+                            "misconception": "若未经核查直接将错误阈值写入保护条件，后续润色会继续传播数学矛盾。",
+                            "misconception_en": "Enshrining an unverified threshold in guard conditions causes downstream edits to propagate a factual contradiction.",
+                            "suggestion_hint": "请作者核对原始统计检验结果并放宽或修正统一阈值（勿直接静默编造数字）。",
+                            "suggestion_hint_en": "Flag for author verification and adjust the unified threshold bound to cover all reported p-values.",
+                            "guard_hint": "Do NOT lock contradictory statistical thresholds into guard_conditions.",
+                        })
+                        break
+
+        # 2. Percentage vs percentage-point ambiguity ("from 61.6% to 64.0% ... 2.4% improvement")
+        if node.type in _PROSE:
+            for pct_m in _PCT_PAIR_CLAIM_RE.finditer(text):
+                v1, v2, claimed = float(pct_m.group(1)), float(pct_m.group(2)), float(pct_m.group(3))
+                abs_diff = abs(v2 - v1)
+                if v1 > 10.0 and abs_diff >= 0.5 and abs(claimed - abs_diff) <= 0.15:
+                    rel_pct = 100.0 * abs_diff / v1
+                    if abs(rel_pct - claimed) >= 0.4:
+                        contradictions.append({
+                            "node_id": node.id,
+                            "section_title": section_name,
+                            "category": "百分点与相对百分比混用",
+                            "category_en": "Percentage Points vs. Relative % Ambiguity",
+                            "bottleneck_tag": "internal_contradiction",
+                            "issue_dimension": "scientific_rigor",
+                            "severity": "medium",
+                            "char_start": pct_m.start(),
+                            "char_end": pct_m.end(),
+                            "matched_text": pct_m.group(0),
+                            "why": f"从 {v1:g}% 到 {v2:g}% 的绝对差为 {abs_diff:g} 个百分点（相对变化约 {rel_pct:.1f}%），不宜直接写为 {claimed:g}% 提升。",
+                            "why_en": f"Change from {v1:g}% to {v2:g}% is {abs_diff:g} percentage points (~{rel_pct:.1f}% relative), not a {claimed:g}% relative gain.",
+                            "misconception": "审稿人常将绝对百分点写成相对百分比视为量化表述不严谨。",
+                            "misconception_en": "Reviewers flag absolute percentage-point deltas written as relative percentage improvements.",
+                            "suggestion_hint": f"明确改为“{abs_diff:g} percentage points”（或同时写明绝对百分点与相对提升）。",
+                            "suggestion_hint_en": f"Clarify as '{abs_diff:g} percentage points' (or state both absolute pp and relative %).",
+                            "guard_hint": "Preserve exact baseline and target percentages.",
+                        })
+
+        # 3a. Collect "no additional parameters" prose claims
+        if node.type in _PROSE:
+            zm = _NO_EXTRA_PARAMS_RE.search(text)
+            if zm:
+                zero_param_claims.append((node, section_name, zm))
+
+        # 3b. Collect parameter tables with adjacent model parameter counts (e.g., 130M vs 131M)
+        if node.type == "table" and re.search(r"\bparam(?:eter)?s?\b", text, re.I):
+            p_vals = [
+                float(pm.group(1)) * (1e9 if pm.group(2) == "B" else (1e6 if pm.group(2) == "M" else 1e3))
+                for pm in _PARAM_NUM_RE.finditer(text)
+            ]
+            # Look for tight pairs differing by 0.1%..5% (typical small router overhead like 130M -> 131M)
+            for a_i in range(len(p_vals)):
+                for b_i in range(a_i + 1, min(len(p_vals), a_i + 5)):
+                    lo, hi = min(p_vals[a_i], p_vals[b_i]), max(p_vals[a_i], p_vals[b_i])
+                    if lo >= 1e6 and 0.001 <= (hi - lo) / lo <= 0.05:
+                        table_param_pairs.append((node.id, lo, hi, node.label or node.id))
+                        break
+                if table_param_pairs and table_param_pairs[-1][0] == node.id:
+                    break
+
+    if zero_param_claims and table_param_pairs:
+        tbl_nid, lo, hi, tbl_lbl = table_param_pairs[0]
+        for znode, zsec, zm in zero_param_claims[:2]:
+            contradictions.append({
+                "node_id": znode.id,
+                "section_title": zsec,
+                "category": "零参数增量宣称与表格参数量冲突",
+                "category_en": "Zero-Parameter-Overhead Claim Conflicts with Parameter Table",
+                "bottleneck_tag": "internal_contradiction",
+                "issue_dimension": "scientific_rigor",
+                "severity": "high",
+                "char_start": zm.start(),
+                "char_end": zm.end(),
+                "matched_text": zm.group(0),
+                "why": f"正文宣称“{zm.group(0)}”，但参数表（{tbl_lbl}）显示参数量存在细微增长（约 {lo/1e6:g}M → {hi/1e6:g}M）。",
+                "why_en": f"Prose claims '{zm.group(0)}', but parameter table ({tbl_lbl}) shows a small increase (~{lo/1e6:g}M -> {hi/1e6:g}M).",
+                "misconception": "若表内包含路由/投影新增参数却在正文声称零参数增加，盲审会直接判事实不通过。",
+                "misconception_en": "Claiming zero parameter increase while reporting higher parameter counts in tables triggers immediate factual vetoes.",
+                "suggestion_hint": "请作者核对是否为极小路由参数开销（如 <1% 额外参数），收窄绝对“零增加”表述。",
+                "suggestion_hint_en": "Qualify as negligible parameter overhead (e.g., <1% router parameters) rather than literal zero increase.",
+                "guard_hint": "Do NOT lock 'no additional parameters' into guard_conditions when tables report extra parameters.",
+            })
+
+    return contradictions
+
+
+def _table_checks(node: StructuralNode, flag: Any) -> None:
+    text = _COMMENT_RE.sub("", node.text)
+    body = _TABULAR_BODY_RE.search(text)
     raw = body[1] if body else text
-    raw = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)\b", " ", raw)
-    rows = [row.split("&") for row in re.split(r"\\\\", raw) if "&" in row]
+    raw = _TAB_RULE_RE.sub(" ", raw)
+    rows = [row.split("&") for row in raw.split(r"\\") if "&" in row]
     if not rows:
         return
-    numeric = {}
+    numeric: dict[tuple[int, int], float] = {}
+    col_vals: dict[int, list[float]] = {}
+    row_vals: dict[int, list[float]] = {}
     for i, row in enumerate(rows):
         for j, cell in enumerate(row):
-            cleaned = re.sub(r"\\(?:textbf|mathbf|emph|underline)\s*\{", "", cell)
+            cleaned = _CELL_FMT_RE.sub("", cell)
             value = _NUMBER.search(cleaned)
-            if value and not re.search(r"[A-Za-z]", cleaned[:value.start()]):
-                numeric[i, j] = float(value[0])
+            if value and not _ALPHA_RE.search(cleaned[: value.start()]):
+                v = _parse_num_str(value[0])
+                numeric[i, j] = v
+                col_vals.setdefault(j, []).append(v)
+                row_vals.setdefault(i, []).append(v)
     if not numeric:
         return
+    # Precompute O(1) column/row extrema once (fixes O(R*C*B) quadratic scan!)
+    col_minmax = {j: (min(vs), max(vs), len(vs)) for j, vs in col_vals.items()}
+    row_minmax = {i: (min(vs), max(vs), len(vs)) for i, vs in row_vals.items()}
+
     for (i, j), val in numeric.items():
         match = _BOLD.search(rows[i][j])
-        if not match or float(match[1]) != val:
+        if not match or _parse_num_str(match[1]) != val:
             continue
-        col = [v for (r, c), v in numeric.items() if c == j]
-        row = [v for (r, c), v in numeric.items() if r == i]
+        c_min, c_max, c_len = col_minmax[j]
+        r_min, r_max, r_len = row_minmax[i]
         header = rows[0][j] if j < len(rows[0]) else ""
-        direction = re.search(r"\\(?:up|down)arrow|[↑↓]", header)
-        lower = re.search(r"\b(?:error|latency|loss|perplexity|rmse|mae|lower is better)\b", header, re.I)
-        higher = re.search(r"\b(?:accuracy|acc|auc|throughput|higher is better)\b", header, re.I)
-        if (direction or lower or higher) and len(col) >= 2:
+        direction = _ARROW_DIR_RE.search(header)
+        lower = _LOWER_HEADER_RE.search(header)
+        higher = _HIGHER_HEADER_RE.search(header)
+        if (direction or lower or higher) and c_len >= 2:
             minimize = direction[0] in (r"\downarrow", "↓") if direction else bool(lower)
-            target = min(col) if minimize else max(col)
+            target = c_min if minimize else c_max
             inconsistent = val != target
         else:
-            axes = [values for values in (col, row) if len(values) >= 2]
-            inconsistent = axes and all(min(values) < val < max(values) for values in axes)
+            axes = [(mn, mx) for mn, mx, ln in ((c_min, c_max, c_len), (r_min, r_max, r_len)) if ln >= 2]
+            inconsistent = bool(axes) and all(mn < val < mx for mn, mx in axes)
         if inconsistent:
-            flag(node, "citation_rigor", "honest_baseline_comparison", "表格加粗值与极值不符",
-                 f"第 {i+1} 行第 {j+1} 列的加粗值 {val:g} 与可见极值或优化方向不一致。",
-                 "读者可能误判最优方法。", "核对比较组、优化方向和并列规则，再调整加粗。", quote=match[0])
-    checks = {
-        "单位": r"%|\b(?:ms|sec|s|hz|gb|mb|kb|fps|flops|units?|unitless|seconds?|points?)\b|单位",
-        "标准差或误差范围": r"\\pm(?![a-zA-Z])|±|\b(?:std|sd|se|ci|variance|confidence|error bars?|standard deviation)\b|标准差",
-        "样本量或种子数": r"\bn\s*=\s*\d|\d+\s*(?:runs?|samples?|seeds?|trials?)\b|样本量",
-        "基线对照": r"\b(?:baseline\w*|control|reference|vs)\b|\\[a-z]*cite|基线|对照",
-    }
-    missing = [name for name, pattern in checks.items() if not re.search(pattern, text, re.I)]
-    if missing:
-        flag(node, "citation_rigor", "honest_baseline_comparison", "表格比较条件待核对",
-             "表中未识别到" + "、".join(missing) + "。", "读者可能无法判断差异是否可靠。",
-             "检查正文是否已给出这些信息。仅补充适用且有原始记录支持的条件。")
+            flag(
+                node, "citation_rigor", "honest_baseline_comparison", "表格加粗值与极值不符",
+                f"第 {i+1} 行第 {j+1} 列的加粗值 {val:g} 与可见极值或优化方向不一致。",
+                "读者可能误判最优方法。", "核对比较组、优化方向和并列规则，再调整加粗。",
+                quote=match[0],
+                category_en="Bolded Table Value Disagrees with Column/Row Extremum",
+                why_en=f"Bolded cell ({i+1},{j+1}) = {val:g} disagrees with visible column/row extremum or optimization direction.",
+                misconception_en="Readers may misidentify the best-performing method.",
+                hint_en="Verify comparison groups, optimization direction, and tie rules before bolding.",
+            )
+    missing_zh = []
+    missing_en = []
+    for name_en, name_zh, pat in _TABLE_CHECK_PATTERNS:
+        if not pat.search(text):
+            missing_en.append(name_en)
+            missing_zh.append(name_zh)
+    if missing_zh:
+        flag(
+            node, "citation_rigor", "honest_baseline_comparison", "表格比较条件待核对",
+            "表中未识别到" + "、".join(missing_zh) + "。",
+            "读者可能无法判断差异是否可靠。",
+            "检查正文是否已给出这些信息。仅补充适用且有原始记录支持的条件。",
+            category_en="Table Comparison Conditions to Verify",
+            why_en="Table does not explicitly display: " + ", ".join(missing_en) + ".",
+            misconception_en="Readers may lack enough context to judge whether differences are reliable.",
+            hint_en="Verify whether units, uncertainty, seeds, and baselines appear in surrounding text; add only verified conditions.",
+        )
 
 
-def _additional_checks(nodes, flag):
-    previous = []
-    variants = {}
+def _additional_checks(nodes: list[StructuralNode], flag: Any) -> dict[str, int]:
+    variants: dict[str, set[str]] = {}
     section_id = ""
     related = False
-    references = {}
+    references: dict[str, list[tuple[int, str, StructuralNode, re.Match[str]]]] = {}
     totals = dict(overloaded_symbols=0, repetition_pairs=0, complex_formula_count=0)
+
+    # Single O(P) inverted-index pass for cross-paragraph repetitions!
+    rep_hits, rep_pair_count = find_cross_paragraph_repetitions(nodes, stop_at_refs=False, return_pair_count=True)
+    totals["repetition_pairs"] = rep_pair_count
+    for rep_node, other_id, overlap, jaccard in rep_hits:
+        flag(
+            rep_node, "repetition_bloat", "concept_reduction", "跨段重复解释",
+            f"与前文节点 {other_id} 的连续四词重合率为 {overlap:.0%}，实词 Jaccard 相似度为 {jaccard:.0%}。",
+            "读者可能反复读到同一前提。", "合并同义铺垫，保留此处新增的条件、引用和结果。",
+            category_en="Cross-Paragraph Repeated Explanation",
+            why_en=f"Shares {overlap:.0%} 4-gram overlap ({jaccard:.0%} content Jaccard) with earlier node {other_id}.",
+            misconception_en="Readers re-read the same premise twice instead of progressing.",
+            hint_en="Compress duplicated setup into a brief forward reference and retain only newly introduced conditions or results.",
+        )
+
     for index, node in enumerate(nodes):
         if node.type in ("comment", "code"):
             continue
@@ -254,67 +602,75 @@ def _additional_checks(nodes, flag):
             related = bool(_RELATED.match(_heading(node)))
         text = node.text
         if node.type in _PROSE:
-            for ref in _REF.finditer(re.sub(r"(?<!\\)%[^\n]*", lambda m: " " * len(m[0]), text)):
+            masked = _COMMENT_RE.sub(lambda m: " " * len(m[0]), text)
+            for ref in _REF.finditer(masked):
                 for key in ref[1].split(","):
                     references.setdefault(key.strip(), []).append((index, section_id, node, ref))
         if node.type == "paragraph" and related and not _SYNTHESIS.search(text):
             keys = {key for _, _, group in citation_spans(text) for key in group}
             if len(keys) >= 4:
-                flag(node, "prose_clarity", "unify_prior_methods", "相关工作逐篇罗列",
-                     f"本段引用 {len(keys)} 项工作，未见对比或归类提示。", "读者难以看出研究缺口。",
-                     "按共同假设、比较轴和分歧归类，说明本研究解决的具体缺口。")
-        if node.type in ("paragraph", "abstract"):
-            words = re.findall(r"[a-zA-Z]+|[\u4e00-\u9fff]", text.lower())
-            if len(words) >= 25:
-                grams = set(zip(words, words[1:], words[2:], words[3:]))
-                content = set(words) - _STOP
-                best = None
-                for other, size, old_grams, old_content in previous:
-                    overlap = len(grams & old_grams) / min(len(grams), len(old_grams))
-                    common = len(content & old_content)
-                    jaccard = common / max(1, len(content) + len(old_content) - common)
-                    if overlap >= .30 or (min(size, len(words)) >= 30 and jaccard >= .42):
-                        totals["repetition_pairs"] += 1
-                        if best is None or max(overlap, jaccard) > best[0]:
-                            best = max(overlap, jaccard), other, overlap, jaccard
-                if best:
-                    _, other, overlap, jaccard = best
-                    flag(node, "repetition_bloat", "concept_reduction", "跨段重复解释",
-                         f"与前文节点 {other} 的连续四词重合率为 {overlap:.0%}，实词 Jaccard 相似度为 {jaccard:.0%}。",
-                         "读者可能反复读到同一前提。", "合并同义铺垫，保留此处新增的条件、引用和结果。")
-                previous.append((node.id, len(words), grams, content))
+                flag(
+                    node, "prose_clarity", "unify_prior_methods", "相关工作逐篇罗列",
+                    f"本段引用 {len(keys)} 项工作，未见对比或归类提示。",
+                    "读者难以看出研究缺口。", "按共同假设、比较轴和分歧归类，说明本研究解决的具体缺口。",
+                    category_en="Chronological Related-Work Laundry List",
+                    why_en=f"Cites {len(keys)} works in one paragraph without explicit comparison axes or taxonomy cues.",
+                    misconception_en="Readers cannot tell which shared assumption this paper challenges.",
+                    hint_en="Reorganize along 2-3 conceptual axes and state the exact gap resolved by this work.",
+                )
         if node.type != "equation" and node.type not in _PROSE:
             continue
         fragments = [m[0] for m in _MATH.finditer(text)]
-        math = text if node.type == "equation" else " ".join(fragments)
-        math = re.sub(r"\\(?:begin|end|label|text|operatorname|ref)\{[^{}]*\}", " ", math)
-        symbols = set()
-        for match in _SYMBOL.finditer(math):
+        math_txt = text if node.type == "equation" else " ".join(fragments)
+        math_txt = _MATH_STRIP_ENV_RE.sub(" ", math_txt)
+        symbols: set[str] = set()
+        for match in _SYMBOL.finditer(math_txt):
             base = next(v for v in match.groups() if v).lower()
-            symbol = re.sub(r"\s", "", match[0])
+            symbol = _WHITESPACE_RE.sub("", match[0])
             symbols.add(symbol)
             seen = variants.setdefault(base, set())
             if len(seen) == 2 and symbol not in seen:
                 totals["overloaded_symbols"] += 1
-                flag(node, "formula_clarity", "notation_alignment", "同节符号字形过载",
-                     "同一字母出现多种写法 " + "、".join(sorted(seen | {symbol})) + "。",
-                     "读者容易混淆变量、向量和集合。", "明示字形约定，核对作用域后再考虑简化符号。", quote=match[0])
+                glyphs = ", ".join(sorted(seen | {symbol}))
+                flag(
+                    node, "formula_clarity", "notation_alignment", "同节符号字形过载",
+                    f"同一字母出现多种写法 {glyphs}。",
+                    "读者容易混淆变量、向量和集合。", "明示字形约定，核对作用域后再考虑简化符号。",
+                    quote=match[0],
+                    category_en="Overloaded Symbol Variants in Same Section",
+                    why_en=f"Same base letter appears in multiple glyph styles ({glyphs}) within one section.",
+                    misconception_en="Readers easily confuse scalar, vector, and set variants.",
+                    hint_en="State the glyph convention explicitly or unify redundant variants via global alpha-renaming.",
+                )
             seen.add(symbol)
-        operators = len(re.findall(r"\\(?:sum|prod|int)(?![a-zA-Z])", math))
-        reasons = []
+        operators = len(_MATH_OPS_RE.findall(math_txt))
+        reasons_zh: list[str] = []
+        reasons_en: list[str] = []
         if len(symbols) >= 9:
-            reasons.append(f"{len(symbols)} 种变量写法")
-        if _CLUTTER.search(math):
-            reasons.append("嵌套上下标或叠加重音")
-        if operators >= 3 and r"\underbrace" not in math:
-            reasons.append(f"{operators} 个求和、乘积或积分算子缺少显式分组")
-        if reasons:
+            reasons_zh.append(f"{len(symbols)} 种变量写法")
+            reasons_en.append(f"{len(symbols)} distinct symbol variants")
+        if _CLUTTER.search(math_txt):
+            reasons_zh.append("嵌套上下标或叠加重音")
+            reasons_en.append("nested sub/superscripts or stacked accents")
+        if operators >= 3 and r"\underbrace" not in math_txt:
+            reasons_zh.append(f"{operators} 个求和、乘积或积分算子缺少显式分组")
+            reasons_en.append(f"{operators} sum/prod/integral operators without visual grouping")
+        if reasons_zh:
             totals["complex_formula_count"] += 1
-            flag(node, "formula_clarity", "equation_decomposition", "公式视觉层次与符号负担",
-                 "检测到" + "、".join(reasons) + "。",
-                 "即使数学专家也可能难以从重复因子中看出主导项。",
-                 "用语义分组、局部记号或分行突出主导项，保持全部指标和运算顺序。",
-                 quote=max(fragments, key=len, default="") if node.type != "equation" else "")
+            flag(
+                node, "formula_clarity", "equation_decomposition", "公式视觉层次与符号负担",
+                "检测到" + "、".join(reasons_zh) + "。",
+                "即使数学专家也可能难以从重复因子中看出主导项。",
+                "用语义分组、局部记号或分行突出主导项，保持全部指标和运算顺序。",
+                quote=max(fragments, key=len, default="") if node.type != "equation" else "",
+                category_en="Dense Formula Visual Hierarchy",
+                why_en="Detected " + ", ".join(reasons_en) + ".",
+                misconception_en="Even domain experts struggle to isolate the dominant term at first glance.",
+                hint_en="Introduce semantic grouping or line breaks to highlight the dominant term while keeping every index exact.",
+            )
+
+    # Cache sentence spans per prose node so multi-ref nodes aren't re-split per ref!
+    prose_spans_cache: dict[str, list[tuple[int, int, str]]] = {}
     section_id = ""
     for index, node in enumerate(nodes):
         if node.type in ("section", "heading"):
@@ -323,32 +679,51 @@ def _additional_checks(nodes, flag):
             continue
         if node.type == "table":
             _table_checks(node, flag)
-        labels = node.metadata.get("labels") or [node.label]
+        labels = node.metadata.get("labels") or ([node.label] if node.label else [])
         refs = sorted((r for label in labels for r in references.get(label, [])), key=lambda r: r[0])
         if refs and (refs[0][1] != section_id or refs[0][0] - index >= 6):
-            flag(node, "figure_visual", "figure_placement", "图表与首次引用位置脱节",
-                 "首次引用位于另一节或晚于图表至少六个节点。", "读者必须翻页寻找证据。",
-                 "复核图表必要性，将其靠近首次需要该证据的主张。")
-        source = node.text if node.type == "table" else node.metadata.get("caption") or ""
-        source = re.sub(r"\\label\{[^}]*\}", "", source)
-        values = {float(x) for x in _NUMBER.findall(source)}
+            flag(
+                node, "figure_visual", "figure_placement", "图表与首次引用位置脱节",
+                "首次引用位于另一节或晚于图表至少六个节点。",
+                "读者必须翻页寻找证据。", "复核图表必要性，将其靠近首次需要该证据的主张。",
+                category_en="Figure/Table Placed Far from First Reference",
+                why_en="First body reference appears in another section or >= 6 nodes away.",
+                misconception_en="Readers must flip pages to locate the referenced visual evidence.",
+                hint_en="Place the figure/table close to the claim that first depends on it.",
+            )
+        source = node.text if node.type == "table" else (node.metadata.get("caption") or "")
+        source = _LABEL_STRIP.sub("", source)
+        values = {_parse_num_str(x) for x in _NUMBER.findall(source)}
         for _, _, prose, ref in refs:
-            sentence = next((s for a, b, s in _sentence_spans(prose.text) if a <= ref.start() < b), "")
+            spans = prose_spans_cache.get(prose.id)
+            if spans is None:
+                spans = _sentence_spans(prose.text)
+                prose_spans_cache[prose.id] = spans
+            sentence = next((s for a, b, s in spans if a <= ref.start() < b), "")
             if len(ref[1].split(",")) > 1 or len(_REF.findall(sentence)) > 1:
                 continue
-            clean = re.sub(r"\\(?:[a-zA-Z]*ref|[a-zA-Z]*cite\w*|label)\*?\s*\{[^{}]*\}", "", sentence)
-            numbers = [m[0] for m in _NUMBER.finditer(clean) if float(m[0]) not in values]
+            clean = _REF_CITE_STRIP.sub("", sentence)
+            numbers = [m[0] for m in _NUMBER.finditer(clean) if _parse_num_str(m[0]) not in values]
             if numbers:
-                flag(prose, "citation_rigor", "proxy_vs_real_metric", "正文与图表数值待核对",
-                     f"引用 {ref[1]} 的句中数值 {', '.join(numbers)} 未在对应表格或图注中找到。",
-                     "可能涉及舍入、派生差值或仅在图像中可见的读数。", "逐项核对单位、分母、计算过程和原始数据。", quote=sentence)
+                joined = ", ".join(numbers)
+                flag(
+                    prose, "citation_rigor", "proxy_vs_real_metric", "正文与图表数值待核对",
+                    f"引用 {ref[1]} 的句中数值 {joined} 未在对应表格或图注中找到。",
+                    "可能涉及舍入、派生差值或仅在图像中可见的读数。",
+                    "逐项核对单位、分母、计算过程和原始数据。",
+                    quote=sentence,
+                    category_en="Prose-to-Table/Caption Number Mismatch to Verify",
+                    why_en=f"Numbers ({joined}) in sentence referencing {ref[1]} do not appear verbatim in the target table/caption.",
+                    misconception_en="May reflect unmarked rounding, derived deltas, or plot-only values.",
+                    hint_en="Verify units, denominators, rounding markers (~), and exact source cells.",
+                )
     return totals
 
 
 def _unqualified_superlatives(text: str):
     for match in EMPTY_SUPERLATIVE_RE.finditer(text):
-        window = text[max(0, match.start() - 60):match.end() + 80]
-        if not re.search(r"\d|%|O\(|\\Omega|\\Theta|vs\.|compared to|than ", window, re.I):
+        window = text[max(0, match.start() - 60) : match.end() + 80]
+        if not _QUANT_CONTEXT_RE.search(window):
             yield match
 
 
@@ -356,13 +731,17 @@ def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     return {**_prose_metrics(nodes), **_additional_checks(nodes, lambda *a, **kw: None)}
 
 
-def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
+def _prose_metrics(
+    nodes: list[StructuralNode],
+    *,
+    intro_pair: tuple[StructuralNode | None, list[StructuralNode]] | None = None,
+    refs: set[str] | None = None,
+) -> dict[str, Any]:
     """Compute transparent, reproducible structural and prose metrics."""
     first_body = _first_body_index(nodes)
     prose_nodes = [
         n for i, n in enumerate(nodes)
-        if not _is_preamble_node(n, i, first_body)
-        and n.type in _PROSE
+        if not _is_preamble_node(n, i, first_body) and n.type in _PROSE
     ]
     sentence_lengths: list[int] = []
     paragraph_lengths: list[int] = []
@@ -378,8 +757,7 @@ def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
         total_words += w
         if n.type in ("paragraph", "abstract"):
             paragraph_lengths.append(w)
-        sents = split_sentences(n.text)
-        for s in sents:
+        for _, _, s in _sentence_spans(n.text):
             sw = count_words(s)
             if sw > 0:
                 sentence_lengths.append(sw)
@@ -402,9 +780,9 @@ def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
     equation_nodes = [n for n in nodes if n.type == "equation"]
     figure_nodes = [n for n in nodes if n.type == "figure"]
     table_nodes = [n for n in nodes if n.type == "table"]
-    _, intro = _introduction(nodes)
+    _, intro = intro_pair if intro_pair is not None else _introduction(nodes)
     intro_words = sum(count_words(n.text) for n in intro)
-    refs = _references(nodes)
+    ref_set = refs if refs is not None else _references(nodes)
     theorem_nodes = [n for n in nodes if n.type in ("theorem", "lemma", "proposition", "corollary")]
 
     return {
@@ -415,7 +793,7 @@ def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
         "intro_paragraph_count": sum(n.type == "paragraph" for n in intro),
         "intro_hedge_or_filler_count": sum(len(HEDGE_RE.findall(n.text)) for n in intro),
         "figures_without_caption": sum(not (n.metadata.get("caption") or "").strip() for n in figure_nodes),
-        "unreferenced_figures_or_tables": sum(_orphan(n, refs) for n in figure_nodes + table_nodes),
+        "unreferenced_figures_or_tables": sum(_orphan(n, ref_set) for n in figure_nodes + table_nodes),
         "sentence_count": len(sentence_lengths),
         "paragraph_count": len(paragraph_lengths),
         "avg_sentence_words": avg_sent,
@@ -432,31 +810,67 @@ def _prose_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
         "passive_voice_count": passive_hits,
         "nominalization_density_per_100w": round(100.0 * nominal_hits / max(1, total_words), 2),
         "mechanical_transition_count": mechanical_hits,
+        "note_en": "All metrics are deterministically computed to highlight potential reading friction; they are not acceptance predictors.",
         "note": "所有指标均为确定性程序直接计算，仅用于定位潜在阅读摩擦，不代表科学质量或录用概率。",
     }
 
 
-def _structural_findings(nodes: list[StructuralNode], metrics: dict[str, Any]) -> list[dict[str, Any]]:
-    findings = []
-    refs = _references(nodes)
-    heading, intro = _introduction(nodes)
+def _structural_findings(
+    nodes: list[StructuralNode],
+    metrics: dict[str, Any],
+    *,
+    intro_pair: tuple[StructuralNode | None, list[StructuralNode]] | None = None,
+    refs: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    ref_set = refs if refs is not None else _references(nodes)
+    heading, intro = intro_pair if intro_pair is not None else _introduction(nodes)
     section = ""
 
-    def flag(node, dimension, tag, category, why, risk, hint, *, severity="medium", quote=""):
+    def flag(
+        node: StructuralNode,
+        dimension: str,
+        tag: str,
+        category: str,
+        why: str,
+        risk: str,
+        hint: str,
+        *,
+        severity: str = "medium",
+        quote: str = "",
+        category_en: str = "",
+        why_en: str = "",
+        misconception_en: str = "",
+        hint_en: str = "",
+    ) -> None:
         start = node.text.find(quote) if quote else -1
         if start >= 0:
             end = start + len(quote)
         else:
             start, end = 0, _snap_span_end(node.text, 180)
         findings.append({
-            "node_id": node.id, "section_title": sections[node.id], "category": category,
-            "bottleneck_tag": tag, "issue_dimension": dimension, "scientific_charm_hook": "",
-            "severity": severity, "char_start": start, "char_end": end, "matched_text": node.text[start:end],
-            "why": why, "misconception": risk, "suggestion_hint": hint,
+            "node_id": node.id,
+            "section_title": sections[node.id],
+            "category": category,
+            "category_en": category_en or category,
+            "bottleneck_tag": tag,
+            "issue_dimension": dimension,
+            "scientific_charm_hook": "",
+            "severity": severity,
+            "char_start": start,
+            "char_end": end,
+            "matched_text": node.text[start:end],
+            "why": why,
+            "why_en": why_en or why,
+            "misconception": risk,
+            "misconception_en": misconception_en or risk,
+            "suggestion_hint": hint,
+            "suggestion_hint_en": hint_en or hint,
             "guard_hint": "保留标签、交叉引用、证据边界和必要假设，不补造数据或冲突。",
+            "guard_hint_en": "Preserve labels, cross-references, evidence boundaries, and assumptions; never fabricate data or conflict.",
         })
 
-    sections = {}
+    sections: dict[str, str] = {}
     for n in nodes:
         if n.type in ("section", "heading"):
             section = _heading(n)
@@ -464,69 +878,107 @@ def _structural_findings(nodes: list[StructuralNode], metrics: dict[str, Any]) -
     metrics.update(_additional_checks(nodes, flag))
 
     if heading and intro:
-        section = _heading(heading)
         words, share = metrics["intro_word_count"], metrics["intro_share_pct"]
         if words >= 1200 or (metrics["word_count"] >= 2500 and 100 * words >= 26 * metrics["word_count"]):
-            flag(heading, "curiosity_tension", "missing_expectation_gap", "引言篇幅偏长",
-                 f"引言共 {words} 词，占全文 {share}%，核心贡献可能出现过晚。",
-                 "读者可能在背景和防御性限定中错过研究问题。",
-                 "把问题和关键发现前移，合并重复铺垫，把必要限定贴近对应主张。")
+            flag(
+                heading, "curiosity_tension", "missing_expectation_gap", "引言篇幅偏长",
+                f"引言共 {words} 词，占全文 {share}%，核心贡献可能出现过晚。",
+                "读者可能在背景和防御性限定中错过研究问题。",
+                "把问题和关键发现前移，合并重复铺垫，把必要限定贴近对应主张。",
+                category_en="Long Introduction Budget",
+                why_en=f"Introduction spans {words} words ({share}% of body), delaying the main technical contribution.",
+                misconception_en="Readers may lose focus before reaching the core discovery.",
+                hint_en="Pull the core question and discovery forward, trim redundant setup, and move inline related work to its own section.",
+            )
         opening = " ".join(n.text for n in intro if n.type == "paragraph")
-        opening = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", opening)
-        tokens = re.finditer(f"{EN_WORD_RE.pattern}|{CJK_CHAR_RE.pattern}", opening)
+        opening = _LATEX_CMD_RE.sub(" ", opening)
+        tokens = _WORD_OR_CJK_RE.finditer(opening)
         stop = next((m.start() for i, m in enumerate(tokens) if i == 250), len(opening))
         if opening.strip() and not _TENSION.search(opening[:stop]):
             first = next(n for n in intro if n.type == "paragraph")
-            flag(first, "curiosity_tension", "flat_opening", "引言开篇问题感偏弱",
-                 "引言开头约 250 词内未检出问号或常见转折信号。", "读者可能还不知道为何值得继续读。",
-                 "若问题尚不明确，可用一个真实的预期落差或具体例子引出研究问题，无需刻意设问。", severity="low")
+            flag(
+                first, "curiosity_tension", "flat_opening", "引言开篇问题感偏弱",
+                "引言开头约 250 词内未检出问号或常见转折信号。",
+                "读者可能还不知道为何值得继续读。",
+                "若问题尚不明确，可用一个真实的预期落差或具体例子引出研究问题，无需刻意设问。",
+                severity="low",
+                category_en="Low Epistemic Tension in Opening 250 Words",
+                why_en="No explicit contrast, obstruction, or puzzle marker detected in the opening ~250 words.",
+                misconception_en="Readers may not immediately see why existing approaches fall short.",
+                hint_en="Juxtapose the reasonable prior expectation against the verified obstruction early without spamming '?'.",
+            )
 
     if metrics["word_count"] >= 2500 and not metrics["figure_count"]:
-        target = next((n for n in nodes if n.type in ("section", "heading")
-                       and (_INTRO.match(_heading(n)) or _METHOD.match(_heading(n)))), None)
-        target = target or next((n for n in nodes if n.type in _PROSE), None)
+        target = next(
+            (n for n in nodes if n.type in ("section", "heading") and (_INTRO.match(_heading(n)) or _METHOD.match(_heading(n)))),
+            None,
+        ) or next((n for n in nodes if n.type in _PROSE), None)
         if target:
-            section = _heading(target) if target.type in ("section", "heading") else ""
-            flag(target, "figure_visual", "visual_hierarchy", "长文缺少直觉示意图",
-                 f"全文 {metrics['word_count']} 词，未识别到插图。", "读者需要在脑中拼接多个步骤才能理解机制。",
-                 "考虑在首次提出核心困难处并排展示基线的失败情形和方法的关键变化，注明示意图的适用边界。")
+            flag(
+                target, "figure_visual", "visual_hierarchy", "长文缺少直觉示意图",
+                f"全文 {metrics['word_count']} 词，未识别到插图。",
+                "读者需要在脑中拼接多个步骤才能理解机制。",
+                "考虑在首次提出核心困难处并排展示基线的失败情形和方法的关键变化，注明示意图的适用边界。",
+                category_en="Long Manuscript Without Visual Anchor",
+                why_en=f"Manuscript has {metrics['word_count']} words and 0 figures.",
+                misconception_en="Readers must assemble multi-step mechanisms purely in working memory.",
+                hint_en="Consider a minimal side-by-side schematic contrasting baseline failure vs. proposed change.",
+            )
 
-    section = ""
     for node in nodes:
-        if node.type in ("heading", "section"):
-            section = _heading(node)
         if node.type not in ("figure", "table"):
             continue
         caption = (node.metadata.get("caption") or "").strip()
         caption_words = count_words(caption)
         if caption_words < 14:
-            flag(node, "figure_visual", "figure_caption_self_contained", "图表说明过短" if caption else "缺少图表说明",
-                 f"图表说明仅 {caption_words} 词。只读图表和说明的同行可能看不出要比较什么、得到什么结论。",
-                 "读者可能把示意关系当成实测结果，或混淆符号和比较条件。",
-                 "点明图表要回答的问题、坐标与符号含义、对照条件和有证据支持的主要观察。", quote=caption)
-        if _orphan(node, refs):
-            flag(node, "figure_visual", "visual_hierarchy", "图表缺少正文引用",
-                 "未找到图表标签或对应的正文交叉引用。", "读者难以判断图表支撑哪一步论证。",
-                 r"核对唯一的 \label，在相关主张首次出现处用 \ref 指向图表并解释应观察的差异。")
+            flag(
+                node, "figure_visual", "figure_caption_self_contained",
+                "图表说明过短" if caption else "缺少图表说明",
+                f"图表说明仅 {caption_words} 词。只读图表和说明的同行可能看不出要比较什么、得到什么结论。",
+                "读者可能把示意关系当成实测结果，或混淆符号和比较条件。",
+                "点明图表要回答的问题、坐标与符号含义、对照条件和有证据支持的主要观察。",
+                quote=caption,
+                category_en="Brief Figure/Table Caption" if caption else "Missing Figure/Table Caption",
+                why_en=f"Caption is only {caption_words} words; skimming peers cannot read the visual encodings and takeaway standalone.",
+                misconception_en="Readers may misread encodings, baselines, or comparison scope.",
+                hint_en="State visual encodings, fixed comparison conditions, and the visible conditional takeaway.",
+            )
+        if _orphan(node, ref_set):
+            flag(
+                node, "figure_visual", "visual_hierarchy", "图表缺少正文引用",
+                "未找到图表标签或对应的正文交叉引用。",
+                "读者难以判断图表支撑哪一步论证。",
+                r"核对唯一的 \label，在相关主张首次出现处用 \ref 指向图表并解释应观察的差异。",
+                category_en="Unreferenced Figure/Table",
+                why_en="No body cross-reference (\\ref) found pointing to this figure/table label.",
+                misconception_en="Readers cannot see which claim this visual supports.",
+                hint_en=r"Verify a unique \label and cite it via \ref at the first supporting claim.",
+            )
     return findings
 
 
 def analyze_document(nodes: list[StructuralNode]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Produce metrics and annotations in one pass over all paragraph pairs."""
-    metrics = _prose_metrics(nodes)
-    findings = detect_computed_findings(nodes, metrics=metrics)
+    """Produce metrics and annotations in one shared pass over references & intro."""
+    intro_pair = _introduction(nodes)
+    refs = _references(nodes)
+    metrics = _prose_metrics(nodes, intro_pair=intro_pair, refs=refs)
+    findings = detect_computed_findings(nodes, metrics=metrics, intro_pair=intro_pair, refs=refs)
     return metrics, findings
 
 
-def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Produce deterministic, span-anchored reading-friction candidates.
-
-    These feed BOTH offline mode (immediately usable with zero LLM) AND Stage 1
-    context for the AI editorial pipeline.
-    """
+def detect_computed_findings(
+    nodes: list[StructuralNode],
+    *,
+    metrics: dict[str, Any] | None = None,
+    intro_pair: tuple[StructuralNode | None, list[StructuralNode]] | None = None,
+    refs: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Produce deterministic, span-anchored reading-friction and internal-contradiction candidates."""
     findings: list[dict[str, Any]] = []
-    seen_symbols: set[str] = set()
+    # Stage 1.5 Pre-Edit Internal Contradictions first (highest scientific leverage!)
+    findings.extend(detect_internal_contradictions(nodes))
 
+    seen_symbols: set[str] = set()
     first_body = _first_body_index(nodes)
     section_name = ""
     for idx, node in enumerate(nodes):
@@ -540,13 +992,14 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
         if not text.strip():
             continue
 
-        # 1. Overly defensive / filler language
+        # 1. Overly defensive / filler language (excludes protected epistemic priority qualifiers!)
         for m in HEDGE_RE.finditer(text):
             phrase = m.group(0)
             findings.append({
                 "node_id": node.id,
                 "section_title": section_name,
                 "category": "过度防御 / 冗余过渡",
+                "category_en": "Posture Filler / Defensive Disclaimer",
                 "bottleneck_tag": "defensive_hedging",
                 "issue_dimension": "over_defense",
                 "scientific_charm_hook": "",
@@ -555,9 +1008,13 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                 "char_end": m.end(),
                 "matched_text": phrase,
                 "why": f"出现典型防御或空转短语“{phrase}”。读者在看到真实边界或结论前先读到姿态表述，容易稀释重点。",
+                "why_en": f"Contains posture disclaimer '{phrase}', diluting focus before stating actual scope conditions.",
                 "misconception": "读者难以分清这是真正决定命题真假的科学前提，还是应付假想审稿人的礼貌免责声明。",
+                "misconception_en": "Readers cannot easily distinguish true validity assumptions from polite boilerplate.",
                 "suggestion_hint": "若是决定定理/实验成立的硬条件，请把条件直接贴到核心主张旁；若仅是空转过渡，直接删除。",
+                "suggestion_hint_en": "Remove posture filler and attach true validity conditions directly next to the claim.",
                 "guard_hint": "切勿删除任何真正影响结论成立的假设、样本范围或负结果限制。",
+                "guard_hint_en": "Never drop real assumptions, priority qualifiers, sample scope, or negative results.",
             })
 
         # 2. Unqualified superlatives / vague claims
@@ -567,6 +1024,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                 "node_id": node.id,
                 "section_title": section_name,
                 "category": "空泛评价 / 缺少比较对象",
+                "category_en": "Unqualified Superlative Without Baseline",
                 "bottleneck_tag": "honest_baseline_comparison",
                 "issue_dimension": "over_defense",
                 "scientific_charm_hook": "",
@@ -575,40 +1033,42 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                 "char_end": m.end(),
                 "matched_text": phrase,
                 "why": f"评价词“{phrase}”邻近未见具体基线、指标、量级或可核查对象。",
+                "why_en": f"Evaluative phrase '{phrase}' lacks nearby baseline, metric, or verifiable magnitude.",
                 "misconception": "同行读者无法判断改进发生在哪个基准、以何种资源为分母、改变了哪个具体量。",
+                "misconception_en": "Peers cannot verify which benchmark, denominator, or quantity improved.",
                 "suggestion_hint": "删去空泛形容词，替换为可独立判真的具体变化量、基线和条件（或若无对应证据则主动收窄）。",
+                "suggestion_hint_en": "Replace vague praise with verifiable delta, baseline, and scope (or narrow the claim).",
                 "guard_hint": "严禁编造原稿没有的数值、加速比或基线对比。",
+                "guard_hint_en": "Never invent unmeasured numbers, speedups, or baselines.",
             })
 
-        # 3. Equation motivation check (display equation without explicit pre-question / post-check)
+        # 3. Equation motivation check
         if node.type == "equation":
             prev_node = nodes[idx - 1] if idx > 0 else None
             next_node = nodes[idx + 1] if idx + 1 < len(nodes) else None
             prev_txt = prev_node.text if prev_node else ""
             next_txt = next_node.text if next_node else ""
 
-            weak_lead = bool(
-                re.search(r"(?:we (?:now )?(?:have|obtain|derive|present|define)|as follows|is given by|shown below)\s*:?\s*$", prev_txt.strip(), re.I)
-            )
+            weak_lead = bool(_WEAK_EQ_LEAD_RE.search(prev_txt.strip()))
             missing_post_check = (
                 next_node is None
                 or next_node.type in ("equation", "section", "heading")
-                or not re.search(
-                    r"\b(?:when|if|where|notice|note|implies|reduces to|equals|limit|extreme|special case|bound|term|interpret|intuitively|specifically|observe|for example|meaning)\b",
-                    next_txt[:260],
-                    re.I,
-                )
+                or not _POST_EQ_CHECK_RE.search(next_txt[:260])
             )
             if weak_lead or missing_post_check:
-                reasons = []
+                reasons_zh: list[str] = []
+                reasons_en: list[str] = []
                 if weak_lead:
-                    reasons.append("式前仅用空泛引导语引出公式，未在读者心中建立待回答的具体问题或比较量")
+                    reasons_zh.append("式前仅用空泛引导语引出公式，未在读者心中建立待回答的具体问题或比较量")
+                    reasons_en.append("formula is introduced by generic boilerplate without stating the target quantity")
                 if missing_post_check:
-                    reasons.append("式后缺少端点代入、量纲/特例检验或逐项直觉解读，读者易被公式打断")
+                    reasons_zh.append("式后缺少端点代入、量纲/特例检验或逐项直觉解读，读者易被公式打断")
+                    reasons_en.append("missing post-equation limiting case, baseline reduction, or dominant-term interpretation")
                 findings.append({
                     "node_id": node.id,
                     "section_title": section_name,
                     "category": "公式缺少动机 / 缺少式后解读",
+                    "category_en": "Equation Missing Pre-Motivation or Post-Unpacking",
                     "bottleneck_tag": "unmotivated_equation",
                     "issue_dimension": "formula_clarity",
                     "scientific_charm_hook": "让读者带着一个具体问题读公式，再用原稿允许的特例看清关键项的作用。",
@@ -616,10 +1076,14 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                     "char_start": 0,
                     "char_end": len(text),
                     "matched_text": text[:160],
-                    "why": "；".join(reasons) + "。",
+                    "why": "；".join(reasons_zh) + "。",
+                    "why_en": "; ".join(reasons_en) + ".",
                     "misconception": "读者看到公式时只知道“接下来有一个推导”，却不知道该式回答了自己刚才产生的哪个疑问，也无法通过极端特例直觉验算。",
+                    "misconception_en": "Readers encounter the equation without knowing which comparison it resolves or what limiting case checks it.",
                     "suggestion_hint": "式前明确读者此刻想比较哪两个量/变量；式后补一句特例代入、极限检验或关键项直觉，而非逐符号照读公式。",
+                    "suggestion_hint_en": "State the controlled quantity before the display and unpack the dominant term or limiting reduction right after.",
                     "guard_hint": "保持公式本身所有符号、量词、上下标、不等号方向与假设条件完全不变。",
+                    "guard_hint_en": "Keep all formal symbols, quantifiers, indices, inequality directions, and assumptions unchanged.",
                 })
 
         # 4. Dense wall-of-text paragraph (> 190 words) or overly long sentences (>= 45 words)
@@ -631,6 +1095,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                     "node_id": node.id,
                     "section_title": section_name,
                     "category": "段落过长 / 信息过载",
+                    "category_en": "Dense Wall-of-Text Paragraph",
                     "bottleneck_tag": "jargon_pileup",
                     "issue_dimension": "prose_clarity",
                     "scientific_charm_hook": "把关键转折单独成句，让读者一眼看清哪条证据改变了判断。",
@@ -639,9 +1104,13 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                     "char_end": span_end,
                     "matched_text": text[:span_end],
                     "why": f"该段长达约 {wc} 词，将多个逻辑判断或定义压在同一视觉块中，读者缺乏呼吸与停顿节点。",
+                    "why_en": f"Paragraph spans ~{wc} words, compressing multiple turns or definitions into one dense block.",
                     "misconception": "重要转折或核心条件容易被埋在长段中段，读者跳读时极易遗漏关键前提。",
+                    "misconception_en": "Key turns and conditions buried mid-paragraph are easily missed during skimming.",
                     "suggestion_hint": "按“预期建立 → 转折/证据 → 结论边界”拆分为 2 段，并用短句在转折处收束。",
+                    "suggestion_hint_en": "Split into focused beats (setup -> turn/evidence -> boundary) with crisp short landing sentences.",
                     "guard_hint": "拆分段落时保持所有定义、引用和条件之间的逻辑先后顺序不断裂。",
+                    "guard_hint_en": "Maintain exact ordering of definitions, citations, and conditions when splitting.",
                 })
             else:
                 for cs, ce, s in _sentence_spans(text):
@@ -651,6 +1120,7 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                             "node_id": node.id,
                             "section_title": section_name,
                             "category": "超长难句 / 节奏僵硬",
+                            "category_en": "Overly Long Sentence (>= 45 words)",
                             "bottleneck_tag": "jargon_pileup",
                             "issue_dimension": "prose_clarity",
                             "scientific_charm_hook": "",
@@ -659,11 +1129,15 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                             "char_end": ce,
                             "matched_text": text[cs:ce],
                             "why": f"单句约 {sw} 词，嵌套从句与名词化较重，增加工作记忆负担。",
+                            "why_en": f"Sentence spans ~{sw} words with heavy subordination, increasing reader working-memory load.",
                             "misconception": "长句中限定词的作用域容易产生歧义（例如 only / under assumption 究竟修饰哪个分句）。",
+                            "misconception_en": "Nested clauses blur which condition modifies which claim.",
                             "suggestion_hint": "拆为“先定主语与动作，再补条件与数值”的一长一短两句，保持长短句交替。",
+                            "suggestion_hint_en": "Split cleanly without breaking quantifier or condition scope.",
                             "guard_hint": "拆句时严禁改变条件从句的作用域与量词顺序。",
+                            "guard_hint_en": "Never alter conditional scope or quantifier order when splitting sentences.",
                         })
-                        break  # at most 1 long-sentence flag per paragraph
+                        break
 
         # 5. Inline math symbol appearing before introduction
         if node.type in ("paragraph", "theorem", "lemma", "proposition", "corollary"):
@@ -672,15 +1146,17 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                 vars_in_expr = [v for v in SINGLE_VAR_RE.findall(expr) if v not in COMMON_NON_VARS and len(v) >= 2]
                 if not vars_in_expr:
                     continue
-                context_before = text[max(0, mm.start() - 50): mm.start()]
-                context_after = text[mm.end(): min(len(text), mm.end() + 50)]
+                context_before = text[max(0, mm.start() - 50) : mm.start()]
+                context_after = text[mm.end() : min(len(text), mm.end() + 50)]
                 is_defining = bool(DEFINE_CUE_RE.search(context_before) or DEFINE_CUE_RE.search(context_after))
                 unseen = [v for v in vars_in_expr if v not in seen_symbols]
                 if unseen and not is_defining and idx >= 2:
+                    sym_str = ", ".join(unseen[:3])
                     findings.append({
                         "node_id": node.id,
                         "section_title": section_name,
                         "category": "符号未先定义 / 回查摩擦",
+                        "category_en": "Symbol Used Before Explicit Definition",
                         "bottleneck_tag": "unmotivated_definition",
                         "issue_dimension": "formula_clarity",
                         "scientific_charm_hook": "先说清这个量代表什么，让读者第一次看到符号就能把它和研究对象联系起来。",
@@ -688,12 +1164,23 @@ def detect_computed_findings(nodes: list[StructuralNode], *, metrics: dict[str, 
                         "char_start": mm.start(),
                         "char_end": mm.end(),
                         "matched_text": mm.group(0),
-                        "why": f"带下标符号 {', '.join(unseen[:3])} 首次出现于正文，前后 50 字符内未检测到显式定义引导词。",
+                        "why": f"带下标符号 {sym_str} 首次出现于正文，前后 50 字符内未检测到显式定义引导词。",
+                        "why_en": f"Subscripted symbol(s) {sym_str} appear without an explicit nearby defining cue.",
                         "misconception": "读者需要中断阅读往上翻查符号含义，产生不必要的查找停顿（而非有价值的思考停顿）。",
+                        "misconception_en": "Readers must backtrack to look up symbol meaning.",
                         "suggestion_hint": "在该符号首次出现处补充简短的自然语言含义、维度或作用域，或将局部符号后置到首次使用处。",
+                        "suggestion_hint_en": "Add a concise inline definition at first use or defer the symbol until needed.",
                         "guard_hint": "不改动数学符号本身的命名或跨节定义一致性。",
+                        "guard_hint_en": "Keep symbol naming consistent across all sections.",
                     })
                 seen_symbols.update(vars_in_expr)
 
-    findings.extend(_structural_findings(nodes, metrics if metrics is not None else _prose_metrics(nodes)))
+    findings.extend(
+        _structural_findings(
+            nodes,
+            metrics if metrics is not None else _prose_metrics(nodes, intro_pair=intro_pair, refs=refs),
+            intro_pair=intro_pair,
+            refs=refs,
+        )
+    )
     return findings

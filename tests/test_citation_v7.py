@@ -203,11 +203,12 @@ def test_search_prefers_full_author_match_over_wrong_coauthor(tmp_path):
 
 
 @pytest.mark.parametrize(("outcome", "status"), [
-    ("absent", "SUSPECT_HALLUCINATION"),
+    ("absent", "NO_CONFIDENT_MATCH"),
     ("found", "METADATA_MISMATCH"),
     ("error", "LOOKUP_ERROR"),
 ])
-def test_doi_404_falls_back_to_title_without_verifying_bad_identifier(tmp_path, outcome, status):
+def test_doi_404_falls_back_to_title_without_verifying_bad_identifier(tmp_path, outcome, status, monkeypatch):
+    monkeypatch.setattr("paperstudio.citation.verifier._arxiv_next", 0)
     state = _project(tmp_path, r"\cite{ref}", _bib(doi="10.1111/fake"))
     urls = []
 
@@ -216,16 +217,19 @@ def test_doi_404_falls_back_to_title_without_verifying_bad_identifier(tmp_path, 
         if request.url.path == "/works/10.1111/fake":
             return httpx.Response(404)
         if request.url.host == "api.openalex.org":
-            assert request.url.params["search"] == _TITLE
+            assert request.url.params["filter"] == "title.search:" + _TITLE
             return httpx.Response(200, json={"results": []})
+        if request.url.host == "export.arxiv.org":
+            return httpx.Response(200, text="<feed/>")
         assert request.url.host == "api.crossref.org" and request.url.path == "/works"
         if outcome == "error":
-            return httpx.Response(503)
+            return httpx.Response(503, headers={"Retry-After": "0"})
         items = [_crossref()] if outcome == "found" else []
         return httpx.Response(200, json={"message": {"items": items}})
 
     report = _online(state, handler)
-    assert urls == ["/works/10.1111/fake", "/works", "/works"]
+    assert urls == (["/works/10.1111/fake", "/works"] + ["/works"] * (3 if outcome == "error" else 1)
+                    + ([] if outcome == "found" else ["/api/query"]))
     assert report.entries[0].verification_status == status
     assert "404" in report.entries[0].mismatches[0]
 

@@ -201,11 +201,12 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
         "title_en": "1. Promise–Evidence Conservation",
         "title_zh": "1. 承诺与证据守恒律",
         "rule_en": (
-            "Every promise made in the Title, Abstract, Introduction, and Conclusion must map one-to-one onto "
-            "a proven theorem, controlled experiment, or diagnostic ablation. Remove unbacked superlatives and "
-            "orphan experiments that do not advance the central claim; never overclaim scope beyond the evidence."
+            "Every claim made in the Title, Abstract, Introduction, and Conclusion must map (one-to-one or "
+            "many-to-many) onto proven theorems, controlled experiments, or diagnostic ablations. Never round "
+            "table figures without explicit approximation markers (~), never generalize a subset metric across "
+            "untested benchmarks, and never hardcode literal section numbers (use \\ref{...})."
         ),
-        "rule_zh": "标题、摘要、引言与结论里的每一项承诺，都必须与正文定理、受控实验或诊断消融一一闭环。删去无证据支撑的大词与游离实验，绝不透支适用边界。",
+        "rule_zh": "标题、摘要、引言与结论里的每一项承诺，都必须与正文定理、受控实验或诊断消融完整闭环（支持多对多证据支撑）。严禁无标注四舍五入表内数值、严禁把单一数据集指标泛化至未测基准、严禁硬编码节号（必须用 \\ref{...}）。",
         "classic_anchors": ["Attention Is All You Need", "FlashAttention", "AlphaFold 2"],
     },
     {
@@ -274,9 +275,10 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
             "Every figure or table must earn its page space by playing an irreplaceable epistemic role: phenomenon "
             "paradox, baseline-vs-mechanism diff, unified mental model, decisive ablation, or honest failure boundary. "
             "Write self-contained captions that specify visual encodings, comparison conditions, and the visible "
-            "conditional takeaway—while leaving mechanistic explanation to the body prose so readers never read the same sentence twice."
+            "conditional takeaway—while keeping sibling figures in the same experimental family at symmetric depth "
+            "and leaving mechanistic explanation to body prose so readers never read the same sentence twice."
         ),
-        "rule_zh": "每张图表都必须承担不可替代的认识论角色（现象悖论 / 基线差分 / 统一心智图 / 决定性消融 / 失败边界）。图注自包含地交代视觉元素、对照条件与可见结论，把原理解释留给正文，避免与正文逐句重复。",
+        "rule_zh": "每张图表都必须承担不可替代的认识论角色（现象悖论 / 基线差分 / 统一心智图 / 决定性消融 / 失败边界）。图注自包含地交代视觉元素、对照条件与可见结论，同组兄弟图表保持对称信息深度，把原理解释留给正文避免逐句重复。",
         "classic_anchors": ["ResNet Fig 1", "Attention Fig 1 & Table 1", "NeRF Fig 2", "AlphaFold 2 Fig 1 & 4"],
     },
     {
@@ -287,10 +289,11 @@ SCIENTIFIC_CRAFT_CODEX: list[dict[str, Any]] = [
         "rule_en": (
             "Prefer surgical subtraction over additive padding: cut posture disclaimers ('it is worth noting', "
             "'we make no claim'), chronological Related Work laundry lists (reorganize along challenged assumptions), "
-            "and cross-section repetition. Keep true validity conditions tight next to each claim, preserve uniform "
-            "author voice across all sections, and report negative results and failure boundaries plainly."
+            "and cross-section repetition. NEVER strip genuine epistemic priority or scope qualifiers ('to the best of "
+            "our knowledge', 'does not necessarily imply') without independent verification; keep uniform author voice "
+            "across adjacent paragraphs and sections, and report negative results and failure boundaries plainly."
         ),
-        "rule_zh": "以做减法为先：删除空转防御套话、把报菜名式 Related Work 按分歧主轴重组、清除跨节重复；把真正决定命题真假的硬条件紧贴主张，保持全稿声线统一，并诚实呈现负结果与失效边界。",
+        "rule_zh": "以做减法为先：删除空转防御套话、把报菜名式 Related Work 按分歧主轴重组、清除跨节重复；严禁在无独立证据时删除“据我们所知”等优先性/作用域限定，保持相邻段落与全稿声线统一，并诚实呈现负结果与失效边界。",
         "classic_anchors": ["ResNet (1202-layer degradation)", "GPT-3 (contamination & limitation analysis)", "CLIP"],
     },
 ]
@@ -422,13 +425,20 @@ PULL_KEYS = (
 def _data() -> Record:
     path = files(__package__).joinpath("data", "best_paper_empirical_laws.json")
     result = json.loads(path.read_bytes())
-    if result.get("schema_version") not in ("1.0", "2.0"):
+    if result.get("schema_version") not in ("1.0", "2.0", "2.1"):
         raise ValueError(f"Unsupported benchmark schema: {result.get('schema_version')}")
     return result
 
 
+def get_empirical_benchmarks_readonly() -> Record:
+    """Fast read-only cached reference for internal non-mutating consumers (avoids 1.36MB deepcopy)."""
+    return _data()
+
+
 def clear_benchmark_cache() -> None:
+    global CRAFT_CODEX_12D
     _data.cache_clear()
+    CRAFT_CODEX_12D = _enrich_codex(_data())
 
 
 def load_empirical_benchmarks() -> Record:
@@ -436,26 +446,34 @@ def load_empirical_benchmarks() -> Record:
     return deepcopy(_data())
 
 
-def map_paper_type_to_group(paper_type: str, domain: str = "") -> str:
+def map_paper_type_to_group(paper_type: str, domain: str = "", *, thm_ratio: float | None = None) -> str:
     """Map (paper_type, domain) to one of the 5 tracks + overall.
 
-    Checks domain-specific tracks first when `paper_type` is generic (`empirical`,
-    `architecture`, `auto`, `overall`) so `nature_science_ai4s` and `generative_vision`
-    are reliably reachable!
+    When a paper's primary domain is `ai_for_science` (`nature_science_ai4s`), domain
+    affinity takes precedence over accidental `theory` routing unless the manuscript is
+    predominantly theorem-proof driven (`thm_ratio >= 0.08` or explicit `theory` with
+    non-AI4S domain).
     """
     pt = (paper_type or "").strip().lower().replace("-", "_").replace(" ", "_")
     dom = (domain or "").strip().lower().replace("-", "_").replace(" ", "_")
 
-    # Direct exact group key wins immediately
+    # Explicit AI4S domain takes precedence over generic/accidental theory/empirical tags
+    if dom and (dom == "nature_science_ai4s" or dom in ALIASES["nature_science_ai4s"]):
+        if pt != "theory" or (thm_ratio is not None and thm_ratio < 0.08):
+            return "nature_science_ai4s"
+
+    # Direct exact group key wins next
     if pt in ALIASES:
         return pt
     if dom in ALIASES:
         return dom
 
-    # Domain priority for AI4Science and Generative/Vision (fixes dead-track auto-routing bug!)
+    # Domain priority for AI4Science and Generative/Vision when paper_type is generic
     if dom:
         for priority_group in ("nature_science_ai4s", "generative_vision"):
             if dom in ALIASES[priority_group]:
+                if priority_group == "generative_vision" and pt in ("architecture", "systems"):
+                    continue
                 return priority_group
 
     for candidate in (pt, dom):
@@ -547,13 +565,17 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
     )
     disc_note = ""
     dp = data.get("discriminative_power") or {}
-    strong_signals = [
+    exploratory_signals = [
         f"{k} (Cliff's d={v['cliffs_delta']:+.2f})"
         for k, v in dp.items()
-        if isinstance(v, dict) and abs(float(v.get("cliffs_delta") or 0.0)) >= 0.25
+        if isinstance(v, dict) and abs(float(v.get("cliffs_delta") or 0.0)) >= 0.147
     ][:5]
-    if strong_signals:
-        disc_note = f"\nEmpirically discriminative signals vs ordinary control papers: {', '.join(strong_signals)}."
+    if exploratory_signals:
+        disc_note = (
+            "\nExploratory small-effect differences vs ordinary arXiv controls (descriptive only, not Bonferroni-significant): "
+            + ", ".join(exploratory_signals)
+            + "."
+        )
 
     return (
         f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; descriptive priors ONLY, NEVER mechanical quotas):\n"
@@ -733,18 +755,19 @@ def format_reusable_standard_prompt(paper_type: str = "overall", domain: str = "
 
 
 def render_handbook_en(data: Record) -> str:
-    """Generate the clean international English Scientific Writing Standard handbook."""
+    """Generate the clean international English Scientific Writing Standard handbook (Schema 2.1)."""
     groups = data["groups"]
     g = groups["overall"]
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
+    schema_v = data.get("schema_version", "2.1")
     lines = [
-        f"# The Best Paper — Scientific Writing & Structural Standard (v7.0 · N={g['n']} Verified Classics)",
+        f"# The Best Paper — Scientific Writing & Structural Standard (v7.1 · Schema {schema_v} · N={g['n']} Verified Classics)",
         "",
         f"Distilled from **{g['n']} SHA-256 verified primary-source papers** across five research tracks"
-        + (f" and benchmarked against **{ctrl['n']} ordinary control papers** to separate true classic signals from baseline academic prose." if ctrl.get("n") else "."),
+        + (f" and benchmarked against **{ctrl['n']} cleaned ordinary arXiv control papers** using the **exact same unified measurement engine** (`paperstudio.editorial.pdf_metrics`) so all summary tables and control comparisons agree 100%." if ctrl.get("n") else "."),
         "",
-        "> **Methodological principle**: Quantitative distributions below are *descriptive structural priors*, never rigid acceptance quotas. High-leverage paper elevation comes from the **7 Deep Epistemic Construction Laws**, not lexical gaming.",
+        "> **Methodological principle**: Quantitative distributions below are *descriptive structural priors*, never rigid acceptance quotas or acceptance predictors. High-leverage paper elevation comes from the **7 Deep Epistemic Construction Laws**, not lexical gaming.",
         "",
         "## 1. Seven Deep Epistemic Construction Laws",
         "",
@@ -782,44 +805,64 @@ def render_handbook_en(data: Record) -> str:
             "",
             "## 3. Classics vs. Ordinary Control Group (Discriminative Power)",
             "",
-            f"Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics`) across {g['n']} verified classics and {ctrl.get('n', 0)} ordinary control papers:",
+            f"Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics`) across {g['n']} verified classics and {ctrl.get('n', 0)} cleaned ordinary arXiv control papers (two-sided Mann–Whitney U + Holm–Bonferroni correction + 95% bootstrap CI):",
             "",
-            "| Metric | Classics Median | Control Median | Cliff's Delta | Interpretation |",
-            "|---|---:|---:|---:|---|",
+        ])
+        if ctrl.get("confounders_note_en"):
+            lines.extend([f"> {ctrl['confounders_note_en']}", ""])
+        lines.extend([
+            "| Metric | Classics (Med / Rate) | Controls (Med / Rate) | Cliff's δ (95% CI) | p_raw / p_adj | Interpretation |",
+            "|---|---:|---:|---:|---:|---|",
         ])
         for k, stat in dp.items():
             if not isinstance(stat, dict):
                 continue
+            if stat.get("is_binary_rate") and stat.get("classic_rate_pct") is not None:
+                c_disp = f"{stat['classic_rate_pct']:.1f}% ({stat.get('classic_positive_count', 0)}/{stat.get('classic_n', 0)})"
+                o_disp = f"{stat['control_rate_pct']:.1f}% ({stat.get('control_positive_count', 0)}/{stat.get('control_n', 0)})"
+            else:
+                c_disp = _number(stat.get("classic_median"), "en")
+                o_disp = _number(stat.get("control_median"), "en")
+            ci = stat.get("cliffs_delta_ci95")
+            delta_disp = f"{stat.get('cliffs_delta', 0.0):+.3f}" + (f" [{ci[0]:+.2f}, {ci[1]:+.2f}]" if isinstance(ci, list) and len(ci) == 2 else "")
+            p_raw = stat.get("p_raw")
+            p_adj = stat.get("p_adjusted")
+            p_disp = f"{p_raw:.4f} / {p_adj:.4f}" if p_raw is not None and p_adj is not None else "—"
             lines.append(
-                f"| `{k}` | {_number(stat.get('classic_median'), 'en')} | {_number(stat.get('control_median'), 'en')} | "
-                f"{stat.get('cliffs_delta', 0.0):+.2f} | {stat.get('interpretation_en', '')} |"
+                f"| `{k}` | {c_disp} | {o_disp} | {delta_disp} | {p_disp} | {stat.get('interpretation_en', '')} |"
             )
+
+    fstrata = data.get("format_strata") or {}
+    nat_stratum = fstrata.get("nature_science_journal") or {}
+    if nat_stratum.get("note_en"):
+        lines.extend(["", f"> **Format stratum note**: {nat_stratum['note_en']}"])
 
     lines.extend([
         "",
         "## 4. Reproducibility & Provenance",
         "",
-        f"- Measured at: `{prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
+        f"- Schema version: `{schema_v}` · Measured at: `{prov.get('rebuilt_v71_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
         "- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py`",
-        "- Rebuild cleanly from any checkout: `python scripts/measure_best_paper_laws.py`",
+        "- Rebuild cleanly from any checkout: `python scripts/build_empirical_standard_v7.py`",
         "",
     ])
     return "\n".join(lines)
 
 
 def render_handbook(data: Record) -> str:
-    """Generate the clean Chinese edition from the same snapshot (zero internal dev jargon!)."""
+    """Generate the clean Chinese edition from the exact same Schema 2.1 snapshot."""
     groups = data["groups"]
     g = groups["overall"]
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
+    schema_v = data.get("schema_version", "2.1")
     lines = [
-        f"# The Best Paper · 顶级科研论文写作与结构标准手册（v7.0 · N={g['n']} 精选经典）",
+        f"# The Best Paper · 顶级科研论文写作与结构标准手册（v7.1 · Schema {schema_v} · N={g['n']} 精选经典）",
         "",
         f"本手册基于 **{g['n']} 篇经 SHA-256 与原文核验的跨领域经典/顶会佳作**"
-        + (f"，并与 **{ctrl['n']} 篇同领域普通公开论文对照组** 使用同一套统一解析器交叉对比，筛除普通学术英语本底噪声，仅保留真正具备区分力的结构先验。" if ctrl.get("n") else "提炼而成。"),
+        + (f"，并与 **{ctrl['n']} 篇清洗后的同领域普通公开论文对照组** 使用完全同一套统一解析器（`paperstudio.editorial.pdf_metrics`）单引擎重算，确保所有主表、分层表与对照检验 100% 口径一致。" if ctrl.get("n") else "提炼而成。"),
         "",
-        "> **方法论底线**：所有统计区间仅为*结构先验与复读线索*，绝非硬性达标线或机械配额。真正把论文“拉高一个维度”的核心是下面七条深层认识论构建法则，而非堆砌问号或转折词。",
+        "> **方法论底线**：所有统计区间仅为*结构先验与复读线索*，绝非硬性达标线、因果律或录用预测器。真正把论文“拉高一个维度”的核心是下面七条深层认识论构建法则，而非堆砌问号或转折词。",
         "",
         "## 一、七条深层认识论构建法则（Scientific Craft Codex）",
         "",
@@ -861,16 +904,35 @@ def render_handbook(data: Record) -> str:
             "",
             "## 三、经典 vs. 普通论文对照组区分力检验",
             "",
-            "| 指标 | 经典中位数 | 对照组中位数 | Cliff's Delta | 结论 |",
-            "|---|---:|---:|---:|---|",
+        ])
+        if ctrl.get("confounders_note_zh"):
+            lines.extend([f"> {ctrl['confounders_note_zh']}", ""])
+        lines.extend([
+            "| 指标 | 经典（中位/占比） | 对照组（中位/占比） | Cliff's δ (95% CI) | p_raw / p_adj | 结论 |",
+            "|---|---:|---:|---:|---:|---|",
         ])
         for k, stat in dp.items():
             if not isinstance(stat, dict):
                 continue
+            if stat.get("is_binary_rate") and stat.get("classic_rate_pct") is not None:
+                c_disp = f"{stat['classic_rate_pct']:.1f}% ({stat.get('classic_positive_count', 0)}/{stat.get('classic_n', 0)})"
+                o_disp = f"{stat['control_rate_pct']:.1f}% ({stat.get('control_positive_count', 0)}/{stat.get('control_n', 0)})"
+            else:
+                c_disp = _number(stat.get("classic_median"), "zh")
+                o_disp = _number(stat.get("control_median"), "zh")
+            ci = stat.get("cliffs_delta_ci95")
+            delta_disp = f"{stat.get('cliffs_delta', 0.0):+.3f}" + (f" [{ci[0]:+.2f}, {ci[1]:+.2f}]" if isinstance(ci, list) and len(ci) == 2 else "")
+            p_raw = stat.get("p_raw")
+            p_adj = stat.get("p_adjusted")
+            p_disp = f"{p_raw:.4f} / {p_adj:.4f}" if p_raw is not None and p_adj is not None else "—"
             lines.append(
-                f"| `{k}` | {_number(stat.get('classic_median'), 'zh')} | {_number(stat.get('control_median'), 'zh')} | "
-                f"{stat.get('cliffs_delta', 0.0):+.2f} | {stat.get('interpretation_zh', stat.get('interpretation_en', ''))} |"
+                f"| `{k}` | {c_disp} | {o_disp} | {delta_disp} | {p_disp} | {stat.get('interpretation_zh', stat.get('interpretation_en', ''))} |"
             )
+
+    fstrata = data.get("format_strata") or {}
+    nat_stratum = fstrata.get("nature_science_journal") or {}
+    if nat_stratum.get("note_zh"):
+        lines.extend(["", f"> **体裁分层说明**：{nat_stratum['note_zh']}"])
 
     lines.extend([
         "",

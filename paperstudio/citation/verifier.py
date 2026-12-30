@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from contextlib import nullcontext
 from datetime import date
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Literal
 from urllib.parse import quote
 
@@ -35,8 +41,10 @@ class CitationEntryAudit(BaseModel):
     cited_in_body: bool = False
     cite_count: int = 0
     local_issues: list[str] = Field(default_factory=list)
+    reason_codes: list[str] = Field(default_factory=list)
     verification_status: Literal[
         "VERIFIED", "METADATA_MISMATCH", "SUSPECT_HALLUCINATION",
+        "NO_CONFIDENT_MATCH", "AMBIGUOUS_MATCH",
         "UNVERIFIED_OFFLINE", "LOOKUP_ERROR", "UNDEFINED_KEY",
     ] = "UNVERIFIED_OFFLINE"
     matched_source: str = ""
@@ -51,6 +59,8 @@ class CitationEntryAudit(BaseModel):
 
 class CitationAuditReport(BaseModel):
     mode: Literal["offline", "online"] = "offline"
+    manuscript_sha256: str = ""
+    bib_sha256: str = ""
     total_bib_entries: int = 0
     total_cited_keys: int = 0
     undefined_keys: list[str] = Field(default_factory=list)
@@ -59,21 +69,28 @@ class CitationAuditReport(BaseModel):
     verified_count: int = 0
     mismatch_count: int = 0
     suspect_hallucination_count: int = 0
+    no_confident_match_count: int = 0
+    ambiguous_match_count: int = 0
     unverified_count: int = 0
     entries: list[CitationEntryAudit] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
 
-_HEADER = re.compile(r"@(\w+)\s*([{(])")
+_HEADER = re.compile(r"\\.|%[^\r\n]*|@(\w+)\s*([{(])")
 _FIELD = re.compile(r"([\w:-]+)\s*=\s*")
-_ARXIV = re.compile(r"(\d{4}\.\d{4,5}(?:v\d+)?|[a-z.-]+/\d{7}(?:v\d+)?)", re.I)
+_BARE = re.compile(r"[^,\s#]+")
+_MONTHS = {month[:3].lower(): month for month in (
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December",
+)}
 
 
-def _balanced(text: str, pos: int) -> tuple[str, int]:
-    """Consume one delimited value. Quotes inside braces are literal."""
+def _balanced(text: str, pos: int, *, entry: bool = True) -> tuple[str, int]:
+    """Read one entry or value, ignoring comments only between entry fields."""
     closing = {"{": "}", "(": ")", '"': '"'}[text[pos]]
-    start = pos + 1
-    pos = start
+    entry = entry and closing != '"'
+    start = pos = pos + 1
+    chunks = []
     depth = 0
     quoted = False
     while pos < len(text):
@@ -81,11 +98,18 @@ def _balanced(text: str, pos: int) -> tuple[str, int]:
         if char == "\\":
             pos += 2
             continue
-        if closing == ")" and not depth and char == '"':
-            quoted = not quoted
         if not depth and not quoted and char == closing:
-            return text[start:pos], pos + 1
-        if char == "{":
+            chunks.append(text[start:pos])
+            return "".join(chunks), pos + 1
+        if entry and not depth and char == '"':
+            quoted = not quoted
+        elif entry and not depth and not quoted and char == "%":
+            chunks.append(text[start:pos])
+            pos = text.find("\n", pos)
+            if pos < 0:
+                break
+            start = pos
+        elif char == "{":
             depth += 1
         elif char == "}" and depth:
             depth -= 1
@@ -93,12 +117,11 @@ def _balanced(text: str, pos: int) -> tuple[str, int]:
     raise ValueError("unclosed BibTeX value")
 
 
-def _parse_bib(text: str, path: str, warnings: list[str]):
+def _bib_parts(text: str, path: str, warnings: list[str]):
     pos = 0
-    macros = {}
     while header := _HEADER.search(text, pos):
         pos = header.end()
-        if re.search(r"(?<!\\)%", text[text.rfind("\n", 0, header.start()) + 1:header.start()]):
+        if header[1] is None:  # An escaped character or an outside comment.
             continue
         kind = header[1].lower()
         try:
@@ -116,9 +139,6 @@ def _parse_bib(text: str, path: str, warnings: list[str]):
                 if rest[i] in " \t\r\n,":
                     i += 1
                     continue
-                if rest[i] == "%":
-                    i = rest.find("\n", i) + 1 or len(rest)
-                    continue
                 field = _FIELD.match(rest, i)
                 if not field:
                     raise ValueError("invalid BibTeX field")
@@ -126,14 +146,14 @@ def _parse_bib(text: str, path: str, warnings: list[str]):
                 parts = []
                 while True:
                     if i < len(rest) and rest[i] in '{"':
-                        value, i = _balanced(rest, i)
+                        value, i = _balanced(rest, i, entry=False)
+                        parts.append((value, False))
                     else:
-                        bare = re.match(r"[^,\s#]+", rest[i:])
+                        bare = _BARE.match(rest, i)
                         if not bare:
                             raise ValueError("missing BibTeX value")
-                        value = macros.get(bare[0].lower(), bare[0])
-                        i += bare.end()
-                    parts.append(value)
+                        parts.append((bare[0], True))
+                        i = bare.end()
                     while i < len(rest) and rest[i].isspace():
                         i += 1
                     if i >= len(rest) or rest[i] != "#":
@@ -141,47 +161,154 @@ def _parse_bib(text: str, path: str, warnings: list[str]):
                     i += 1
                     while i < len(rest) and rest[i].isspace():
                         i += 1
-                fields[field[1].lower()] = "".join(parts).strip()
-            if kind == "string":
-                macros.update(fields)
-            else:
-                yield kind, key.strip(), fields
+                fields[field[1].lower()] = parts
+            yield kind, key.strip(), fields
         except ValueError as exc:
             warnings.append(f"{path} @{header.start()} — {exc}")
 
 
-def _normalize(value: str) -> str:
+def _parse_sources(sources, warnings: list[str]):
+    # File enumeration order need not put the @string library first. Keep
+    # quoted fragments distinct from macro references until all files are read.
+    macros = {}
+    entries = []
+    for path, text in sources:
+        for kind, key, fields in _bib_parts(text, path, warnings):
+            if kind == "string":
+                for name, parts in fields.items():
+                    macros.setdefault(name, parts)
+            entries.append((kind, key, fields))
+
+    resolved = {k: v for k, v in _MONTHS.items() if k not in macros}
+
+    def expand(parts, stack=()):
+        result = []
+        size = 0
+        for token, bare in parts:
+            if bare:
+                name = token.lower()
+                if name in macros and name not in resolved:
+                    if name in stack or len(stack) >= 32:
+                        raise ValueError(f"cyclic or excessively nested @string {name}")
+                    resolved[name] = expand(macros[name], (*stack, name))
+                token = resolved.get(name, token)
+            size += len(token)
+            if size > 1_000_000:
+                raise ValueError("BibTeX field expansion is too large")
+            result.append(token)
+        return "".join(result)
+
+    for kind, key, fields in entries:
+        values = {}
+        for field, parts in fields.items():
+            try:
+                if kind == "string":
+                    # A later redefinition affects only subsequent entries.
+                    resolved[field] = expand(parts)
+                else:
+                    values[field] = expand(parts).strip()
+            except ValueError as exc:
+                warnings.append(f"{'@string' if kind == 'string' else key}.{field} — {exc}")
+        if kind != "string":
+            yield kind, key, values
+
+
+def _parse_bib(text: str, path: str, warnings: list[str]):
+    """Shared single-source parser for the ingest key inventory."""
+    yield from _parse_sources([(path, text)], warnings)
+
+
+_TEX_LETTERS = {"o": "o", "l": "l", "i": "i", "j": "j", "ss": "ss",
+                "ae": "ae", "oe": "oe", "aa": "a"}
+_LETTERS = str.maketrans({"ø": "o", "ł": "l", "ı": "i", "æ": "ae", "œ": "oe"})
+_NAME_SEPARATOR = re.compile(r"\\.|[{}]|\s+and\s+|,", re.I)
+_PARTICLES = {"al", "bin", "da", "de", "del", "della", "den", "der", "di", "dos",
+              "du", "el", "la", "le", "van", "von", "zu", "zur"}
+_SUFFIX = re.compile(r"(?:,|\s)\s*(?:jr|sr|ii|iii|iv)\.?\s*$", re.I)
+
+
+def _clean(value: str) -> str:
     value = re.sub(r"""\\(?:["'^~=.\x60]|[uvHckr]\b)\s*""", "", value)
+    value = re.sub(r"\\(ss|ae|oe|aa|[olij])\b\s*", lambda m: _TEX_LETTERS[m[1].lower()], value, flags=re.I)
     value = re.sub(r"\\(?:text\w+|emph|mathrm)\b", "", value)
-    value = unicodedata.normalize("NFKD", value.casefold())
-    value = "".join(c for c in value if not unicodedata.combining(c) and c not in "{}")
+    return " ".join(value.replace("{", "").replace("}", "").split())
+
+
+def _normalize(value: str) -> str:
+    value = unicodedata.normalize("NFKD", _clean(value).casefold().translate(_LETTERS))
+    value = "".join(c for c in value if not unicodedata.combining(c))
+    value = re.sub(r"\bnon[-‐‑–]\s*(?=\w)", "non", value)
     return " ".join(re.findall(r"[^\W_]+", value))
 
 
+def _split_names(value: str, *, commas: bool = False):
+    depth = start = 0
+    for token in _NAME_SEPARATOR.finditer(value):
+        char = token[0]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(0, depth - 1)
+        elif not depth and not char.startswith("\\") and (char == ",") == commas:
+            yield value[start:token.start()].strip()
+            start = token.end()
+    yield value[start:].strip()
+
+
 def _authors(value: str) -> list[tuple[str, str]]:
-    """Keep author order and multiplicity across BibTeX and registry name styles."""
+    """Return ordered (family, given) pairs, preserving corporate names."""
     names = []
-    for author in re.split(r"\s+and\s+", value.strip(), flags=re.I):
-        parts = author.split(",")
-        words = _normalize(parts[0]).split()
-        if not words:
-            continue
-        given = _normalize(parts[-1]).split() if len(parts) > 1 else words[:-1]
-        names.append((words[-1], given[0] if given else ""))
+    for author in _split_names(value.strip()):
+        parts = list(_split_names(_SUFFIX.sub("", author), commas=True))
+        if len(parts) > 1:
+            last, first = parts[0], parts[-1]
+        elif author.startswith("{") and author.endswith("}"):
+            last, first = author, ""
+        else:
+            words = _clean(parts[0]).split()
+            if not words:
+                continue
+            i = len(words) - 1
+            while i > 1 and words[i - 1].lower() in _PARTICLES:
+                i -= 1
+            last, first = " ".join(words[i:]), " ".join(words[:i])
+        if family := _normalize(last):
+            names.append((family, _normalize(first)))
     return names
 
 
-def _authors_match(left: str, right: str) -> bool:
-    a, b = _authors(left), _authors(right)
-    if not a or len(a) != len(b):
-        return False
-    for (last, first), (other_last, other_first) in zip(a, b):
-        if last != other_last:
+def _same_name(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    last, first = a
+    other_last, other_first = b
+    # A registry display name has no comma to delimit a compound family name.
+    if len(last) < len(other_last):
+        last, first, other_last, other_first = other_last, other_first, last, first
+    if last != other_last:
+        full = f"{other_first} {other_last}".strip()
+        if full == last and not first:
+            return True
+        if not full.endswith(" " + last):
             return False
-        if first and other_first and first != other_first:
-            if min(len(first), len(other_first)) > 1 or first[0] != other_first[0]:
-                return False
+        other_first = full[:-len(last)].strip()
+    for x, y in zip(first.split(), other_first.split()):
+        if x != y and (min(len(x), len(y)) > 1 or x[0] != y[0]):
+            return False
     return True
+
+
+def _authors_match(left: str, right: str) -> bool:
+    if left.strip().startswith("{") or right.strip().startswith("{"):
+        if _normalize(left) == _normalize(right) and _normalize(left):
+            return True
+    a, b = _authors(left), _authors(right)
+    # BibTeX's terminal "and others" elides a nonempty suffix only.
+    if a and a[-1] == ("others", "") and len(a) <= len(b):
+        a = a[:-1]
+        b = b[:len(a)]
+    elif b and b[-1] == ("others", "") and len(b) <= len(a):
+        b = b[:-1]
+        a = a[:len(b)]
+    return bool(a) and len(a) == len(b) and all(_same_name(x, y) for x, y in zip(a, b))
 
 
 _VENUE_FIELDS = {
@@ -192,20 +319,50 @@ _VENUE_FIELDS = {
     "unpublished": ("howpublished", "eprint", "archiveprefix", "note"),
 }
 
+# arXiv changed from archive/YYMMNNN to YYMM.NNNN in April 2007
+# and added the fifth sequence digit in January 2015.
+_MONTH = r"(?:0[1-9]|1[0-2])"
+_ARXIV_ID = (
+    rf"(?:"
+    rf"(?:07(?:0[4-9]|1[0-2])|(?:0[89]|1[0-4]){_MONTH})\.(?!0000)[0-9]{{4}}"
+    rf"|(?:1[5-9]|[2-9][0-9]){_MONTH}\.(?!00000)[0-9]{{5}}"
+    rf"|[a-z][a-z-]*(?:\.[a-z]{{2}})?/"
+    rf"(?:91(?:0[7-9]|1[0-2])|(?:9[2-9]|0[0-6]){_MONTH}|070[1-3])(?!000)[0-9]{{3}}"
+    rf")(?:v[1-9][0-9]*)?"
+)
+_ARXIV = re.compile(
+    r"(?<![\w.-])(?:(?:https?://)?(?:(?:www|export)\.)?arxiv\.org/(?:abs|pdf|html)/"
+    r"|arxiv(?:\s+preprint)?(?:\s*[:.]\s*|\s+))"
+    rf"({_ARXIV_ID})(?:\.pdf)?(?![\w/-]|\.[a-z0-9])", re.I,
+)
+
+
+def _arxiv_id(fields: dict[str, str]) -> str:
+    prefix = fields.get("archiveprefix") or fields.get("eprinttype", "")
+    if _normalize(prefix) in {"", "arxiv"}:
+        eprint = _clean(fields.get("eprint", ""))
+        if re.fullmatch(_ARXIV_ID, eprint, re.I):
+            return eprint
+        if match := _ARXIV.search(eprint):
+            return match[1]
+    for field in ("url", "note", "journal", "booktitle", "howpublished"):
+        if match := _ARXIV.search(fields.get(field, "").replace("{", "").replace("}", "")):
+            return match[1]
+    return ""
+
 
 def _entry(kind, key, fields, count):
     doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", fields.get("doi", ""), flags=re.I)
     if not doi and (url := re.match(r"https?://(?:dx\.)?doi\.org/(.+)", fields.get("url", ""), re.I)):
         doi = url[1]
-    arxiv = _ARXIV.search(fields.get("eprint", ""))
-    if not arxiv:
-        arxiv = re.search(r"arxiv(?:\.org/(?:abs|pdf)/|\s*:\s*)" + _ARXIV.pattern,
-                          fields.get("url", "") + " " + fields.get("note", ""), re.I)
+    arxiv = _arxiv_id(fields)
     venues = ("booktitle", "journal", "publisher", *_VENUE_FIELDS.get(kind, ()))
+    venue = next((fields[name] for name in venues if fields.get(name)), "")
+    if not venue and arxiv and kind == "misc":
+        venue = "arXiv"
     entry = CitationEntryAudit(
         key=key, entry_type=kind, raw_title=fields.get("title", ""), raw_authors=fields.get("author", ""),
-        raw_venue=next((fields[name] for name in venues if fields.get(name)), ""),
-        raw_year=fields.get("year", ""), raw_doi=doi, raw_arxiv=arxiv[1] if arxiv else "",
+        raw_venue=venue, raw_year=fields.get("year", ""), raw_doi=doi, raw_arxiv=arxiv,
         cite_count=count, cited_in_body=bool(count),
     )
     issues = entry.local_issues
@@ -283,7 +440,7 @@ def _read_text(root: Path, file: SourceFile, report: CitationAuditReport) -> str
                 return data.decode(file.encoding or "utf-8")
         except (OSError, UnicodeError, LookupError, RuntimeError):
             continue
-    report.warnings.append(f"{file.path} 无法读取、解码或 SHA-256 核验失败，缺失引用需人工复查。")
+    report.warnings.append(f"Cannot read, decode or verify the SHA-256 of {file.path}. Check missing citations.")
     return None
 
 
@@ -319,16 +476,13 @@ def _local_audit(state: ProjectState, report: CitationAuditReport):
             else:
                 counts.update(keys)
     defined = set()
-    for file in state.files:
-        if not file.path.lower().endswith(".bib"):
-            continue
-        text = _read_text(root, file, report)
-        if text is None:
-            continue
-        for kind, key, fields in _parse_bib(text, file.path, report.warnings):
-            entry = _entry(kind, key, fields, counts[key])
-            report.entries.append(entry)
-            defined.add(key)
+    sources = (
+        (file.path, text) for file in state.files if file.path.lower().endswith(".bib")
+        if (text := _read_text(root, file, report)) is not None
+    )
+    for kind, key, fields in _parse_sources(sources, report.warnings):
+        report.entries.append(_entry(kind, key, fields, counts[key]))
+        defined.add(key)
     _duplicates(report)
     # Inline bibliographies are free-form text. A key is known, but structured
     # metadata cannot be inferred safely or sent to an online registry.
@@ -345,8 +499,10 @@ def _local_audit(state: ProjectState, report: CitationAuditReport):
     for key in report.undefined_keys:
         report.entries.append(CitationEntryAudit(
             key=key, cited_in_body=True, cite_count=counts[key], local_issues=["undefined_in_bib"],
-            verification_status="UNDEFINED_KEY", explanation="已读入的 BibTeX 条目中没有此引用键。",
+            verification_status="UNDEFINED_KEY", explanation="No entry was found for this citation key.",
         ))
+    for entry in report.entries:
+        entry.reason_codes.extend(entry.local_issues)
 
 
 class _Record(BaseModel):
@@ -369,6 +525,14 @@ def _crossref(item: dict) -> _Record:
                    url=item.get("URL") or ("https://doi.org/" + item["DOI"] if item.get("DOI") else ""))
 
 
+def _openalex(item: dict) -> _Record:
+    return _Record(
+        source="openalex", title=item.get("title") or item["display_name"],
+        authors=" and ".join(a["author"]["display_name"] for a in item.get("authorships", [])),
+        year=str(item.get("publication_year") or ""), url=item.get("doi") or item.get("id") or "",
+    )
+
+
 def _atom(xml: str) -> list[_Record]:
     if "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
         raise ValueError("unexpected DTD")
@@ -376,35 +540,30 @@ def _atom(xml: str) -> list[_Record]:
     if feed.tag.split("}")[-1] != "feed":
         raise ValueError("invalid Atom")
     records = []
-    for item in feed.findall("{*}entry"):
+    items = feed.findall("{*}entry")
+    for item in items:
         title = " ".join(item.findtext("{*}title", "").split())
-        if title.lower() == "error":
-            raise ValueError("arXiv error")
+        if not _normalize(title) or title.lower() == "error":
+            continue
         records.append(_Record(
             source="arxiv", title=title, year=item.findtext("{*}published", "")[:4],
             authors=" and ".join(a.text or "" for a in item.findall("{*}author/{*}name")),
             url=item.findtext("{*}id", ""),
         ))
+    if items and not records:
+        raise ValueError("no usable arXiv entries")
     return records
-
-
-_NEGATION = {"no", "not", "non", "never", "without", "cannot", "neither", "nor"}
 
 
 def _title_score(left: str, right: str) -> tuple[bool, float]:
     a, b = (_normalize(t).split() for t in (left, right))
     if not a or not b:
         return False, 0.0
-    score = SequenceMatcher(None, a, b, autojunk=False).ratio()
-    # A high similarity can conceal a negation or a reversal of the subject
-    # and object in one clause of a long title.
-    left_words, right_words = set(a), set(b)
-    shared = left_words & right_words
-    ordered = [w for w in a if w in shared] == [w for w in b if w in shared]
-    same_polarity = [w for w in a if w in _NEGATION] == [w for w in b if w in _NEGATION]
-    prefix_flip = (any("non" + w in right_words for w in left_words - shared)
-                   or any("non" + w in left_words for w in right_words - shared))
-    return score >= .78 and ordered and same_polarity and not prefix_flip, score
+    # Similarity ranks candidates for inspection. Even a single substituted
+    # word in an otherwise identical long title can change the claimed result.
+    if a == b:
+        return True, 1.0
+    return False, SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
 def _year_gap(year: str, other: str) -> int | None:
@@ -413,123 +572,273 @@ def _year_gap(year: str, other: str) -> int | None:
     return None
 
 
+_CROSSREF = "https://api.crossref.org/works"
+_OPENALEX = "https://api.openalex.org/works"
+_ARXIV_API = "https://export.arxiv.org/api/query"
+_ARXIV_LOCK = Lock()
+_ARXIV_INTERVAL = 3.0
+_arxiv_next = 0.0
+_LOOKUP_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError, LookupError,
+                  AttributeError, TypeError, ET.ParseError, OverflowError)
+
+
+def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    value = response.headers.get("Retry-After", "").strip()
+    if value.isascii() and value.isdigit():
+        return float(value)
+    if value:
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return 0.5 * (2 ** attempt)
+
+
+def _get(client: httpx.Client, timeout: float, url: str, **params) -> httpx.Response:
+    global _arxiv_next
+    for attempt in range(3):
+        # Serialize arXiv requests across simultaneous audits, including retries.
+        with _ARXIV_LOCK if url == _ARXIV_API else nullcontext():
+            if url == _ARXIV_API:
+                wait = _arxiv_next - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                _arxiv_next = time.monotonic() + _ARXIV_INTERVAL
+            response = client.get(url, params=params, timeout=timeout, headers={
+                "User-Agent": "PaperStudio/7.1 (scientific-citation-audit)",
+            })
+        if response.status_code not in (429, 503) or attempt == 2:
+            break
+        delay = _retry_delay(response, attempt)
+        if delay > 10:  # Defer to another provider instead of retrying too early.
+            break
+        time.sleep(delay)
+    response.raise_for_status()
+    return response
+
+
+def _records(items, parse) -> list[_Record]:
+    if not isinstance(items, list):
+        raise ValueError("invalid registry result list")
+    records = []
+    for item in items:
+        try:
+            record = parse(item)
+            if _normalize(record.title):
+                records.append(record)
+        except _LOOKUP_ERRORS:
+            continue
+    if items and not records:
+        raise ValueError("no usable registry records")
+    return records
+
+
+def _rank(entry: CitationEntryAudit, record: _Record):
+    exact, similarity = _title_score(entry.raw_title, record.title)
+    author = _authors_match(entry.raw_authors, record.authors)
+    gap = _year_gap(entry.raw_year, record.year)
+    year = gap in (0, 1)
+    return exact and author and year, similarity, exact, author, year, gap == 0
+
+
+def _describe_match(entry: CitationEntryAudit, best: _Record, *, by_id: bool):
+    verified, similarity, title, author, year, same_year = _rank(entry, best)
+    entry.matched_source, entry.matched_title = best.source, best.title
+    entry.matched_authors, entry.matched_year = best.authors, best.year
+    entry.matched_url, entry.title_similarity = best.url, similarity
+    label = {"crossref": "Crossref", "openalex": "OpenAlex", "arxiv": "arXiv"}[best.source]
+    for field, original, result, matches in (
+        ("title", entry.raw_title, best.title, title),
+        ("authors", entry.raw_authors, best.authors, author),
+        ("year", entry.raw_year, best.year, year),
+    ):
+        if not matches:
+            entry.reason_codes.append(field + "_mismatch")
+            entry.mismatches.append(
+                f"Check the {field}. BibTeX lists {original or '[missing]'}. "
+                f"{label} lists {result or '[missing]'}."
+            )
+    if verified and not entry.mismatches:
+        entry.verification_status = "VERIFIED"
+        entry.reason_codes.append("metadata_match")
+        entry.explanation = f"The title and authors match the {label} record."
+    else:
+        # A search miss is never evidence of fabrication. Reserve this warning
+        # for a resolved identifier that points to an unrelated work and team.
+        left = {n for n, _ in _authors(entry.raw_authors)} - {"others"}
+        right = {n for n, _ in _authors(best.authors)} - {"others"}
+        if (by_id and similarity < .35 and _normalize(entry.raw_title)
+                and not author and left and right and left.isdisjoint(right)):
+            entry.verification_status = "SUSPECT_HALLUCINATION"
+            entry.reason_codes.append("identifier_contradiction")
+            entry.explanation = "The identifier resolves to a different work. Check the original source. "
+        else:
+            entry.verification_status = "METADATA_MISMATCH"
+            entry.explanation = "Check the candidate record. "
+        entry.explanation += " ".join(entry.mismatches)
+    if year and not same_year:
+        entry.reason_codes.append("year_offset_one")
+        entry.explanation += (f" The dates differ by 1 year ({entry.raw_year} and {best.year}). "
+                              "This can reflect preprint and publication dates.")
+
+
 def _lookup(entry: CitationEntryAudit, client: httpx.Client, timeout: float):
     def get(url, **params):
-        response = client.get(url, params=params, timeout=timeout,
-                              headers={"User-Agent": "PaperStudio/4.0 (scientific-citation-audit)"})
-        response.raise_for_status()
-        return response
+        return _get(client, timeout, url, **params)
 
-    def rank(record: _Record):
-        if not _normalize(record.title):
-            raise ValueError("missing registry title")
-        title, similarity = _title_score(entry.raw_title, record.title)
-        author = _authors_match(entry.raw_authors, record.authors)
-        year = _year_gap(entry.raw_year, record.year) in (0, 1)
-        return title and author and year, similarity, title, author, year
+    failed = []
 
-    crossref = "https://api.crossref.org/works"
-
-    def title_search():
-        items = get("https://api.openalex.org/works", search=entry.raw_title, **{"per-page": 3}).json()["results"]
-        if not isinstance(items, list):
-            raise ValueError("invalid OpenAlex response")
-        records = [_Record(
-            source="openalex", title=i.get("title") or i["display_name"],
-            authors=" and ".join(a["author"]["display_name"] for a in i.get("authorships", [])),
-            year=str(i.get("publication_year") or ""), url=i.get("doi") or i.get("id") or "",
-        ) for i in items]
-        if not any(rank(r)[0] for r in records):
-            names = _authors(entry.raw_authors)
-            query = (entry.raw_title + " " + (names[0][0] if names else "")).strip()
-            items = get(crossref, **{"query.bibliographic": query, "rows": 3}).json()["message"]["items"]
-            if not isinstance(items, list):
-                raise ValueError("invalid CrossRef response")
-            records.extend(_crossref(item) for item in items)
-        return records
+    def attempt(source, request, *, identifier=False):
+        try:
+            results = request()
+        except _LOOKUP_ERRORS as exc:
+            if not (identifier and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404):
+                entry.reason_codes.append(source + "_lookup_error")
+                failed.append(source)
+                return []
+            results = []
+        if identifier and not results:
+            if source == "doi":
+                entry.mismatches.append(f"Crossref did not return DOI {entry.raw_doi} (404).")
+            else:
+                entry.mismatches.append(f"arXiv did not return identifier {entry.raw_arxiv}.")
+            entry.reason_codes.append(source + "_not_found")
+        return results
 
     if entry.raw_doi:
-        try:
-            response = get(crossref + "/" + quote(entry.raw_doi, safe="/"))
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise
-            entry.mismatches.append(f"CrossRef 未收录 DOI {entry.raw_doi}（404）")
-            if not _normalize(entry.raw_title):
-                entry.verification_status = "LOOKUP_ERROR"
-                entry.explanation = entry.mismatches[0] + "，无标题可供进一步检索。"
-                return
-            records = title_search()
-        else:
-            records = [_crossref(response.json()["message"])]
-    elif entry.raw_arxiv:
-        records = _atom(get("https://export.arxiv.org/api/query", id_list=entry.raw_arxiv).text)
-    elif _normalize(entry.raw_title):
-        records = title_search()
-    else:
-        entry.explanation = "缺少可检索的标题和标识符。"
+        url = _CROSSREF + "/" + quote(entry.raw_doi, safe="/")
+        records = attempt("doi", lambda: _records([get(url).json()["message"]], _crossref), identifier=True)
+        if records:
+            _describe_match(entry, records[0], by_id=True)
+            return
+    if entry.raw_arxiv:
+        records = attempt("arxiv_id", lambda: _atom(get(_ARXIV_API, id_list=entry.raw_arxiv).text),
+                          identifier=True)
+        if records:
+            _describe_match(entry, records[0], by_id=True)
+            return
+
+    clean = _clean(entry.raw_title)
+    if not _normalize(clean):
+        entry.verification_status = "LOOKUP_ERROR" if failed else "NO_CONFIDENT_MATCH"
+        entry.reason_codes.append("missing_search_title")
+        entry.explanation = "No usable identifier or title is available for verification."
         return
 
-    if records:
-        best = max(records, key=rank)
-        verified, similarity, title, author, year = rank(best)
-        entry.matched_source, entry.matched_title = best.source, best.title
-        entry.matched_authors, entry.matched_year = best.authors, best.year
-        entry.matched_url, entry.title_similarity = best.url, similarity
-        label = {"crossref": "CrossRef", "openalex": "OpenAlex", "arxiv": "arXiv"}[best.source]
-        for field, original, result, matches in (
-            ("标题", entry.raw_title, best.title, title),
-            ("作者", entry.raw_authors, best.authors, author),
-            ("年份", entry.raw_year, best.year, year),
+    def title_search():
+        names = _authors(entry.raw_authors)
+        params = {"query.title": clean, "rows": 10}
+        if names:
+            params["query.author"] = names[0][0]
+        for source, request in (
+            ("openalex", lambda: _records(
+                get(_OPENALEX, filter="title.search:" + clean, **{"per-page": 10}).json()["results"], _openalex,
+            )),
+            ("crossref", lambda: _records(get(_CROSSREF, **params).json()["message"]["items"], _crossref)),
+            ("arxiv", lambda: _atom(get(
+                _ARXIV_API, search_query='ti:"' + clean.replace('"', " ") + '"', max_results=10,
+            ).text)),
         ):
-            if not matches:
-                entry.mismatches.append(f"{field}不一致，BibTeX 为 {original or '缺失'}，{label} 记录为 {result or '缺失'}")
-        if verified and not entry.mismatches:
-            entry.verification_status = "VERIFIED"
-            entry.explanation = f"{label} 标题与作者列表匹配。"
-        elif similarity >= .55 or not _normalize(entry.raw_title):
-            entry.verification_status = "METADATA_MISMATCH"
-            entry.explanation = "请核对候选记录。" + "。".join(entry.mismatches)
-        if year and entry.raw_year != best.year:
-            entry.explanation += f"年份相差 1 年（{entry.raw_year} 与 {best.year}），可能源于预印本与正式发表时间差。"
-        if entry.verification_status != "UNVERIFIED_OFFLINE":
+            candidates = [(_rank(entry, r), r) for r in attempt(source, request)]
+            yield from candidates
+            if any(rank[0] for rank, _ in candidates):
+                break
+
+    ranked = sorted(title_search(), key=lambda pair: pair[0], reverse=True)
+    if ranked:
+        rank, best = ranked[0]
+        _, similarity, exact, author, year, _ = rank
+        if exact or (similarity >= .55 and (author or (similarity >= .8 and year))):
+            # Multiple equally good identities require a human decision. Repeated
+            # hits for the same DOI or the same metadata carry no extra weight.
+            for other_rank, other in ranked[1:]:
+                if other_rank != rank:
+                    break
+                if best.url and best.url.casefold() == other.url.casefold():
+                    continue
+                if (best.source == other.source and best.url and other.url
+                        or _normalize(best.title) != _normalize(other.title)
+                        or _normalize(best.authors) != _normalize(other.authors)
+                        or best.year != other.year):
+                    entry.verification_status = "AMBIGUOUS_MATCH"
+                    entry.reason_codes.append("ambiguous_match")
+                    entry.explanation = "Multiple records fit this citation equally well. Check the identifier."
+                    return
+            _describe_match(entry, best, by_id=False)
             return
-    entry.verification_status = "SUSPECT_HALLUCINATION"
-    entry.explanation = "。".join([*entry.mismatches, "检索成功但未找到标题相近的记录，请人工核实，不能据此断定文献不存在。"])
+    if failed:
+        entry.verification_status = "LOOKUP_ERROR"
+        entry.explanation = "Some registry requests failed and no confident match was found."
+    else:
+        entry.verification_status = "NO_CONFIDENT_MATCH"
+        entry.reason_codes.append("no_confident_match")
+        entry.explanation = "The search found no confident match. Check the original source."
+
+
+def _fingerprints(state: ProjectState) -> tuple[str, str]:
+    # Match the diagnosis-plan manifest without importing editorial.pipeline,
+    # which itself depends on this module.
+    files = sorted((f.path, f.sha256) for f in state.files)
+
+    def digest(manifest):
+        return hashlib.sha256(json.dumps(manifest, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    return digest(files), digest([(p, h) for p, h in files if p.lower().endswith(".bib")])
 
 
 def verify_project_citations(state: ProjectState, *, online: bool = False, max_online: int = 50,
                              timeout: float = 12.0, http_client: httpx.Client | None = None) -> CitationAuditReport:
-    report = CitationAuditReport(mode="online" if online else "offline")
+    manuscript_sha256, bib_sha256 = _fingerprints(state)
+    report = CitationAuditReport(mode="online" if online else "offline", manuscript_sha256=manuscript_sha256,
+                                 bib_sha256=bib_sha256)
     _local_audit(state, report)
     cited = [e for e in report.entries if e.cited_in_body and e.entry_type and e.entry_type != "bibitem"]
+    cited.sort(key=lambda e: -e.cite_count)
     limit = max(0, max_online)
     if online and len(cited) > limit:
         report.warnings.append(f"truncated_at_cap: max_online={limit}, skipped={len(cited) - limit}")
+        for entry in cited[limit:]:
+            entry.reason_codes.append("online_limit")
     if online and cited and limit:
         with (nullcontext(http_client) if http_client is not None else httpx.Client()) as client:
             for entry in cited[:limit]:
                 try:
                     _lookup(entry, client, timeout)
-                except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError, LookupError,
-                        AttributeError, TypeError, ET.ParseError) as exc:
+                except _LOOKUP_ERRORS as exc:
                     entry.verification_status = "LOOKUP_ERROR"
-                    entry.explanation = f"请求失败或权威记录无法解析（{type(exc).__name__}），无法判定真伪。"
+                    entry.reason_codes.append("lookup_error")
+                    entry.explanation = f"Could not retrieve or parse the registry record ({type(exc).__name__})."
     counts = Counter(e.verification_status for e in report.entries)
     report.verified_count = counts["VERIFIED"]
     report.mismatch_count = counts["METADATA_MISMATCH"]
     report.suspect_hallucination_count = counts["SUSPECT_HALLUCINATION"]
-    report.unverified_count = counts["UNVERIFIED_OFFLINE"] + counts["LOOKUP_ERROR"]
+    report.no_confident_match_count = counts["NO_CONFIDENT_MATCH"]
+    report.ambiguous_match_count = counts["AMBIGUOUS_MATCH"]
+    report.unverified_count = (counts["UNVERIFIED_OFFLINE"] + counts["LOOKUP_ERROR"]
+                               + counts["NO_CONFIDENT_MATCH"] + counts["AMBIGUOUS_MATCH"])
     return report
 
 
 def save_citation_audit(project_dir: Path, report: CitationAuditReport) -> Path:
     path = Path(project_dir) / "artifacts" / "citation_audit.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with stream:
+            stream.write(report.model_dump_json(indent=2).encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, path)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
     return path
 
 
-def load_citation_audit(project_dir: Path) -> CitationAuditReport | None:
+def load_citation_audit(project_dir: Path, *, state: ProjectState | None = None) -> CitationAuditReport | None:
     path = Path(project_dir) / "artifacts" / "citation_audit.json"
-    return CitationAuditReport.model_validate_json(path.read_bytes()) if path.is_file() else None
+    if not path.is_file():
+        return None
+    report = CitationAuditReport.model_validate_json(path.read_bytes())
+    if state is not None and _fingerprints(state) != (report.manuscript_sha256, report.bib_sha256):
+        return None
+    return report

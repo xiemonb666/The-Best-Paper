@@ -42,7 +42,8 @@ def test_v7_contract_and_legacy_state():
     assert ISSUE_DIMENSIONS == (
         "curiosity_tension", "clarity_expression", "formula_math", "visual_figure",
         "coherence_flow", "anti_defense", "citation_bib", "scientific_rigor",
-        "keep_strength", "macro_architecture",
+        "keep_strength", "macro_architecture", "formula_clarity", "figure_visual",
+        "memory_anchor", "over_defense", "repetition_bloat", "prose_clarity", "citation_rigor",
     )
     for key in ISSUE_DIMENSIONS:
         assert Proposal(issue_dimension=key).issue_dimension == key
@@ -165,12 +166,12 @@ def test_invalid_sync_is_atomic(tmp_path, name):
     assert not (tmp_path / "project/escape.tex").exists()
 
 
-def test_markdown_sync_preserves_unreferenced_asset_and_rebuilds_anchors(tmp_path):
+def test_markdown_sync_drops_unreferenced_asset_and_rebuilds_anchors(tmp_path):
     (tmp_path / "plot.png").write_bytes(b"\x89PNG")
     svc, pid = _project(tmp_path, "![Before](plot.png)", "paper.md")
     state = svc.sync_external_source(pid, {"paper.md": "# Title\n\n新段落。".encode()})
     assert [n.type for n in state.nodes] == ["heading", "paragraph"]
-    assert {f.path for f in state.files} == {"paper.md", "plot.png"}
+    assert {f.path for f in state.files} == {"paper.md"}
     a = svc.make_anchor(pid, state.nodes[1].id, 0, 3)
     assert a.original_span_sha256 == sha256("新段落".encode()).hexdigest()
     assert svc.undo(pid).nodes[0].type == "figure"
@@ -250,11 +251,14 @@ def test_toy_values_and_empirical_measurements_in_the_same_node(tmp_path):
         return svc.make_anchor(pid, node.id, index, index + len(token))
 
     state = svc.add_proposals(pid, [
-        _replace("toy", span("2"), "3", guard_exempt_intent="illustrative_toy_example", status="accept"),
+        _replace("toy", span("illustration"), "illustration with 3 samples",
+                 guard_exempt_intent="illustrative_toy_example", status="accept"),
+        _replace("mutation", span("2"), "3", guard_exempt_intent="illustrative_toy_example"),
         _replace("word", span("measure"), "observe", status="accept"),
         _replace("data", span("8"), "9"),
     ])
     assert state.validation.status == "PASS", state.validation
+    assert next(p for p in state.proposals if p.id == "mutation").guard_status == "BLOCK"
     assert svc.decide_proposal(pid, "data", "accept").validation.status == "BLOCK"
 
 
@@ -329,16 +333,17 @@ def test_real_pdf_is_a_persistent_snapshot_through_decisions_sync_and_undo(tmp_p
     png = tmp_path / "project/artifacts/render/after_p001.png"
     cached = pdf.read_bytes(), png.read_bytes()
     assert sha256(cached[0]).hexdigest() == preview.revised_pdf_sha256
+    assert not svc.decide_proposal(pid, "A", "accept").revised_pdf_stale
     for state in [
-        svc.decide_proposal(pid, "A", "accept"),
         svc.decide_proposal(pid, "B", "reject"),
         svc.decide_proposal(pid, "B", "deferred"),
         svc.set_reading_status(pid, "A", "reviewed"),
         svc.batch_decide_proposals(pid, {"A": "reject", "B": "accept"}),
         svc.edit_proposal(pid, "B", "A revised ending."),
     ]:
-        assert not state.revised_pdf_stale and state.revised_pdf_sha256 == preview.revised_pdf_sha256
+        assert state.revised_pdf_stale and state.revised_pdf_sha256 == preview.revised_pdf_sha256
         assert state.pdf_pages == preview.pdf_pages and state.rendered_proposal_ids == ["A", "B"]
+    assert not svc.decide_proposal(pid, "A", "accept").revised_pdf_stale
     stale = svc.edit_proposal(pid, "B", "Another ending.")
     assert stale.revised_pdf_stale and stale.revised_pdf_sha256 == preview.revised_pdf_sha256
     assert (pdf.read_bytes(), png.read_bytes()) == cached
@@ -347,6 +352,7 @@ def test_real_pdf_is_a_persistent_snapshot_through_decisions_sync_and_undo(tmp_p
     svc = PaperStudioService()
     svc.load_project(tmp_path / "project")
     assert svc.get_state(pid).revised_pdf_stale
+    svc.decide_proposal(pid, "A", "reject")
     accepted = compile_snapshot("accepted")
     assert accepted.rendered_proposal_ids == ["B"]
     assert not svc.decide_proposal(pid, "A", "pending").revised_pdf_stale

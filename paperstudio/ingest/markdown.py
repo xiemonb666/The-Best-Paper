@@ -12,11 +12,15 @@ from .common import Manuscript
 
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 _SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
-_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
+_QUOTE = re.compile(r"(?: {0,3}>[ \t]?)*+")
+_FENCE = re.compile(_QUOTE.pattern + r" {0,3}(`{3,}|~{3,})(.*)$")
+_INDENT = re.compile(r"(?: {4}| {0,3}\t)")
 _LIST = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+")
 _FOOTNOTE = re.compile(r" {0,3}\[\^([^\]]+)\]:")
-_LINK = re.compile(r'(!?)\[([^\]]*)\]\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()]*\))+))'
-                   r'''(?:\s+["'][^"']*["'])?\s*\)''')
+_LINK = re.compile(r'(!?)\[([^\]\r\n]*)\](?:\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()]*\))+))'
+                   r'''(?:\s+["'][^"']*["'])?\s*\)|\[([^\]\r\n]*)\])''')
+_DEFINITION = re.compile(r' {0,3}\[([^\]^][^\]]*)\]:[ \t]*(?:<([^>]+)>|(\S+))'
+                         r'''(?:[ \t]+["'(].*["')])?[ \t]*$''')
 _MATH = re.compile(r" {0,3}(\$\$|\\\[)")
 
 
@@ -29,6 +33,34 @@ def _image(line: str) -> re.Match | None:
 def _separator(line: str) -> bool:
     cells = line.strip().strip("|").split("|")
     return "|" in line and all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
+
+
+def _ref_key(label: str) -> str:
+    return " ".join(label.casefold().split())
+
+
+def _collect_links(doc: Manuscript, path: Path, definitions: dict[str, str]):
+    # References may precede their definitions. Ignore example definitions in code.
+    for node in doc.result.nodes:
+        if node.type in {"code", "equation", "other"}:
+            continue
+        for link in _LINK.finditer(node.text):
+            url = link[3] or link[4] or definitions.get(_ref_key(link[5] or link[2]))
+            if not url:
+                continue
+            node.metadata.setdefault("links", []).append(url)
+            if not link[1] or url.startswith("//"):
+                continue
+            try:
+                parsed = urlsplit(url)
+            except ValueError:
+                continue
+            if not parsed.scheme:
+                image = doc.resolve(path, unquote(parsed.path))
+                if image and image.suffix.lower() in {
+                    ".jpg", ".jpeg", ".svg", ".gif", ".png", ".webp", ".pdf"
+                }:
+                    doc.add_file(image)
 
 
 def _bibliographies(doc: Manuscript, path: Path, lines: list[str]) -> None:
@@ -67,6 +99,7 @@ def ingest_markdown(path: str | Path) -> IngestResult:
     lines = [m.group().rstrip("\r\n") for m in matches]
     lines[0] = lines[0].removeprefix("\ufeff")
     n = len(lines) - 1  # re.finditer always yields a final empty match
+    definitions = {}
 
     def table(i: int) -> bool:
         return i + 1 < n and "|" in lines[i] and _separator(lines[i + 1])
@@ -74,7 +107,7 @@ def ingest_markdown(path: str | Path) -> IngestResult:
     def interrupts(i: int) -> bool:
         line = lines[i]
         return (not line.strip() or table(i) or _image(line) is not None or any(p.match(line) for p in
-                (_FENCE, _HEADING, _FOOTNOTE, _LIST, _MATH))
+                (_FENCE, _INDENT, _HEADING, _FOOTNOTE, _LIST, _MATH, _DEFINITION))
                 or (i + 1 < n and bool(_SETEXT.fullmatch(lines[i + 1]))))
 
     i = 0
@@ -93,16 +126,28 @@ def ingest_markdown(path: str | Path) -> IngestResult:
             kind, i, read_only = "other", stop + 1, True
             metadata["kind"] = "front_matter"
             _bibliographies(doc, path, lines[1:stop])
+        elif _INDENT.match(line):
+            kind, read_only = "code", True
+            while i < n and (_INDENT.match(lines[i]) or not lines[i].strip()):
+                i += 1
+            while i > first + 1 and not lines[i - 1].strip():
+                i -= 1
         elif match := _FENCE.match(line):
             kind, read_only = "code", True
             fence = match[1]
+            depth = _QUOTE.match(line)[0].count(">")
             metadata["language"] = match[2].strip().partition(" ")[0]
             close = re.compile(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}[ \t]*$")
-            while i < n and not close.fullmatch(lines[i]):
+            closed = False
+            while i < n:
+                prefix = _QUOTE.match(lines[i])[0] if depth else ""
+                if prefix.count(">") < depth:
+                    break
+                closed = prefix.count(">") == depth and close.fullmatch(lines[i], len(prefix))
                 i += 1
-            if i < n:
-                i += 1
-            else:
+                if closed:
+                    break
+            if not closed:
                 doc.result.warnings.append(f"{file.path}:{first + 1}: unclosed code fence")
         elif match := _HEADING.match(line):
             kind, level = "heading", len(match[1])
@@ -121,6 +166,13 @@ def ingest_markdown(path: str | Path) -> IngestResult:
         elif match := _image(line):
             kind = "figure"
             metadata["caption"] = match[2]
+            if match[5] is not None:
+                read_only = True
+                metadata["reference"] = match[5] or match[2]
+        elif match := _DEFINITION.fullmatch(line):
+            kind, read_only = "other", True
+            metadata["kind"] = "link_definition"
+            definitions.setdefault(_ref_key(match[1]), match[2] or match[3])
         elif match := _FOOTNOTE.match(line):
             label, metadata["kind"] = match[1], "footnote"
             while i < n and lines[i].startswith(("    ", "\t")):
@@ -133,7 +185,9 @@ def ingest_markdown(path: str | Path) -> IngestResult:
         elif table(first):
             kind = "table"
             i += 1
-            while i < n and "|" in lines[i] and lines[i].strip():
+            while i < n and "|" in lines[i] and not any(
+                pattern.match(lines[i]) for pattern in (_HEADING, _FENCE, _INDENT)
+            ) and not (i + 1 < n and _SETEXT.fullmatch(lines[i + 1])):
                 i += 1
         elif i < n and (match := _SETEXT.fullmatch(lines[i])):
             kind, title, level = "heading", line.strip(), 1 if match[1][0] == "=" else 2
@@ -145,21 +199,7 @@ def ingest_markdown(path: str | Path) -> IngestResult:
         end = matches[i - 1].start() + len(matches[i - 1].group().rstrip("\r\n"))
         if level:
             metadata["level"] = level
-        if kind not in {"code", "equation", "other"}:
-            for link in _LINK.finditer(source.text, start, end):
-                url = link[3] or link[4]
-                metadata.setdefault("links", []).append(url)
-                if link[1] and not url.startswith("//"):
-                    try:
-                        parsed = urlsplit(url)
-                    except ValueError:
-                        continue
-                    if not parsed.scheme:
-                        image = doc.resolve(path, unquote(parsed.path))
-                        if image and image.suffix.lower() in {
-                            ".jpg", ".jpeg", ".svg", ".gif", ".png", ".webp", ".pdf"
-                        }:
-                            doc.add_file(image)
         doc.emit(file, occurrence, kind, start, end, level=level, title=title,
                  label=label, read_only=read_only, metadata=metadata)
+    _collect_links(doc, path, definitions)
     return doc.result

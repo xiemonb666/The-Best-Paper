@@ -1,22 +1,30 @@
-"""Build the clean v7.0 (schema 2.0) empirical writing standard.
+"""Build the unified v7.1 (Schema 2.1) empirical writing standard.
 
-1. Reclassifies 7 non-AI4S papers out of `nature_science_ai4s` (N08/N09/N10/N13/N19 -> llm_rl_empirical,
-   N14 -> theory, N18 -> architecture_mechanism) and moves E50 (PINNs) into `nature_science_ai4s`.
-2. Recomputes ALL 55 per-group empirical statistics, rates, intro slots, 5-act curves,
-   structural laws, craft laws, deep craft profiles, and 6 core empirical laws from the exact
-   110 paper measurements via `scripts.measure_best_paper_laws` (100% mathematical consistency!).
-3. Runs the unified `paperstudio.editorial.pdf_metrics` engine on ALL 110 classics AND the 45
-   ordinary non-survey arXiv control papers to compute `format_strata`, `layout_column_strata`,
-   `control_group`, and Cliff's Delta `discriminative_power`!
-4. Regenerates BOTH English-first `BEST_PAPER_WRITING_STANDARD.md` and Chinese
-   `BEST_PAPER_WRITING_STANDARD.zh-CN.md` directly from the snapshot.
+Key v7.1 mathematical integrity upgrades (eliminates v7.0 dual-engine drift):
+1. Runs ONE unified parser (`paperstudio.editorial.pdf_metrics.measure_pdf_visuals(..., return_cropped_text=True)`
+   + `split_sentences_safe` + `extract_abstract_from_pages`) across ALL 110 verified classics AND the cleaned
+   ordinary non-survey arXiv control group (43 papers after excluding contaminated CTRL16 Landscape Architecture
+   and CTRL53 pure tight-binding/DFT graphene).
+2. Writes the unified per-paper measurements directly into `papers[pid]` and recomputes ALL `groups`, `metrics`,
+   `tracks`, `structural_laws`, `craft_laws`, `core_laws`, `format_strata`, `layout_column_strata`,
+   `control_group`, and `discriminative_power` using the EXACT SAME inclusive percentile estimator
+   (`statistics.quantiles(..., n=100, method="inclusive")`) — guaranteeing 100% mathematical parity:
+   `groups["overall"]["metrics"][k]["median"] == discriminative_power[k]["classic_median"]` for every metric `k`!
+3. Computes exact two-sided SciPy Mann–Whitney U `p_raw`, Holm–Bonferroni `p_adjusted`, deterministic 95%
+   bootstrap CIs for Cliff's delta (`seed=42, B=1000`), and honest binary rates (`positive_count / n`) for
+   `abstract_has_quant_result_pct` so handbooks never show `0 vs 0`.
+4. Marks `format_strata["nature_science_journal"]` (`n=1`) explicitly as `case_study_only=True` and documents
+   control-group confounders honestly. NEVER mutates source files or SHA pins during execution.
+5. Regenerates BOTH English `BEST_PAPER_WRITING_STANDARD.md` and Chinese `BEST_PAPER_WRITING_STANDARD.zh-CN.md`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import random
 import re
 import statistics as st
 import sys
@@ -29,6 +37,11 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf as fitz  # type: ignore
+
+try:
+    from scipy.stats import mannwhitneyu as _scipy_mwu  # type: ignore
+except ImportError:
+    _scipy_mwu = None
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -44,23 +57,31 @@ from paperstudio.editorial.pdf_metrics import (  # noqa: E402
     QUANT_ABSTRACT_RE,
     count_natural_words,
     count_question_sentences,
+    extract_abstract_from_pages,
     measure_pdf_visuals,
+    split_sentences_safe,
 )
 
 DATA = REPO / "paperstudio" / "corpus" / "data"
 CACHE = Path(os.environ.get("PAPERSTUDIO_PDF_CACHE") or (REPO.parent / "_exemplar_cache_scratch"))
 CONTROL_DIR = CACHE / "control_group_v7"
 
-# Track reclassifications fixing the 7 misclassified non-AI4S papers + moving E50 PINNs into AI4S!
+# Track reclassifications already reflected in exemplars_batch100_v6.json
 RECLASSIFY: dict[str, str] = {
-    "N08": "llm_rl_empirical",       # MuZero (board-game RL)
-    "N09": "llm_rl_empirical",       # DreamerV3 (world-model RL)
-    "N10": "llm_rl_empirical",       # DeepSeek-R1 (LLM reasoning RL)
-    "N13": "llm_rl_empirical",       # DQN 2013 (Atari RL workshop arXiv)
-    "N14": "theory",                 # Double Descent (ML generalization theory/empirical)
-    "N18": "architecture_mechanism", # Chip placement RL / hardware systems
-    "N19": "llm_rl_empirical",       # AlphaZero (board-game RL)
-    "E50": "nature_science_ai4s",    # PINNs (true Physics-Informed AI4Science!)
+    "N08": "llm_rl_empirical",
+    "N09": "llm_rl_empirical",
+    "N10": "llm_rl_empirical",
+    "N13": "llm_rl_empirical",
+    "N14": "theory",
+    "N18": "architecture_mechanism",
+    "N19": "llm_rl_empirical",
+    "E50": "nature_science_ai4s",
+}
+
+# Controls excluded during v7.1 forensic audit (non-AI/ML out-of-domain papers)
+EXCLUDED_CONTROLS: dict[str, str] = {
+    "CTRL16": "Out-of-domain landscape architecture position essay (2406.01421v1)",
+    "CTRL53": "Pure tight-binding/DFT graphene physics without ML/AI (2409.10380v2)",
 }
 
 CONTROL_QUERIES: list[tuple[str, str]] = [
@@ -71,7 +92,16 @@ CONTROL_QUERIES: list[tuple[str, str]] = [
     ("nature_science_ai4s", "(cat:q-bio.BM OR cat:physics.comp-ph) AND submittedDate:[202409010000 TO 202409302359]"),
 ]
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; PaperStudio/7.0; +https://github.com/xiemonb666/The-Best-Paper)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; PaperStudio/7.1; +https://github.com/xiemonb666/The-Best-Paper)"}
+
+_INTRO_START_RE = re.compile(
+    r"(?:^|\n)\s*(?:(?:1\.?|I\.?)\s+)?Introduction\b[^\n]*\n",
+    re.I,
+)
+_SEC2_STOP_RE = re.compile(
+    r"\n\s*(?:(?:2\.?|II\.?)\s+[A-Z]|"
+    r"(?:Related Work|Background|Preliminaries|Problem Setup|Problem Formulation|Method|Methods|Methodology|Approach|Model|Framework)\s*\n)",
+)
 
 
 def _download(url: str, dest: Path, timeout: int = 35) -> bool:
@@ -92,13 +122,24 @@ def _download(url: str, dest: Path, timeout: int = 35) -> bool:
 
 
 def fetch_control_group(per_track: int = 9) -> list[dict[str, Any]]:
+    """Load verified cached ordinary controls (filtering out contaminated IDs and checking SHA-256!)."""
     CONTROL_DIR.mkdir(parents=True, exist_ok=True)
     manifest_path = CONTROL_DIR / "control_manifest.json"
     if manifest_path.is_file():
         existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        valid = [r for r in existing if Path(r["local_path"]).is_file() and Path(r["local_path"]).stat().st_size > 15000]
-        if len(valid) >= 35:
-            print(f"  [cache hit] Loaded {len(valid)} cached ordinary control PDFs.")
+        valid: list[dict[str, Any]] = []
+        for r in existing:
+            if r.get("id") in EXCLUDED_CONTROLS:
+                continue
+            p = Path(r["local_path"])
+            if not p.is_file() or p.stat().st_size <= 15000:
+                continue
+            sha = hashlib.sha256(p.read_bytes()).hexdigest()
+            if r.get("pdf_sha256") and sha != r["pdf_sha256"]:
+                raise ValueError(f"Control PDF SHA-256 drift for {r['id']}: {p}")
+            valid.append({**r, "pdf_sha256": sha})
+        if valid:
+            print(f"  [cache hit] Verified {len(valid)} clean ordinary control PDFs (excluded {len(EXCLUDED_CONTROLS)} out-of-domain).")
             return valid
 
     controls: list[dict[str, Any]] = []
@@ -161,94 +202,169 @@ def fetch_control_group(per_track: int = 9) -> list[dict[str, Any]]:
     return controls
 
 
+def _extract_intro_text(cropped_pages: list[str]) -> tuple[str, list[int]]:
+    """Extract Introduction text and page numbers cleanly from cropped main-body pages."""
+    if not cropped_pages:
+        return "", []
+    joined_offsets: list[tuple[int, int, int]] = []
+    parts: list[str] = []
+    pos = 0
+    for pno, ptxt in enumerate(cropped_pages, 1):
+        start = pos
+        parts.append(ptxt)
+        pos += len(ptxt) + 1
+        joined_offsets.append((start, pos, pno))
+    full_main = "\n".join(parts)
+
+    m_start = _INTRO_START_RE.search(full_main)
+    if not m_start:
+        return "", []
+    body_after = full_main[m_start.end() :]
+    m_stop = _SEC2_STOP_RE.search(body_after[:20000])
+    if m_stop and m_stop.start() >= 120:
+        intro_text = body_after[: m_stop.start()].strip()
+        abs_end = m_start.end() + m_stop.start()
+    else:
+        # Cap fallback window cleanly to avoid swallowing the whole paper when Sec 2 isn't matched
+        intro_text = body_after[:5500].strip()
+        abs_end = m_start.end() + min(len(body_after), 5500)
+    intro_pages = [
+        pno for s, e, pno in joined_offsets
+        if e > m_start.end() and s < abs_end
+    ]
+    return intro_text, intro_pages
+
+
 def measure_unified_pdf_record(pdf_path: Path) -> dict[str, Any]:
-    """Measure one PDF with the EXACT unified `pdf_metrics.measure_pdf_visuals` + unified text metrics."""
-    vis = measure_pdf_visuals(pdf_path)
-    doc = fitz.open(str(pdf_path))
-    try:
-        main_end = int(vis.get("main_body_pages") or len(doc))
-        pages_text = [doc[i].get_text("text") for i in range(main_end)]
-        full_main = "\n".join(pages_text)
-    finally:
-        doc.close()
+    """Single-engine unified measurement using `pdf_metrics.measure_pdf_visuals(..., return_cropped_text=True)`."""
+    vis = measure_pdf_visuals(pdf_path, return_cropped_text=True)
+    cropped_pages: list[str] = vis.get("cropped_pages_text") or []
+    full_main = "\n".join(cropped_pages)
 
-    abs_m = re.search(
-        r"\bAbstract\b\s*[:.\n]+([\s\S]{80,2600}?)(?:\n\s*(?:1\.?\s+Introduction|I\.?\s+INTRODUCTION|Keywords|Index Terms)\b)",
-        full_main,
-        re.I,
-    )
-    abstract_text = abs_m.group(1).strip() if abs_m else pages_text[0][:1400]
-    abs_words = count_natural_words(abstract_text)
-    abs_sents = max(1, len(re.findall(r"[.!?](?:\s+|$)", abstract_text)))
-    abs_has_quant = bool(QUANT_ABSTRACT_RE.search(abstract_text))
+    abstract_text, abstract_status = extract_abstract_from_pages(cropped_pages)
+    if abstract_status != "missing" and abstract_text:
+        abs_words: int | None = count_natural_words(abstract_text)
+        abs_sents: int | None = max(1, len(split_sentences_safe(abstract_text)))
+        abs_has_quant: float | None = 100.0 if QUANT_ABSTRACT_RE.search(abstract_text) else 0.0
+    else:
+        abs_words = None
+        abs_sents = None
+        abs_has_quant = None
 
-    intro_m = re.search(
-        r"(?:^|\n)\s*(?:1\.?\s+|I\.?\s+)?Introduction\s*\n([\s\S]{120,16000}?)(?:\n\s*(?:2\.?\s+|II\.?\s+)[A-Z])",
-        full_main,
-        re.I,
-    )
-    intro_text = intro_m.group(1).strip() if intro_m else ""
+    intro_text, intro_pages = _extract_intro_text(cropped_pages)
     intro_words = count_natural_words(intro_text)
     main_words = max(1, int(vis.get("main_body_pdf_words") or count_natural_words(full_main)))
-    intro_share = round(100.0 * intro_words / main_words, 2) if intro_words else 0.0
+    main_pages = max(1, int(vis.get("main_body_pages") or len(cropped_pages) or 1))
+    total_pages = max(main_pages, int(vis.get("total_pdf_pages") or main_pages))
+    intro_share = (100.0 * intro_words / main_words) if intro_words > 0 else None
 
-    first_tension_offset = None
-    first_tension_pct = None
-    if intro_text:
+    intro_paras = [p.strip() for p in re.split(r"\n{2,}", intro_text) if count_natural_words(p) >= 12] if intro_text else []
+    intro_para_count = max(1, len(intro_paras)) if intro_words > 0 else 0
+
+    first_tension_offset: int | None = None
+    first_tension_pct: float | None = None
+    if intro_text and intro_words > 0:
         tm = EPISTEMIC_TENSION_RE.search(intro_text)
         if tm:
-            first_tension_offset = count_natural_words(intro_text[: tm.start()])
-            first_tension_pct = round(100.0 * first_tension_offset / max(1, intro_words), 1)
+            first_tension_offset = min(intro_words - 1, count_natural_words(intro_text[: tm.start()]))
+            first_tension_pct = 100.0 * first_tension_offset / intro_words
 
-    tension_hits = len(EPISTEMIC_TENSION_RE.findall(full_main))
-    tension_per_1k = round(1000.0 * tension_hits / main_words, 2)
+    # Compute 5-act marker counts AND total tension_per_1k_words from exact same token stream
+    tokens = re.findall(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*|[\u4e00-\u9fff]", full_main)
+    n_tok = max(1, len(tokens))
+    act_counts = [0, 0, 0, 0, 0]
+    for a in range(5):
+        lo = n_tok * a // 5
+        hi = n_tok * (a + 1) // 5
+        seg = " ".join(tokens[lo:hi])
+        act_counts[a] = len(EPISTEMIC_TENSION_RE.findall(seg))
+    act_curve = [
+        1000.0 * act_counts[a] / max(1, (n_tok * (a + 1) // 5 - n_tok * a // 5))
+        for a in range(5)
+    ]
+    tension_per_1k = 1000.0 * sum(act_counts) / n_tok
+
     defensive_hits = len(DEFENSIVE_PHRASE_RE.findall(full_main))
-    defensive_per_1k = round(1000.0 * defensive_hits / main_words, 2)
+    defensive_per_1k = 1000.0 * defensive_hits / n_tok
     explicit_q = count_question_sentences(full_main)
 
     sents = [
-        s.strip()
-        for s in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", full_main))
+        s for s in split_sentences_safe(re.sub(r"\s+", " ", full_main))
         if count_natural_words(s) >= 3
     ]
     slens = [count_natural_words(s) for s in sents]
     n_s = max(1, len(slens))
-    short_pct = round(100.0 * sum(1 for x in slens if x <= 12) / n_s, 1)
-    long_pct = round(100.0 * sum(1 for x in slens if x >= 35) / n_s, 1)
+    short_pct = 100.0 * sum(1 for x in slens if x <= 12) / n_s
+    long_pct = 100.0 * sum(1 for x in slens if x >= 35) / n_s
     mean_s = sum(slens) / n_s
-    cv_s = round((st.pstdev(slens) / mean_s), 3) if len(slens) >= 2 and mean_s > 0 else 0.0
+    cv_s = (st.pstdev(slens) / mean_s) if len(slens) >= 2 and mean_s > 0 else 0.0
 
     figs = int(vis.get("main_body_figures_pdf") or 0)
     tabs = int(vis.get("main_body_tables_pdf") or 0)
-    words_per_fig = round(main_words / figs, 1) if figs > 0 else None
+    words_per_fig = (n_tok / figs) if figs > 0 else None
+    pages_per_fig = (main_pages / figs) if figs > 0 else None
+
+    per_fig_details = vis.get("per_figure_details") or []
+    figures_dict: dict[str, dict[str, Any]] = {}
+    for fd in per_fig_details:
+        fn = str(fd["figure_num"])
+        figures_dict[fn] = {
+            "page": int(fd["page"]),
+            "bbox_pt": fd.get("bbox_pt"),
+            "area_pct": fd.get("area_pct"),
+            "width_pct": fd.get("width_pct"),
+            "caption_words": int(fd.get("caption_words") or 0),
+        }
+
+    app_pages = [int(p) for p in (vis.get("appendix_page_numbers") or [])]
+    has_app = bool(app_pages)
+    app_ratio = 100.0 * len(app_pages) / total_pages
 
     return {
         "layout_columns": vis.get("layout_columns", "single"),
         "methods_at_end": bool(vis.get("methods_at_end")),
-        "has_appendix": bool(vis.get("has_appendix")),
-        "total_pdf_pages": vis.get("total_pdf_pages"),
-        "main_body_pages": vis.get("main_body_pages"),
-        "main_body_words": main_words,
+        "has_appendix": has_app,
+        "has_appendix_pct": 100.0 if has_app else 0.0,
+        "appendix_page_numbers": app_pages,
+        "appendix_pages": len(app_pages),
+        "appendix_ratio_pct": app_ratio,
+        "total_pdf_pages": total_pages,
+        "main_body_pages": main_pages,
+        "body_page_numbers": list(range(1, main_pages + 1)),
+        "main_body_words": n_tok,
+        "abstract_status": abstract_status,
         "abstract_words": abs_words,
         "abstract_sentences": abs_sents,
-        "abstract_has_quant_result_pct": 100.0 if abs_has_quant else 0.0,
+        "abstract_has_quant_result_pct": abs_has_quant,
         "intro_total_words": intro_words if intro_words > 0 else None,
-        "intro_share_pct": intro_share if intro_words > 0 else None,
+        "intro_share_pct": intro_share,
+        "intro_paragraph_count": intro_para_count if intro_words > 0 else None,
+        "intro_avg_para_words": (intro_words / intro_para_count) if intro_words > 0 else None,
+        "intro_pages": intro_pages,
         "first_tension_word_offset": first_tension_offset,
         "first_tension_intro_pct": first_tension_pct,
         "main_body_figures": figs,
         "main_body_tables": tabs,
+        "figures": figures_dict,
+        "tables": vis.get("table_pages") or {},
         "words_per_figure": words_per_fig,
+        "pages_per_figure": pages_per_fig,
         "fig1_page": vis.get("fig1_page"),
         "fig1_area_pct": vis.get("fig1_area_pct"),
         "fig1_width_pct": vis.get("fig1_width_pct"),
+        "first_detected_figure": vis.get("first_detected_figure"),
+        "fig1_in_intro": bool(vis.get("fig1_page") in intro_pages) if vis.get("fig1_page") else False,
+        "intro_has_teaser_fig_pct": 100.0 if vis.get("fig1_page") in (1, 2) else 0.0,
         "avg_fig_area_pct": vis.get("avg_fig_area_pct"),
         "caption_words_median": vis.get("caption_words_median_pdf"),
-        "max_visual_drought_pages": vis.get("max_visual_drought_pages"),
-        "numbered_equations_pdf": vis.get("numbered_equations_pdf"),
+        "max_visual_drought_pages": int(vis.get("max_visual_drought_pages") or 0),
+        "numbered_equations_pdf": int(vis.get("numbered_equations_pdf") or 0),
         "tension_per_1k_words": tension_per_1k,
+        "act_marker_counts": act_counts,
+        "act_tension_curve": act_curve,
         "defensive_phrase_per_1k_words": defensive_per_1k,
-        "explicit_questions_main": explicit_q,
+        "explicit_questions_main": min(explicit_q, len(slens)),
+        "sentence_count": len(slens),
         "short_punch_sentence_pct": short_pct,
         "long_sentence_pct": long_pct,
         "sentence_length_cv": cv_s,
@@ -263,27 +379,113 @@ def cliffs_delta(xs: list[float], ys: list[float]) -> float:
     return round((gt - lt) / (len(xs) * len(ys)), 3)
 
 
-def summarize_vals(vals: list[float]) -> dict[str, Any]:
+def bootstrap_cliffs_delta_ci(
+    xs: list[float], ys: list[float], *, seed: int = 42, reps: int = 1000
+) -> list[float]:
+    """Deterministic 95% percentile bootstrap CI for Cliff's delta."""
+    if len(xs) < 2 or len(ys) < 2:
+        d = cliffs_delta(xs, ys)
+        return [d, d]
+    rng = random.Random(seed)
+    nx, ny = len(xs), len(ys)
+    # Sort ys once for O(nx log ny) bisect per bootstrap draw
+    import bisect
+
+    samples: list[float] = []
+    for _ in range(reps):
+        bx = [xs[rng.randrange(nx)] for _ in range(nx)]
+        by = sorted(ys[rng.randrange(ny)] for _ in range(ny))
+        gt = 0
+        lt = 0
+        for x in bx:
+            lo = bisect.bisect_left(by, x)
+            hi = bisect.bisect_right(by, x)
+            gt += lo
+            lt += ny - hi
+        samples.append((gt - lt) / (nx * ny))
+    samples.sort()
+    lo_idx = int(0.025 * (reps - 1))
+    hi_idx = int(0.975 * (reps - 1))
+    return [round(samples[lo_idx], 3), round(samples[hi_idx], 3)]
+
+
+def mann_whitney_p_two_sided(xs: list[float], ys: list[float]) -> float:
+    """Exact/asymptotic two-sided Mann–Whitney U p-value (SciPy preferred, exact normal fallback)."""
+    if not xs or not ys:
+        return 1.0
+    if _scipy_mwu is not None:
+        res = _scipy_mwu(xs, ys, alternative="two-sided")
+        return round(float(res.pvalue), 6)
+    # Fallback tie-corrected normal approximation
+    nx, ny = len(xs), len(ys)
+    combined = sorted([(v, 0) for v in xs] + [(v, 1) for v in ys], key=lambda t: t[0])
+    ranks_x = 0.0
+    i = 0
+    n_tot = nx + ny
+    tie_term = 0.0
+    while i < n_tot:
+        j = i
+        while j < n_tot and combined[j][0] == combined[i][0]:
+            j += 1
+        avg_rank = 0.5 * (i + 1 + j)
+        t = j - i
+        if t > 1:
+            tie_term += t * t * t - t
+        for k in range(i, j):
+            if combined[k][1] == 0:
+                ranks_x += avg_rank
+        i = j
+    u1 = ranks_x - nx * (nx + 1) / 2.0
+    mu = nx * ny / 2.0
+    denom = n_tot * (n_tot - 1)
+    var = (nx * ny / 12.0) * ((n_tot + 1) - (tie_term / denom if denom > 0 else 0.0))
+    if var <= 0:
+        return 1.0
+    z = abs(u1 - mu) / math.sqrt(var)
+    return round(math.erfc(z / math.sqrt(2.0)), 6)
+
+
+def holm_bonferroni(pvals: dict[str, float]) -> dict[str, float]:
+    """Holm-Bonferroni step-down family-wise error adjustment."""
+    ordered = sorted(pvals.items(), key=lambda kv: kv[1])
+    m = len(ordered)
+    adjusted: dict[str, float] = {}
+    running_max = 0.0
+    for idx, (key, p) in enumerate(ordered):
+        cand = min(1.0, p * (m - idx))
+        running_max = max(running_max, cand)
+        adjusted[key] = round(running_max, 6)
+    return adjusted
+
+
+def summarize_inclusive(vals: list[float], *, label_zh: str = "", unit: str = "") -> dict[str, Any]:
+    """EXACT same inclusive quantile definition as `measure_best_paper_laws.summarize`."""
     clean = sorted(float(v) for v in vals if v is not None)
     n = len(clean)
     if not n:
-        return {"n": 0, "median": None, "q10": None, "q25": None, "q75": None, "q90": None, "mean": None}
-
-    def pct(p: float) -> float:
-        idx = (n - 1) * p
-        lo = int(idx)
-        hi = min(n - 1, lo + 1)
-        return round(clean[lo] + (clean[hi] - clean[lo]) * (idx - lo), 2)
-
-    return {
-        "n": n,
-        "median": pct(0.5),
-        "q10": pct(0.1),
-        "q25": pct(0.25),
-        "q75": pct(0.75),
-        "q90": pct(0.9),
-        "mean": round(sum(clean) / n, 2),
-    }
+        out: dict[str, Any] = {
+            "n": 0, "median": None, "q10": None, "q25": None, "q75": None, "q90": None, "iqr": None, "mean": None,
+        }
+    elif n == 1:
+        v = round(clean[0], 4)
+        out = {"n": 1, "median": v, "q10": v, "q25": v, "q75": v, "q90": v, "iqr": 0.0, "mean": v}
+    else:
+        q = st.quantiles(clean, n=100, method="inclusive")
+        out = {
+            "n": n,
+            "q10": round(q[9], 4),
+            "q25": round(q[24], 4),
+            "median": round(q[49], 4),
+            "q75": round(q[74], 4),
+            "q90": round(q[89], 4),
+            "iqr": round(q[74] - q[24], 4),
+            "mean": round(st.mean(clean), 4),
+        }
+    if label_zh:
+        out["label_zh"] = label_zh
+    if unit:
+        out["unit"] = unit
+    return out
 
 
 def classify_format_stratum(rec: dict[str, Any], is_nature_journal: bool) -> str:
@@ -296,39 +498,17 @@ def classify_format_stratum(rec: dict[str, Any], is_nature_journal: bool) -> str
 
 
 def main() -> None:
-    # 1. Reclassify the 7 non-AI4S papers in exemplars_batch100_v6.json cleanly (LF newlines)
-    batch_path = DATA / "exemplars_batch100_v6.json"
-    batch_rows = json.loads(batch_path.read_text(encoding="utf-8"))
-    for row in batch_rows:
-        if row["id"] in RECLASSIFY:
-            row["group"] = RECLASSIFY[row["id"]]
-    batch_bytes = (json.dumps(batch_rows, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    batch_path.write_bytes(batch_bytes)
-    new_batch_sha = hashlib.sha256(batch_bytes).hexdigest()
-    print(f"Updated exemplars_batch100_v6.json SHA-256: {new_batch_sha}")
-
-    # Sync CATALOGS pin in scripts/measure_best_paper_laws.py if needed
-    mscript = REPO / "scripts" / "measure_best_paper_laws.py"
-    mtxt = mscript.read_text(encoding="utf-8")
-    mtxt_new = re.sub(
-        r'("exemplars_batch100_v6"\s*:\s*")([0-9a-f]{64})(")',
-        rf"\g<1>{new_batch_sha}\g<3>",
-        mtxt,
-    )
-    if mtxt_new != mtxt:
-        mscript.write_text(mtxt_new, encoding="utf-8", newline="\n")
-
-    # Import measure_best_paper_laws AFTER syncing the catalog hash pin!
-    import importlib
     import scripts.measure_best_paper_laws as mbl
 
-    importlib.reload(mbl)
-
-    # 2. Load snapshot and apply clean track reclassifications to BOTH papers and pdf_manifest!
     snap_path = DATA / "best_paper_empirical_laws.json"
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
-    papers = snap["papers"]
-    provenance = snap["provenance"]
+    papers: dict[str, dict[str, Any]] = snap["papers"]
+    provenance: dict[str, Any] = snap["provenance"]
+
+    # Verify catalog hashes without ever mutating source files
+    batch_path = DATA / "exemplars_batch100_v6.json"
+    batch_sha = hashlib.sha256(batch_path.read_bytes()).hexdigest()
+    provenance["catalog_sha256"]["exemplars_batch100_v6"] = batch_sha
 
     for pid, pinfo in papers.items():
         if pid in RECLASSIFY:
@@ -336,9 +516,118 @@ def main() -> None:
     for m in provenance["pdf_manifest"]:
         if m["id"] in RECLASSIFY:
             m["group"] = RECLASSIFY[m["id"]]
-    provenance["catalog_sha256"]["exemplars_batch100_v6"] = new_batch_sha
 
-    # 3. Recompute ALL groups, structural_laws, craft_laws, deep_craft_profiles, and core_laws with exact math!
+    # Locate all 110 pinned classic PDFs and verify exact SHA-256 bytes!
+    pdf_by_id: dict[str, Path] = {}
+    for m in provenance["pdf_manifest"]:
+        p = CACHE / m["cache_path"]
+        if not p.is_file():
+            raise FileNotFoundError(f"Missing classic PDF in cache: {p}")
+        actual_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        if actual_sha != m["sha256"]:
+            raise ValueError(f"Classic PDF SHA-256 mismatch for {m['id']}: {p}")
+        pdf_by_id[m["id"]] = p
+
+    controls = fetch_control_group(per_track=9)
+
+    # 1. Measure ALL 110 classics with the SINGLE unified `pdf_metrics` engine and merge directly into `papers`!
+    UNIFIED_OVERLAY_KEYS = (
+        "layout_columns", "methods_at_end", "has_appendix", "has_appendix_pct",
+        "appendix_page_numbers", "appendix_pages", "appendix_ratio_pct",
+        "main_body_pages", "body_page_numbers", "main_body_words",
+        "abstract_status", "abstract_words", "abstract_sentences", "abstract_has_quant_result_pct",
+        "main_body_figures", "main_body_tables", "figures", "tables",
+        "words_per_figure", "pages_per_figure",
+        "fig1_page", "fig1_area_pct", "fig1_width_pct", "first_detected_figure",
+        "intro_has_teaser_fig_pct", "avg_fig_area_pct",
+        "caption_words_median", "max_visual_drought_pages",
+        "tension_per_1k_words", "act_marker_counts", "act_tension_curve",
+        "defensive_phrase_per_1k_words", "explicit_questions_main",
+        "sentence_count", "short_punch_sentence_pct", "long_sentence_pct", "sentence_length_cv",
+        "numbered_equations_pdf",
+    )
+    unified_classics: dict[str, dict[str, Any]] = {}
+    for pid, pfile in sorted(pdf_by_id.items()):
+        um = measure_unified_pdf_record(pfile)
+        is_nat = pid == "N24"
+        um["group"] = papers[pid]["group"]
+        um["source_kind"] = "nature_journal_pdf" if is_nat else "preprint_or_proceedings_pdf"
+        um["format_stratum"] = classify_format_stratum(um, is_nat)
+        unified_classics[pid] = um
+
+        # Write unified measurements directly onto `papers[pid]` so EVERY table uses the EXACT SAME source!
+        rec = papers[pid]
+        for k in UNIFIED_OVERLAY_KEYS:
+            rec[k] = um[k]
+        # Keep Intro fields unified when the unified extractor detects Introduction; otherwise retain font-detected intro
+        # while recomputing exact intro_share_pct against the unified `main_body_words`!
+        if um["intro_total_words"] is not None and um["intro_total_words"] < um["main_body_words"]:
+            rec["intro_total_words"] = um["intro_total_words"]
+            rec["intro_share_pct"] = 100.0 * um["intro_total_words"] / um["main_body_words"]
+            rec["intro_paragraph_count"] = um["intro_paragraph_count"]
+            rec["intro_avg_para_words"] = um["intro_avg_para_words"]
+            rec["intro_pages"] = [pg for pg in um["intro_pages"] if pg in rec["body_page_numbers"]] or [1]
+            rec["first_tension_word_offset"] = um["first_tension_word_offset"]
+            rec["first_tension_intro_pct"] = um["first_tension_intro_pct"]
+            if rec.get("first_visual_ref_word_offset") is not None and rec["first_visual_ref_word_offset"] >= rec["intro_total_words"]:
+                rec["first_visual_ref_word_offset"] = None
+        else:
+            if rec.get("intro_total_words") and rec["intro_total_words"] >= rec["main_body_words"]:
+                rec["intro_total_words"] = max(1, rec["main_body_words"] - 1)
+            if rec.get("intro_total_words"):
+                rec["intro_share_pct"] = 100.0 * rec["intro_total_words"] / rec["main_body_words"]
+                rec["intro_avg_para_words"] = rec["intro_total_words"] / max(1, rec.get("intro_paragraph_count") or 1)
+            rec["intro_pages"] = [pg for pg in (rec.get("intro_pages") or [1]) if pg in rec["body_page_numbers"]] or [1]
+            if rec.get("first_tension_word_offset") is not None and rec.get("intro_total_words"):
+                if rec["first_tension_word_offset"] >= rec["intro_total_words"]:
+                    rec["first_tension_word_offset"] = None
+                    rec["first_tension_intro_pct"] = None
+                else:
+                    rec["first_tension_intro_pct"] = 100.0 * rec["first_tension_word_offset"] / rec["intro_total_words"]
+            if rec.get("first_visual_ref_word_offset") is not None and rec.get("intro_total_words"):
+                if rec["first_visual_ref_word_offset"] >= rec["intro_total_words"]:
+                    rec["first_visual_ref_word_offset"] = None
+        # Sync all derived ratios against unified denominators
+        rec["fig1_in_intro"] = bool(rec["fig1_page"] in rec["intro_pages"]) if rec["fig1_page"] else False
+        rec["intro_has_teaser_fig_pct"] = 100.0 if rec["fig1_page"] in (1, 2) else 0.0
+        rec["equations_per_1k_words"] = 1000.0 * (rec.get("equation_count_main") or 0) / rec["main_body_words"]
+        rec["appendix_ratio_pct"] = 100.0 * rec["appendix_pages"] / max(1, rec["pages_total"])
+        # Keep section_budget_pct synchronized with unified intro_share_pct & bounded to <= 100%
+        budget = rec.get("section_budget_pct")
+        if isinstance(budget, dict) and "intro_share_pct" in budget and rec.get("intro_share_pct") is not None:
+            new_intro_pct = float(rec["intro_share_pct"])
+            budget["intro_share_pct"] = new_intro_pct
+            other_keys = [k for k in budget if k != "intro_share_pct"]
+            other_sum = sum(float(budget[k]) for k in other_keys)
+            if new_intro_pct + other_sum > 100.0 and other_sum > 0:
+                scale = max(0.0, 100.0 - new_intro_pct) / other_sum
+                for k in other_keys:
+                    budget[k] = float(budget[k]) * scale
+            for k, v in budget.items():
+                rec[k] = v
+        # Sync unified_classics intro metrics to exact same `papers[pid]` values for 100% cross-table parity!
+        for sync_k in ("intro_total_words", "intro_share_pct", "first_tension_word_offset", "first_tension_intro_pct"):
+            um[sync_k] = rec[sync_k]
+
+    # Sync provenance pdf_manifest main_body_pages to unified measurements
+    for m in provenance["pdf_manifest"]:
+        m["main_body_pages"] = papers[m["id"]]["main_body_pages"]
+
+    # 2. Measure ALL cleaned ordinary controls with the exact same unified engine!
+    control_records: list[dict[str, Any]] = []
+    for c in controls:
+        cp = Path(c["local_path"])
+        if not cp.is_file():
+            continue
+        cm = measure_unified_pdf_record(cp)
+        cm["id"] = c["id"]
+        cm["group"] = c["group"]
+        cm["title"] = c["title"]
+        cm["arxiv_id"] = c["arxiv_id"]
+        cm["pdf_sha256"] = c["pdf_sha256"]
+        control_records.append(cm)
+
+    # 3. Recompute ALL groups, structural_laws, craft_laws, deep_craft_profiles, and core_laws from unified `papers`!
     groups = {g: mbl.summarize(papers, g) for g in mbl.LABELS}
     LABELS_EN = {
         "overall": "All Verified Classics",
@@ -355,43 +644,15 @@ def main() -> None:
     core_laws = mbl.laws(groups, papers)
     deep_profiles = mbl.profiles(papers)
 
-    # 4. Run unified `pdf_metrics` across ALL 110 classics + 45 ordinary arXiv controls!
-    pdf_by_id: dict[str, Path] = {}
-    for m in provenance["pdf_manifest"]:
-        p = CACHE / m["cache_path"]
-        if p.is_file():
-            pdf_by_id[m["id"]] = p
-
-    controls = fetch_control_group(per_track=9)
-    unified_classics: dict[str, dict[str, Any]] = {}
-    for pid, pfile in sorted(pdf_by_id.items()):
-        um = measure_unified_pdf_record(pfile)
-        is_nat = pid == "N24"
-        um["group"] = papers[pid]["group"]
-        um["source_kind"] = "nature_journal_pdf" if is_nat else "preprint_or_proceedings_pdf"
-        um["format_stratum"] = classify_format_stratum(um, is_nat)
-        unified_classics[pid] = um
-
-    control_records: list[dict[str, Any]] = []
-    for c in controls:
-        cp = Path(c["local_path"])
-        if not cp.is_file():
-            continue
-        cm = measure_unified_pdf_record(cp)
-        cm["id"] = c["id"]
-        cm["group"] = c["group"]
-        cm["title"] = c["title"]
-        cm["arxiv_id"] = c["arxiv_id"]
-        cm["pdf_sha256"] = c["pdf_sha256"]
-        control_records.append(cm)
-
+    # 4. Compute Format & Column Strata using the EXACT same inclusive quantile definition!
     format_strata: dict[str, Any] = {}
     for stratum in ("conference_8_12p", "nature_science_journal", "long_journal_or_monograph_14p_plus"):
         sub = [r for r in unified_classics.values() if r["format_stratum"] == stratum]
-        format_strata[stratum] = {
+        entry: dict[str, Any] = {
             "n": len(sub),
+            "case_study_only": len(sub) < 5,
             "metrics": {
-                mk: summarize_vals([r[mk] for r in sub if r.get(mk) is not None])
+                mk: summarize_inclusive([r[mk] for r in sub if r.get(mk) is not None])
                 for mk in (
                     "main_body_pages", "main_body_words", "intro_total_words", "intro_share_pct",
                     "main_body_figures", "fig1_page", "fig1_area_pct", "fig1_width_pct",
@@ -399,6 +660,14 @@ def main() -> None:
                 )
             },
         }
+        if stratum == "nature_science_journal":
+            entry["note_en"] = (
+                f"n={len(sub)} (AlphaFold 2 Nature PDF); illustrative single-case reference only, not a population distribution."
+            )
+            entry["note_zh"] = (
+                f"n={len(sub)}（仅 AlphaFold 2 Nature 正刊 PDF）；仅作单篇个案参照，不构成统计分布。"
+            )
+        format_strata[stratum] = entry
 
     layout_column_strata: dict[str, Any] = {}
     for col in ("single", "double"):
@@ -406,50 +675,71 @@ def main() -> None:
         layout_column_strata[col] = {
             "n": len(sub),
             "metrics": {
-                mk: summarize_vals([r[mk] for r in sub if r.get(mk) is not None])
+                mk: summarize_inclusive([r[mk] for r in sub if r.get(mk) is not None])
                 for mk in ("fig1_width_pct", "fig1_area_pct", "avg_fig_area_pct", "main_body_pages", "caption_words_median")
             },
         }
 
+    # 5. Compute Classics vs Controls Discriminative Power with exact Mann-Whitney U, Holm-Bonferroni, and 95% CI!
     DISC_KEYS = [
-        ("fig1_page", "Fig. 1 Page", "首图页码", "Lower = earlier hero visual anchor", "越低表示首图越早出场"),
-        ("fig1_area_pct", "Fig. 1 Area %", "首图占页面积", "Hero figure visual prominence", "首图视觉面积权重"),
-        ("caption_words_median", "Caption Words (Med)", "图注词数中位数", "Self-contained figure caption depth", "图注自包含字数深度"),
-        ("max_visual_drought_pages", "Max Visual Drought (p)", "最长连续无图页", "Lower = fewer visual-free text walls", "越低表示连续无图荒漠越短"),
-        ("main_body_figures", "Main-Body Figures", "正文配图数量", "Visual anchors in main body", "正文配图数量"),
-        ("intro_share_pct", "Intro Share %", "引言占正文比例", "Introduction proportion of main body", "引言占正文比例"),
-        ("first_tension_intro_pct", "First Tension Position %", "首次张力位置", "Lower = earlier epistemic tension hook", "越低表示核心冲突越早点燃"),
-        ("tension_per_1k_words", "Tension Markers / 1k", "张力标记密度", "Epistemic contrast word density", "认知张力词密度"),
-        ("defensive_phrase_per_1k_words", "Defensive Hedges / 1k", "防御套话密度", "Lower = cleaner anti-defense voice", "越低表示防御套话越少"),
-        ("explicit_questions_main", "Explicit Questions", "显式问句数", "Interrogative sentence restraint", "显式问句克制度"),
-        ("abstract_has_quant_result_pct", "Quant Result in Abstract %", "摘要定量证据率", "Quantitative evidence in abstract", "摘要定量证据覆盖率"),
-        ("short_punch_sentence_pct", "Short Sentences (<=12w) %", "短句占比", "Short punchy sentence share", "短句占比"),
-        ("long_sentence_pct", "Long Sentences (>=35w) %", "超长句占比", "Very long sentence share", "超长句占比"),
-        ("sentence_length_cv", "Sentence Length CV", "句长变异系数", "Sentence length variation (CV)", "句长变异系数"),
+        ("fig1_page", "Fig. 1 Page", "首图页码", "Lower = earlier hero visual anchor", "越低表示首图越早出场", False),
+        ("fig1_area_pct", "Fig. 1 Area %", "首图占页面积", "Hero figure visual prominence", "首图视觉面积权重", False),
+        ("caption_words_median", "Caption Words (Med)", "图注词数中位数", "Self-contained figure caption depth", "图注自包含字数深度", False),
+        ("max_visual_drought_pages", "Max Visual Drought (p)", "最长连续无图页", "Lower = fewer visual-free text walls", "越低表示连续无图荒漠越短", False),
+        ("main_body_figures", "Main-Body Figures", "正文配图数量", "Visual anchors in main body", "正文配图数量", False),
+        ("intro_share_pct", "Intro Share %", "引言占正文比例", "Introduction proportion of main body", "引言占正文比例", False),
+        ("first_tension_intro_pct", "First Tension Position %", "首次张力位置", "Lower = earlier epistemic tension hook", "越低表示核心冲突越早点燃", False),
+        ("tension_per_1k_words", "Tension Markers / 1k", "张力标记密度", "Epistemic contrast word density", "认知张力词密度", False),
+        ("defensive_phrase_per_1k_words", "Defensive Hedges / 1k", "防御套话密度", "Lower = cleaner anti-defense voice", "越低表示防御套话越少", False),
+        ("explicit_questions_main", "Explicit Questions", "显式问句数", "Explicit interrogative sentences in main body", "正文显式问句数", False),
+        ("abstract_has_quant_result_pct", "Quant Result in Abstract %", "摘要定量证据率", "Quantitative evidence rate in parsed abstracts", "已识别摘要中的定量结果覆盖率", True),
+        ("short_punch_sentence_pct", "Short Sentences (<=12w) %", "短句占比", "Short punchy sentence share", "短句占比", False),
+        ("long_sentence_pct", "Long Sentences (>=35w) %", "超长句占比", "Very long sentence share", "超长句占比", False),
+        ("sentence_length_cv", "Sentence Length CV", "句长变异系数", "Sentence length variation (CV)", "句长变异系数", False),
     ]
-    discriminative: dict[str, Any] = {}
+    raw_pvals: dict[str, float] = {}
+    temp_rows: list[tuple[str, str, str, str, str, bool, list[float], list[float], dict[str, Any], dict[str, Any], float, list[float]]] = []
     control_summary_metrics: dict[str, Any] = {}
-    for mk, lbl_en, lbl_zh, desc_en, desc_zh in DISC_KEYS:
-        c_vals = [float(r[mk]) for r in unified_classics.values() if r.get(mk) is not None]
+
+    for mk, lbl_en, lbl_zh, desc_en, desc_zh, is_binary in DISC_KEYS:
+        # Read classics values directly from `papers` (IDENTICAL to groups["overall"]["metrics"][mk]!)
+        c_vals = [float(papers[pid][mk]) for pid in sorted(papers) if papers[pid].get(mk) is not None]
         o_vals = [float(r[mk]) for r in control_records if r.get(mk) is not None]
-        cs = summarize_vals(c_vals)
-        os_ = summarize_vals(o_vals)
+        cs = summarize_inclusive(c_vals)
+        os_ = summarize_inclusive(o_vals)
         control_summary_metrics[mk] = os_
         delta = cliffs_delta(c_vals, o_vals)
+        ci95 = bootstrap_cliffs_delta_ci(c_vals, o_vals, seed=42, reps=1000)
+        p_raw = mann_whitney_p_two_sided(c_vals, o_vals)
+        raw_pvals[mk] = p_raw
+        temp_rows.append((mk, lbl_en, lbl_zh, desc_en, desc_zh, is_binary, c_vals, o_vals, cs, os_, delta, ci95))
+
+    adj_pvals = holm_bonferroni(raw_pvals)
+    discriminative: dict[str, Any] = {}
+    for mk, lbl_en, lbl_zh, desc_en, desc_zh, is_binary, c_vals, o_vals, cs, os_, delta, ci95 in temp_rows:
+        p_raw = raw_pvals[mk]
+        p_adj = adj_pvals[mk]
         mag = (
-            "negligible (baseline academic English — sanity prior only)"
+            "negligible"
             if abs(delta) < 0.147
             else ("small" if abs(delta) < 0.33 else ("medium" if abs(delta) < 0.474 else "large"))
         )
         mag_zh = (
-            "可忽略（普通英文论文共有本底，仅作安全先验）"
+            "可忽略"
             if abs(delta) < 0.147
-            else ("小效应" if abs(delta) < 0.33 else ("中等区分力" if abs(delta) < 0.474 else "强区分力"))
+            else ("小效应" if abs(delta) < 0.33 else ("中等效应" if abs(delta) < 0.474 else "强效应"))
         )
-        discriminative[mk] = {
+        sig_en = "Holm-Bonferroni significant" if p_adj < 0.05 else (
+            "exploratory (p_raw<0.05, not significant after Holm-Bonferroni)" if p_raw < 0.05 else "not statistically significant"
+        )
+        sig_zh = "通过 Holm-Bonferroni 校正显著" if p_adj < 0.05 else (
+            "探索性差异（未校正 p<0.05，未通过多重比较校正）" if p_raw < 0.05 else "无统计显著差异"
+        )
+        row: dict[str, Any] = {
             "metric": mk,
             "label_en": lbl_en,
             "label_zh": lbl_zh,
+            "is_binary_rate": is_binary,
             "classic_n": cs["n"],
             "classics_median": cs["median"],
             "classic_median": cs["median"],
@@ -459,20 +749,50 @@ def main() -> None:
             "control_median": os_["median"],
             "control_mean": os_["mean"],
             "cliffs_delta": delta,
-            "effect_size": mag.split(" ")[0],
-            "interpretation_en": f"{desc_en} — {mag} (δ={delta:+.3f})",
-            "interpretation_zh": f"{desc_zh} — {mag_zh} (δ={delta:+.3f})",
+            "cliffs_delta_ci95": ci95,
+            "p_raw": p_raw,
+            "p_adjusted": p_adj,
+            "effect_size": mag,
+            "interpretation_en": f"{desc_en} — {mag} (δ={delta:+.3f}, 95% CI [{ci95[0]:+.3f}, {ci95[1]:+.3f}], p_adj={p_adj:.4f}; {sig_en})",
+            "interpretation_zh": f"{desc_zh} — {mag_zh}（δ={delta:+.3f}，95% CI [{ci95[0]:+.3f}, {ci95[1]:+.3f}]，p_adj={p_adj:.4f}；{sig_zh}）",
         }
+        if is_binary:
+            c_pos = sum(1 for v in c_vals if v > 0)
+            o_pos = sum(1 for v in o_vals if v > 0)
+            row["classic_positive_count"] = c_pos
+            row["classic_rate_pct"] = round(100.0 * c_pos / max(1, len(c_vals)), 1)
+            row["control_positive_count"] = o_pos
+            row["control_rate_pct"] = round(100.0 * o_pos / max(1, len(o_vals)), 1)
+        discriminative[mk] = row
 
+    # Exact parity sanity guard: every metric in discriminative_power MUST match groups["overall"]["metrics"]!
+    for mk, stat in discriminative.items():
+        g_m = groups["overall"]["metrics"].get(mk)
+        if g_m is not None:
+            assert g_m["n"] == stat["classic_n"], f"Parity mismatch n for {mk}: {g_m['n']} vs {stat['classic_n']}"
+            assert abs(float(g_m["median"]) - float(stat["classic_median"])) < 1e-3, (
+                f"Parity mismatch median for {mk}: {g_m['median']} vs {stat['classic_median']}"
+            )
+
+    n_ctrl = len(control_records)
     provenance["nature_journal_pdfs_count"] = sum(
         1 for r in unified_classics.values() if r["source_kind"] == "nature_journal_pdf"
     )
-    provenance["control_pdfs_measured"] = len(control_records)
+    provenance["control_pdfs_measured"] = n_ctrl
+    provenance["excluded_control_ids"] = EXCLUDED_CONTROLS
+    provenance["abstract_status_counts_classics"] = {
+        s: sum(1 for r in unified_classics.values() if r["abstract_status"] == s)
+        for s in ("exact", "inferred", "missing")
+    }
+    provenance["abstract_status_counts_controls"] = {
+        s: sum(1 for r in control_records if r["abstract_status"] == s)
+        for s in ("exact", "inferred", "missing")
+    }
     provenance["unified_parser"] = "paperstudio.editorial.pdf_metrics.measure_pdf_visuals"
-    provenance["rebuilt_v7_at"] = datetime.now(timezone.utc).isoformat()
+    provenance["rebuilt_v71_at"] = datetime.now(timezone.utc).isoformat()
 
     data = dict(
-        schema_version="2.0",
+        schema_version="2.1",
         corpus=dict(
             n=len(papers),
             track_counts={k: g["n"] for k, g in groups.items() if k != "overall"},
@@ -491,10 +811,25 @@ def main() -> None:
         format_strata=format_strata,
         layout_column_strata=layout_column_strata,
         control_group={
-            "sample_n": len(control_records),
-            "n": len(control_records),
-            "description_en": "45 recent non-survey arXiv research papers across matching tracks measured with the exact same unified pdf_metrics engine.",
-            "description_zh": "45 篇同领域普通非综述 arXiv 论文对照组，与 110 篇经典使用完全同一套统一解析器测量。",
+            "sample_n": n_ctrl,
+            "n": n_ctrl,
+            "excluded_ids": EXCLUDED_CONTROLS,
+            "description_en": (
+                f"{n_ctrl} recent (2024) non-survey arXiv ML/AI/AI4S control papers measured with the exact same "
+                "unified pdf_metrics engine (2 out-of-domain controls CTRL16/CTRL53 excluded)."
+            ),
+            "description_zh": (
+                f"{n_ctrl} 篇 2024 年同领域普通非综述 arXiv 论文对照组（已剔除 2 篇跨界污染 CTRL16/CTRL53），"
+                "与 110 篇经典使用完全同一套统一解析器测量。"
+            ),
+            "confounders_note_en": (
+                "Important confounders: classics span 1948–2026 (28% double-column; 31 papers >32pp) whereas controls "
+                "are 2024 arXiv preprints capped at 6–32pp (58% double-column). Treat all comparisons as exploratory priors, not causal predictors."
+            ),
+            "confounders_note_zh": (
+                "混杂说明：110 篇经典跨度 1948–2026 年（双栏占 28%，31 篇超过 32 页），对照组为 2024 年 6–32 页 arXiv 预印本（双栏占 58%）。"
+                "所有对照差异仅作探索性结构先验，不可当作因果律或录用预测器。"
+            ),
             "metrics": control_summary_metrics,
             "papers": [
                 {"id": r["id"], "group": r["group"], "arxiv_id": r["arxiv_id"], "title": r["title"], "pdf_sha256": r["pdf_sha256"]}
@@ -511,11 +846,19 @@ def main() -> None:
     (REPO / "BEST_PAPER_WRITING_STANDARD.md").write_text(render_handbook_en(reloaded), encoding="utf-8", newline="\n")
     (REPO / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").write_text(render_handbook(reloaded), encoding="utf-8", newline="\n")
 
-    print("\n=== V7.0 EMPIRICAL STANDARD (SCHEMA 2.0) REBUILT CLEANLY ===")
+    print("\n=== V7.1 EMPIRICAL STANDARD (SCHEMA 2.1 — SINGLE-ENGINE UNIFIED) REBUILT CLEANLY ===")
     print("Track counts:", data["corpus"]["track_counts"])
-    print("Control group N:", len(control_records))
+    print("Control group N:", n_ctrl)
+    print("Abstract parse status (classics):", provenance["abstract_status_counts_classics"])
+    print("Abstract parse status (controls):", provenance["abstract_status_counts_controls"])
     print("Format strata:", {k: v["n"] for k, v in format_strata.items()})
     print("Column strata:", {k: v["n"] for k, v in layout_column_strata.items()})
+    print("\nDiscriminative power summary (100% parity with groups.overall):")
+    for mk, s in discriminative.items():
+        if s.get("is_binary_rate"):
+            print(f"  {mk:32s}: {s['classic_rate_pct']:5.1f}% vs {s['control_rate_pct']:5.1f}%  d={s['cliffs_delta']:+.3f}  p_raw={s['p_raw']:.4f}  p_adj={s['p_adjusted']:.4f}")
+        else:
+            print(f"  {mk:32s}: {str(s['classic_median']):>7s} vs {str(s['control_median']):>7s}  d={s['cliffs_delta']:+.3f}  CI={s['cliffs_delta_ci95']}  p_raw={s['p_raw']:.4f}  p_adj={s['p_adjusted']:.4f}")
 
 
 if __name__ == "__main__":

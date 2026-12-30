@@ -7,25 +7,34 @@ import type {
   PerEditScoreReport,
   ProjectSummary,
   ReadingStatus,
+  SignoffPreflight,
   ValidationReport,
 } from './types';
 
+function extractErrorMessage(rawText: string, status: number): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return `HTTP ${status}`;
+  try {
+    const body = JSON.parse(trimmed);
+    if (typeof body?.detail === 'string') return body.detail;
+    if (typeof body?.detail?.disclosure === 'string') return body.detail.disclosure;
+    if (typeof body?.detail?.message === 'string') return body.detail.message;
+    if (body?.detail !== undefined) return JSON.stringify(body.detail);
+    if (typeof body?.message === 'string') return body.message;
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
+  const rawText = await res.text();
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      if (typeof body.detail === 'string') msg = body.detail;
-      else if (body.detail?.disclosure) msg = body.detail.disclosure;
-      else if (body.detail?.message) msg = body.detail.message;
-      else msg = JSON.stringify(body.detail || body);
-    } catch {
-      msg = await res.text();
-    }
-    throw new Error(msg);
+    throw new Error(extractErrorMessage(rawText, res.status));
   }
-  return (await res.json()) as T;
+  if (!rawText.trim()) return {} as T;
+  return JSON.parse(rawText) as T;
 }
 
 export const api = {
@@ -80,14 +89,25 @@ export const api = {
       `/api/projects/${id}/compile-pdf?mode=${mode}`,
       { method: 'POST' },
     ),
-  getState: (id: string) => apiFetch<FullProjectPayload>(`/api/projects/${id}/state`),
-  getMerged: (id: string, mode: 'accepted' | 'preview') =>
-    apiFetch<MergedView>(`/api/projects/${id}/merged?mode=${mode}`),
-  decide: (id: string, pid: string, decision: string, acceptDependencies: string[] = []) =>
+  getState: (id: string, signal?: AbortSignal) =>
+    apiFetch<FullProjectPayload>(`/api/projects/${id}/state`, signal ? { signal } : undefined),
+  getMerged: (id: string, mode: 'accepted' | 'preview', signal?: AbortSignal) =>
+    apiFetch<MergedView>(`/api/projects/${id}/merged?mode=${mode}`, signal ? { signal } : undefined),
+  decide: (
+    id: string,
+    pid: string,
+    decision: string,
+    acceptDependencies: string[] = [],
+    revertToSuggested = false,
+  ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/decide`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision, accept_dependencies: acceptDependencies }),
+      body: JSON.stringify({
+        decision,
+        accept_dependencies: acceptDependencies,
+        revert_to_suggested: revertToSuggested,
+      }),
     }),
   batchDecide: (
     id: string,
@@ -120,11 +140,23 @@ export const api = {
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/reset`, {
       method: 'POST',
     }),
-  acknowledgeProposal: (id: string, pid: string, reason: string, codes?: string[]) =>
+  signoffPreflight: (id: string, pid: string) =>
+    apiFetch<SignoffPreflight>(`/api/projects/${id}/proposals/${pid}/signoff-preflight`),
+  acknowledgeProposal: (
+    id: string,
+    pid: string,
+    reason: string,
+    codes?: string[],
+    acceptDependencies: string[] = [],
+  ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/acknowledge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason, codes: codes ?? null }),
+      body: JSON.stringify({
+        reason,
+        codes: codes ?? null,
+        accept_dependencies: acceptDependencies,
+      }),
     }),
   regenerateProposal: (id: string, pid: string, instruction: string, config: Record<string, unknown>) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/regenerate`, {
@@ -221,39 +253,49 @@ export const api = {
     id: string,
     config: Record<string, unknown>,
     onEvent: (evt: Record<string, unknown>) => void,
+    signal?: AbortSignal,
   ) => {
     const res = await fetch(`/api/projects/${id}/analyze/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(config),
+      signal,
     });
     if (!res.ok || !res.body) {
-      let msg = `Analysis request failed (HTTP ${res.status})`;
-      try {
-        const body = await res.json();
-        if (typeof body.detail === 'string') msg = body.detail;
-        else if (body.detail?.disclosure) msg = body.detail.disclosure;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
+      const rawText = await res.text().catch(() => '');
+      throw new Error(extractErrorMessage(rawText, res.status));
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
+    const emitBlock = (block: string) => {
+      const dataLines = block
+        .split('\n')
+        .map((ln) => ln.trim())
+        .filter((ln) => ln.startsWith('data:'))
+        .map((ln) => ln.slice(5).trim());
+      if (dataLines.length === 0) return;
+      const joined = dataLines.join('\n');
+      if (!joined) return;
+      try {
+        onEvent(JSON.parse(joined));
+      } catch {
+        // Ignore malformed SSE comment/keepalive frames cleanly
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split('\n\n');
-      buf = lines.pop() || '';
-      for (const chunk of lines) {
-        const line = chunk.trim();
-        if (line.startsWith('data:')) {
-          const parsed = JSON.parse(line.slice(5).trim());
-          onEvent(parsed);
-        }
+      if (done) {
+        buf += decoder.decode();
+        break;
       }
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      const chunks = buf.split('\n\n');
+      buf = chunks.pop() || '';
+      for (const chunk of chunks) emitBlock(chunk);
     }
+    // Flush any final SSE event that lacked a trailing double newline
+    if (buf.trim()) emitBlock(buf.replace(/\r\n/g, '\n'));
   },
 };

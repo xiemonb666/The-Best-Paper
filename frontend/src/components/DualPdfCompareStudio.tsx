@@ -24,6 +24,7 @@ import { describeGuardCheck } from './GuardGlossary';
 import { MathText } from './MathText';
 import { SemanticFocusDiff } from './SemanticFocusDiff';
 import { extractProposalSnippets } from '../utils/agentPrompt';
+import { safeSnippetSlice } from '../utils/latexText';
 import {
   ALL_DIMENSIONS,
   DIMENSION_META,
@@ -68,6 +69,7 @@ interface DualPdfCompareStudioProps {
   revisedPdfStale?: boolean;
   activeDimFilter?: CanonicalDimension | 'all';
   onChangeDimFilter?: (dim: CanonicalDimension | 'all') => void;
+  onVisiblePageChange?: (page: number, rightPage: number) => void;
   drawerOpen: boolean;
   selectedRefineIds?: Set<string>;
   onToggleRefineSelect?: (pid: string) => void;
@@ -114,6 +116,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   revisedPdfStale,
   activeDimFilter: externalDimFilter,
   onChangeDimFilter,
+  onVisiblePageChange,
   drawerOpen,
   selectedRefineIds,
   onToggleRefineSelect,
@@ -143,7 +146,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const [hoveredPid, setHoveredPid] = useState<string | null>(null);
   const [pinnedPid, setPinnedPid] = useState<string | null>(null);
   const [hoverSide, setHoverSide] = useState<'before' | 'after'>('before');
-  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
+  const [hoverPos, setHoverPos] = useState<{ x: number; top?: number; bottom?: number } | null>(null);
   const [copiedPid, setCopiedPid] = useState<string | null>(null);
   const [showUnmatchedList, setShowUnmatchedList] = useState<boolean>(false);
 
@@ -156,6 +159,34 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   const unifiedScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const hoverTimer = useRef<number | null>(null);
+  const hoverIntentTimer = useRef<number | null>(null);
+  const suppressHoverUntil = useRef<number>(0);
+  const proposalsRef = useRef<Proposal[]>(proposals);
+  proposalsRef.current = proposals;
+  const [fitPageWidth, setFitPageWidth] = useState<number>(580);
+
+  // Cleanup pending hover timers on unmount
+  useEffect(() => {
+    return () => {
+      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    };
+  }, []);
+
+  // Measure actual scroll container width so 100% -> 110% zoom ALWAYS expands cleanly!
+  useEffect(() => {
+    const el = unifiedScrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 200) {
+        setFitPageWidth(Math.max(420, Math.floor((w - 136) / 2)));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [drawerOpen]);
 
   // Use actual union of real page numbers (fixes non-contiguous [1,3] page gaps!)
   const allPageNumbers = useMemo(() => {
@@ -169,14 +200,32 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     return Array.from({ length: maxPg }, (_, i) => i + 1);
   }, [beforePages, afterPages]);
 
+  const beforePageMap = useMemo(() => {
+    const m = new Map<number, PdfPageRender>();
+    for (const p of beforePages) m.set(p.page, p);
+    return m;
+  }, [beforePages]);
+
+  const afterPageMap = useMemo(() => {
+    const m = new Map<number, PdfPageRender>();
+    for (const p of afterPages) m.set(p.page, p);
+    return m;
+  }, [afterPages]);
+
   const totalPages = allPageNumbers.length;
   const clampedPage = Math.max(1, Math.min(totalPages, pageNum));
   const rightClampedPage = Math.max(1, Math.min(totalPages, clampedPage + rightPageOffset));
 
-  const renderedIdSet = useMemo(
-    () => (renderedProposalIds && renderedProposalIds.length > 0 ? new Set(renderedProposalIds) : null),
-    [renderedProposalIds],
-  );
+  useEffect(() => {
+    onVisiblePageChange?.(clampedPage, rightClampedPage);
+  }, [clampedPage, rightClampedPage, onVisiblePageChange]);
+
+  // Preserve an explicit empty Set when renderedCompileMode === 'accepted' (never coerce [] -> null!)
+  const renderedIdSet = useMemo(() => {
+    if (renderedProposalIds === undefined || renderedProposalIds === null) return null;
+    if (renderedProposalIds.length === 0 && renderedCompileMode !== 'accepted') return null;
+    return new Set(renderedProposalIds);
+  }, [renderedProposalIds, renderedCompileMode]);
 
   const dimensionCounts = useMemo(() => {
     const counts = new Map<CanonicalDimension, number>();
@@ -286,7 +335,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
         if (best) {
           const pg = Number((best.target as HTMLElement).dataset.spreadPage);
-          if (pg && pg !== pageNum) setPageNum(pg);
+          if (pg) setPageNum((cur) => (cur === pg ? cur : pg));
         }
       },
       { root, threshold: [0.2, 0.5, 0.75] },
@@ -305,6 +354,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (document.querySelector('.modal-backdrop')) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         jumpToPage(clampedPage + 1);
@@ -317,10 +368,10 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [clampedPage, totalPages, readMode]);
 
-  // Cross-page aware auto-align when user selects a proposal (auto-sets rightPageOffset if revised shifted pages!)
+  // Cross-page aware auto-align ONLY when activeProposalId or readMode changes (NEVER reset rightPageOffset on Accept/Reject!)
   useEffect(() => {
     if (!activeProposalId) return;
-    const prop = proposals.find((p) => p.id === activeProposalId);
+    const prop = proposalsRef.current.find((p) => p.id === activeProposalId);
     if (!prop) return;
     const srcPg = prop.source_anchors.find((a) => a.pdf_page)?.pdf_page ?? null;
     const aftPg = prop.after_pdf_page ?? null;
@@ -338,33 +389,46 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         if (rowEl) rowEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
-  }, [activeProposalId, proposals, readMode]);
+  }, [activeProposalId, readMode]);
 
   function openHover(pid: string, side: 'before' | 'after', evt: React.MouseEvent | React.FocusEvent) {
+    if (Date.now() < suppressHoverUntil.current) return;
+    if (drawerOpen && activeProposalId === pid) return; // Already shown in the open right inspector drawer!
     if (pinnedPid && pinnedPid !== pid) return; // Don't hijack a pinned card while user is comparing!
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    if (hoverIntentTimer.current) window.clearTimeout(hoverIntentTimer.current);
     const rect = (evt.currentTarget as HTMLElement).getBoundingClientRect();
-    const cardW = Math.min(440, window.innerWidth - 32);
-    const cardMaxH = Math.min(window.innerHeight - 108, 480);
-    // Smart non-occluding dock: prefer placing popover BELOW/ABOVE or near outer viewport edge instead of covering the opposite PDF!
-    let x: number;
-    let y: number;
-    if (rect.bottom + 14 + 280 < window.innerHeight) {
-      x = Math.max(14, Math.min(window.innerWidth - cardW - 14, rect.left));
-      y = Math.min(window.innerHeight - cardMaxH - 28, rect.bottom + 10);
-    } else if (rect.top - 14 - 280 > 54) {
-      x = Math.max(14, Math.min(window.innerWidth - cardW - 14, rect.left));
-      y = Math.max(54, rect.top - Math.min(cardMaxH, 360) - 10);
+    const rightBound = window.innerWidth - (drawerOpen ? 416 : 16);
+    const cardW = Math.min(440, Math.max(300, rightBound - 28));
+    const spaceBelow = window.innerHeight - rect.bottom - 24;
+    const spaceAbove = rect.top - 56;
+    // Anchor bottom edge cleanly above pill when placed above so taller cards NEVER spill down onto the pill!
+    let pos: { x: number; top?: number; bottom?: number };
+    if (spaceBelow >= 300 || spaceBelow >= spaceAbove) {
+      const x = Math.max(14, Math.min(rightBound - cardW, rect.left));
+      pos = { x, top: Math.min(window.innerHeight - 240, rect.bottom + 12) };
+    } else if (spaceAbove >= 260) {
+      const x = Math.max(14, Math.min(rightBound - cardW, rect.left));
+      pos = { x, bottom: Math.max(24, window.innerHeight - rect.top + 12) };
     } else {
-      x = side === 'before' ? 16 : Math.max(16, window.innerWidth - cardW - 16);
-      y = Math.min(window.innerHeight - cardMaxH - 28, Math.max(56, rect.top - 10));
+      const x = side === 'before' ? Math.max(16, rightBound - cardW) : 16;
+      pos = { x, top: Math.max(54, Math.min(window.innerHeight - 360, rect.top - 20)) };
     }
-    setHoveredPid(pid);
-    setHoverSide(side);
-    setHoverPos({ x, y });
+    const show = () => {
+      if (Date.now() < suppressHoverUntil.current) return;
+      setHoveredPid(pid);
+      setHoverSide(side);
+      setHoverPos(pos);
+    };
+    if (hoveredPid) {
+      show();
+    } else {
+      hoverIntentTimer.current = window.setTimeout(show, 180);
+    }
   }
 
   function scheduleCloseHover() {
+    if (hoverIntentTimer.current) window.clearTimeout(hoverIntentTimer.current);
     if (pinnedPid) return;
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
     hoverTimer.current = window.setTimeout(() => {
@@ -406,16 +470,28 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     return sample?.width && sample?.height ? `${sample.width} / ${sample.height}` : '612 / 792';
   }, [beforePages, afterPages]);
 
-  function renderPdfSheet(pg: PdfPageRender | undefined, pageNumber: number, side: 'before' | 'after') {
+  function renderPdfSheet(pg: PdfPageRender | undefined, pageNumber: number, side: 'before' | 'after', virtualPlaceholder = false) {
     const items = (side === 'before' ? beforeByPage.get(pageNumber) : afterByPage.get(pageNumber)) ?? [];
-    // Compute crisp base pixel width when zoom > 100 so horizontal scrolling works cleanly with ZERO page collision!
+    // Zoom anchored to measured fitPageWidth so 100% -> 110% ALWAYS grows smoothly!
     const zoomedStyle: React.CSSProperties =
       zoom > 100
-        ? { width: `${Math.round(540 * (zoom / 100))}px`, flexShrink: 0 }
+        ? { width: `${Math.round(fitPageWidth * (zoom / 100))}px`, flexShrink: 0 }
         : { width: `${zoom}%`, maxWidth: '100%' };
 
+    if (virtualPlaceholder && pg) {
+      return (
+        <div key={`${side}-virt-${pg.page}`} className="dual-pdf-sheet-wrap" style={zoomedStyle}>
+          <div
+            className="dual-pdf-sheet dual-pdf-virtual-placeholder"
+            style={{ aspectRatio: pg.width && pg.height ? `${pg.width} / ${pg.height}` : refAspectRatio }}
+          />
+          <div className="dual-pdf-page-foot">{isEn ? `Page ${pg.page}` : `第 ${pg.page} 页`}</div>
+        </div>
+      );
+    }
+
     if (!pg) {
-      const opp = side === 'before' ? afterPages.find((p) => p.page === pageNumber) : beforePages.find((p) => p.page === pageNumber);
+      const opp = side === 'before' ? afterPageMap.get(pageNumber) : beforePageMap.get(pageNumber);
       const emptyAspect = opp?.width && opp?.height ? `${opp.width} / ${opp.height}` : refAspectRatio;
       return (
         <div key={`${side}-empty-${pageNumber}`} className="dual-pdf-sheet-wrap" style={zoomedStyle}>
@@ -471,6 +547,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             alt={`${side === 'before' ? (isEn ? 'Original' : '原稿') : isEn ? 'Revised' : '改后'} p.${pg.page}`}
             className="pdf-page-img"
             loading="lazy"
+            decoding="async"
             draggable={false}
           />
 
@@ -559,8 +636,18 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                         onFocus={(e) => openHover(p.id, side, e)}
                         onMouseLeave={scheduleCloseHover}
                         onClick={() => {
-                          onSelectProposal(p.id, false);
-                          setPinnedPid((cur) => (cur === p.id ? null : p.id));
+                          if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+                          if (hoverIntentTimer.current) window.clearTimeout(hoverIntentTimer.current);
+                          if (drawerOpen) {
+                            suppressHoverUntil.current = Date.now() + 450;
+                            setPinnedPid(null);
+                            setHoveredPid(null);
+                            setHoverPos(null);
+                            onSelectProposal(p.id, true);
+                          } else {
+                            onSelectProposal(p.id, false);
+                            setPinnedPid((cur) => (cur === p.id ? null : p.id));
+                          }
                         }}
                         aria-label={`#${numStr} ${getDimensionLabel(item.meta, lang)}: ${p.title}`}
                       />
@@ -570,9 +657,16 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                       className={`${tagCls} ${isActive ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''} ${isMultiSelected ? 'is-multi-selected' : ''}`}
                       style={{ top: `${item.badgeTop * 100}%`, zIndex: isHovered || isActive ? 28 : 12 }}
                       onMouseEnter={(e) => openHover(p.id, side, e)}
-                      onFocus={(e) => openHover(p.id, side, e)}
                       onMouseLeave={scheduleCloseHover}
-                      onClick={() => onSelectProposal(p.id, true)}
+                      onClick={() => {
+                        if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+                        if (hoverIntentTimer.current) window.clearTimeout(hoverIntentTimer.current);
+                        suppressHoverUntil.current = Date.now() + 450;
+                        setPinnedPid(null);
+                        setHoveredPid(null);
+                        setHoverPos(null);
+                        onSelectProposal(p.id, true);
+                      }}
                       title={`#${numStr} ${p.title}${item.isApprox ? ` (${t('approxMatchNote')})` : ''}`}
                     >
                       {tagText}
@@ -819,7 +913,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 ? 'Not compiled'
                 : '尚未编译'}
           </span>
-          {readMode === 'flip' && afterPages.length > 0 && (
+          {afterPages.length > 0 && (
             <div className="offset-stepper" title={isEn ? 'Shift right page offset when edits change pagination' : '改稿导致换页偏移时可独立微调右页页码'}>
               <button
                 type="button"
@@ -858,15 +952,16 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </div>
       </div>
 
-      {/* UNIFIED SINGLE-SCROLL PAGE-BY-PAGE BOOK SPREAD */}
+      {/* UNIFIED SINGLE-SCROLL PAGE-BY-PAGE BOOK SPREAD (virtualizes distant pages > ±4 in Scroll mode!) */}
       <div className="dual-unified-scroll" ref={unifiedScrollRef}>
         {pagesToShow.map((pg) => {
-          const rightPg = readMode === 'flip' ? Math.max(1, Math.min(totalPages, pg + rightPageOffset)) : pg;
+          const rightPg = Math.max(1, Math.min(totalPages, pg + rightPageOffset));
+          const isDistant = readMode === 'scroll' && totalPages > 10 && Math.abs(pg - clampedPage) > 4;
           return (
             <div key={`spread-row-${pg}`} data-spread-page={pg} className={`dual-page-row ${zoom > 100 ? 'is-zoomed' : ''}`}>
-              <div className="dual-page-cell">{renderPdfSheet(beforePages.find((x) => x.page === pg), pg, 'before')}</div>
+              <div className="dual-page-cell">{renderPdfSheet(beforePageMap.get(pg), pg, 'before', isDistant)}</div>
               <div className="dual-page-cell dual-page-cell-right">
-                {renderPdfSheet(afterPages.find((x) => x.page === rightPg), rightPg, 'after')}
+                {renderPdfSheet(afterPageMap.get(rightPg), rightPg, 'after', isDistant)}
               </div>
             </div>
           );
@@ -896,7 +991,11 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         return (
           <div
             className={`hover-card ${isPinned ? 'is-pinned' : ''} ${isRightSide ? `hover-outcome-${outcome.tone}` : `hover-tone-${meta.tone}`}`}
-            style={{ left: hoverPos.x, top: hoverPos.y }}
+            style={{
+              left: hoverPos.x,
+              ...(hoverPos.top !== undefined ? { top: hoverPos.top } : {}),
+              ...(hoverPos.bottom !== undefined ? { bottom: hoverPos.bottom } : {}),
+            }}
             onMouseEnter={keepHover}
             onMouseLeave={scheduleCloseHover}
           >
@@ -1015,8 +1114,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                   <b>
                     {isEn ? 'Classic Reference' : '经典借鉴'} · {firstEx.id}
                   </b>{' '}
-                  ({firstEx.venue}): {firstEx.transferable_move.slice(0, 115)}
-                  {firstEx.transferable_move.length > 115 ? '…' : ''}
+                  ({firstEx.venue}): {safeSnippetSlice(firstEx.transferable_move, 115)}
                 </div>
               )}
 
@@ -1024,7 +1122,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 <div className="hover-guard-note">
                   {guardAlerts.length > 0 ? (
                     guardAlerts.slice(0, 2).map((c, ci) => {
-                      const desc = describeGuardCheck(c.code, c.message, c.details);
+                      const desc = describeGuardCheck(c.code, c.message, c.details, lang);
                       return (
                         <div key={ci}>
                           <b>{desc.title}: </b>
@@ -1044,7 +1142,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               {sem && sem.verdict !== 'EQUIVALENT' && (
                 <div className="hover-subnote">
                   <span>{isEn ? `Semantic Review (${sem.verdict}): ` : `独立语义复核（${sem.verdict}）：`}</span>
-                  {sem.explanation.slice(0, 120)}
+                  {safeSnippetSlice(sem.explanation, 120)}
                 </div>
               )}
             </div>
@@ -1053,13 +1151,24 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             <div className="hover-card-actions">
               {onDecideProposal && hoveredProposal.kind !== 'keep' && hoveredProposal.kind !== 'scientific_gap' && (
                 <>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${hoveredProposal.status === 'accept' ? 'btn-ok' : ''}`}
-                    onClick={() => onDecideProposal(hoveredProposal.id, hoveredProposal.status === 'accept' ? 'pending' : 'accept')}
-                  >
-                    <Check size={12} /> {t('btnAccept')}
-                  </button>
+                  {hoveredProposal.status === 'custom' ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ok"
+                      disabled
+                      title={isEn ? 'Custom edit is already saved & accepted; open Inspector to modify or restore AI suggestion.' : '已采纳您的手改版本；如需恢复 AI 建议请打开右侧精读面板'}
+                    >
+                      <Check size={12} /> {t('btnCustomSaved')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${hoveredProposal.status === 'accept' ? 'btn-ok' : ''}`}
+                      onClick={() => onDecideProposal(hoveredProposal.id, hoveredProposal.status === 'accept' ? 'pending' : 'accept')}
+                    >
+                      <Check size={12} /> {t('btnAccept')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`btn btn-sm ${hoveredProposal.status === 'reject' ? 'btn-danger' : ''}`}

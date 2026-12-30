@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
+from functools import lru_cache
 
 from paperstudio.models import Claim, Proposal, ValidationReport
 
 from ._checks import finding, report
-from ._syntax import citation_spans, scan, visible, without_links
+from ._syntax import citation_spans, latex_comments, scan, visible, without_links
 
 
 _OP = {
@@ -25,7 +26,7 @@ _NUMBER = re.compile(
 )
 _UNIT = re.compile(
     r"\s*(%|‰|×|(?:[kKmMgGtTpP]?i?[bB](?:ytes?)?|[kKmMgGtTpP]?[fF][lL][oO][pP][sS]?|"
-    r"(?:[munµμkMGT]?s|[kMG]?Hz|m?W|m?J|m?V|m?A|[cmk]?m|[mk]?g|ms|hours?|min|seconds?|"
+    r"(?:[munµμkMGT]?s|[kMG]?Hz|m?W|m?J|m?V|m?A|[cmk]?m|[mk]?g|ms|hours?|min(?:utes?)?|seconds?|"
     r"tokens?|samples?|images?|epochs?|steps?|parameters?|points?|pp|fps|x))(?![A-Za-z0-9_]))"
 )
 _DENOM = re.compile(r"\s*(?:/|\bper\s+)\s*([A-Za-z][\w-]*)", re.I)
@@ -40,7 +41,6 @@ _SUBJECT = (
     r"[A-Z](?=\s+(?:and\s+[A-Z]\s+)?(?i:uses?|takes?|costs?|scores?|scored|"
     r"achieves?|achieved|reaches?|reached|obtains?|obtained|requires?|attains?)\b)"
 )
-_SUBJECT_RE = re.compile(rf"(?<!\w)(?:{_SUBJECT})(?!\w)")
 _METRIC = (
     rf"{_SUBJECT}|"
     r"(?i:accuracy|precision|recall|latency|throughput|speed|memory|runtime|time|"
@@ -49,7 +49,7 @@ _METRIC = (
 )
 _QUANT = re.compile(
     r"(?P<all>(?<![-‐‑])\b(?:for\s+(?:all|each|every|any)|all|each|every|any)\b(?![-‐‑])|∀|对于每个|所有|任意)"
-    r"|(?<![-‐‑])\b(?:there\s+)?(?:exists?|some|at least one)\b(?![-‐‑])|∃|存在|部分", re.I
+    r"|(?<![-‐‑])\b(?:there\s+)?(?:exists?|some(?!\s+sense\b)|at least one)\b(?![-‐‑])|∃|存在|部分", re.I
 )
 _DOMAIN = re.compile(r"\s*(?:(?i:an?|the|fixed|given|arbitrary|single|unique)\s+)*(\\?[^\W\d]\w*)")
 _PROBABLE = re.compile(r"\b(?:may|might|possibly|perhaps|could|sometimes|potentially)\b|可能", re.I)
@@ -63,21 +63,46 @@ _EXPOSITION = re.compile(
 _ASSOCIATION = re.compile(r"\b(?:correlat\w*|associat\w*|linked|predict\w*|coincid\w*)\b|相关", re.I)
 _CAUSE = re.compile(r"\b(?:caus(?:e\w*|al\w*|ing|ation)|leads? to|results? in|drives?|induces?|due to)\b|导致|引起", re.I)
 _CONDITION = re.compile(
-    r"\b(?:only if|if|when(?:ever)?|provided that|assuming|under(?!\s+(?:\d|review\b))|"
+    r"\b(?:only if|if|when(?:ever)?|provided that|assuming|under(?!\s+(?:\d|review\b|our framework\b))|"
     r"conditional on|unless)\b|仅当|除非|如果|假设", re.I
 )
 _SPLIT_METRIC = re.compile(
     r"\b(train(?:ing)?|test(?:ing)?|validation|held[- ]out|development|dev|eval(?:uation)?)"
     r"(?:[- ](?:set|data))?[- ](error|loss|accuracy|precision|recall|perplexity|F1|AUC|score)\b", re.I
 )
+_SPLIT_CONTEXT = re.compile(
+    r"\b(train(?:ing)?|test(?:ing)?|validation|held[- ]out|development|dev|eval(?:uation)?)"
+    r"[- ](?:set|data(?:set)?|split)\b|\b((?:in|out[- ]of)[- ]distribution)\b", re.I
+)
+_POSTFIX_SPLIT = re.compile(
+    r"\b(error|loss|accuracy|precision|recall|perplexity|F1|AUC|score)\s+on\s+(?:the\s+)?"
+    r"(train(?:ing)?|test(?:ing)?|validation|held[- ]out|development|dev|eval(?:uation)?)"
+    r"[- ](?:set|data(?:set)?|split)\b", re.I
+)
+_LOGICAL = re.compile(r"\b(?:necessary|sufficient|(?:in)?dependen(?:ce|t))\b", re.I)
+_ASSUMPTION = re.compile(
+    r"\b(?i:(?:with|assuming|under)\s+(?:an?\s+)?(?:i\.?i\.?d\.?|independent|uniform|random)"
+    r"\s+(?:sampling|samples?|draws?|noise))\b"
+    r"|\b(?i:on|using)\s+(?:(?i:the)\s+)?(?:[A-Z]{2,}|[A-Z][a-z]+[A-Z])[A-Za-z0-9_-]*\b"
+)
+_PREMISE = re.compile(
+    r"\b(?:if|when(?:ever)?|assuming|provided that|under(?!\s+our framework\b))\s+"
+    r"([^,.;:!?\n]*?)(?=\bthen\b|[,.;:!?\n]|$)", re.I
+)
+_CONJUNCTION = re.compile(r"\b(?:and|or)\b", re.I)
+_CHANGE_ROLE = re.compile(
+    r"\b(?:drops?|dropped|falls?|fell|ris(?:es?|ing)|rose|increas\w*|decreas\w*|grow\w*|grew|"
+    rf"improv\w*|reduc\w*|declin\w*|lower\w*|rais\w*)\s+(by|to)\s+({_NUMBER.pattern})", re.I
+)
 _GROWTH = re.compile(
     r"\b(?:(at least|at most)\s+)?(constant|logarithmic|sublinear|linear|superlinear|"
     r"quadratic|cubic|polynomial|exponential|factorial)(?:ally|ly)?\b", re.I
 )
 _NEGATION = re.compile(
-    r"\b(?:not(?!\s+only)|(?<![-‐‑])(?-i:no|No(?!\.))|never|without|neither|cannot|fails? to|failed to|insignificant|"
+    r"\b(?:not(?!\s+only)|(?<![-‐‑])(?-i:no|No(?!\.)|(?<!(?i:standard) )NO(?![-‐‑]|\s+\((?i:neural operator)\)))"
+    r"|never|without|neither|cannot|fails? to|failed to|insignificant|"
     r"rules?\s+out|ruled\s+out|refutes?|defeats?|precludes?|impossible|"
-    r"non-?significant|unable to)\b|n['’]t\b|没有|并未|未能|无法", re.I
+    r"non-?significant|unable to)\b|n['’]t\b|没有|并未|未能|不(?!仅|但|止|同)|非(?!常)|无", re.I
 )
 _DOCUMENT_NUMBER = re.compile(
     r"\b(?:fig(?:ure)?|sec(?:tion)?|table|page|chapter|theorem|eq(?:uation)?|algorithm)\.?\s+"
@@ -87,21 +112,34 @@ _BARE_FORMULA = re.compile(
     r"(?:\\[a-zA-Z]+|[a-zA-Z])(?:\s*[-+*/^_=<>≤≥≠×]\s*(?:\\[a-zA-Z]+|[a-zA-Z]|\d+(?:\.\d+)?))+"
     r"|(?:\\[a-zA-Z]+|[a-zA-Z]|\d+)\s*[_^]\s*\{[^$]*\}|\\[a-zA-Z]+|[α-ωΑ-Ω]"
 )
+_NUMBER_POWER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*\^\s*(?:\{\s*[+-]?\d+\s*\}|[+-]?\d+)")
+_TEXT_COMMAND = re.compile(r"\\(?:mathrm|text|mathbf|operatorname)\{([^{}]*)\}")
+_AT_MOST = re.compile(r"\b(?:at most|up to|no more than)\s*(?=\d)", re.I)
+_AT_LEAST = re.compile(r"\b(?:at least|no less than)\s*(?=\d)", re.I)
+_TEX_SPACE = re.compile(r"\\(?:[,;:! ]|quad\b|qquad\b)|[~$]")
+_SET_UP = re.compile(r"\bset\s+up\b", re.I)
+_LATEX_MARKER = re.compile(r"\\(?:begin|end|(?:sub)*section|label|[a-z]*ref|cite|text\w*)\b")
+_COMMENT_MARKER = re.compile(r"(?<!\S)%(?=[ \t]*\w)")
 
 
 def _plain(text: str) -> str:
     text = _OP_RE.sub(lambda m: _OP.get(m[0], m[0]), without_links(text))
-    text = re.sub(r"\\(?:mathrm|text|mathbf|operatorname)\{([^{}]*)\}", r"\1", text)
-    text = re.sub(r"\b(?:at most|up to|no more than)\s*(?=\d)", "≤ ", text, flags=re.I)
-    text = re.sub(r"\b(?:at least|no less than)\s*(?=\d)", "≥ ", text, flags=re.I)
-    return re.sub(r"\\(?:[,;:! ]|quad\b|qquad\b)|[~$]", " ", text.replace(r"\%", "%"))
+    text = _TEXT_COMMAND.sub(r"\1", text)
+    text = _AT_MOST.sub("≤ ", text)
+    text = _AT_LEAST.sub("≥ ", text)
+    return _TEX_SPACE.sub(" ", text.replace(r"\%", "%"))
 
 
 def _metric_pattern(claims: list[Claim]) -> re.Pattern:
     # Known project terms allow matching experiment-specific names and conditions.
     terms = {term.strip() for claim in claims for r in claim.relations
              for term in (r.metric, r.subject, r.baseline, r.condition) if term.strip()}
-    aliases = "|".join(map(re.escape, sorted(terms, key=lambda s: (-len(s), s))))
+    return _compile_metrics(tuple(sorted(terms, key=lambda s: (-len(s), s))))
+
+
+@lru_cache(maxsize=128)
+def _compile_metrics(terms: tuple[str, ...]) -> re.Pattern:
+    aliases = "|".join(map(re.escape, terms))
     choices = rf"{_METRIC}|(?i:{_SPLIT_METRIC.pattern})"
     if aliases:
         choices = rf"(?i:{aliases})|{choices}"
@@ -124,6 +162,7 @@ _TIKZ_PATH = re.compile(r"\\(?:node|draw|path|fill|filldraw|coordinate|tikz)\b[^
 _DISTANCE = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:cm|mm|pt|em|ex)?"
 _COORDINATES = re.compile(rf"\(\s*{_DISTANCE}\s*[:,]\s*{_DISTANCE}\s*\)")
 _STYLE_LENGTH = re.compile(r"(?<![\w.])(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|cm)\b")
+_STYLE_FRAGMENT = re.compile(r"(?:\b(?:anchor|draw|fill)\s*=|\b[a-zA-Z]+!\d+)[^\]\n{};]*")
 _INDEX = re.compile(r"(?:(?<![\w.])\d+(?:\.\d+)?\s*)?[_^]\s*(?:\{|\d+)")
 
 
@@ -150,7 +189,10 @@ def _strip_groups(text: str, pattern: re.Pattern) -> str:
                 break
         parts.extend((text[end:match.start()], " "))
         end = stop
-    return "".join(parts) + text[end:]
+    if not parts:
+        return text
+    parts.append(text[end:])
+    return "".join(parts)
 
 
 def _prose(text: str) -> str:
@@ -159,9 +201,8 @@ def _prose(text: str) -> str:
     text = _strip_groups(text, _LAYOUT_COMMAND)
     # Patches can contain just the interior of an option list. Do not remove
     # physical measurements in a following caption or node label.
-    text = re.sub(r"(?:\b(?:anchor|draw|fill)\s*=|\b[a-zA-Z]+!\d+)[^\]\n{};]*",
-                  lambda m: _STYLE_LENGTH.sub(" ", m[0]), text)
-    return _LAYOUT.sub(" ", text)
+    text = _STYLE_FRAGMENT.sub(lambda m: _STYLE_LENGTH.sub(" ", m[0]), text)
+    return _POSTFIX_SPLIT.sub(r"\2 \1", _LAYOUT.sub(" ", text))
 
 
 def _measurements(text: str) -> str:
@@ -169,27 +210,58 @@ def _measurements(text: str) -> str:
     return _strip_groups(text, _INDEX)
 
 
-_TIME_SCALE = {"s": 0, "second": 0, "seconds": 0, "ms": -3, "us": -6, "µs": -6, "μs": -6, "ns": -9}
-_DURATION = re.compile(rf"({_NUMBER.pattern})\s*({'|'.join(_TIME_SCALE)})\b")
+_SI_UNITS = {
+    **{key: ("s", power, 1) for key, power in {
+        "s": 0, "second": 0, "seconds": 0, "ms": -3, "us": -6, "µs": -6, "μs": -6, "ns": -9,
+    }.items()},
+    **{key: ("s", 0, 60) for key in ("min", "minute", "minutes")},
+    **{key: ("s", 0, 3600) for key in ("hour", "hours")},
+    "g": ("g", 0, 1), "kg": ("g", 3, 1), "mg": ("g", -3, 1),
+    "m": ("m", 0, 1), "km": ("m", 3, 1), "cm": ("m", -2, 1), "mm": ("m", -3, 1),
+}
+_SI_NAMES = "|".join(_SI_UNITS)
+_MEASURE = re.compile(rf"({_NUMBER.pattern})\s*({_SI_NAMES})\b")
+_PERCENT = re.compile(r"(?<=\d)\s*percent\b", re.I)
+_MATH_FORMAT = re.compile(r"\\(?:left|right|displaystyle)\b|\\[,!;: ]")
+_MATH_UNIT = re.compile(rf"\\(?:mathrm|text)\{{({_SI_NAMES}|percent)\}}")
+_WHITESPACE = re.compile(r"\s+")
+_RATIO = re.compile(r"^(?:out\s+)?of\s+the$")
+_POSTFIX = re.compile(r"\s*(?:for\b|by\b|\()", re.I)
+_RESPECTIVELY = re.compile(r"\brespectively\b", re.I)
+_CONNECTOR = re.compile(r"\s*(?:and|vs\.?|/|,)\s*", re.I)
+_ENTITY = re.compile(r"[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]+")
 
 
-def _durations(text: str) -> str:
-    """Compare SI times exactly without rounding to the Decimal context."""
-    def seconds(match):
+def _si_values(text: str) -> str:
+    """Canonicalize compatible dimensions exactly, independent of Decimal precision."""
+    def convert(match):
         try:
             sign, digits, exponent = Decimal(match[1].replace(",", "")).as_tuple()
+            unit, scale, factor = _SI_UNITS[match[2]]
+            if factor != 1:
+                with localcontext() as ctx:
+                    ctx.prec = len(digits) + 4
+                    digits = (Decimal((0, digits, 0)) * factor).as_tuple().digits
             end = len(digits)
             while end and digits[end - 1] == 0:
                 end -= 1
             if not end:
-                return "0 s"
-            power = exponent + _TIME_SCALE[match[2]] + len(digits) - end
+                return "0 " + unit
+            power = exponent + scale + len(digits) - end
             value = Decimal((sign, digits[:end], power))
         except (InvalidOperation, OverflowError):
             return match[0]
-        return str(value) + " s"
+        return f"{value} {unit}"
 
-    return _DURATION.sub(seconds, text)
+    return _MEASURE.sub(convert, text)
+
+
+def _numeric_value(token: str):
+    raw = token.replace(",", "")
+    try:
+        return Decimal(raw)
+    except InvalidOperation:
+        return raw
 
 
 def _metric_data(text: str, metric_pattern: re.Pattern):
@@ -197,59 +269,58 @@ def _metric_data(text: str, metric_pattern: re.Pattern):
     numbers = list(_NUMBER.finditer(text))
     values, units, denominators, ends = [], [], [], []
     for number in numbers:
-        raw = number[0].replace(",", "")
-        try:
-            values.append(Decimal(raw))
-        except InvalidOperation:
-            values.append(raw)
+        values.append(_numeric_value(number[0]))
         unit = _UNIT.match(text, number.end())
         end = unit.end() if unit else number.end()
         denominator = _DENOM.match(text, end)
         units.append(unit[1] if unit else "")
         denominators.append(denominator[1].casefold() if denominator else "")
         ends.append(denominator.end() if denominator else end)
-    pairs = Counter()
+    pairs, reversed_pairs = Counter(), set()
     for i in range(len(numbers) - 1):
+        if numbers[i+1].start() - ends[i] > 48:
+            continue
         gap = text[ends[i]:numbers[i+1].start()].strip().casefold()
-        gap = re.sub(r"^(?:out\s+)?of\s+the$", "of", gap)
+        gap = _RATIO.sub("of", gap)
         if gap in ("to", "from", "→", "←", "至", "到", "vs.", "vs", "versus", "/", "out of", "of"):
             a, b = values[i:i+2]
             op = "ratio" if gap in ("/", "out of", "of") else "vs" if gap.startswith("v") else "to"
             if gap in ("←", "from"):
                 a, b = b, a
+                reversed_pairs.add(i)
             pairs[op, a, b] += 1
             if not units[i]:
                 units[i] = units[i+1]
     bindings = defaultdict(Counter)
+    readings = list(zip(values, units, denominators))
     postfix_end = 0
+    last_respectively = max((m.start() for m in _RESPECTIVELY.finditer(text)), default=-1)
     for i, number in enumerate(numbers):
-        prefix = text[ends[i-1] if i else 0:number.start()]
-        if postfix_end:
-            prefix = text[postfix_end:number.start()]
+        start = postfix_end or (ends[i-1] if i else 0)
         suffix_end = numbers[i+1].start() if i+1 < len(numbers) else len(text)
-        suffix = text[ends[i]:suffix_end]
         postfix_end = 0
-        if re.match(r"\s*(?:for\b|by\b|\()", suffix, re.I) and (postfix := metric_pattern.search(suffix)):
-            bindings[(postfix[1] or postfix[0]).casefold()][values[i]] += 1
-            postfix_end = ends[i] + postfix.end()
+        if (_POSTFIX.match(text, ends[i], suffix_end)
+                and (postfix := metric_pattern.search(text, ends[i], suffix_end))):
+            bindings[(postfix[1] or postfix[0]).casefold()][readings[i]] += 1
+            postfix_end = postfix.end()
             continue
-        matches = list(metric_pattern.finditer(prefix))
+        matches = list(metric_pattern.finditer(text, start, number.start()))
         metrics = [(m[1] or m[0]).casefold() for m in matches]
         if not metrics:
             continue
-        if len(metrics) >= 2 and i + 1 < len(values) and "respectively" in text[number.end():].casefold():
+        if len(metrics) >= 2 and i + 1 < len(values) and number.end() < last_respectively:
             pair = next((j for j in range(len(matches)-1)
-                         if prefix[matches[j].end():matches[j+1].start()].strip().casefold()
-                         in {"and", "vs", "vs.", "/", ","}), len(matches)-2)
-            bindings[metrics[pair]][values[i]] += 1
-            bindings[metrics[pair+1]][values[i+1]] += 1
+                         if _CONNECTOR.fullmatch(text, matches[j].end(), matches[j+1].start())), len(matches)-2)
+            bindings[metrics[pair]][readings[i]] += 1
+            bindings[metrics[pair+1]][readings[i+1]] += 1
         else:
             # For "to B from A" the first value is the endpoint, not the baseline.
-            bound = values[i]
-            if i+1 < len(values) and text[ends[i]:numbers[i+1].start()].strip().casefold() in ("from", "←"):
-                bound = values[i+1]
+            bound = readings[i+1] if i in reversed_pairs else readings[i]
             key = metrics[-1]
-            if len(matches) > 1 and matches[-2][1]:
+            if split := _SPLIT_METRIC.fullmatch(key):
+                key = f"{split[1].removesuffix('ing')} {split[2]}"
+            if (len(matches) > 1 and (matches[-2][1] or _ENTITY.fullmatch(matches[-2][0]))
+                    and not _CLAUSES.search(text, matches[-2].end(), matches[-1].start())):
                 # Keep the explicit subject even when another label is
                 # closer to the measurement, as in "Model A accuracy 90%".
                 key = f"{metrics[-2]} / {key}"
@@ -260,13 +331,25 @@ def _metric_data(text: str, metric_pattern: re.Pattern):
 _OPERAND = r"(?:\\[A-Za-z]+|[^\W\d_]\w*)(?:\{[\w+-]+\})?"
 _COMPARISON = re.compile(
     rf"(?<!\w)(?P<left>{_OPERAND})\s+"
-    r"(?:(?:is|was|are|were|performs?|performed)\s+|(?:takes?|took|uses?|used|needs?)\s+"
+    r"(?:(?:is|was|are|were|performs?|performed|takes?|took|uses?|used|needs?)\s+)?(?P<delta>"
     rf"{_NUMBER.pattern}\s*(?:[a-zA-Zµμ]+|[%‰])?\s+)?"
     r"(?:(?P<verb>outperforms?|outperformed|underperforms?|underperformed|beats?|exceeds?)|"
     r"(?P<adj>higher|lower|larger|smaller|greater|less|more|fewer|faster|slower|better|worse)\s+than)"
     rf"\s+(?:(?:model|method|system|algorithm|group)\s+)?(?P<right>{_OPERAND})", re.I
 )
 _REVERSED = {"lower", "smaller", "less", "fewer", "slower", "worse"}
+_CAUSAL_LINK = re.compile(
+    rf"(?<!\w)({_OPERAND})\s+(?:(?P<inverse>(?:is\s+)?(?:caused by|due to))|"
+    rf"causes?|caused|leads? to|results? in|drives?|induces?)\s+({_OPERAND})", re.I
+)
+_INEQUALITIES = re.compile(rf"(?<!\w)({_OPERAND})\s*([<>≤≥])\s*({_OPERAND})")
+_OPERATOR = re.compile(r"[<>≤≥≠=]")
+_SIMPLE_RELATION = re.compile(r"\b[a-zA-Z]\s*[<>≤≥≠=]\s*[a-zA-Z]\b")
+_BOUNDS = re.compile(r"\b(?:un)?bounded\b", re.I)
+_FORMULA_PREDICATE = re.compile(
+    r"\b(?:(?P<positive>holds?|succeeds?|true|converges?|valid|works?)|"
+    r"fails?|false|diverges?|invalid)\b", re.I
+)
 
 
 def _comparisons(text: str) -> Counter:
@@ -283,26 +366,88 @@ def _comparisons(text: str) -> Counter:
             axis = "speed"
         if relation in _REVERSED or relation.startswith("underperform"):
             left, right = right, left
-        result[axis, left, right] += 1
+        result[axis, left, right, _math_signature(match["delta"] or "")] += 1
     return result
 
 
 def _directions(text: str) -> list[str]:
-    return ["up" if m["up"] or m["plus"] else "down" for m in _DIRECTION.finditer(text)]
+    return ["up" if m["up"] or m["plus"] else "down" for m in _DIRECTION.finditer(_SET_UP.sub(" ", text))]
+
+
+def _causal_roles(text: str) -> Counter:
+    return Counter((m[3], m[1]) if m["inverse"] else (m[1], m[3]) for m in _CAUSAL_LINK.finditer(text))
+
+
+def _split_roles(text: str) -> Counter:
+    roles = Counter((m[1].casefold().removesuffix("ing"), m[2].casefold())
+                    for m in _SPLIT_METRIC.finditer(text))
+    for m in _SPLIT_CONTEXT.finditer(text):
+        roles[(m[1] or m[2]).casefold().replace("-", " ").removesuffix("ing"), ""] += 1
+    return roles
+
+
+def _conditions(text: str) -> Counter:
+    conditions = Counter(m[0].casefold() for m in _CONDITION.finditer(text))
+    conditions.update(("assumption", m[0].casefold().replace(".", "")) for m in _ASSUMPTION.finditer(text))
+    for premise in _PREMISE.finditer(text):
+        conditions.update(m[0].casefold() for m in _CONJUNCTION.finditer(text, *premise.span(1)))
+    return conditions
+
+
+def _logical_swap(before: str, after: str) -> bool:
+    old, new = (Counter(m[0].casefold().removesuffix("ce").removesuffix("t") for m in _LOGICAL.finditer(t))
+                for t in (before, after))
+    return bool(old - new and new - old)
+
+
+def _retained_roles_changed(old: Counter, new: Counter, retained: Counter) -> bool:
+    """Every retained occurrence must still admit its original unit or denominator."""
+    if not retained or old == new:
+        return False
+    common = Counter()
+    for (value, _), count in (old & new).items():
+        common[value] += count
+    return not retained <= common
+
+
+def _lost_bindings(old: dict, new: dict, dropped: Counter) -> bool:
+    # Comparing complete readings prevents two occurrences of 5 with different
+    # units from independently supplying the surviving value and its label.
+    lost = Counter()
+    for key, values in old.items():
+        for (value, _, _), count in (values - new.get(key, Counter())).items():
+            lost[value] += count
+    return not lost <= dropped
+
+
+def _change_role_reversed(before: str, after: str) -> bool:
+    old, new = (Counter((_numeric_value(m[2]), m[1].casefold()) for m in _CHANGE_ROLE.finditer(t))
+                for t in (before, after))
+    gained = new - old
+    return any((value, "to" if role == "by" else "by") in gained for value, role in old - new)
+
+
+def _is_subsequence(shorter, longer) -> bool:
+    remaining = iter(longer)
+    return all(value in remaining for value in shorter)
 
 
 def _math_signature(formula: str) -> str:
-    formula = re.sub(r"\\(?:left|right|displaystyle)\b|\\[,!;: ]", "", formula)
-    formula = re.sub(r"\\(?:mathrm|text)\{(m?s|[uµμn]s|seconds?)\}", r"\1", formula)
-    return re.sub(r"\s+", "", _OP_RE.sub(lambda m: _OP.get(m[0], m[0]), _durations(without_links(formula))))
+    formula = _MATH_FORMAT.sub("", formula)
+    formula = _MATH_UNIT.sub(r"\1", formula)
+    formula = _si_values(_PERCENT.sub("%", without_links(formula).replace(r"\%", "%")))
+    return _WHITESPACE.sub("", _OP_RE.sub(lambda m: _OP.get(m[0], m[0]), formula))
 
 
 def _verified(after: str, claims: list[Claim]) -> bool:
     """Only an exact, anchored, verified assertion can license a correction."""
+    if not claims:
+        return False
+    normalized = " ".join(after.split())
     for claim in claims:
         if (claim.verified and claim.evidence_source != "model" and
                 (claim.anchors or any(r.evidence_anchor for r in claim.relations)) and
-                " ".join(claim.text.split()) == " ".join(after.split()) and after.strip()):
+                normalized and " ".join(claim.text.split()) == normalized):
             return True
     return False
 
@@ -312,11 +457,19 @@ _SCOPE_NEGATION = re.compile(
     r"require|assume|cover|include|claim|guarantee)"
     r"|(?:is|are|was|were)\s+not(?:\s+yet)?)(?=\s|[.,;:!?]|$)", re.I
 )
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_BE_VERB = re.compile(r"\b(?:is|are|was|were)\s+", re.I)
+_WORD = re.compile(r"\w+")
+_WITHOUT = re.compile(r"\bwithout\b", re.I)
+_WITH = re.compile(r"\bwith\s+", re.I)
+_WITHOUT_CLAUSE = re.compile(r",?\s*\bwithout\b[^,.!?]+,?")
+_PLACEHOLDER = re.compile(r"\x00(\d+)\x00")
+_EACH = re.compile(r"\b(?:each|every)\b")
 
 
 def _scope_change(before: str, after: str) -> tuple[str, int]:
     """Separate new limitation sentences from claims already in the source."""
-    sentences = re.split(r"(?<=[.!?])\s+", after.strip())
+    sentences = _SENTENCE_END.split(after.strip())
     if len(sentences) < 2:
         # A display can follow a complete explanatory clause ending in a colon.
         if before.strip().startswith((r"\begin", r"\[")) and before.strip() in after:
@@ -325,20 +478,24 @@ def _scope_change(before: str, after: str) -> tuple[str, int]:
                 return before, len(_NEGATION.findall(prefix))
         return after, 0
     retained, added = [], 0
+    original = before.casefold()
+    words = None
     for sentence in sentences:
         caveat = _SCOPE_NEGATION.search(sentence)
         if (not caveat or len(_NEGATION.findall(sentence)) != 1
-                or sentence.casefold() in before.casefold()):
+                or sentence.casefold() in original):
             retained.append(sentence)
             continue
         # Exclude direct reversals of an existing positive predicate.
         predicate = caveat[0].split()[-1].casefold()
         if predicate in {"yet", "not"}:
-            complement = sentence[caveat.end():].strip().rstrip(".!?")
-            positive = r"\b(?:is|are|was|were)\s+" + re.escape(complement)
+            complement = sentence[caveat.end():].strip().rstrip(".!?").casefold()
+            positive = any(original.startswith(complement, m.end()) for m in _BE_VERB.finditer(original))
         else:
-            positive = r"\b" + re.escape(predicate) + r"(?:s|d|ed)?\b"
-        if re.search(positive, before, re.I):
+            if words is None:
+                words = set(_WORD.findall(original))
+            positive = any(predicate + suffix in words for suffix in ("", "s", "d", "ed"))
+        if positive:
             retained.append(sentence)
         else:
             added += 1
@@ -347,18 +504,23 @@ def _scope_change(before: str, after: str) -> tuple[str, int]:
 
 def _added_without(before: str, after: str) -> bool:
     """Allow an inserted qualification, never a replacement of 'with' or 'not'."""
-    if len(re.findall(r"\bwithout\b", after, re.I)) <= len(re.findall(r"\bwithout\b", before, re.I)):
+    if len(_WITHOUT.findall(after)) <= len(_WITHOUT.findall(before)):
         return False
-    if re.search(r"\bwith\s+", before, re.I) and not re.search(r"\bwith\s+", after, re.I):
+    if _WITH.search(before) and not _WITH.search(after):
         return False
     old = " ".join(before.split()).casefold().rstrip(".")
     new = " ".join(after.split()).casefold()
     if not old:
         return False
-    if old in new and re.search(r"\bwithout\b", new.replace(old, "", 1)):
+    if old in new and _WITHOUT.search(new.replace(old, "", 1)):
         return True
-    return any(" ".join(re.sub(r"\s+([.,])", r"\1", new[:m.start()] + new[m.end():]).split()).rstrip(".") == old
-               for m in re.finditer(r",?\s*\bwithout\b[^,.!?]+,?", new))
+    for m in _WITHOUT_CLAUSE.finditer(new):
+        if m.start() > len(old) or not new.startswith(old[:m.start()]):
+            continue
+        remainder = old[m.start():].lstrip()
+        if new[m.end():].strip().rstrip(".") == remainder:
+            return True
+    return False
 
 
 _CLAUSES = re.compile(
@@ -366,17 +528,17 @@ _CLAUSES = re.compile(
 )
 
 
-def _polarities(text: str) -> Counter:
+def _polarities(text: str, pattern: re.Pattern) -> Counter:
     result = Counter()
     for clause in _CLAUSES.split(text):
         # "does not converge" and "converges" share a predicate. Keep the
         # subject, so moving a complete clause does not change its polarity.
-        positive = _NEGATION.sub(" ", clause.casefold())
-        words = re.findall(r"\w+", positive)
+        positive = pattern.sub(" ", clause).casefold()
+        words = _WORD.findall(positive)
         key = tuple(w.removesuffix("s").removesuffix("ed").removesuffix("e") if len(w) > 3 else w
                     for w in words if w not in {"do", "does", "did"})
         if key:
-            result[key, bool(_NEGATION.search(clause))] += 1
+            result[key, bool(pattern.search(clause))] += 1
     return result
 
 
@@ -384,9 +546,43 @@ def negation_binding_changed(before: str, after: str) -> bool:
     """Detect a transfer between retained claims, including across paragraphs."""
     if not _NEGATION.search(before) or not _NEGATION.search(after):
         return False
-    old, new = (_polarities(_plain(text)) for text in (before, after))
+    return _polarity_transfer(_plain(before), _plain(after), _NEGATION)
+
+
+def _polarity_transfer(before: str, after: str, pattern: re.Pattern) -> bool:
+    old, new = (_polarities(text, pattern) for text in (before, after))
     removed, added = old - new, new - old
     return {polarity for key, polarity in removed if (key, not polarity) in added} == {True, False}
+
+
+def _formula_bindings(text: str, syntax, signatures: list[str]) -> Counter:
+    """Pair formula slots with the predicate of their clause, independent of clause order."""
+    parts, end = [], 0
+    text = text.replace("\x00", " ")
+    for index, (start, stop) in enumerate(syntax.math_spans):
+        parts.extend((text[end:start], f"\x00{index}\x00"))
+        end = stop
+    parts.append(text[end:])
+    bindings = Counter()
+    for clause in _CLAUSES.split("".join(parts)):
+        predicate = _FORMULA_PREDICATE.search(clause)
+        if predicate:
+            for slot in _PLACEHOLDER.findall(clause):
+                polarity = bool(predicate["positive"]) != bool(_NEGATION.search(clause))
+                bindings[signatures[int(slot)], polarity] += 1
+    return bindings
+
+
+def _hidden_claim(before: str, after: str, old_text: str, new_text: str) -> bool:
+    if "%" not in after:
+        return False
+    old, new = (Counter(body.strip().casefold() for body in latex_comments(t) if body.strip())
+                for t in (before, after))
+    added = new - old
+    if not added:
+        return False
+    removed = Counter(_WORD.findall(old_text.casefold())) - Counter(_WORD.findall(new_text.casefold()))
+    return any(word in removed for body in added for word in _WORD.findall(body))
 
 
 def _citation_bindings(text: str) -> Counter:
@@ -402,10 +598,10 @@ def _citation_bindings(text: str) -> Counter:
         return bindings
     parts.append(text[end:])
     for clause in _CLAUSES.split("".join(parts)):
-        slots = re.findall(r"\x00(\d+)\x00", clause)
+        slots = _PLACEHOLDER.findall(clause)
         if not slots:
             continue
-        claim = " ".join(re.sub(r"\x00\d+\x00", " ", clause).casefold().split())
+        claim = " ".join(_PLACEHOLDER.sub(" ", clause).casefold().split())
         if claim:
             for slot, index in enumerate(slots):
                 for key in groups[int(index)]:
@@ -418,9 +614,18 @@ def citation_binding_changed(before: str, after: str) -> bool:
     old, new = _citation_bindings(before), _citation_bindings(after)
     removed, added = old - new, new - old
     changed = {(claim, slot) for claim, slot, _ in removed} & {(claim, slot) for claim, slot, _ in added}
-    lost = {key for claim, slot, key in removed if (claim, slot) in changed}
-    gained = {key for claim, slot, key in added if (claim, slot) in changed}
-    return len(changed) >= 2 and len(lost & gained) >= 2
+    exchanged = {key for _, _, key in removed} & {key for _, _, key in added}
+    if len(exchanged) < 2:
+        return False
+    # One changed sentence should not erase the evidence from an intact one.
+    if changed:
+        return True
+    # Both sentences may have been lightly edited. Require a stable anchor
+    # in each claim before comparing keys so intact moves remain harmless.
+    old_anchors = {(claim.split()[0], slot, key) for claim, slot, key in removed}
+    new_anchors = {(claim.split()[0], slot, key) for claim, slot, key in added}
+    return (len({(word, slot) for word, slot, _ in old_anchors - new_anchors}
+                & {(word, slot) for word, slot, _ in new_anchors - old_anchors}) >= 2)
 
 
 def _context_quantifier(before: str, after: str) -> bool:
@@ -429,14 +634,15 @@ def _context_quantifier(before: str, after: str) -> bool:
         return False
     prefix, _, suffix = new.partition(old)
     extra = prefix + " " + suffix
-    return (bool(re.search(r"\b(?:each|every)\b", extra))
-            and all(q["all"] and re.search(r"\b(?:each|every)\b", q[0]) for q in _QUANT.finditer(extra))
+    return (bool(_EACH.search(extra))
+            and all(q["all"] and _EACH.search(q[0]) for q in _QUANT.finditer(extra))
             and (not prefix.strip() or prefix.rstrip().endswith((".", "!", "?", ":"))
                  or old.startswith(("\\begin", "\\[")))
             and (not suffix.strip() or old.endswith((".", "!", "?", "}"))))
 
 
 _SUMMARIES = {
+    "latex_comment_drift": "原有正文被改成了 LaTeX 注释，请核对被隐藏的论断或条件。",
     "negation_drift": "否定表达发生变化，请核对原命题是否被反转。",
     "negation_added_scope": "改稿新增了限制说明，请确认它准确描述了结论的适用范围。",
     "certainty_drift": "改稿可能把有条件或不确定的判断写成了确定结论。",
@@ -453,7 +659,7 @@ _SUMMARIES = {
     "citation_binding_drift": "不同论断之间的参考文献发生了交换，请核对各自的证据。",
     "direction_drift": "升降或优劣方向发生变化，请核对比较结论。",
     "bound_drift": "有界性条件发生反转，请核对假设。",
-    "causality_drift": "相关性被改写为因果关系，请检查因果证据。",
+    "causality_drift": "因果关系或方向发生变化，请检查因果证据。",
     "causality_narrowed": "因果表述已收窄为相关性，请确认符合研究设计。",
     "condition_drift": "原有前提条件被删去，请检查结论是否仍成立。",
     "condition_narrowed": "改稿增加了前提，请确认对适用范围的影响。",
@@ -475,19 +681,25 @@ _SUMMARIES = {
 }
 
 
+_EVIDENCE_PATTERNS = {
+    "negation": (_NEGATION,), "certainty": (_PROBABLE, _CERTAIN, _MODAL),
+    "complexity": (_GROWTH,), "comparison": (_COMPARISON,),
+    "direction": (_DIRECTION,), "condition": (_CONDITION, _ASSUMPTION, _LOGICAL, _PREMISE),
+    "causality": (_CAUSE, _ASSOCIATION, _CAUSAL_LINK),
+    "bound": (_BOUNDS,),
+    "operator": (re.compile(r"(?:\b\w+\s*)?[<>≤≥≠=]\s*\w*"),),
+}
+_SYNTAX_EVIDENCE = re.compile(r"\\(?:begin|end)\{[^}]*\}|\\[\[\]()]|[{}$]|~~~|\x60{3}")
+
+
 def _evidence(code, text, raw, syntax, math, data):
     values, units, denominators, pairs, bindings = data
     family = code.split("_")[0]
-    patterns = {
-        "negation": (_NEGATION,), "certainty": (_PROBABLE, _CERTAIN, _MODAL),
-        "complexity": (_GROWTH,), "comparison": (_COMPARISON,),
-        "direction": (_DIRECTION,), "condition": (_CONDITION,), "causality": (_CAUSE, _ASSOCIATION),
-        "bound": (re.compile(r"\b(?:un)?bounded\b", re.I),),
-        "operator": (re.compile(r"(?:\b\w+\s*)?[<>≤≥≠=]\s*\w*"),),
-    }
-    if family in patterns:
-        tokens = [m[0] for m in sorted((m for pat in patterns[family] for m in pat.finditer(text)),
+    if family in _EVIDENCE_PATTERNS:
+        tokens = [m[0] for m in sorted((m for pat in _EVIDENCE_PATTERNS[family] for m in pat.finditer(text)),
                                         key=lambda m: m.start())]
+    elif code == "latex_comment_drift":
+        tokens = [line.strip() for line in raw.splitlines() if line.strip()]
     elif family == "quantifier":
         tokens = [m[0] + (v[0] if (v := _DOMAIN.match(text, m.end())) else "")
                   for m in _QUANT.finditer(text)]
@@ -499,13 +711,16 @@ def _evidence(code, text, raw, syntax, math, data):
         tokens = [f"{a}/{b}" for op, a, b in pairs.elements() if op == "ratio"]
         tokens.extend(f"{v}/{d}" if d else str(v) for v, d in denominators.elements())
     elif code == "metric_binding_drift":
-        tokens = [f"{key} = {v}" for key, vals in bindings.items() for v in vals.elements()]
+        tokens = [f"{key} = {v} {u}{'/' + d if d else ''}".rstrip()
+                  for key, vals in bindings.items() for v, u, d in vals.elements()]
     elif code == "metric_qualifier_drift":
-        tokens = [m[0] for m in _SPLIT_METRIC.finditer(text)]
+        tokens = [m[0] for pattern in (_SPLIT_METRIC, _SPLIT_CONTEXT) for m in pattern.finditer(text)]
     elif code == "citation_binding_drift":
         tokens = [f"{claim[:100]} [{key}]" for claim, _, key in _citation_bindings(raw)]
     elif family == "metric":
-        tokens = [f"{a} {op} {b}" for op, a, b in pairs.elements()] or [str(v) for v in values]
+        tokens = [f"{a} {op} {b}" for op, a, b in pairs.elements()]
+        tokens.extend(m[0] for m in _CHANGE_ROLE.finditer(text))
+        tokens = tokens or [str(v) for v in values]
     elif code == "reference_change":
         tokens = list(syntax.labels) + list(syntax.refs) + list(syntax.cites)
     elif family == "numbered":
@@ -513,7 +728,7 @@ def _evidence(code, text, raw, syntax, math, data):
     elif family == "math" and code != "math_delimiter_balance":
         tokens = list(math.elements())
     else:
-        tokens = re.findall(r"\\(?:begin|end)\{[^}]*\}|\\[\[\]()]|[{}$]|~~~|"+chr(96)*3, raw)
+        tokens = _SYNTAX_EVIDENCE.findall(raw)
     return [token[:160] for token in tokens]
 
 
@@ -529,7 +744,8 @@ def _focus(tokens, other):
 
 def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
                  claims: list[Claim] | None = None,
-                 verified_alpha: dict[str, str] | None = None) -> ValidationReport:
+                 verified_alpha: dict[str, str] | None = None,
+                 is_latex: bool | None = None) -> ValidationReport:
     """Recompute guard results on this exact pair, without trusting cached metadata."""
     if before == after:
         return report([])
@@ -548,8 +764,6 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         return text
 
     def risk(code, message):
-        if illustrative and code in {"math_symbol_drift", "number_drift"}:
-            return
         checks.append(finding(code, "WARN" if corrected else "BLOCK", message))
 
     def narrow(code, message):
@@ -559,9 +773,15 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
 
     # A proposal can be only part of a command. Definitive cross-file link checks
     # and brace checks on the complete text also run during merged validation.
-    markdown = not re.search(r"\\(?:begin|end|(?:sub)*section|label|[a-z]*ref|cite|text\w*)\b", before + after)
+    if is_latex is None:
+        is_latex = bool(_LATEX_MARKER.search(before) or _LATEX_MARKER.search(after))
+        if not is_latex and "%" not in before and _COMMENT_MARKER.search(after):
+            is_latex = before.split() == after.replace("%", "", 1).split()
+    markdown = not is_latex
     old_text, old_fence = visible(before, markdown)
     new_text, new_fence = visible(after, markdown)
+    if is_latex and _hidden_claim(before, after, old_text, new_text):
+        risk("latex_comment_drift", "A LaTeX comment now hides previously visible text. Check the omitted claim.")
     old, new = scan(old_text, markdown), scan(new_text, markdown)
     for issue in new.issues - old.issues:
         checks.append(finding(issue, "BLOCK", "The edit introduces an unmatched delimiter or environment."))
@@ -577,36 +797,68 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         checks.append(finding("numbered_reference_change", "WARN", "Check the numbered cross-reference."))
     a, b = (_DOCUMENT_NUMBER.sub(" ", t) for t in (a, b))
     metric_pattern = _metric_pattern(linked)
-    left, right = _measurements(a), _measurements(b)
-    old_data, new_data = (_metric_data(t, metric_pattern) for t in (left, right))
-    if old_data[1] != new_data[1] and _DURATION.search(left) and _DURATION.search(right):
-        converted = [_metric_data(_durations(t), metric_pattern) for t in (left, right)]
-        if converted[0][1] == converted[1][1]:
-            old_data, new_data = converted
-    old_values, old_units, old_den, old_pairs, old_metrics = old_data
-    values, units, denominators, pairs, metrics = new_data
     previous, current = _comparisons(a), _comparisons(b)
     preserved_comparison = previous and previous == current
-    if Counter(old_values) != Counter(values):
-        if Counter(values) < Counter(old_values):
+    # An equivalent inverse comparison changes its grammatical subject. Mask
+    # only these operands so unrelated measurements still get binding checks.
+    def measurements(text):
+        if preserved_comparison:
+            text = _COMPARISON.sub(r" \g<delta> ", text)
+        return _PERCENT.sub("%", _measurements(text))
+
+    left, right = measurements(a), measurements(b)
+    old_data, new_data = (_metric_data(t, metric_pattern) for t in (left, right))
+    if old_data[1] != new_data[1] and _MEASURE.search(left) and _MEASURE.search(right):
+        canonical = [_si_values(t) for t in (left, right)]
+        converted = [_metric_data(t, metric_pattern) for t in canonical]
+        if (converted[0][1] & converted[1][1]).total() > (old_data[1] & new_data[1]).total():
+            old_data, new_data = converted
+            left, right = canonical
+    old_values, old_units, old_den, old_pairs, old_metrics = old_data
+    values, units, denominators, pairs, metrics = new_data
+    old_signatures, new_signatures = ([_math_signature(normalize(f)) for f in s.math] for s in (old, new))
+    old_math, new_math = Counter(old_signatures), Counter(new_signatures)
+    for text, syntax, formulas in ((old_text, old, old_math), (new_text, new, new_math)):
+        spans = iter(syntax.math_spans)
+        span = next(spans, None)
+        for m in _NUMBER_POWER.finditer(text):
+            while span and m.start() >= span[1]:
+                span = next(spans, None)
+            if not span or m.start() < span[0]:
+                formulas[_math_signature(m[0])] += 1
+    if not old_math and not new_math and all(_BARE_FORMULA.fullmatch(t.strip()) for t in (a, b)):
+        old_math, new_math = (Counter([_math_signature(t)]) for t in (a, b))
+    counts, new_counts = Counter(old_values), Counter(values)
+    retained, dropped = counts & new_counts, counts - new_counts
+    lost_bindings = _lost_bindings(old_metrics, metrics, dropped)
+    illustrative = (illustrative and counts <= new_counts and old_math <= new_math
+                    and old_units <= units and old_den <= denominators and old_pairs <= pairs
+                    and not lost_bindings)
+    if counts != new_counts:
+        if new_counts < counts:
             narrow("number_removed", "A numerical result was omitted. Check that the claim still has support.")
-        else:
+        elif not illustrative:
             risk("number_drift", "A numerical result was added or changed. Verify it against the evidence.")
-    elif values:
-        if units != old_units:
+    if retained:
+        if _retained_roles_changed(old_units, units, retained):
             risk("unit_drift", "A value is associated with a different unit.")
-        if denominators != old_den or (any(k[0] == "ratio" for k in old_pairs) and not pairs):
+        lost_pairs, gained_pairs = old_pairs - pairs, pairs - old_pairs
+        if (_retained_roles_changed(old_den, denominators, retained)
+                or any(op == "ratio" and start in retained for op, start, _ in lost_pairs)):
             risk("denominator_drift", "A rate or normalization denominator changed.")
-        if pairs != old_pairs and (pairs and old_pairs or values != old_values):
+        if (any(x in retained and y in retained for _, x, y in lost_pairs)
+                or any(x in retained and y in retained for _, x, y in gained_pairs)
+                or _change_role_reversed(left, right)):
             risk("metric_relation_drift", "The endpoints or roles in a numerical comparison changed.")
-        elif values != old_values and not (pairs and pairs == old_pairs or metrics and metrics == old_metrics
-                                           and sum(c.total() for c in metrics.values()) == len(values)):
+        elif (new_counts <= counts and not _is_subsequence(values, old_values)
+              and not (pairs and pairs == old_pairs or metrics and not lost_bindings
+                       and sum(c.total() for c in metrics.values()) == len(values))):
             risk("metric_relation_drift", "The numerical order changed without preserved measurement roles.")
-        subjects = [{(m[1] or m[0]).casefold() for m in _SUBJECT_RE.finditer(t)} for t in (a, b)]
-        if (any(metrics[key] != old_metrics[key] for key in metrics.keys() & old_metrics.keys())
-                or all(subjects) and subjects[0] != subjects[1] and not preserved_comparison):
+        if lost_bindings:
             risk("metric_binding_drift", "A metric or subject now carries a different value.")
 
+    if not b.strip() and _NEGATION.search(a):
+        risk("negation_drift", "The edit removes a negative result.")
     if a.strip() and b.strip():
         core, added = _scope_change(a, b)
         if previous and current and previous != current:
@@ -616,16 +868,16 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         if prev_dir and cur_dir and prev_dir != cur_dir and (
                 set(prev_dir) != set(cur_dir) or len(prev_dir) == len(cur_dir) and old_values == values):
             risk("direction_drift", "Check the direction of the comparison or performance change.")
-        extra_without = len(re.findall(r"\bwithout\b", core, re.I)) - len(re.findall(r"\bwithout\b", a, re.I))
+        extra_without = len(_WITHOUT.findall(core)) - len(_WITHOUT.findall(a))
         qualified = extra_without > 0 and _added_without(a, core)
         if qualified:
-            core = re.sub(r"\bwithout\b", "", core, count=extra_without, flags=re.I)
+            core = _WITHOUT.sub("", core, count=extra_without)
         if ((extra_without > 0 and not qualified) or len(_NEGATION.findall(a)) != len(_NEGATION.findall(core))
-                or negation_binding_changed(a, core)):
+                or _NEGATION.search(a) and _polarity_transfer(a, core, _NEGATION)):
             risk("negation_drift", "The polarity of a statement changed.")
         elif added or qualified:
             narrow("negation_added_scope", "Review the added limitation on what the result establishes.")
-        bounds = [Counter(re.findall(r"\b(?:un)?bounded\b", t.casefold())) for t in (a, b)]
+        bounds = [Counter(_BOUNDS.findall(t.casefold())) for t in (a, b)]
         added, removed = bounds[1] - bounds[0], bounds[0] - bounds[1]
         if added and removed:
             risk("bound_drift", "A boundedness assumption was reversed.")
@@ -633,22 +885,28 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             risk("causality_drift", "An association was rewritten as a causal claim.")
         elif _CAUSE.search(a) and _ASSOCIATION.search(b) and not _CAUSE.search(b):
             narrow("causality_narrowed", "The edit limits a causal assertion to an association.")
-        split_roles = [Counter((m[1].casefold().removesuffix("ing"), m[2].casefold())
-                               for m in _SPLIT_METRIC.finditer(t)) for t in (a, b)]
-        if all(split_roles) and split_roles[0] != split_roles[1]:
-            risk("metric_qualifier_drift", "The metric is reported for a different data split.")
+        elif _CAUSE.search(a) and _CAUSE.search(b):
+            causes, effects = _causal_roles(a), _causal_roles(b)
+            gained = effects - causes
+            if any((y, x) in gained for x, y in causes - effects):
+                risk("causality_drift", "The edit reverses the cause and effect.")
+        if _split_roles(a) - _split_roles(b):
+            risk("metric_qualifier_drift", "The data split or distribution of a result changed or was omitted.")
         growth = [Counter((m[1], m[2]) for m in _GROWTH.finditer(t.casefold())) for t in (a, b)]
         if growth[0] - growth[1] and growth[1] - growth[0]:
             risk("complexity_drift", "The growth rate or the direction of a complexity bound changed.")
-        conditions = [Counter(m[0].casefold() for m in _CONDITION.finditer(t)) for t in (a, b)]
+        conditions = [_conditions(t) for t in (a, b)]
         lost = conditions[0] - conditions[1]
-        if conditions[0].total() > conditions[1].total() or lost.keys() & {"only if", "unless", "仅当", "除非"}:
+        if (conditions[0].total() > conditions[1].total() or _logical_swap(a, b)
+                or lost.keys() & {"only if", "unless", "仅当", "除非", "and", "or"}
+                or any(isinstance(key, tuple) for key in lost)):
             risk("condition_drift", "A condition on the result was removed or reversed.")
         elif conditions[1].total() > conditions[0].total():
             narrow("condition_narrowed", "An additional condition may narrow the claim.")
-        if ((_PROBABLE.search(a) and not _PROBABLE.search(b)) or
+        if ((_PROBABLE.search(a) and (not _PROBABLE.search(b) or _polarity_transfer(a, b, _PROBABLE))) or
                 (_CERTAIN.search(b) and not _CERTAIN.search(a)) or
-                (_MODAL.search(b) and not _MODAL.search(a) and not _EXPOSITION.search(a + " " + b))):
+                (_MODAL.search(b) and not _MODAL.search(a) and not _EXPOSITION.search(a)
+                 and not _EXPOSITION.search(b))):
             risk("certainty_drift", "A qualified claim may have become unconditional.")
         elif _CERTAIN.search(a) and _PROBABLE.search(b) and not _CERTAIN.search(b):
             narrow("certainty_narrowed", "The claim now expresses a possibility.")
@@ -664,24 +922,24 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             else:
                 narrow("quantifier_narrowed", "The claim now has narrower scope.")
         elif len(qa) >= 2:
-            variables = [[v[1] for q in _QUANT.finditer(t) if (v := _DOMAIN.match(t, q.end()))]
+            variables = [[(v[1], bool(q["all"])) for q in _QUANT.finditer(t) if (v := _DOMAIN.match(t, q.end()))]
                          for t in (a, b)]
-            if variables[0] != variables[1] and Counter(variables[0]) == Counter(variables[1]):
+            removed, added = Counter(variables[0]) - Counter(variables[1]), Counter(variables[1]) - Counter(variables[0])
+            if (any((v, not role) in added for v, role in removed)
+                    or variables[0] != variables[1] and Counter(variables[0]) == Counter(variables[1])):
                 risk("quantifier_binding", "The quantifiers now bind different variables.")
-        operators = r"[<>≤≥≠=]"
         compared = b
         if context_quantifier and a.strip() in b:
             # The prose may repeat an existing constraint such as j != p.
             # Ignore only exact operand/operator triples already in the display.
             prefix, original, suffix = b.partition(a.strip())
-            relation = re.compile(r"\b[a-zA-Z]\s*[<>≤≥≠=]\s*[a-zA-Z]\b")
-            existing = {re.sub(r"\s+", "", m[0]) for m in relation.finditer(a)}
+            existing = {_WHITESPACE.sub("", m[0]) for m in _SIMPLE_RELATION.finditer(a)}
 
             def repeated(match):
-                return "" if re.sub(r"\s+", "", match[0]) in existing else match[0]
+                return "" if _WHITESPACE.sub("", match[0]) in existing else match[0]
 
-            compared = relation.sub(repeated, prefix) + original + relation.sub(repeated, suffix)
-        old_ops, new_ops = (re.findall(operators, text) for text in (a, compared))
+            compared = _SIMPLE_RELATION.sub(repeated, prefix) + original + _SIMPLE_RELATION.sub(repeated, suffix)
+        old_ops, new_ops = (_OPERATOR.findall(text) for text in (a, compared))
         # An appended numerical example may instantiate a symbol (x = 2).
         # A reversed or removed constraint remains a substantive change.
         assignments = (illustrative and new_ops.count("=") > old_ops.count("=")
@@ -690,13 +948,9 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         if old_ops != new_ops and not assignments:
             risk("operator_drift", "A comparison operator or inequality boundary changed.")
         else:
-            inequalities = rf"(?<!\w)({_OPERAND})\s*([<>≤≥])\s*({_OPERAND})"
-            if re.findall(inequalities, a) != re.findall(inequalities, compared):
+            if _INEQUALITIES.findall(a) != _INEQUALITIES.findall(compared):
                 risk("operator_drift", "The operands of an inequality changed.")
 
-    old_math, new_math = (Counter(_math_signature(normalize(f)) for f in s.math) for s in (old, new))
-    if not old_math and not new_math and all(_BARE_FORMULA.fullmatch(t.strip()) for t in (a, b)):
-        old_math, new_math = (Counter([_math_signature(t)]) for t in (a, b))
     if old_math != new_math:
         if new_math < old_math:
             narrow("math_removed", "A formula was removed. Verify its remaining uses.")
@@ -704,11 +958,18 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             risk("math_symbol_drift", "A mathematical expression, symbol or operator changed.")
         elif not illustrative:
             checks.append(finding("math_added", "WARN", "Verify the new mathematical expression in context."))
+    if (old_signatures and new_signatures and _FORMULA_PREDICATE.search(old_text)
+            and _FORMULA_PREDICATE.search(new_text)):
+        previous = _formula_bindings(old_text, old, old_signatures)
+        current = _formula_bindings(new_text, new, new_signatures)
+        lost, gained = previous - current, current - previous
+        if any((formula, not polarity) in gained for formula, polarity in lost):
+            risk("math_symbol_drift", "A formula is now attached to the opposite predicate.")
     for check in checks:
-        prior = _evidence(check.code, a, old_text, old, old_math,
-                          (old_values, old_units, old_den, old_pairs, old_metrics))
-        current = _evidence(check.code, b, new_text, new, new_math,
-                            (values, units, denominators, pairs, metrics))
+        prior = _evidence(check.code, a, before if check.code == "latex_comment_drift" else old_text,
+                          old, old_math, old_data)
+        current = _evidence(check.code, b, after if check.code == "latex_comment_drift" else new_text,
+                            new, new_math, new_data)
         check.details.update(
             summary_zh=_SUMMARIES.get(check.code, "改稿新增语法问题，请核对原文和改稿。"),
             before_tokens=_focus(prior, current), after_tokens=_focus(current, prior),

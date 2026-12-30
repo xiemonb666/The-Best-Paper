@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from hashlib import sha256
@@ -55,7 +55,8 @@ _CAPTION = re.compile(
     r"^(?P<kind>fig(?:ure)?|tab(?:le)?)\.?\s*(?P<number>[A-Z]?\d+(?:\.\d+)*[a-z]?|[IVXLCDM]+)"
     r"(?:\s*(?P<separator>[.:|–—-])\s*|\s+(?=(?-i:[A-Z]))|$)", re.I
 )
-_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z]\.\d+)[.)]?\s+(.+)$")
+_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z](?:\.\d+)+)[.)]?\s+(.+)$")
+_ABSTRACT = re.compile(r"^(?:abstract|摘要)(?:$|\s*[:.：–—-])", re.I)
 _TOP = re.compile(
     r"(?:introduction|background|related work|prior work|preliminaries|overview|motivation|"
     r"problem (?:formulation|statement)|(?:materials and )?methods?|methodology|approach|"
@@ -85,7 +86,7 @@ def _equation(text: str) -> bool:
 
 def _classify(line: _Line, body_size: float) -> _Block:
     text = line.text
-    if re.match(r"^(?:abstract\b|摘要)(?:$|\s|[:.：–—-])", text, re.I):
+    if _ABSTRACT.match(text):
         return _Block(text, "abstract", "Abstract")
     if match := _CAPTION.match(text):
         caption = text[match.end():]
@@ -101,6 +102,11 @@ def _classify(line: _Line, body_size: float) -> _Block:
     numbered = _HEADING.match(text)
     title = (numbered[2] if numbered else text).strip().rstrip(":：")
     styled = line.bold or (body_size and line.size > body_size * 1.09)
+    # A bare "I" can be the subject of a sentence. Require typography,
+    # punctuation or a conventional heading before treating it as Roman 1.
+    if (numbered and numbered[1] == "I" and text[1].isspace() and not styled
+            and not (_TOP.fullmatch(title) or _REFERENCES.fullmatch(title))):
+        return _Block(text)
     short = len(title) <= 120 and len(title.split()) <= 16 and not text.endswith((".", "?", "!", ";", "。"))
     boundary = None
     if _REFERENCES.fullmatch(title):
@@ -111,7 +117,9 @@ def _classify(line: _Line, body_size: float) -> _Block:
         short and (styled or (numbered and title[0:1].isupper()) or
                    (len(title) > 3 and title.isupper() and " " in title))
     ):
-        metadata = {"level": 3 if numbered and "." in numbered[1] else 2}
+        metadata = {"level": 2 + (numbered[1].count(".") if numbered else 0)}
+        if numbered:
+            metadata["section_number"] = numbered[1]
         if boundary:
             metadata["boundary"] = boundary
         return _Block(text, "section", title, metadata)
@@ -121,6 +129,17 @@ def _classify(line: _Line, body_size: float) -> _Block:
 def _structure(lines: list[_Line], body_size: float, rectangle):
     """Split structural transitions even inside a single MuPDF text block."""
     blocks = []
+    parts = []
+
+    def finish():
+        if len(parts) > 1:
+            block = blocks[-1]
+            block.text = "\n".join(parts)
+            if "caption" in block.metadata:
+                parts[0] = block.metadata["caption"]
+                block.metadata["caption"] = "\n".join(parts).strip()
+        parts.clear()
+
     for line in lines:
         part = _classify(line, body_size)
         prev = blocks[-1] if blocks else None
@@ -128,14 +147,12 @@ def _structure(lines: list[_Line], body_size: float, rectangle):
             prev.metadata["number"] = tag[1]
         elif not (prev and part.kind == "paragraph" and prev.kind in
                   ("paragraph", "abstract", "figure", "table")):
+            finish()
             blocks.append(part)
-            prev = None
-        if prev:
-            prev.text += "\n" + line.text
-            if "caption" in prev.metadata:
-                prev.metadata["caption"] = (prev.metadata["caption"] + "\n" + line.text).strip()
+        parts.append(line.text)
         if rect := rectangle(line):
             blocks[-1].rects.append(rect)
+    finish()
     return blocks
 
 
@@ -173,6 +190,37 @@ def _reading_order(lines: list[_Line], width: float) -> list[_Line]:
     return ordered
 
 
+def _pair_tags(lines: list[_Line], width: float) -> list[_Line]:
+    """Pair detached tags with nearby formulas before sorting the columns."""
+    tags = [line for line in lines if _TAG.fullmatch(line.text)]
+    if not tags:
+        return _reading_order(lines, width)
+    # The largest possible vertical tolerance fits in one neighbouring bucket.
+    step = max(1., max(line.size for line in lines) * .5)
+    rows = defaultdict(list)
+    for line in lines:
+        if _equation(line.text):
+            rows[int(line.box[3] // step)].append(line)
+    paired = {}
+    removed = set()
+    for tag in tags:
+        row = int(tag.box[3] // step)
+        candidates = (
+            line for key in (row - 1, row, row + 1) for line in rows.get(key, ())
+            if id(line) not in paired and line.box[2] <= tag.box[0]
+            and abs(line.box[3] - tag.box[3]) <= max(tag.size, line.size) * .5
+        )
+        if formula := max(candidates, key=lambda line: line.box[2], default=None):
+            paired[id(formula)] = tag
+            removed.add(id(tag))
+    ordered = []
+    for line in _reading_order([item for item in lines if id(item) not in removed], width):
+        ordered.append(line)
+        if id(line) in paired:
+            ordered.append(paired[id(line)])
+    return ordered
+
+
 def _layout(page, fitz):
     info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
     lines = []
@@ -189,20 +237,7 @@ def _layout(page, fitz):
     width, height = bounds.width, bounds.height
     # A separate right-aligned equation number must travel with its formula,
     # otherwise the layout sorter may send every tag to a fictitious column.
-    tags = {}
-    for tag in [line for line in lines if _TAG.fullmatch(line.text)]:
-        candidates = [line for line in lines if id(line) not in tags and line.box[2] <= tag.box[0]
-                      and abs(line.box[3] - tag.box[3]) <= max(tag.size, line.size) * .5
-                      and _equation(line.text)]
-        if candidates:
-            formula = max(candidates, key=lambda line: line.box[2])
-            tags[id(formula)] = tag
-            lines.remove(tag)
-    ordered = []
-    for line in _reading_order(lines, info["width"]):
-        ordered.append(line)
-        if id(line) in tags:
-            ordered.append(tags[id(line)])
+    ordered = _pair_tags(lines, info["width"])
     sizes = Counter()
     for line in ordered:
         sizes[line.size] += len(line.text)
@@ -217,6 +252,22 @@ def _layout(page, fitz):
         ordered, key=lambda line: (line.block, line.box[0] >= info["width"] / 2)
     ):
         yield from _structure(list(group), body_size, rectangle)
+
+
+def _plain_blocks(text: str):
+    """Keep explicit paragraph gaps and unambiguous wrapped continuations."""
+    lines = []
+    for raw in text.splitlines():
+        part = raw.strip()
+        # pypdf often emits just one newline even between separate blocks.
+        # Don't absorb a fresh sentence into the preceding caption.
+        if lines and (not part or not part[0].islower()
+                      or lines[-1].text.endswith((".", "!", "?", "。", "！", "？"))):
+            yield from _structure(lines, 0, lambda line: None)
+            lines.clear()
+        if part:
+            lines.append(_Line(0, part, (0, 0, 0, 0)))
+    yield from _structure(lines, 0, lambda line: None)
 
 
 def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResult):
@@ -236,8 +287,7 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
             raise ValueError(f"{source.path}: password-protected PDF")
         for page in reader.pages:
             text = (page.extract_text() or "").strip()
-            lines = [_Line(0, s.strip(), (0, 0, 0, 0)) for s in text.splitlines() if s.strip()]
-            yield _structure(lines, 0, lambda line: None), None
+            yield list(_plain_blocks(text)), None
         return
 
     with fitz.open(stream=data, filetype="pdf") as doc:
@@ -340,6 +390,7 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
         node = StructuralNode(
             type=block.kind,
             title=block.title,
+            section_number=block.metadata.get("section_number"),
             parent_id=sections[max(sections)] if sections else None,
             order_index=len(result.nodes),
             text=text,
