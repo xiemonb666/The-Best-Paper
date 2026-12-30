@@ -8,6 +8,7 @@ import type {
   ProjectSummary,
   ReadingStatus,
   SignoffPreflight,
+  V9AuditResponse,
   ValidationReport,
 } from './types';
 
@@ -234,6 +235,10 @@ export const api = {
       core_laws: Array<Record<string, unknown>>;
     }>(`/api/corpus/standard?paper_type=${encodeURIComponent(paperType)}`),
   getCitations: (id: string) => apiFetch<CitationAuditReport>(`/api/projects/${id}/citations`),
+  getV9Audit: (id: string, track = 'theory', mode: 'preview' | 'accepted' = 'preview') =>
+    apiFetch<V9AuditResponse>(
+      `/api/projects/${id}/v9-audit?track=${encodeURIComponent(track)}&mode=${mode}`,
+    ),
   verifyCitations: (id: string, online = true) =>
     apiFetch<CitationAuditReport>(`/api/projects/${id}/citations/verify`, {
       method: 'POST',

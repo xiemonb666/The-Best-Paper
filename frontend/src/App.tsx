@@ -39,6 +39,7 @@ import {
 import { api } from './api';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
 import { V8TournamentPanel } from './components/V8TournamentPanel';
+import { V9SemanticAuditPanel } from './components/V9SemanticAuditPanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -3469,6 +3470,10 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            <V9SemanticAuditPanel
+              projectId={activeId}
+              initialTrack={analysis?.narrative.detected_paper_type || 'theory'}
+            />
             {(payload.v8_tournament ||
               payload.v8_discovery_workbench ||
               (payload.v8_alignment_edges && payload.v8_alignment_edges.length > 0) ||
@@ -3854,7 +3859,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v8.0</span>
+          <span>Paper Studio v9.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

@@ -909,3 +909,89 @@ export interface FullProjectPayload {
   rendered_proposal_ids?: string[];
   rendered_compile_mode?: 'preview' | 'accepted' | null;
 }
+
+export interface V9BaselineDefect {
+  defect_id: string;
+  code: string;
+  severity: 'BLOCK' | 'WARN' | 'INFO';
+  category: string;
+  title: string;
+  detail: string;
+  location_node_ids?: string[];
+}
+
+export interface V9BaselineAudit {
+  schema_version: string;
+  deliverable_clean: boolean;
+  blocking_count: number;
+  warning_count: number;
+  figure_env_count: number;
+  table_env_count: number;
+  tabular_only_figure_count: number;
+  appendix_tag_occurrences_main: number;
+  appendix_tag_unique_main: number;
+  dangling_latex_refs: string[];
+  hardcoded_missing_figures: number[];
+  hardcoded_missing_tables: number[];
+  defects: V9BaselineDefect[];
+}
+
+export interface V9SemanticFlowAudit {
+  schema_version: string;
+  track: string;
+  net_word_delta_pct: number | null;
+  flow: {
+    word_count: number;
+    paragraph_count: number;
+    q1_to_q4_primitive_persistence_pct: number;
+    escalation_ratio: number;
+    para_local_cohesion: number;
+    distant_redundancy_mean: number;
+    high_redundancy_pairs_pct: number;
+    given_new_sent_chain: number;
+    zero_chain_breaks_pct: number;
+  };
+  symbols: {
+    word_count: number;
+    sentence_count: number;
+    sent_init_however_1k: number;
+    mid_sent_however_1k: number;
+    mid_to_total_however_pct: number | null;
+    semantic_parens_1k: number;
+    em_dashes_1k: number;
+    questions_total: number;
+    comma_free_sent_pct: number;
+    ultra_short_le8_pct: number;
+    brake_long_to_short_1k: number;
+    eval_adverbs_1k: number;
+    we_conjecture_1k: number;
+    we_prove_show_1k: number;
+    defensive_1k: number;
+  };
+  subtraction_findings: Array<{
+    code: string;
+    severity: string;
+    message: string;
+    excerpt?: string;
+  }>;
+  track_budget_signals: Array<{
+    metric: string;
+    observed: number;
+    classic_p50?: number;
+    track_classic_p50?: number;
+    control_p50: number;
+    status: string;
+  }>;
+}
+
+export interface V9AuditResponse {
+  schema_version: string;
+  project_id: string;
+  mode: string;
+  track: string;
+  candidate_hash: string;
+  baseline_before: V9BaselineAudit;
+  baseline_after: V9BaselineAudit;
+  semantic_flow_before: V9SemanticFlowAudit;
+  semantic_flow_after: V9SemanticFlowAudit;
+}

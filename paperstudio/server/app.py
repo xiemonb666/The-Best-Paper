@@ -2256,6 +2256,56 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Best-Paper 底层规律标准尚未加载: {exc}")
 
+    @app.get("/api/v9/laws")
+    def v9_three_layer_laws(track: str = "overall") -> dict[str, Any]:
+        """Return the v9.0 179-paper 3-layer (Semantic Genome x Distributional Flow x 42-Symbol) laws."""
+        from paperstudio.corpus.benchmarks import format_v9_three_layer_prompt_en, get_v9_three_layer_standard
+
+        std = get_v9_three_layer_standard(track)
+        std["prompt_constitution_en"] = format_v9_three_layer_prompt_en(track)
+        return std
+
+    @app.get("/api/projects/{project_id}/v9-audit")
+    def v9_project_audit(
+        project_id: str,
+        track: str = "theory",
+        mode: Literal["preview", "accepted"] = "preview",
+    ) -> dict[str, Any]:
+        """Run Paper Studio v9.0 Layer 0 Baseline Audit + Layer 2/5 Semantic Flow & Subtraction Pass."""
+        _ensure_loaded(project_id)
+        from paperstudio.v9.baseline_audit import audit_manuscript_baseline
+        from paperstudio.v9.semantic_flow import audit_subtraction_and_voice
+
+        st = svc.get_state(project_id)
+        store = svc._store(project_id)
+        entry_file = next((f for f in st.files if f.path == st.project.entrypoint), st.files[0] if st.files else None)
+        if entry_file is None:
+            raise HTTPException(status_code=400, detail="Project has no source files")
+        orig_tex = store.read_object(entry_file.sha256).decode("utf-8", errors="replace")
+        try:
+            rev = svc.materialize_and_reingest(project_id, mode=mode, compile_pdf=False)
+            rev_tex = rev.merged[entry_file.id].decode("utf-8", errors="replace")
+            candidate_hash = rev.fingerprint.candidate_hash
+        except Exception:
+            rev_tex = orig_tex
+            candidate_hash = entry_file.sha256
+
+        base_audit_orig = audit_manuscript_baseline(orig_tex, nodes=st.nodes)
+        base_audit_rev = audit_manuscript_baseline(rev_tex)
+        flow_orig = audit_subtraction_and_voice(orig_tex, track=track)
+        flow_rev = audit_subtraction_and_voice(rev_tex, track=track, baseline_source_tex=orig_tex)
+        return {
+            "schema_version": "9.0",
+            "project_id": project_id,
+            "mode": mode,
+            "track": flow_rev.track,
+            "candidate_hash": candidate_hash,
+            "baseline_before": base_audit_orig.model_dump(mode="json"),
+            "baseline_after": base_audit_rev.model_dump(mode="json"),
+            "semantic_flow_before": flow_orig.model_dump(mode="json"),
+            "semantic_flow_after": flow_rev.model_dump(mode="json"),
+        }
+
     @app.get("/api/corpus/stats")
     def corpus_stats() -> dict[str, Any]:
         empirical = None

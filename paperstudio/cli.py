@@ -1001,16 +1001,99 @@ def v8_materialize_cmd(
         )
 
 
+@app.command("v9-audit")
+@_cli_errors()
+def v9_audit_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".paperproject directory path"),
+    track: str = typer.Option(
+        "theory",
+        "--track",
+        help="theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s",
+    ),
+    mode: str = typer.Option("preview", "--mode", help="preview | accepted"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """v9.0 Layer 0 + Layer 2/5 · Whole-manuscript Baseline Defect Audit, Distributional Semantic Flow, Symbol Forensics & Subtraction Pass."""
+    from paperstudio.v9.baseline_audit import audit_manuscript_baseline
+    from paperstudio.v9.semantic_flow import audit_subtraction_and_voice
+
+    if mode not in ("preview", "accepted"):
+        raise typer.BadParameter("--mode must be preview | accepted")
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    store = svc._store(pid)
+    entry_file = next((f for f in st.files if f.path == st.project.entrypoint), st.files[0])
+    orig_tex = store.read_object(entry_file.sha256).decode("utf-8", errors="replace")
+    try:
+        rev = svc.materialize_and_reingest(pid, mode=mode, compile_pdf=False)  # type: ignore[arg-type]
+        rev_tex = rev.merged[entry_file.id].decode("utf-8", errors="replace")
+        chash = rev.fingerprint.candidate_hash
+    except Exception:
+        rev_tex = orig_tex
+        chash = entry_file.sha256
+
+    b0 = audit_manuscript_baseline(orig_tex, nodes=st.nodes)
+    b1 = audit_manuscript_baseline(rev_tex)
+    f0 = audit_subtraction_and_voice(orig_tex, track=track)
+    f1 = audit_subtraction_and_voice(rev_tex, track=track, baseline_source_tex=orig_tex)
+    payload = {
+        "schema_version": "9.0",
+        "track": f1.track,
+        "mode": mode,
+        "candidate_hash": chash,
+        "baseline_before": b0.model_dump(mode="json"),
+        "baseline_after": b1.model_dump(mode="json"),
+        "semantic_flow_before": f0.model_dump(mode="json"),
+        "semantic_flow_after": f1.model_dump(mode="json"),
+    }
+    if json_out:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    console.print(f"[bold cyan]Paper Studio v9.0 Audit[/bold cyan] · track=[green]{f1.track}[/green] · H_C={chash[:12]}")
+    console.print(
+        f"  Layer 0 Baseline Deliverability: before=[{'green' if b0.deliverable_clean else 'red'}]{b0.deliverable_clean}[/] "
+        f"(BLOCK={b0.blocking_count}, WARN={b0.warning_count}) -> "
+        f"after=[{'green' if b1.deliverable_clean else 'red'}]{b1.deliverable_clean}[/] "
+        f"(BLOCK={b1.blocking_count}, WARN={b1.warning_count})"
+    )
+    console.print(
+        f"  Layer 2 Semantic Flow: Q1->Q4 persistence {f0.flow.q1_to_q4_primitive_persistence_pct}% -> "
+        f"{f1.flow.q1_to_q4_primitive_persistence_pct}% (classic p50=32.4%) | "
+        f"escalation {f0.flow.escalation_ratio} -> {f1.flow.escalation_ratio} (classic p50=1.44)"
+    )
+    console.print(
+        f"  Layer 5 Voice & Subtraction: net_delta={f1.net_word_delta_pct}% | "
+        f"eval_adverbs={f1.symbols.eval_adverbs_1k}/1k | init_however={f1.symbols.sent_init_however_1k}/1k | "
+        f"findings={len(f1.subtraction_findings)}"
+    )
+    for d in b1.defects:
+        console.print(f"    [red][{d.severity}][/red] {d.code}: {d.title}")
+    for sf in f1.subtraction_findings:
+        console.print(f"    [yellow][{sf.severity}][/yellow] {sf.code}: {sf.message}")
+
+
 @app.command("standard")
 @_cli_errors()
 def standard_cmd(
     paper_type: str = typer.Option("overall", "--type", help="overall | theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
+    v9: bool = typer.Option(False, "--v9", help="Output v9.0 179-paper 3-layer (Semantic Genome x Flow x 42-Symbol) standard"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON（默认输出可直接复用的精炼写作宪法）"),
 ) -> None:
     """Writing standard from verified landmark papers benchmarked against cleaned ordinary arXiv controls."""
-    from paperstudio.corpus.benchmarks import format_reusable_standard_prompt, get_reusable_writing_standard
+    from paperstudio.corpus.benchmarks import (
+        format_reusable_standard_prompt,
+        format_v9_three_layer_prompt_en,
+        get_reusable_writing_standard,
+        get_v9_three_layer_standard,
+    )
 
-    if as_json:
+    if v9:
+        if as_json:
+            typer.echo(json.dumps(get_v9_three_layer_standard(paper_type), ensure_ascii=False, indent=2))
+        else:
+            typer.echo(format_v9_three_layer_prompt_en(paper_type))
+    elif as_json:
         typer.echo(json.dumps(get_reusable_writing_standard(paper_type), ensure_ascii=False, indent=2))
     else:
         typer.echo(format_reusable_standard_prompt(paper_type))

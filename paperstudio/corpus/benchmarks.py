@@ -1087,3 +1087,83 @@ def render_handbook(data: Record) -> str:
         "",
     ])
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# v9.0 — 179-Paper (134 Classics vs 45 Controls) Three-Layer Semantic & Symbol Laws
+# ---------------------------------------------------------------------------
+
+
+def get_v9_three_layer_standard(paper_type: str = "overall") -> dict[str, Any]:
+    """Return the 179-paper 3-layer (Semantic Genome x Distributional Flow x 42-Symbol) standard."""
+    from paperstudio.v9.semantic_flow import load_v9_three_layer_laws
+
+    laws = load_v9_three_layer_laws()
+    canonical = map_paper_type_to_group(paper_type)
+    profile = laws["five_track_profiles"].get(canonical)
+    macro = laws["five_track_macro_quantiles"].get(canonical)
+    return {
+        "schema_version": laws["schema_version"],
+        "counts": laws["counts"],
+        "track": canonical,
+        "track_profile": profile,
+        "track_macro_quantiles": macro,
+        "layer1_semantic_laws": laws["layer1_semantic_genome_laws"],
+        "layer2_distributional_flow_laws": laws["layer2_distributional_semantic_flow_laws"],
+        "layer3_symbol_laws_42": laws["layer3_symbol_and_rhythm_laws_42"],
+        "cross_layer_correlations": laws["cross_layer_correlations"],
+        "artifact_calibrations": laws["artifact_calibrations"],
+    }
+
+
+def format_v9_three_layer_prompt_en(paper_type: str = "overall") -> str:
+    """Concise English-first v9.0 3-Layer Proposition-Level Constitution for LLM prompts."""
+    std = get_v9_three_layer_standard(paper_type)
+    trk = std["track"]
+    lines = [
+        f"=== PAPER STUDIO v9.0 · 179-PAPER THREE-LAYER SCIENTIFIC WRITING CONSTITUTION (track={trk}) ===",
+        "Empirical basis: 134 primary-source classics vs 45 ordinary arXiv controls (0 missing).",
+        "Core Principle: Elevate the editing unit from a sentence to a PROPOSITION & ITS DEPENDENCY GRAPH.",
+        "",
+        "LAYER 1 — DEEP SEMANTIC GENOME LAWS (Cliff's delta +0.48 to +0.88, q_FDR < 1e-6):",
+        "  1. Reject INCREMENTAL_GAP_FILL (53.3% controls vs 3.0% classics): anchor Page 1 in a verified",
+        "     UNIFYING_REDUCTION, GRAND_BOTTLENECK_BREAKTHROUGH, BARRIER_BREAK, DETECTIVE_ANOMALY, or PARADOX.",
+        "  2. Compress into a SINGLE_STAR_PRIMITIVE (70.9%) or DUAL_TENSION_AXIS (14.9%), not a",
+        "     MULTI_MODULE_PIPELINE (35.6% controls vs 8.2% classics; 0% in Theory classics).",
+        "  3. Close the Introduction Payoff Gap: after PRIMITIVE_SWAP, ALWAYS deliver an INTUITION_BRIDGE",
+        "     (56.7% vs 22.2%, +34.5%) and a concrete FIRST_PAYOFF (79.1% vs 31.1%, +48.0%) — never jump",
+        "     straight into generic contribution bullets.",
+        "  4. Zero Decorative Pipeline Boxes (0.0% in 134 classics vs 20.0% controls): Figure 1 MUST execute",
+        "     a PRIMITIVE_BLUEPRINT, PARADOX_PROOF, MECHANISM_VS_BASELINE, or CONCEPTUAL_TOY_INTUITION.",
+        "",
+        "LAYER 2 — DISTRIBUTIONAL SEMANTIC FLOW (Zero-LLM Mathematical Invariants):",
+        "  - Q1->Q4 Core Primitive Persistence: 32.39% classics vs 27.72% controls (delta=+0.458, q<1e-4, 5-track pKW=0.998).",
+        "  - Semantic Escalation Ratio (local cohesion / distant redundancy): 1.440 vs 1.369 (delta=+0.269, q=0.035).",
+        "    Rule: Re-invoke the core primitive across sections, NEVER repeat the same summary prose verbatim.",
+        "",
+        "LAYER 3 — 7 BH-FDR MICRO-SYMBOL PROJECTIONS OF SEMANTIC OPERATIONS (Advisory Diagnostics):",
+        "  - Low sentence-initial 'However,' (0.47 vs 0.87/1k, delta=-0.418, q=0.0012): use propositional collision",
+        "    or mid-sentence ', however,' (100% mid-sentence in ResNet, Attention, GCN, VGG, PReLU, AlphaGeometry).",
+        "  - High semantic offloading parentheses (9.07 vs 5.63/1k, q=0.0068): offload glosses/caveats to secondary",
+        "    channel while obeying the Parenthesis Deletion Safety Test (NEVER hide theorem quantifiers/assumptions!).",
+        "  - Surgical em-dashes (0.54 vs 0.18/1k, q=0.033), 1-3 falsifiable questions (q=0.033), explicit",
+        "    'we hypothesize/conjecture' calibration (q=0.037), <=8-word atomic brakes (8.6%, q=0.038), and",
+        "    comma-free direct declaratives (31.7%, q=0.038). Keep evaluative adverbs near 0.",
+    ]
+    prof = std.get("track_profile")
+    macro = std.get("track_macro_quantiles")
+    if prof and macro:
+        iw = macro["intro_total_words"]
+        fg = macro["main_body_figures"]
+        tb = macro["main_body_tables"]
+        lines.extend([
+            "",
+            f"TRACK-SPECIFIC PROFILE ({prof['label_en']} · n={macro['n']} classics):",
+            f"  - Advisory Intro Words [p25/p50/p75]: {iw['p25']}/{iw['p50']}/{iw['p75']} | Figs: {fg['p25']}/{fg['p50']}/{fg['p75']} | Tables: {tb['p25']}/{tb['p50']}/{tb['p75']}",
+            f"  - Dominant Topology: {prof['dominant_topology']}",
+            f"  - Dominant Fig 1 Role: {prof['dominant_fig1_role']} (Fig 1 p50 page={macro['fig1_page']['p50']}, in_intro={macro['fig1_in_intro_pct']}%)",
+            f"  - Related Work Placement: {prof['recommended_rw_placement']}",
+            "  - Track Red Lines:",
+            *[f"    * {rl}" for rl in prof["red_lines_en"]],
+        ])
+    return "\n".join(lines)
