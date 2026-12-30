@@ -1590,6 +1590,14 @@ def create_app(
                         "provenance_kind": "inferred_fallback",
                     })
 
+        v11_snapshot_dict: dict[str, Any] | None = None
+        v11_snap_path = Path(st.project.project_dir) / "artifacts" / "v11" / "v11_snapshot.json"
+        if v11_snap_path.is_file():
+            try:
+                v11_snapshot_dict = json.loads(v11_snap_path.read_text(encoding="utf-8"))
+            except Exception:
+                v11_snapshot_dict = None
+
         return {
             "state": st.model_dump(mode="json"),
             "metrics": metrics,
@@ -1610,6 +1618,7 @@ def create_app(
             "v10_assessment": v10_assessment_dict,
             "v10_rationale_ledger": v10_ledger_dict,
             "v10_calibration": v10_calibration_dict,
+            "v11_snapshot": v11_snapshot_dict,
         }
 
     @app.get("/api/projects/{project_id}/merged")

@@ -969,21 +969,27 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 : '尚未编译'}
           </span>
           {afterPages.length > 0 && (
-            <div className="offset-stepper" title={isEn ? 'Shift right page offset when edits change pagination' : '改稿导致换页偏移时可独立微调右页页码'}>
+            <div className="offset-stepper" title={isEn ? 'Shift right page offset when edits change pagination (supports 45-100p papers)' : '改稿导致换页偏移时可独立微调右页页码（支持 45–100 页长稿）'}>
               <button
                 type="button"
                 className="quiet-icon-btn"
-                onClick={() => setRightPageOffset((o) => Math.max(-5, o - 1))}
+                onClick={() => setRightPageOffset((o) => Math.max(-Math.max(25, totalPages), o - 1))}
               >
                 −
               </button>
-              <span className="num-tabular" style={{ fontSize: 11, color: rightPageOffset !== 0 ? 'var(--cobalt)' : 'var(--ink-secondary)' }}>
+              <button
+                type="button"
+                className="quiet-icon-btn num-tabular"
+                style={{ fontSize: 11, color: rightPageOffset !== 0 ? 'var(--cobalt)' : 'var(--ink-secondary)', minWidth: 28 }}
+                onClick={() => setRightPageOffset(0)}
+                title={isEn ? 'Reset page offset to ±0' : '重置页码偏移为 ±0'}
+              >
                 {rightPageOffset === 0 ? '±0' : rightPageOffset > 0 ? `+${rightPageOffset}` : rightPageOffset}
-              </span>
+              </button>
               <button
                 type="button"
                 className="quiet-icon-btn"
-                onClick={() => setRightPageOffset((o) => Math.min(5, o + 1))}
+                onClick={() => setRightPageOffset((o) => Math.min(Math.max(25, totalPages), o + 1))}
               >
                 +
               </button>
@@ -1010,7 +1016,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
       {/* UNIFIED SINGLE-SCROLL PAGE-BY-PAGE BOOK SPREAD (virtualizes distant pages > ±4 in Scroll mode!) */}
       <div className="dual-unified-scroll" ref={unifiedScrollRef}>
         {pagesToShow.map((pg) => {
-          const rightPg = Math.max(1, Math.min(totalPages, pg + rightPageOffset));
+          const rightMax = afterPages.length > 0 ? afterPages.length : totalPages;
+          const rightPg = Math.max(1, Math.min(rightMax, pg + rightPageOffset));
           const isDistant = readMode === 'scroll' && totalPages > 10 && Math.abs(pg - clampedPage) > 4;
           return (
             <div key={`spread-row-${pg}`} data-spread-page={pg} className={`dual-page-row ${zoom > 100 ? 'is-zoomed' : ''}`}>

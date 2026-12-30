@@ -79,6 +79,7 @@ class CandidateManifest(Schema):
     visual_reports: list[VisualVerificationReport]
     ledger_report: LedgerVerificationReport | None
     ledger: RationaleLedger | None
+    page_budget_status: str | None = None
 
     def as_record(self, profile: CognitiveReaderProfile) -> V10CandidateRecord:
         """Derive hard gates from the registered audits, never from reader scores."""
@@ -95,6 +96,14 @@ class CandidateManifest(Schema):
                 and self.revised_graph_audit.passed
             )
         accounted = bool(self.ledger_report and self.ledger_report.passed)
+        # v11 anti-vacuous-pass: if figures exist in the manuscript, visual_reports cannot be empty!
+        figs_present = self.baseline.figure_env_count > 0
+        visual_ok = (bool(self.visual_reports) and all(r.passed for r in self.visual_reports)) if figs_present else all(
+            r.passed for r in self.visual_reports
+        )
+        # v11: when an independent compiled PageBudgetReport status is recorded, enforce it strictly
+        # (never override a FAIL/STALE/UNKNOWN budget to True!).
+        page_limit_ok = True if self.page_budget_status is None else (self.page_budget_status in {"PASS", "NOT_APPLICABLE"})
         return V10CandidateRecord(
             candidate_id=self.candidate_id, candidate_hash=self.candidate_hash, route_family=self.route_kind,
             scientific_fidelity_pass=(
@@ -103,9 +112,8 @@ class CandidateManifest(Schema):
                 and (self.eligibility.eligible if self.eligibility else self.route_kind == "controlled_incremental_discovery")
             ),
             epistemic_conservation_pass=conserved, reverse_verified=self.reverse_verified,
-            visual_contract_pass=all(r.passed for r in self.visual_reports),
-            # Project has no default venue budget. Supplied records can impose one.
-            within_page_limit=True, baseline_blocking_defects_remaining=self.baseline.blocking_count,
+            visual_contract_pass=visual_ok,
+            within_page_limit=page_limit_ok, baseline_blocking_defects_remaining=self.baseline.blocking_count,
             evidence_links_verified=accounted, reader_profile=profile,
             net_word_delta_pct=self.semantic_flow.net_word_delta_pct or 0.0,
         )

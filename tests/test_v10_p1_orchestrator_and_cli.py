@@ -362,7 +362,7 @@ def test_cli_doctor_and_standard():
     assert laws["ready"] and (laws["classics_n"], laws["controls_n"], laws["total_pdfs_analyzed"]) == (134, 45, 179)
     assert status["transferable_operators_v8"] == {"total_operators": 612, "corruptions": 0, "ready": True}
     v10 = status["first_principles_v10"]
-    assert v10["ready"] and v10["eligible_routes"] == 12 and v10["decoy_kinds"] == 16
+    assert v10["ready"] and v10["eligible_routes"] == 12 and v10["decoy_kinds"] >= 26
     standard = json.loads(cli("standard", "--v10", "--type", "theory", "--json"))
     assert standard["schema_version"] == "10.0" and standard["track"] == "theory"
     assert "EXECUTABLE MENTAL MODEL" in standard["prompt"]
@@ -458,7 +458,7 @@ def test_cli_decoys_use_immutable_expanded_source_and_protect_output(project, tm
     (tmp_path / "body.tex").write_bytes(b"External edit.")
     manifest = json.loads(cli("v10-decoys", pdir, "--json"))
     out = pdir / "artifacts/v10/decoys"
-    assert manifest == read(out / "manifest.json") and manifest["count"] == 16
+    assert manifest == read(out / "manifest.json") and manifest["count"] >= 26
     assert {row["kind"] for row in manifest["decoys"]} == set(get_args(DecoyKind))
     for row in manifest["decoys"]:
         raw = (out / row["file"]).read_bytes()
@@ -582,7 +582,7 @@ def test_skill_quickstart_end_to_end(tmp_path, monkeypatch):
         pid, "R1", route_kind=ROUTE, compile_pdf=True,
     )
     assert registered.ledger_report.passed and registered.candidate_hash == current["candidate_hash"]
-    assert "16" in cli("v10-decoys", pdir, "--out", tmp_path / "decoys_dir")
+    assert "26" in cli("v10-decoys", pdir, "--out", tmp_path / "decoys_dir")
     blind_round_trip(tmp_path, pdir, use_option=True)
     cert = json.loads(cli("certify", pdir, "--compile-pdf", "--json"))
     assert cert == read(pdir / "artifacts/v8/release_certificate.json")

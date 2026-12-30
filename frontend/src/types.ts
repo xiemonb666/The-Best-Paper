@@ -1,3 +1,5 @@
+import type { V11SnapshotPayload } from './components/V11StudioWorkbench';
+
 export type CheckStatus = 'PASS' | 'WARN' | 'BLOCK';
 export type GuardStatus = CheckStatus | 'UNVERIFIED';
 export type Decision = 'pending' | 'accept' | 'reject' | 'custom' | 'deferred';
@@ -990,6 +992,7 @@ export interface FullProjectPayload {
   v10_assessment?: V10CandidateAssessment | null;
   v10_rationale_ledger?: V10RationaleLedger | null;
   v10_calibration?: V10EvaluatorCalibration | null;
+  v11_snapshot?: V11SnapshotPayload | null;
   exemplars: Record<string, ExemplarRecord>;
   pdf_renders: {
     before: PdfPageRender[];

@@ -231,7 +231,9 @@ def _split_main_body_tex(full_tex: str) -> str:
     cut = len(cleaned)
     for pat in (_APPENDIX_SECTION_RE, _REF_SECTION_RE):
         m = pat.search(cleaned)
-        if m and m.start() > len(cleaned) * 0.15:
+        # Never require >15% of file length: in 45-100p papers with huge appendices,
+        # an 8-page main body can easily be <15% of total characters!
+        if m and m.start() > 200:
             cut = min(cut, m.start())
     return cleaned[:cut]
 
@@ -304,7 +306,7 @@ def audit_manuscript_baseline(
     bib_keys: set[str] | None = None,
     verify_assets_and_citations: bool | None = None,
     appendix_tag_warn_threshold: int = 12,
-    appendix_tag_block_threshold: int = 30,
+    appendix_tag_block_threshold: int | None = None,
 ) -> BaselineAuditReport:
     """Audit whole-manuscript integrity across all included files, assets, and citations."""
     expanded, included_files, missing_includes, coverage_status = expand_latex_includes(
@@ -568,12 +570,14 @@ def audit_manuscript_baseline(
             key_material=",".join(str(x) for x in tabular_fig_indices),
         )
 
-    # 5. Opaque appendix-tag overload cliff in main body
+    # 5. Opaque appendix-tag reliance diagnostic (v11: raw tag count alone is WARN unless
+    # caller explicitly supplies appendix_tag_block_threshold; real self-containment is judged by
+    # claim/proof dependency rather than penalizing rigorous theory papers with 40+ lemmas!)
     raw_tags = _APPENDIX_TAG_RE.findall(main_body)
     tag_counts = Counter(raw_tags)
     total_tags = sum(tag_counts.values())
     unique_tags = len(tag_counts)
-    if unique_tags >= appendix_tag_block_threshold:
+    if appendix_tag_block_threshold is not None and unique_tags >= appendix_tag_block_threshold:
         add_defect(
             code="appendix_tag_self_containment_cliff",
             severity="BLOCK",

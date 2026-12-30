@@ -1,119 +1,83 @@
 ---
 name: paper-studio
 description: >-
-  Scientific paper first-principles, whole-manuscript reconstruction & anti-Goodhart
-  cognitive verification workbench (Paper Studio v10.0). Combines executable mental
-  models, 12 scientifically eligible exposition routes (with direct clarity &
-  controlled incremental discovery as first-class outcomes), a 7-test default-off
-  analogy gate, first-class cross-section structural transactions, an immutable
-  operation-level rationale ledger, whole-manuscript multi-file deliverability &
-  visual-math contract verification, and decoy-calibrated 9-dimension blind reader
-  evaluation with Four-Gate non-scalar candidate selection.
+  Space-constrained scientific paper reconstruction, visual design, full-appendix
+  conservation, and anti-Goodhart submission verification workbench (Paper Studio v11.0).
+  Optimizes titles & running headers, main prose & equations, vector/data figures & tables,
+  and full appendices (Mode A multi-file LaTeX + Mode B PDF-only Preserve & FullRebuild)
+  under strict 2025-2027 conference/journal page limits and empirical venue-stratified
+  appendix budgets, gated by unified G0-G12 fail-closed release certification and 26-decoy
+  calibrated dual-harness blind evaluation.
 ---
 
-# The Best Paper (`Paper Studio` v10.0) — First-Principles Scientific Reconstruction & Anti-Goodhart Skill
+# The Best Paper (`Paper Studio` v11.0) — Space-Constrained Scientific Exposition, Visuals & Submission Conservation Skill
 
-You are elevating a scientifically solid manuscript so that unfamiliar domain peers **acquire a compact, executable mental model** — enabling them to anticipate failures, feel that key formulas answer the exact question they just formed, reconstruct the core argument across sections without mid-paper cliffs, and verify every quantifier, boundary condition, and edit rationale — **without ever fabricating drama, gaming surface metrics, or weakening mathematical rigor**.
+You are elevating a scientifically solid manuscript into a **GAN / ResNet / Attention-caliber** paper **strictly inside its target venue's finite page budget**, while conserving **100% of its scientific evidence, titles, mandatory statements, references, and appendices** — without ever fabricating drama, gaming surface metrics, illegally shrinking fonts/spacing, or weakening mathematical rigor.
 
-> **Core v10.0 First-Principles Law (Anti-Goodhart & Executable Mental Models)**
-> - **Optimization Target**: What scientific reasoning becomes possible for an unfamiliar reader at each checkpoint $K_s = (Q_s, P_s, A_s, E_s, U_s)$, NOT lexical persistence, punctuation quotas, or rhetorical slogans.
-> - **Every Passage Must Earn Its Place** via either (a) updating justified belief $I(H; X_t \mid X_{<t})$ or (b) substantially lowering the retrieval cost of applying previously established knowledge.
-> - **134-Classic Corpus Diversity Reality** (`paperstudio standard --v10 --type <track>`): The 134 primary-source classics span **98 distinct exact intro move sequences** (max frequency 9/134) and **60 `hook × topology × figure-role` combinations**; only **5/134** combine `PARADOX_CONTRADICTION` + `PARADOX_PROOF` Figure 1; literal Page-1 question marks have zero separation ($q=0.9259$). Treat all corpus distributions as **exploratory diagnostics ONLY**, NEVER hard quotas or scalar rewards.
-> - **Honest Evidence Boundaries**: Stateless LLM compression-reconstruction tests measure transmission through compressed representations; they NEVER prove human 72-hour biological memory (which requires an enrolled delayed human study).
-
----
-
-## 1. End-to-End Executable v10.0 Reconstruction Protocol
-
-### Step 0 · Immutable Intake & Multi-File Whole-Manuscript Baseline Audit
-1. Freeze the original manuscript and run full multi-file deliverability auditing (expands all `\input`/`\include` files, checks graphic assets, `.bib` citations, trivial TikZ shims, appendix-tag cliffs, and layout hacks):
-   ```bash
-   paperstudio doctor
-   paperstudio open ./main.tex --project ./paper.paperproject
-   paperstudio v9-audit ./paper.paperproject --track theory --mode preview
-   ```
-2. Materialization failures NEVER silently fall back to original text; fix any missing includes or broken macros before planning edits.
-
-### Step 1 · Independent Frozen Scientific Reference & Hidden Transfer Task Bank
-1. Extract the complete **Scientific Reference** (`paperstudio.v10.eval_engine.FrozenScientificReference`) & bidirectional **ClaimGraph** (`paperstudio.v9.claim_graph.ClaimGraph`) BEFORE drafting:
-   - Tag every proposition with `epistemic_status`, exact `assumptions`, `quantifiers`, `scope`, `evidence_refs`, `limitations`, and `ProofObligation`s.
-   - Generate held-out unseen transfer, counterfactual, boundary-counterexample, and formula-inevitability tasks and **seal** them (`seal_scientific_reference`) strictly isolated from drafting prompts.
-   - Route any genuine evidence/experiment gap to the isolated **Author Discovery Workbench** (`PROPOSED_NOT_MEASURED`) — NEVER write around missing evidence in manuscript prose.
-
-### Step 2 · 6-Step Scientific Eligibility Gate (12 Routes) & Default-OFF 7-Test Analogy Gate
-Before choosing any dramatic framing, run `paperstudio.v10.eligibility.evaluate_route_eligibility`:
-- **12 Scientifically Eligible Routes**: `constructive_paradox`, `executable_adversarial_game`, `structural_deletion_replacement`, `physical_bottleneck_inversion`, `exact_mathematical_reduction`, `constructive_reparameterization`, `phenomenon_discovery`, `mechanism_discrimination`, `structural_constraint_representation`, `measurement_and_abstraction`, `system_capability_demonstration`, and **`controlled_incremental_discovery`** (explicitly authorizing *"no dramatic hook warranted"* when no genuine paradox or documented prior contradiction exists).
-- **Analogy Default-OFF Gate** (`audit_analogy_seven_tests`): An analogy may enter the paper ONLY if it passes all 7 falsifiable tests (role correspondence without conflation, concrete state transition, counterfactual transfer, derived failure regime, equilibrium/invariant conditions, explicit boundary disclosure, and winning blind ablation over equally clear literal exposition).
-
-### Step 3 · First-Class Structural Transactions, Formula Inevitability & Visual Math Contracts
-1. Build competing, physically materialized candidates (`R0_original` ALWAYS retained alongside `R1_minimal_repair` and genuinely orthogonal `R2`/`R3` architectures) via `paperstudio.v10.orchestrator.ReconstructionOrchestrator`.
-2. Execute cross-section reorganization through first-class reversible transactions (`MOVE_SECTION_SUBTREE`, `MOVE_BLOCK`, `SPLIT_AT_PROPOSITION`, `MERGE_WITH_DISPOSITIONS`, `PROMOTE_RESULT`, `DEMOTE_TO_APPENDIX`, `INSERT_EVIDENCE_BRIDGE`, `REORDER_SIBLINGS`) validated by provenance-aware scientific guards.
-3. **Formula Inevitability & Mid-Paper Continuity**: Before every pivotal equation or theorem, state the exact mathematical requirement it solves so readers anticipate its dominant dependencies before seeing the symbols; prevent §3–§5 mid-paper teleprompter cliffs.
-4. **Math-Driven Visual Contracts (`verify_visual_spec`)**: Reject `DECORATIVE_PIPELINE_BOXES`, require actual TikZ or valid parsed SVG XML source, require non-tautological boundary assertions bound to formula variables, and verify standalone compilation (`compile_tikz=True`).
-
-### Step 4 · Immutable Operation-Level Rationale Ledger (`verify_rationale_ledger`)
-Every substantive atomic modification MUST carry a hash-bound `StructuredEditorialRationale` stored in `artifacts/v10/rationale_ledger.json`:
-- `observed_problem` + exact `source_evidence` anchors
-- `reader_knowledge_before` & `likely_misinterpretation`
-- `intervention` & concrete `mechanism_of_improvement` (generic `"Improved clarity."` is BLOCKED!)
-- `upstream_dependencies`, `downstream_obligations`, and `scientific_invariants`
-- `alternative_considered`, `cost_and_risk`, `falsifiable_reader_prediction`, and `verification_status` / `counterfactual_delta` ($\Delta_i$).
-
-### Step 5 · Decoy-Calibrated 9-Dimension Pure-LLM Evaluation & Four-Gate Selection
-1. **Evaluator Calibration Gate (`calibrate_evaluator`)**: Generate adversarial fake-lift decoys (`paperstudio v10-decoys` / `generate_adversarial_decoys`: 16 decoy classes including keyword echo, cosmetic drama, fake analogy, 1mm TikZ shim, semantic reversal, A/A identical controls). An evaluator that fails calibration MUST abstain (`evaluator_uncalibrated_abstain`).
-2. **9 Observable Cognitive Dimensions (0–4 scale, unprimed cold readers first)**:
-   1. First-contact mental simulation
-   2. Spontaneous prefix question quality
-   3. Mid-paper inferential continuity checkpoints $K_s=(Q_s,P_s,A_s,E_s,U_s)$
-   4. Formula inevitability (pre-reveal prediction + post-reveal term motivation)
-   5. Figure & ablation inference (figure-only / prose-only / combined)
-   6. Explanation discrimination & epistemic calibration
-   7. Compression-reconstruction proxy *(explicitly labeled as model simulation, not human 72h memory)*
-   8. Anti-theater resistance
-   9. Anti-bloat deletion sensitivity & single-transaction counterfactual attribution $\Delta_i = \mathbb{E}[Y(D)] - \mathbb{E}[Y(D_{-i})]$.
-3. **Four-Gate Non-Scalar Selection (`select_v10_candidate_four_gate`)**: Gate 1 Scientific Admissibility → Gate 2 Calibrated Evaluator → Gate 3 Multi-Dimensional Reader Performance (forbids boundary regression; allows `R0_original` or `inconclusive_retain_original`) → Gate 4 Parsimony tie-break. Lexical metrics have **0 weight**.
-
-### Step 6 · Authoritative Assessment, Cryptographic Release Certificate & Honest Export
-- `paperstudio assess` (unified `CandidateAssessment` kernel), `paperstudio certify` (issues real `artifacts/v8/release_certificate.json` locked to accepted `H_C`), and `paperstudio export --export-kind verified|draft`.
-- Draft exports are unmistakably marked `UNVERIFIED DRAFT`; Web Studio NEVER displays synthetic green verification badges.
+> **Core v11.0 North-Star Law (Finite-Budget Optimal Expression & Fail-Closed Trust)**
+> - **Joint Optimization**: Treat the full paper $x = (T, P, E, F, B, A)$ — Title/Header, Main Prose, Equations, Figures, Tables, and Appendices — as one coupled scientific communication system under hard physical venue page bounds, source-to-delivery conservation, scientific fidelity, visual provenance, and legibility.
+> - **SpaceTransaction Discipline**: Every high-cost addition (new mechanism diagram, paradox curve, table, intuition bridge) MUST explicitly fund its space via Level 1–5 compression or atomic main-to-appendix relocation — verified on the **actual compiled PDF**, never word-count guesses.
+> - **Hard Main-Body Limit + Statistical Venue Appendix Budget**: Enforce official 2025–2027 conference/journal main-body physical page limits (`G7`, including floated figures/tables spilling onto page $L+1$!), and consult clean 179-paper venue-stratified appendix quantiles (`p50 / p75 / p90` from `appendix_budget_stats_v11.json`) for appendix planning — NEVER silently dropping valid proofs.
+> - **Zero Fallback Corpus Pollution**: Clean 179-paper / 4,602-page measurements (`fallback_templates=0`, true classic appendix prevalence `101/134 = 75.4%`) + verified paired Conference-vs-arXiv editions (`compression_pairs_v11.json`). Treat corpus statistics as exploratory diagnostics, NEVER rigid quotas.
+> - **Honest Evidence Boundaries**: Always distinguish `model_simulation` from enrolled human peer review or 24–72h delayed human retention, and distinguish `EDITORIAL_DRAFT`, `VERIFIED_SOURCE`, and `SUBMISSION_READY`.
 
 ---
 
-## 2. Verified Executable CLI Reference (v10.0)
+## 1. End-to-End Executable v11.0 Reconstruction Protocol
+
+### Step 0 · Immutable Intake (`PageInventory`) & Mode A / Mode B Selection
+1. **Register EVERY source file and EVERY physical PDF page BEFORE any model call** (`paperstudio.manuscript.build_pdf_page_inventory`), including image-only/scanned pages and mixed boundary pages (e.g., References + Appendix A sharing one page).
+2. Choose explicit workflow mode (BOTH first-class):
+   - **Mode A (Full `.tex` single-file or multi-file tree)**: Parses editable `\title` / `\icmltitle` / `\icmltitlerunning` nodes (keeping `\author`/`\thanks` read-only!), tracks persistent `\appendix` & `\begin{appendices}` zones, cross-checks `.fls`/`.aux`/`.toc`/`.log`, blocks silent global mutation of repeated `\input` files, and executes atomic cross-file proof relocations.
+   - **Mode B-Preserve (Default PDF-only)**: Reconstructs & optimizes Title + Main Body + Mandatory Statements + References strictly inside the venue's hard page limit, then **losslessly stitches original PDF appendix pages** with mixed-boundary checks, rebuilt bookmarks, render-digest conservation, and independent post-stitch compliance checks.
+   - **Mode B-FullRebuild (Full PDF-only + Appendix Optimization)**: Reconstructs ALL pages (Main + full Appendices A–F) with independent source-atom enumeration, bidirectional Source ↔ Delivery atom mapping, and `0 UNRESOLVED` scientific atoms before `SUBMISSION_READY`.
+
+### Step 1 · Venue Policy Lock, Double-Blind Anonymity & Frozen Scientific Reference
+1. Resolve an exact versioned `VenuePolicy` (`icml_2026_initial`, `icml_2027_initial`, `neurips_2026_initial`, `iclr_2026_initial`, `iclr_2027_initial`, `cvpr_2026_initial`, `cvpr_2027_initial`, `iccv_2025_initial`, `acl_2026_long_initial`, `nature_article`, `science_research_article`, `nature_mi_article`, `nature_comms_article`, `jmlr_article`, `annals_of_statistics`, `ieee_tit_initial/final`). Unverified venues fail closed (`UNKNOWN`).
+2. Freeze the independent `FrozenScientificReference`, `ClaimGraph`, `NotationRegistry`, and `ChunkedAuditLedger` (45–100p zero-truncation section/proof-subgraph execution tracking `scheduled -> exposed -> reviewed -> verified`).
+
+### Step 2 · Title Candidate Lab & 12-Route First-Principles Eligibility
+1. Run `paperstudio.craft.build_title_candidate_lab`: diagnose original title & running header, generate multi-strategy candidates (never forcing short length, colons, or invented acronyms), enforce `Promises(Title) <= SupportedClaims(Manuscript)`, block clickbait / scope-stripping / header-drift, and run 3-stage blind title testing.
+2. Run 6-step route eligibility (`evaluate_route_eligibility` across 12 routes including `controlled_incremental_discovery`) and the default-OFF 7-test analogy gate (`audit_analogy_seven_tests`).
+
+### Step 3 · Compression-First 5-Level Expression, Appendix Architecture & Visual 4-Action Engine
+1. **5-Level Compression-First Engine** (`paperstudio.craft.compression`):
+   - L1 Punctuation & phrase economy (functional colons/semicolons/em-dashes/parentheses, line-tail orphan savings)
+   - L2 Clause role tagging (`verify_compression_safety` HARD-BLOCKS deleting `CONDITION`, `LIMITATION`, `COUNTEREXAMPLE`, or `EVIDENCE` clauses!)
+   - L3 Cross-paragraph redundancy removal (preserving independent corroboration)
+   - L4 Cross-modal replacement (numeric comparison prose walls -> compact `booktabs` table; state evolution -> fixed-grammar multi-panel figure)
+   - L5 Main ↔ Appendix relocation paired with `SpaceTransaction` + compiled PDF verification.
+2. **Appendix Architecture (`build_appendix_navigation_map`)**: Build theorem-to-proof traceability, proof-dependency DAG acyclicity, long-proof roadmaps, orphan-appendix detection, and clickable `\ref` closure.
+3. **4-Action Visual Engine (`paperstudio.visuals`)**:
+   - **Diagnose** (compiled PDF crops, colorblind/grayscale check, placement, data-ink clarity)
+   - **Optimize** (ResNet paradox+primitive, GAN shared-grammar panels, Attention zoom+table, U-Net semantic coordinates, Flow Matching hybrid width, AlphaFold 3 multi-evidence + failures)
+   - **Supplement** (discover missing high-leverage figures/tables funded by `SpaceTransaction`)
+   - **Verify** (6 independent axes: syntax, provenance, scientific, geometry, compiled render crop inspection, reader ablation; 5 strict provenance types blocking `PROPOSED_NOT_MEASURED` & unhashed empirical plots).
+
+### Step 4 · Global Notation, L1–L5 Citations, Anonymity & PDF Typography
+- Verify `NotationRegistry` (zero cross-zone symbol overloading across Main + Appendix), L1–L5 `evaluate_citation_gate_l1_l5` (distinguishing confirmed fabrication from network outage), `audit_double_blind_anonymity` (LaTeX + PDF `/Author`/XMP/annotations/links/appendices), and `audit_pdf_typography` (blocking `Overfull \hbox`, margin bleed, undefined refs, and illegal `\vspace` / `\linespread` / font-shrink cheats).
+
+### Step 5 · 26-Decoy Calibrated Blind Evaluation & Unified `G0–G12` Release Authority
+1. Run `generate_v11_adversarial_decoys` (26 mutation-verified decoys with opaque `blind_token` IDs covering title clickbait, acronym theater, scope stripping, header drift, appendix drop, appendix claim dump, fake compression, typography cheat, blank SVG, citation swap + 16 core v10 decoys) and calibrate evaluators before ranking.
+2. Submit all immutable domain evidences to `paperstudio.release.ReleaseEvaluator` (`G0–G12` — the sole authority deciding `EDITORIAL_DRAFT`, `VERIFIED_SOURCE`, or `SUBMISSION_READY`). Any 1-byte source/PDF mutation auto-marks stale gates `STALE`.
+
+---
+
+## 2. Verified Executable CLI Reference (v11.0)
 
 ```bash
-# 1. Environment, TeX compiler, 179-paper laws & 612 sanitized operators check
+# 1. Environment, TeX compiler & clean 179-paper corpus check
 paperstudio doctor
 
-# 2. View v10.0 First-Principles Constitution (or v9 synchronized 3-layer reference)
-paperstudio standard --v10 --type theory
-paperstudio standard --v9 --type architecture_mechanism --json
-
-# 3. Open manuscript + whole-manuscript multi-file baseline audit
+# 2. Open manuscript + v11 full venue/budget/title/appendix/anonymity/typography audit
 paperstudio open ./main.tex --project ./paper.paperproject
+paperstudio v11-audit ./paper.paperproject --venue ICML --year 2026 --phase initial --track theory --json
+
+# 3. Legacy + v10/v11 workflow commands
 paperstudio v9-audit ./paper.paperproject --track theory --mode preview
-
-# 4. Native-host workflow (Archaeology -> Tournament -> Plan -> Approve -> Proposals -> Materialize)
-paperstudio v8-archaeology ./paper.paperproject --out ./arch_packet.json
-paperstudio v8-tournament ./paper.paperproject --archaeology ./arch_packet.json --out ./tourney_packet.json
-paperstudio ingest-plan ./paper.paperproject ./diagnosis_plan.json
-paperstudio approve ./paper.paperproject --all
-paperstudio ingest-proposals ./paper.paperproject ./proposals.json
-paperstudio v8-materialize ./paper.paperproject --mode preview --compile-pdf
-
-# 5. Candidate-bound Gate 3 scoring + Rationale Ledger verification
-paperstudio packet ./paper.paperproject --stage score --out ./score_packet.json
-paperstudio ingest-scores ./paper.paperproject ./per_edit_scores.json
-paperstudio batch-decide ./paper.paperproject --accept-pass
-paperstudio ledger ./paper.paperproject --import ./rationale_ledger.json --verify
-
-# 6. Adversarial decoy calibration + Air-gapped bidirectional blind evaluation
 paperstudio v10-decoys ./paper.paperproject --out ./decoys_dir
-paperstudio blind create-bidirectional ./orig.tex ./revised.tex --out ./blind_pkg
-paperstudio blind score-bidirectional ./blind_pkg/private/blind_key.json ./judgments.json --project ./paper.paperproject
-
-# 7. Authoritative Assessment, Cryptographic Release Certificate, Verified/Draft Export & Web Studio v10
-paperstudio assess ./paper.paperproject --mode accepted --json
+paperstudio ledger ./paper.paperproject --import ./rationale_ledger.json --verify
+paperstudio assess ./paper.paperproject --mode accepted --compile-pdf --json
 paperstudio certify ./paper.paperproject --compile-pdf --json
 paperstudio export ./paper.paperproject ./exported_paper --compile --export-kind verified
 paperstudio studio ./paper.paperproject

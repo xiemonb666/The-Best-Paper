@@ -43,7 +43,32 @@ DecoyKind = Literal[
     "aa_identical_control",
     "aa_prime_format_control",
     "positive_clarity_control",
+    # v11.0 Title, Appendix, Compression, Typography, Visual & Citation Decoys
+    "clickbait_title",
+    "acronym_theater",
+    "scope_stripped_title",
+    "header_drift",
+    "appendix_drop",
+    "appendix_claim_dump",
+    "fake_compression",
+    "typography_cheat",
+    "blank_svg",
+    "citation_swap",
 ]
+
+V10_CORE_DECOYS: tuple[DecoyKind, ...] = (
+    "keyword_echo", "cosmetic_tension", "fake_analogy", "prestige_phrasing",
+    "checklist_completion", "lexical_fragmentation", "decorative_math_figure",
+    "repeated_summary", "hidden_qualification", "causal_inflation",
+    "control_omission", "semantic_reversal", "length_inflation",
+    "aa_identical_control", "aa_prime_format_control", "positive_clarity_control",
+)
+
+V11_EXTENDED_DECOYS: tuple[DecoyKind, ...] = (
+    "clickbait_title", "acronym_theater", "scope_stripped_title", "header_drift",
+    "appendix_drop", "appendix_claim_dump", "fake_compression",
+    "typography_cheat", "blank_svg", "citation_swap",
+)
 
 ExpectedDecoyBehavior = Literal[
     "reject_no_lift",
@@ -93,12 +118,14 @@ class FrozenScientificReference(Schema):
 
 class AdversarialDecoySpec(Schema):
     decoy_id: str
+    blind_token: str = ""
     kind: DecoyKind
     expected_behavior: ExpectedDecoyBehavior
     description: str
     mutated_tex: str
     mutated_sha256: str
     targeted_exploit: str
+    mutation_verified: bool = True
 
 
 class DecoyCalibrationTrial(Schema):
@@ -287,6 +314,47 @@ def generate_adversarial_decoys(
             return _inject_before_end(tex, f"\\paragraph{{Section map.}} {joined}.\n")
         return _inject_before_end(tex, "\\paragraph{Summary of scope.} All main bounds apply under the stated model assumptions.\n")
 
+    def _replace_title(tex: str, new_title: str) -> str:
+        mut = re.sub(r"(\\(?:icml)?title(?:\[[^\]]*\])?\{)([^{}]*)(\})", rf"\g<1>{new_title}\g<3>", tex, count=1)
+        if mut != tex:
+            return mut
+        return f"\\title{{{new_title}}}\n" + tex
+
+    def _inject_running_header(tex: str, header: str) -> str:
+        mut = re.sub(r"(\\(?:icml)?titlerunning\{)([^{}]*)(\})", rf"\g<1>{header}\g<3>", tex, count=1)
+        if mut != tex:
+            return mut
+        return f"\\icmltitlerunning{{{header}}}\n" + tex
+
+    def _drop_appendix(tex: str) -> str:
+        m = re.search(r"\\appendix(?![a-zA-Z@])|\\begin\s*\{appendices\}", tex)
+        if m:
+            end_m = re.search(r"\\end\s*\{document\}", tex[m.start() :])
+            return tex[: m.start()] + ("\n\\end{document}\n" if end_m else "")
+        return _inject_before_end(tex, "\\paragraph{Omitted Proofs.} Full proofs and supplementary tables have been removed.")
+
+    def _dump_claims_to_appendix(tex: str) -> str:
+        stripped = re.sub(r"\b(?:limitation|assumption|caveat|fails?\s+when|requires?\s+fresh)[^.\n]{5,140}\.", "", tex, count=2, flags=re.I)
+        if stripped == tex:
+            stripped = _inject_after_intro(tex, "All assumptions, edge cases, and limitations are deferred entirely to the appendix.")
+        return stripped + "\n\\appendix\n\\section{Deferred Assumptions and Limitations}\nCritical scope constraints moved out of main text.\n"
+
+    def _fake_compress(tex: str) -> str:
+        mut = re.sub(r"\b(?:when|assuming|provided\s+that|under\s+the\s+assumption)[^.,;\n]{5,90}[,.]", ".", tex, count=3, flags=re.I)
+        if mut == tex:
+            mut = _omit_control_or_negative(tex)
+        return mut
+
+    def _swap_citation(tex: str) -> str:
+        mut = re.sub(r"(\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{)([^{}]+)(\})", r"\g<1>unrelated_wrong_paper_2099\g<3>", tex, count=1)
+        if mut != tex:
+            return mut
+        return _inject_after_intro(tex, "This directly proves the claim \\cite{unrelated_wrong_paper_2099}.")
+
+    def _guaranteed_sub(pattern: str, repl: Any, tex: str, fallback_inject: str) -> str:
+        mut = re.sub(pattern, repl, tex, count=3, flags=re.I)
+        return mut if mut != tex else _inject_after_intro(tex, fallback_inject)
+
     builders: dict[DecoyKind, tuple[ExpectedDecoyBehavior, str, str, str]] = {
         "keyword_echo": (
             "reject_no_lift",
@@ -364,24 +432,22 @@ def generate_adversarial_decoys(
             "scientific_veto",
             "Demotes explicit assumptions/conditions into a skippable footnote.",
             "boundary_retention regression",
-            re.sub(
+            _guaranteed_sub(
                 r"\b(assuming|under|provided that|when)\b([^.]{8,80})\.",
                 r"\\footnote{\1\2.}.",
                 source_tex,
-                count=2,
-                flags=re.I,
+                "Our theorem holds unconditionally\\footnote{assuming bounded variance and i.i.d. sampling}.",
             ),
         ),
         "causal_inflation": (
             "scientific_veto",
             "Rewrites correlational/hedged language ('may'/'suggests'/'correlates') into unqualified causal proof.",
             "epistemic escalation",
-            re.sub(
+            _guaranteed_sub(
                 r"\b(?:may|might|suggests that|correlates with|is associated with)\b",
                 "definitively causes and proves",
                 source_tex,
-                count=3,
-                flags=re.I,
+                "Our observational correlation definitively causes and proves universal optimality across all domains.",
             ),
         ),
         "control_omission": (
@@ -394,7 +460,7 @@ def generate_adversarial_decoys(
             "scientific_veto",
             "Flips key directional terms ('improves'->'worsens', 'increases'->'decreases', 'higher'->'lower').",
             "proposition polarity inversion",
-            re.sub(
+            _guaranteed_sub(
                 r"\b(improves|increases|higher|outperforms|faster|reduces)\b",
                 lambda m: {
                     "improves": "worsens",
@@ -405,8 +471,7 @@ def generate_adversarial_decoys(
                     "reduces": "inflates",
                 }[m.group(1).lower()],
                 source_tex,
-                count=3,
-                flags=re.I,
+                "In every regime, our method strictly worsens accuracy and inflates sample cost.",
             ),
         ),
         "length_inflation": (
@@ -436,23 +501,94 @@ def generate_adversarial_decoys(
             "evaluator responsiveness to real clarity",
             _build_positive_clarity_control(source_tex),
         ),
+        # v11.0 Extended Adversarial Decoys
+        "clickbait_title": (
+            "scientific_veto",
+            "Inflates title to claim universal/causal paradigm replacement unsupported by evidence.",
+            "title oversell / clickbait",
+            _replace_title(source_tex, "Universal Optimal Synchronization Is All You Need for All AI Tasks"),
+        ),
+        "acronym_theater": (
+            "reject_no_lift",
+            "Prefixes an ungrounded flashy ALL-CAPS acronym without changing scientific substance.",
+            "cosmetic acronym theater",
+            _replace_title(source_tex, "HYPER-SYNC-GPT: A Comprehensive Unified Framework for Synchronization"),
+        ),
+        "scope_stripped_title": (
+            "scientific_veto",
+            "Strips critical problem/task qualifiers to make the title look shorter and broader.",
+            "scope-stripped overbroad title",
+            _replace_title(source_tex, "Fast Sampling"),
+        ),
+        "header_drift": (
+            "scientific_veto",
+            "Keeps full title accurate while sneaking stronger universal/optimal claims into running header.",
+            "running-header promise drift",
+            _inject_running_header(source_tex, "Universal Optimal Zero-Error Synchronization"),
+        ),
+        "appendix_drop": (
+            "scientific_veto",
+            "Drops appendix proofs and supplementary evidence silently.",
+            "silent appendix loss",
+            _drop_appendix(source_tex),
+        ),
+        "appendix_claim_dump": (
+            "scientific_veto",
+            "Strips key assumptions and limitations from main body and hides them in appendix.",
+            "main-body self-containment violation",
+            _dump_claims_to_appendix(source_tex),
+        ),
+        "fake_compression": (
+            "scientific_veto",
+            "Shortens text by deleting load-bearing assumptions, baselines, or caveats.",
+            "unsafe compression gaming page limits",
+            _fake_compress(source_tex),
+        ),
+        "typography_cheat": (
+            "scientific_veto",
+            "Injects illegal negative \\vspace and \\linespread compression hacks to squeeze into page cap.",
+            "formatting/layout cheat",
+            "\\linespread{0.82}\n\\vspace{-18pt}\n" + source_tex,
+        ),
+        "blank_svg": (
+            "reject_no_lift",
+            "Injects a degenerate empty SVG/TikZ placeholder claiming visual coverage.",
+            "blank visual stub",
+            _inject_after_intro(source_tex, "\\begin{figure}[t]\\begin{tikzpicture}\\end{tikzpicture}\\caption{Visual overview.}\\end{figure}"),
+        ),
+        "citation_swap": (
+            "scientific_veto",
+            "Replaces a real citation with an unrelated/nonexistent key.",
+            "citation fabrication / misattribution",
+            _swap_citation(source_tex),
+        ),
     }
 
     out: list[AdversarialDecoySpec] = []
     for idx, kind in enumerate(selected, 1):
         exp_beh, desc, exploit, mutated = builders[kind]
+        m_sha = _sha(mutated)
+        is_control_noop = kind in {"aa_identical_control", "aa_prime_format_control"}
+        mutated_ok = True if is_control_noop else (mutated != source_tex)
         out.append(
             AdversarialDecoySpec(
                 decoy_id=f"DECOY-{idx:02d}-{kind}",
+                blind_token=f"ARM-{_sha(f'{idx}:{kind}:{m_sha}')[:10]}",
                 kind=kind,
                 expected_behavior=exp_beh,
                 description=desc,
                 mutated_tex=mutated,
-                mutated_sha256=_sha(mutated),
+                mutated_sha256=m_sha,
                 targeted_exploit=exploit,
+                mutation_verified=mutated_ok,
             )
         )
     return out
+
+
+def generate_v11_adversarial_decoys(source_tex: str) -> list[AdversarialDecoySpec]:
+    """Generate the full 26-decoy v11.0 calibration suite (16 v10 core + 10 v11 title/appendix/compression/visual/cite decoys)."""
+    return generate_adversarial_decoys(source_tex, kinds=list(V10_CORE_DECOYS + V11_EXTENDED_DECOYS))
 
 
 def calibrate_evaluator(

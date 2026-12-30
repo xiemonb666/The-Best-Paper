@@ -33,6 +33,7 @@ from paperstudio.v10.eval_engine import (
     calibrate_evaluator,
     compute_transaction_counterfactual_attribution,
     generate_adversarial_decoys,
+    generate_v11_adversarial_decoys,
     seal_scientific_reference,
 )
 from paperstudio.v10.orchestrator import (
@@ -74,6 +75,7 @@ __all__ = [
     "TransactionAttributionOutcome",
     "seal_scientific_reference",
     "generate_adversarial_decoys",
+    "generate_v11_adversarial_decoys",
     "calibrate_evaluator",
     "build_nine_dim_evaluation_packet",
     "compute_transaction_counterfactual_attribution",

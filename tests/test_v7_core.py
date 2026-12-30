@@ -44,6 +44,7 @@ def test_v7_contract_and_legacy_state():
         "coherence_flow", "anti_defense", "citation_bib", "scientific_rigor",
         "keep_strength", "macro_architecture", "formula_clarity", "figure_visual",
         "memory_anchor", "over_defense", "repetition_bloat", "prose_clarity", "citation_rigor",
+        "title_header", "appendix_architecture", "page_budget", "anonymity_compliance",
     )
     for key in ISSUE_DIMENSIONS:
         assert Proposal(issue_dimension=key).issue_dimension == key

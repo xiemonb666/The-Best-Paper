@@ -1,0 +1,2333 @@
+{
+  "schema_version": "11.0",
+  "generated_at": "2026-12-30T18:43:24.533185+00:00",
+  "methodology": "Two-part statistical appendix budget model (Part 1: appendix prevalence with Wilson 95% CI; Part 2: conditional appendix length quantiles p25/p50/p75/p90 given appendix_pages > 0) computed directly from clean PyMuPDF intra-page zone measurements across 134 classics (zero fallback templates). Caveat: edition_source breakdown is reported explicitly because many cached classics are arXiv versions rather than final proceedings PDFs; treat cells with with_appendix_n < 5 as exploratory and fall back via venue×track -> venue -> track.",
+  "overall_classics": {
+    "bucket": "overall_classics",
+    "total_papers_n": 134,
+    "with_appendix_n": 101,
+    "appendix_prevalence": 0.7537,
+    "appendix_prevalence_wilson95": [
+      0.6744,
+      0.8189
+    ],
+    "conditional_appendix_pages": {
+      "n": 101,
+      "p10": 3.0,
+      "p25": 5.0,
+      "p50": 11.0,
+      "p75": 21.0,
+      "p90": 35.0,
+      "mean": 16.16,
+      "min": 1.0,
+      "max": 85.0
+    },
+    "conditional_appendix_to_main_ratio": {
+      "n": 101,
+      "p10": 0.25,
+      "p25": 0.45,
+      "p50": 0.89,
+      "p75": 1.86,
+      "p90": 3.17,
+      "mean": 1.68,
+      "min": 0.11,
+      "max": 15.67
+    },
+    "conditional_appendix_figures": {
+      "n": 101,
+      "p10": 0.0,
+      "p25": 0.0,
+      "p50": 3.0,
+      "p75": 7.0,
+      "p90": 14.0,
+      "mean": 5.9,
+      "min": 0.0,
+      "max": 49.0
+    },
+    "conditional_appendix_tables": {
+      "n": 101,
+      "p10": 0.0,
+      "p25": 0.0,
+      "p50": 1.0,
+      "p75": 5.0,
+      "p90": 9.0,
+      "mean": 3.49,
+      "min": 0.0,
+      "max": 30.0
+    },
+    "recommended_soft_target_pages": 11.0,
+    "recommended_soft_ceiling_p75": 21.0,
+    "recommended_upper_warning_p90": 35.0,
+    "low_sample_exploratory": false
+  },
+  "by_venue_family": {
+    "ACL_EMNLP": {
+      "bucket": "ACL_EMNLP",
+      "total_papers_n": 1,
+      "with_appendix_n": 1,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.2065,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 1,
+        "p10": 5.0,
+        "p25": 5.0,
+        "p50": 5.0,
+        "p75": 5.0,
+        "p90": 5.0,
+        "mean": 5.0,
+        "min": 5.0,
+        "max": 5.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 1,
+        "p10": 0.29,
+        "p25": 0.29,
+        "p50": 0.29,
+        "p75": 0.29,
+        "p90": 0.29,
+        "mean": 0.29,
+        "min": 0.29,
+        "max": 0.29
+      },
+      "conditional_appendix_figures": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 5.0,
+      "recommended_soft_ceiling_p75": 5.0,
+      "recommended_upper_warning_p90": 5.0,
+      "low_sample_exploratory": true
+    },
+    "CVPR_ICCV": {
+      "bucket": "CVPR_ICCV",
+      "total_papers_n": 6,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 0.6667,
+      "appendix_prevalence_wilson95": [
+        0.3,
+        0.9032
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 3.0,
+        "p25": 3.0,
+        "p50": 3.5,
+        "p75": 4.5,
+        "p90": 5.4,
+        "mean": 4.0,
+        "min": 3.0,
+        "max": 6.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.3,
+        "p25": 0.35,
+        "p50": 0.41,
+        "p75": 0.5,
+        "p90": 0.6,
+        "mean": 0.44,
+        "min": 0.27,
+        "max": 0.67
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.3,
+        "p25": 0.75,
+        "p50": 1.5,
+        "p75": 3.25,
+        "p90": 5.5,
+        "mean": 2.5,
+        "min": 0.0,
+        "max": 7.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 1.3,
+        "p25": 1.75,
+        "p50": 4.0,
+        "p75": 6.25,
+        "p90": 6.7,
+        "mean": 4.0,
+        "min": 1.0,
+        "max": 7.0
+      },
+      "recommended_soft_target_pages": 3.5,
+      "recommended_soft_ceiling_p75": 4.5,
+      "recommended_upper_warning_p90": 5.4,
+      "low_sample_exploratory": true
+    },
+    "ICLR": {
+      "bucket": "ICLR",
+      "total_papers_n": 18,
+      "with_appendix_n": 15,
+      "appendix_prevalence": 0.8333,
+      "appendix_prevalence_wilson95": [
+        0.6078,
+        0.9416
+      ],
+      "conditional_appendix_pages": {
+        "n": 15,
+        "p10": 4.0,
+        "p25": 4.0,
+        "p50": 10.0,
+        "p75": 17.0,
+        "p90": 24.0,
+        "mean": 11.8,
+        "min": 2.0,
+        "max": 29.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 15,
+        "p10": 0.36,
+        "p25": 0.44,
+        "p50": 0.89,
+        "p75": 1.75,
+        "p90": 2.4,
+        "mean": 1.19,
+        "min": 0.18,
+        "max": 2.9
+      },
+      "conditional_appendix_figures": {
+        "n": 15,
+        "p10": 0.0,
+        "p25": 0.5,
+        "p50": 3.0,
+        "p75": 9.5,
+        "p90": 13.2,
+        "mean": 6.67,
+        "min": 0.0,
+        "max": 37.0
+      },
+      "conditional_appendix_tables": {
+        "n": 15,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 3.5,
+        "p90": 6.2,
+        "mean": 2.27,
+        "min": 0.0,
+        "max": 11.0
+      },
+      "recommended_soft_target_pages": 10.0,
+      "recommended_soft_ceiling_p75": 17.0,
+      "recommended_upper_warning_p90": 24.0,
+      "low_sample_exploratory": false
+    },
+    "ICML": {
+      "bucket": "ICML",
+      "total_papers_n": 16,
+      "with_appendix_n": 15,
+      "appendix_prevalence": 0.9375,
+      "appendix_prevalence_wilson95": [
+        0.7167,
+        0.9889
+      ],
+      "conditional_appendix_pages": {
+        "n": 15,
+        "p10": 5.4,
+        "p25": 6.5,
+        "p50": 11.0,
+        "p75": 12.5,
+        "p90": 26.0,
+        "mean": 12.07,
+        "min": 2.0,
+        "max": 28.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 15,
+        "p10": 0.46,
+        "p25": 0.62,
+        "p50": 0.88,
+        "p75": 1.6,
+        "p90": 2.47,
+        "mean": 1.19,
+        "min": 0.22,
+        "max": 3.11
+      },
+      "conditional_appendix_figures": {
+        "n": 15,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 4.5,
+        "p90": 8.2,
+        "mean": 4.13,
+        "min": 0.0,
+        "max": 29.0
+      },
+      "conditional_appendix_tables": {
+        "n": 15,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 2.5,
+        "p90": 4.6,
+        "mean": 1.93,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "recommended_soft_target_pages": 11.0,
+      "recommended_soft_ceiling_p75": 12.5,
+      "recommended_upper_warning_p90": 26.0,
+      "low_sample_exploratory": false
+    },
+    "Nature_Science": {
+      "bucket": "Nature_Science",
+      "total_papers_n": 20,
+      "with_appendix_n": 14,
+      "appendix_prevalence": 0.7,
+      "appendix_prevalence_wilson95": [
+        0.481,
+        0.8545
+      ],
+      "conditional_appendix_pages": {
+        "n": 14,
+        "p10": 5.0,
+        "p25": 7.5,
+        "p50": 12.5,
+        "p75": 45.5,
+        "p90": 69.6,
+        "mean": 27.86,
+        "min": 3.0,
+        "max": 85.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 14,
+        "p10": 0.34,
+        "p25": 1.29,
+        "p50": 1.69,
+        "p75": 4.34,
+        "p90": 6.52,
+        "mean": 2.82,
+        "min": 0.25,
+        "max": 7.73
+      },
+      "conditional_appendix_figures": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 8.75,
+        "p90": 34.9,
+        "mean": 9.64,
+        "min": 0.0,
+        "max": 49.0
+      },
+      "conditional_appendix_tables": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 4.0,
+        "p90": 7.4,
+        "mean": 2.93,
+        "min": 0.0,
+        "max": 14.0
+      },
+      "recommended_soft_target_pages": 12.5,
+      "recommended_soft_ceiling_p75": 45.5,
+      "recommended_upper_warning_p90": 69.6,
+      "low_sample_exploratory": false
+    },
+    "NeurIPS": {
+      "bucket": "NeurIPS",
+      "total_papers_n": 18,
+      "with_appendix_n": 13,
+      "appendix_prevalence": 0.7222,
+      "appendix_prevalence_wilson95": [
+        0.4913,
+        0.875
+      ],
+      "conditional_appendix_pages": {
+        "n": 13,
+        "p10": 6.0,
+        "p25": 7.0,
+        "p50": 13.0,
+        "p75": 26.0,
+        "p90": 43.2,
+        "mean": 18.77,
+        "min": 5.0,
+        "max": 53.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 13,
+        "p10": 0.58,
+        "p25": 0.7,
+        "p50": 1.3,
+        "p75": 2.36,
+        "p90": 4.86,
+        "mean": 2.7,
+        "min": 0.43,
+        "max": 15.67
+      },
+      "conditional_appendix_figures": {
+        "n": 13,
+        "p10": 0.2,
+        "p25": 2.0,
+        "p50": 4.0,
+        "p75": 9.0,
+        "p90": 10.8,
+        "mean": 5.23,
+        "min": 0.0,
+        "max": 14.0
+      },
+      "conditional_appendix_tables": {
+        "n": 13,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 9.0,
+        "p90": 24.6,
+        "mean": 7.62,
+        "min": 0.0,
+        "max": 30.0
+      },
+      "recommended_soft_target_pages": 13.0,
+      "recommended_soft_ceiling_p75": 26.0,
+      "recommended_upper_warning_p90": 43.2,
+      "low_sample_exploratory": false
+    },
+    "Other_AI": {
+      "bucket": "Other_AI",
+      "total_papers_n": 38,
+      "with_appendix_n": 26,
+      "appendix_prevalence": 0.6842,
+      "appendix_prevalence_wilson95": [
+        0.5254,
+        0.8092
+      ],
+      "conditional_appendix_pages": {
+        "n": 26,
+        "p10": 2.0,
+        "p25": 5.0,
+        "p50": 9.5,
+        "p75": 17.75,
+        "p90": 28.5,
+        "mean": 13.96,
+        "min": 1.0,
+        "max": 66.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 26,
+        "p10": 0.17,
+        "p25": 0.42,
+        "p50": 0.61,
+        "p75": 1.52,
+        "p90": 2.66,
+        "mean": 1.19,
+        "min": 0.11,
+        "max": 5.5
+      },
+      "conditional_appendix_figures": {
+        "n": 26,
+        "p10": 0.0,
+        "p25": 1.0,
+        "p50": 3.0,
+        "p75": 7.0,
+        "p90": 20.0,
+        "mean": 6.73,
+        "min": 0.0,
+        "max": 41.0
+      },
+      "conditional_appendix_tables": {
+        "n": 26,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.5,
+        "p75": 6.0,
+        "p90": 10.0,
+        "mean": 4.77,
+        "min": 0.0,
+        "max": 29.0
+      },
+      "recommended_soft_target_pages": 9.5,
+      "recommended_soft_ceiling_p75": 17.75,
+      "recommended_upper_warning_p90": 28.5,
+      "low_sample_exploratory": false
+    },
+    "Theory_Journal": {
+      "bucket": "Theory_Journal",
+      "total_papers_n": 17,
+      "with_appendix_n": 13,
+      "appendix_prevalence": 0.7647,
+      "appendix_prevalence_wilson95": [
+        0.5274,
+        0.9045
+      ],
+      "conditional_appendix_pages": {
+        "n": 13,
+        "p10": 3.6,
+        "p25": 9.0,
+        "p50": 21.0,
+        "p75": 28.0,
+        "p90": 39.6,
+        "mean": 19.69,
+        "min": 2.0,
+        "max": 44.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 13,
+        "p10": 0.22,
+        "p25": 0.41,
+        "p50": 0.82,
+        "p75": 1.56,
+        "p90": 2.86,
+        "mean": 2.06,
+        "min": 0.12,
+        "max": 14.67
+      },
+      "conditional_appendix_figures": {
+        "n": 13,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 7.0,
+        "p90": 10.4,
+        "mean": 3.54,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "conditional_appendix_tables": {
+        "n": 13,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.8,
+        "mean": 0.69,
+        "min": 0.0,
+        "max": 8.0
+      },
+      "recommended_soft_target_pages": 21.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 39.6,
+      "low_sample_exploratory": false
+    }
+  },
+  "by_track": {
+    "architecture_mechanism": {
+      "bucket": "architecture_mechanism",
+      "total_papers_n": 30,
+      "with_appendix_n": 19,
+      "appendix_prevalence": 0.6333,
+      "appendix_prevalence_wilson95": [
+        0.4551,
+        0.7813
+      ],
+      "conditional_appendix_pages": {
+        "n": 19,
+        "p10": 2.8,
+        "p25": 4.0,
+        "p50": 6.0,
+        "p75": 9.0,
+        "p90": 17.2,
+        "mean": 7.47,
+        "min": 2.0,
+        "max": 19.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 19,
+        "p10": 0.28,
+        "p25": 0.4,
+        "p50": 0.44,
+        "p75": 0.76,
+        "p90": 1.5,
+        "mean": 0.75,
+        "min": 0.2,
+        "max": 3.17
+      },
+      "conditional_appendix_figures": {
+        "n": 19,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 3.5,
+        "p90": 5.4,
+        "mean": 1.95,
+        "min": 0.0,
+        "max": 8.0
+      },
+      "conditional_appendix_tables": {
+        "n": 19,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 5.5,
+        "p90": 11.8,
+        "mean": 3.84,
+        "min": 0.0,
+        "max": 16.0
+      },
+      "recommended_soft_target_pages": 6.0,
+      "recommended_soft_ceiling_p75": 9.0,
+      "recommended_upper_warning_p90": 17.2,
+      "low_sample_exploratory": false
+    },
+    "generative_vision": {
+      "bucket": "generative_vision",
+      "total_papers_n": 24,
+      "with_appendix_n": 20,
+      "appendix_prevalence": 0.8333,
+      "appendix_prevalence_wilson95": [
+        0.6415,
+        0.9332
+      ],
+      "conditional_appendix_pages": {
+        "n": 20,
+        "p10": 2.9,
+        "p25": 5.0,
+        "p50": 11.0,
+        "p75": 14.25,
+        "p90": 24.2,
+        "mean": 11.6,
+        "min": 1.0,
+        "max": 32.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 20,
+        "p10": 0.18,
+        "p25": 0.47,
+        "p50": 0.89,
+        "p75": 1.52,
+        "p90": 2.36,
+        "mean": 1.12,
+        "min": 0.11,
+        "max": 3.56
+      },
+      "conditional_appendix_figures": {
+        "n": 20,
+        "p10": 0.0,
+        "p25": 1.75,
+        "p50": 6.5,
+        "p75": 10.25,
+        "p90": 14.9,
+        "mean": 6.95,
+        "min": 0.0,
+        "max": 23.0
+      },
+      "conditional_appendix_tables": {
+        "n": 20,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 4.5,
+        "p90": 7.4,
+        "mean": 3.25,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "recommended_soft_target_pages": 11.0,
+      "recommended_soft_ceiling_p75": 14.25,
+      "recommended_upper_warning_p90": 24.2,
+      "low_sample_exploratory": false
+    },
+    "llm_rl_empirical": {
+      "bucket": "llm_rl_empirical",
+      "total_papers_n": 30,
+      "with_appendix_n": 24,
+      "appendix_prevalence": 0.8,
+      "appendix_prevalence_wilson95": [
+        0.6269,
+        0.905
+      ],
+      "conditional_appendix_pages": {
+        "n": 24,
+        "p10": 5.0,
+        "p25": 7.0,
+        "p50": 13.5,
+        "p75": 23.5,
+        "p90": 38.8,
+        "mean": 18.25,
+        "min": 1.0,
+        "max": 66.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 24,
+        "p10": 0.48,
+        "p25": 0.6,
+        "p50": 1.2,
+        "p75": 2.04,
+        "p90": 3.05,
+        "mean": 1.63,
+        "min": 0.14,
+        "max": 5.5
+      },
+      "conditional_appendix_figures": {
+        "n": 24,
+        "p10": 1.0,
+        "p25": 1.0,
+        "p50": 3.5,
+        "p75": 9.75,
+        "p90": 25.4,
+        "mean": 8.46,
+        "min": 0.0,
+        "max": 41.0
+      },
+      "conditional_appendix_tables": {
+        "n": 24,
+        "p10": 0.0,
+        "p25": 1.0,
+        "p50": 4.5,
+        "p75": 8.25,
+        "p90": 21.6,
+        "mean": 6.83,
+        "min": 0.0,
+        "max": 30.0
+      },
+      "recommended_soft_target_pages": 13.5,
+      "recommended_soft_ceiling_p75": 23.5,
+      "recommended_upper_warning_p90": 38.8,
+      "low_sample_exploratory": false
+    },
+    "nature_science_ai4s": {
+      "bucket": "nature_science_ai4s",
+      "total_papers_n": 20,
+      "with_appendix_n": 14,
+      "appendix_prevalence": 0.7,
+      "appendix_prevalence_wilson95": [
+        0.481,
+        0.8545
+      ],
+      "conditional_appendix_pages": {
+        "n": 14,
+        "p10": 5.0,
+        "p25": 7.5,
+        "p50": 12.5,
+        "p75": 45.5,
+        "p90": 69.6,
+        "mean": 27.86,
+        "min": 3.0,
+        "max": 85.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 14,
+        "p10": 0.34,
+        "p25": 1.29,
+        "p50": 1.69,
+        "p75": 4.34,
+        "p90": 6.52,
+        "mean": 2.82,
+        "min": 0.25,
+        "max": 7.73
+      },
+      "conditional_appendix_figures": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 8.75,
+        "p90": 34.9,
+        "mean": 9.64,
+        "min": 0.0,
+        "max": 49.0
+      },
+      "conditional_appendix_tables": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 4.0,
+        "p90": 7.4,
+        "mean": 2.93,
+        "min": 0.0,
+        "max": 14.0
+      },
+      "recommended_soft_target_pages": 12.5,
+      "recommended_soft_ceiling_p75": 45.5,
+      "recommended_upper_warning_p90": 69.6,
+      "low_sample_exploratory": false
+    },
+    "theory": {
+      "bucket": "theory",
+      "total_papers_n": 30,
+      "with_appendix_n": 24,
+      "appendix_prevalence": 0.8,
+      "appendix_prevalence_wilson95": [
+        0.6269,
+        0.905
+      ],
+      "conditional_appendix_pages": {
+        "n": 24,
+        "p10": 3.3,
+        "p25": 6.0,
+        "p50": 12.5,
+        "p75": 28.0,
+        "p90": 38.4,
+        "mean": 17.92,
+        "min": 2.0,
+        "max": 47.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 24,
+        "p10": 0.22,
+        "p25": 0.4,
+        "p50": 0.8,
+        "p75": 2.31,
+        "p90": 3.08,
+        "mean": 2.28,
+        "min": 0.12,
+        "max": 15.67
+      },
+      "conditional_appendix_figures": {
+        "n": 24,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 7.0,
+        "p90": 10.4,
+        "mean": 3.42,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "conditional_appendix_tables": {
+        "n": 24,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.38,
+        "min": 0.0,
+        "max": 8.0
+      },
+      "recommended_soft_target_pages": 12.5,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 38.4,
+      "low_sample_exploratory": false
+    }
+  },
+  "by_venue_and_track": {
+    "ACL_EMNLP__architecture_mechanism": {
+      "bucket": "ACL_EMNLP__architecture_mechanism",
+      "total_papers_n": 1,
+      "with_appendix_n": 1,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.2065,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 1,
+        "p10": 5.0,
+        "p25": 5.0,
+        "p50": 5.0,
+        "p75": 5.0,
+        "p90": 5.0,
+        "mean": 5.0,
+        "min": 5.0,
+        "max": 5.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 1,
+        "p10": 0.29,
+        "p25": 0.29,
+        "p50": 0.29,
+        "p75": 0.29,
+        "p90": 0.29,
+        "mean": 0.29,
+        "min": 0.29,
+        "max": 0.29
+      },
+      "conditional_appendix_figures": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 5.0,
+      "recommended_soft_ceiling_p75": 5.0,
+      "recommended_upper_warning_p90": 5.0,
+      "low_sample_exploratory": true
+    },
+    "CVPR_ICCV__architecture_mechanism": {
+      "bucket": "CVPR_ICCV__architecture_mechanism",
+      "total_papers_n": 2,
+      "with_appendix_n": 1,
+      "appendix_prevalence": 0.5,
+      "appendix_prevalence_wilson95": [
+        0.0945,
+        0.9055
+      ],
+      "conditional_appendix_pages": {
+        "n": 1,
+        "p10": 3.0,
+        "p25": 3.0,
+        "p50": 3.0,
+        "p75": 3.0,
+        "p90": 3.0,
+        "mean": 3.0,
+        "min": 3.0,
+        "max": 3.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 1,
+        "p10": 0.38,
+        "p25": 0.38,
+        "p50": 0.38,
+        "p75": 0.38,
+        "p90": 0.38,
+        "mean": 0.38,
+        "min": 0.38,
+        "max": 0.38
+      },
+      "conditional_appendix_figures": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 1,
+        "p10": 6.0,
+        "p25": 6.0,
+        "p50": 6.0,
+        "p75": 6.0,
+        "p90": 6.0,
+        "mean": 6.0,
+        "min": 6.0,
+        "max": 6.0
+      },
+      "recommended_soft_target_pages": 3.0,
+      "recommended_soft_ceiling_p75": 3.0,
+      "recommended_upper_warning_p90": 3.0,
+      "low_sample_exploratory": true
+    },
+    "CVPR_ICCV__generative_vision": {
+      "bucket": "CVPR_ICCV__generative_vision",
+      "total_papers_n": 4,
+      "with_appendix_n": 3,
+      "appendix_prevalence": 0.75,
+      "appendix_prevalence_wilson95": [
+        0.3006,
+        0.9544
+      ],
+      "conditional_appendix_pages": {
+        "n": 3,
+        "p10": 3.2,
+        "p25": 3.5,
+        "p50": 4.0,
+        "p75": 5.0,
+        "p90": 5.6,
+        "mean": 4.33,
+        "min": 3.0,
+        "max": 6.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 3,
+        "p10": 0.3,
+        "p25": 0.35,
+        "p50": 0.44,
+        "p75": 0.56,
+        "p90": 0.62,
+        "mean": 0.46,
+        "min": 0.27,
+        "max": 0.67
+      },
+      "conditional_appendix_figures": {
+        "n": 3,
+        "p10": 1.2,
+        "p25": 1.5,
+        "p50": 2.0,
+        "p75": 4.5,
+        "p90": 6.0,
+        "mean": 3.33,
+        "min": 1.0,
+        "max": 7.0
+      },
+      "conditional_appendix_tables": {
+        "n": 3,
+        "p10": 1.2,
+        "p25": 1.5,
+        "p50": 2.0,
+        "p75": 4.5,
+        "p90": 6.0,
+        "mean": 3.33,
+        "min": 1.0,
+        "max": 7.0
+      },
+      "recommended_soft_target_pages": 4.0,
+      "recommended_soft_ceiling_p75": 5.0,
+      "recommended_upper_warning_p90": 5.6,
+      "low_sample_exploratory": true
+    },
+    "ICLR__architecture_mechanism": {
+      "bucket": "ICLR__architecture_mechanism",
+      "total_papers_n": 6,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 0.6667,
+      "appendix_prevalence_wilson95": [
+        0.3,
+        0.9032
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 4.0,
+        "p25": 4.0,
+        "p50": 6.0,
+        "p75": 8.75,
+        "p90": 10.1,
+        "mean": 6.75,
+        "min": 4.0,
+        "max": 11.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.44,
+        "p25": 0.44,
+        "p50": 0.65,
+        "p75": 0.86,
+        "p90": 0.88,
+        "mean": 0.66,
+        "min": 0.44,
+        "max": 0.89
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.5,
+        "p75": 3.25,
+        "p90": 3.7,
+        "mean": 1.75,
+        "min": 0.0,
+        "max": 4.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 4.25,
+        "p90": 8.3,
+        "mean": 3.25,
+        "min": 0.0,
+        "max": 11.0
+      },
+      "recommended_soft_target_pages": 6.0,
+      "recommended_soft_ceiling_p75": 8.75,
+      "recommended_upper_warning_p90": 10.1,
+      "low_sample_exploratory": true
+    },
+    "ICLR__generative_vision": {
+      "bucket": "ICLR__generative_vision",
+      "total_papers_n": 4,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.5101,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 6.5,
+        "p25": 8.75,
+        "p50": 12.5,
+        "p75": 17.25,
+        "p90": 21.3,
+        "mean": 13.5,
+        "min": 5.0,
+        "max": 24.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.77,
+        "p25": 0.99,
+        "p50": 1.31,
+        "p75": 1.73,
+        "p90": 2.13,
+        "mean": 1.41,
+        "min": 0.62,
+        "max": 2.4
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 3.8,
+        "p25": 6.5,
+        "p50": 9.5,
+        "p75": 11.75,
+        "p90": 13.1,
+        "mean": 8.75,
+        "min": 2.0,
+        "max": 14.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.6,
+        "p25": 1.5,
+        "p50": 2.0,
+        "p75": 3.25,
+        "p90": 5.5,
+        "mean": 2.75,
+        "min": 0.0,
+        "max": 7.0
+      },
+      "recommended_soft_target_pages": 12.5,
+      "recommended_soft_ceiling_p75": 17.25,
+      "recommended_upper_warning_p90": 21.3,
+      "low_sample_exploratory": true
+    },
+    "ICLR__llm_rl_empirical": {
+      "bucket": "ICLR__llm_rl_empirical",
+      "total_papers_n": 4,
+      "with_appendix_n": 3,
+      "appendix_prevalence": 0.75,
+      "appendix_prevalence_wilson95": [
+        0.3006,
+        0.9544
+      ],
+      "conditional_appendix_pages": {
+        "n": 3,
+        "p10": 15.0,
+        "p25": 16.5,
+        "p50": 19.0,
+        "p75": 24.0,
+        "p90": 27.0,
+        "mean": 20.67,
+        "min": 14.0,
+        "max": 29.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 3,
+        "p10": 1.57,
+        "p25": 1.73,
+        "p50": 2.0,
+        "p75": 2.45,
+        "p90": 2.72,
+        "mean": 2.12,
+        "min": 1.46,
+        "max": 2.9
+      },
+      "conditional_appendix_figures": {
+        "n": 3,
+        "p10": 1.8,
+        "p25": 3.0,
+        "p50": 5.0,
+        "p75": 21.0,
+        "p90": 30.6,
+        "mean": 14.33,
+        "min": 1.0,
+        "max": 37.0
+      },
+      "conditional_appendix_tables": {
+        "n": 3,
+        "p10": 1.0,
+        "p25": 2.5,
+        "p50": 5.0,
+        "p75": 5.0,
+        "p90": 5.0,
+        "mean": 3.33,
+        "min": 0.0,
+        "max": 5.0
+      },
+      "recommended_soft_target_pages": 19.0,
+      "recommended_soft_ceiling_p75": 24.0,
+      "recommended_upper_warning_p90": 27.0,
+      "low_sample_exploratory": true
+    },
+    "ICLR__theory": {
+      "bucket": "ICLR__theory",
+      "total_papers_n": 4,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.5101,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 2.6,
+        "p25": 3.5,
+        "p50": 4.0,
+        "p75": 9.0,
+        "p90": 18.0,
+        "mean": 8.5,
+        "min": 2.0,
+        "max": 24.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.23,
+        "p25": 0.32,
+        "p50": 0.36,
+        "p75": 0.87,
+        "p90": 1.79,
+        "mean": 0.82,
+        "min": 0.18,
+        "max": 2.4
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.5,
+        "p75": 5.25,
+        "p90": 9.3,
+        "mean": 3.75,
+        "min": 0.0,
+        "max": 12.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 4.0,
+      "recommended_soft_ceiling_p75": 9.0,
+      "recommended_upper_warning_p90": 18.0,
+      "low_sample_exploratory": true
+    },
+    "ICML__architecture_mechanism": {
+      "bucket": "ICML__architecture_mechanism",
+      "total_papers_n": 3,
+      "with_appendix_n": 2,
+      "appendix_prevalence": 0.6667,
+      "appendix_prevalence_wilson95": [
+        0.2077,
+        0.9385
+      ],
+      "conditional_appendix_pages": {
+        "n": 2,
+        "p10": 2.4,
+        "p25": 3.0,
+        "p50": 4.0,
+        "p75": 5.0,
+        "p90": 5.6,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 2,
+        "p10": 0.27,
+        "p25": 0.33,
+        "p50": 0.45,
+        "p75": 0.56,
+        "p90": 0.63,
+        "mean": 0.45,
+        "min": 0.22,
+        "max": 0.67
+      },
+      "conditional_appendix_figures": {
+        "n": 2,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 2,
+        "p10": 0.1,
+        "p25": 0.25,
+        "p50": 0.5,
+        "p75": 0.75,
+        "p90": 0.9,
+        "mean": 0.5,
+        "min": 0.0,
+        "max": 1.0
+      },
+      "recommended_soft_target_pages": 4.0,
+      "recommended_soft_ceiling_p75": 5.0,
+      "recommended_upper_warning_p90": 5.6,
+      "low_sample_exploratory": true
+    },
+    "ICML__generative_vision": {
+      "bucket": "ICML__generative_vision",
+      "total_papers_n": 3,
+      "with_appendix_n": 3,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.4385,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 3,
+        "p10": 9.6,
+        "p25": 10.5,
+        "p50": 12.0,
+        "p75": 12.5,
+        "p90": 12.8,
+        "mean": 11.33,
+        "min": 9.0,
+        "max": 13.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 3,
+        "p10": 0.56,
+        "p25": 0.69,
+        "p50": 0.9,
+        "p75": 1.38,
+        "p90": 1.67,
+        "mean": 1.08,
+        "min": 0.48,
+        "max": 1.86
+      },
+      "conditional_appendix_figures": {
+        "n": 3,
+        "p10": 0.2,
+        "p25": 0.5,
+        "p50": 1.0,
+        "p75": 2.5,
+        "p90": 3.4,
+        "mean": 1.67,
+        "min": 0.0,
+        "max": 4.0
+      },
+      "conditional_appendix_tables": {
+        "n": 3,
+        "p10": 0.2,
+        "p25": 0.5,
+        "p50": 1.0,
+        "p75": 7.0,
+        "p90": 10.6,
+        "mean": 4.67,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "recommended_soft_target_pages": 12.0,
+      "recommended_soft_ceiling_p75": 12.5,
+      "recommended_upper_warning_p90": 12.8,
+      "low_sample_exploratory": true
+    },
+    "ICML__llm_rl_empirical": {
+      "bucket": "ICML__llm_rl_empirical",
+      "total_papers_n": 5,
+      "with_appendix_n": 5,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.5655,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 5,
+        "p10": 5.8,
+        "p25": 7.0,
+        "p50": 7.0,
+        "p75": 11.0,
+        "p90": 18.2,
+        "mean": 10.6,
+        "min": 5.0,
+        "max": 23.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 5,
+        "p10": 0.5,
+        "p25": 0.58,
+        "p50": 0.88,
+        "p75": 1.1,
+        "p90": 1.98,
+        "mean": 1.11,
+        "min": 0.45,
+        "max": 2.56
+      },
+      "conditional_appendix_figures": {
+        "n": 5,
+        "p10": 0.4,
+        "p25": 1.0,
+        "p50": 3.0,
+        "p75": 5.0,
+        "p90": 19.4,
+        "mean": 7.6,
+        "min": 0.0,
+        "max": 29.0
+      },
+      "conditional_appendix_tables": {
+        "n": 5,
+        "p10": 0.8,
+        "p25": 2.0,
+        "p50": 3.0,
+        "p75": 4.0,
+        "p90": 4.6,
+        "mean": 2.8,
+        "min": 0.0,
+        "max": 5.0
+      },
+      "recommended_soft_target_pages": 7.0,
+      "recommended_soft_ceiling_p75": 11.0,
+      "recommended_upper_warning_p90": 18.2,
+      "low_sample_exploratory": false
+    },
+    "ICML__theory": {
+      "bucket": "ICML__theory",
+      "total_papers_n": 5,
+      "with_appendix_n": 5,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.5655,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 5,
+        "p10": 8.4,
+        "p25": 12.0,
+        "p50": 12.0,
+        "p75": 28.0,
+        "p90": 28.0,
+        "mean": 17.2,
+        "min": 6.0,
+        "max": 28.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 5,
+        "p10": 0.7,
+        "p25": 0.75,
+        "p50": 1.33,
+        "p75": 2.33,
+        "p90": 2.8,
+        "mean": 1.64,
+        "min": 0.67,
+        "max": 3.11
+      },
+      "conditional_appendix_figures": {
+        "n": 5,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 3.0,
+        "p75": 7.0,
+        "p90": 8.2,
+        "mean": 3.8,
+        "min": 0.0,
+        "max": 9.0
+      },
+      "conditional_appendix_tables": {
+        "n": 5,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 12.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 28.0,
+      "low_sample_exploratory": false
+    },
+    "Nature_Science__nature_science_ai4s": {
+      "bucket": "Nature_Science__nature_science_ai4s",
+      "total_papers_n": 20,
+      "with_appendix_n": 14,
+      "appendix_prevalence": 0.7,
+      "appendix_prevalence_wilson95": [
+        0.481,
+        0.8545
+      ],
+      "conditional_appendix_pages": {
+        "n": 14,
+        "p10": 5.0,
+        "p25": 7.5,
+        "p50": 12.5,
+        "p75": 45.5,
+        "p90": 69.6,
+        "mean": 27.86,
+        "min": 3.0,
+        "max": 85.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 14,
+        "p10": 0.34,
+        "p25": 1.29,
+        "p50": 1.69,
+        "p75": 4.34,
+        "p90": 6.52,
+        "mean": 2.82,
+        "min": 0.25,
+        "max": 7.73
+      },
+      "conditional_appendix_figures": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 8.75,
+        "p90": 34.9,
+        "mean": 9.64,
+        "min": 0.0,
+        "max": 49.0
+      },
+      "conditional_appendix_tables": {
+        "n": 14,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 4.0,
+        "p90": 7.4,
+        "mean": 2.93,
+        "min": 0.0,
+        "max": 14.0
+      },
+      "recommended_soft_target_pages": 12.5,
+      "recommended_soft_ceiling_p75": 45.5,
+      "recommended_upper_warning_p90": 69.6,
+      "low_sample_exploratory": false
+    },
+    "NeurIPS__architecture_mechanism": {
+      "bucket": "NeurIPS__architecture_mechanism",
+      "total_papers_n": 5,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 0.8,
+      "appendix_prevalence_wilson95": [
+        0.3755,
+        0.9638
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 5.3,
+        "p25": 5.75,
+        "p50": 6.0,
+        "p75": 9.0,
+        "p90": 14.4,
+        "mean": 8.75,
+        "min": 5.0,
+        "max": 18.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.47,
+        "p25": 0.53,
+        "p50": 0.61,
+        "p75": 0.95,
+        "p90": 1.46,
+        "mean": 0.86,
+        "min": 0.43,
+        "max": 1.8
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.3,
+        "p25": 0.75,
+        "p50": 2.5,
+        "p75": 4.25,
+        "p90": 4.7,
+        "mean": 2.5,
+        "min": 0.0,
+        "max": 5.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.5,
+        "p75": 4.5,
+        "p90": 10.8,
+        "mean": 4.0,
+        "min": 0.0,
+        "max": 15.0
+      },
+      "recommended_soft_target_pages": 6.0,
+      "recommended_soft_ceiling_p75": 9.0,
+      "recommended_upper_warning_p90": 14.4,
+      "low_sample_exploratory": true
+    },
+    "NeurIPS__generative_vision": {
+      "bucket": "NeurIPS__generative_vision",
+      "total_papers_n": 3,
+      "with_appendix_n": 2,
+      "appendix_prevalence": 0.6667,
+      "appendix_prevalence_wilson95": [
+        0.2077,
+        0.9385
+      ],
+      "conditional_appendix_pages": {
+        "n": 2,
+        "p10": 14.3,
+        "p25": 16.25,
+        "p50": 19.5,
+        "p75": 22.75,
+        "p90": 24.7,
+        "mean": 19.5,
+        "min": 13.0,
+        "max": 26.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 2,
+        "p10": 1.53,
+        "p25": 1.67,
+        "p50": 1.9,
+        "p75": 2.13,
+        "p90": 2.27,
+        "mean": 1.9,
+        "min": 1.44,
+        "max": 2.36
+      },
+      "conditional_appendix_figures": {
+        "n": 2,
+        "p10": 10.1,
+        "p25": 10.25,
+        "p50": 10.5,
+        "p75": 10.75,
+        "p90": 10.9,
+        "mean": 10.5,
+        "min": 10.0,
+        "max": 11.0
+      },
+      "conditional_appendix_tables": {
+        "n": 2,
+        "p10": 0.2,
+        "p25": 0.5,
+        "p50": 1.0,
+        "p75": 1.5,
+        "p90": 1.8,
+        "mean": 1.0,
+        "min": 0.0,
+        "max": 2.0
+      },
+      "recommended_soft_target_pages": 19.5,
+      "recommended_soft_ceiling_p75": 22.75,
+      "recommended_upper_warning_p90": 24.7,
+      "low_sample_exploratory": true
+    },
+    "NeurIPS__llm_rl_empirical": {
+      "bucket": "NeurIPS__llm_rl_empirical",
+      "total_papers_n": 5,
+      "with_appendix_n": 5,
+      "appendix_prevalence": 1.0,
+      "appendix_prevalence_wilson95": [
+        0.5655,
+        1.0
+      ],
+      "conditional_appendix_pages": {
+        "n": 5,
+        "p10": 9.4,
+        "p25": 13.0,
+        "p50": 15.0,
+        "p75": 28.0,
+        "p90": 43.0,
+        "mean": 23.2,
+        "min": 7.0,
+        "max": 53.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 5,
+        "p10": 0.8,
+        "p25": 0.94,
+        "p50": 1.3,
+        "p75": 3.11,
+        "p90": 4.42,
+        "mean": 2.27,
+        "min": 0.7,
+        "max": 5.3
+      },
+      "conditional_appendix_figures": {
+        "n": 5,
+        "p10": 2.4,
+        "p25": 3.0,
+        "p50": 7.0,
+        "p75": 9.0,
+        "p90": 12.0,
+        "mean": 7.0,
+        "min": 2.0,
+        "max": 14.0
+      },
+      "conditional_appendix_tables": {
+        "n": 5,
+        "p10": 7.4,
+        "p25": 8.0,
+        "p50": 9.0,
+        "p75": 27.0,
+        "p90": 28.8,
+        "mean": 16.2,
+        "min": 7.0,
+        "max": 30.0
+      },
+      "recommended_soft_target_pages": 15.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 43.0,
+      "low_sample_exploratory": false
+    },
+    "NeurIPS__theory": {
+      "bucket": "NeurIPS__theory",
+      "total_papers_n": 5,
+      "with_appendix_n": 2,
+      "appendix_prevalence": 0.4,
+      "appendix_prevalence_wilson95": [
+        0.1176,
+        0.7693
+      ],
+      "conditional_appendix_pages": {
+        "n": 2,
+        "p10": 11.0,
+        "p25": 17.0,
+        "p50": 27.0,
+        "p75": 37.0,
+        "p90": 43.0,
+        "mean": 27.0,
+        "min": 7.0,
+        "max": 47.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 2,
+        "p10": 2.27,
+        "p25": 4.5,
+        "p50": 8.22,
+        "p75": 11.95,
+        "p90": 14.18,
+        "mean": 8.22,
+        "min": 0.78,
+        "max": 15.67
+      },
+      "conditional_appendix_figures": {
+        "n": 2,
+        "p10": 0.2,
+        "p25": 0.5,
+        "p50": 1.0,
+        "p75": 1.5,
+        "p90": 1.8,
+        "mean": 1.0,
+        "min": 0.0,
+        "max": 2.0
+      },
+      "conditional_appendix_tables": {
+        "n": 2,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 27.0,
+      "recommended_soft_ceiling_p75": 37.0,
+      "recommended_upper_warning_p90": 43.0,
+      "low_sample_exploratory": true
+    },
+    "Other_AI__architecture_mechanism": {
+      "bucket": "Other_AI__architecture_mechanism",
+      "total_papers_n": 12,
+      "with_appendix_n": 7,
+      "appendix_prevalence": 0.5833,
+      "appendix_prevalence_wilson95": [
+        0.3195,
+        0.8067
+      ],
+      "conditional_appendix_pages": {
+        "n": 7,
+        "p10": 3.2,
+        "p25": 4.5,
+        "p50": 7.0,
+        "p75": 13.5,
+        "p90": 17.8,
+        "mean": 9.14,
+        "min": 2.0,
+        "max": 19.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 7,
+        "p10": 0.31,
+        "p25": 0.4,
+        "p50": 0.44,
+        "p75": 1.02,
+        "p90": 2.12,
+        "mean": 0.95,
+        "min": 0.2,
+        "max": 3.17
+      },
+      "conditional_appendix_figures": {
+        "n": 7,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 2.0,
+        "p75": 5.0,
+        "p90": 7.4,
+        "mean": 2.86,
+        "min": 0.0,
+        "max": 8.0
+      },
+      "conditional_appendix_tables": {
+        "n": 7,
+        "p10": 0.0,
+        "p25": 1.0,
+        "p50": 5.0,
+        "p75": 7.0,
+        "p90": 11.8,
+        "mean": 5.29,
+        "min": 0.0,
+        "max": 16.0
+      },
+      "recommended_soft_target_pages": 7.0,
+      "recommended_soft_ceiling_p75": 13.5,
+      "recommended_upper_warning_p90": 17.8,
+      "low_sample_exploratory": false
+    },
+    "Other_AI__generative_vision": {
+      "bucket": "Other_AI__generative_vision",
+      "total_papers_n": 10,
+      "with_appendix_n": 8,
+      "appendix_prevalence": 0.8,
+      "appendix_prevalence_wilson95": [
+        0.4902,
+        0.9433
+      ],
+      "conditional_appendix_pages": {
+        "n": 8,
+        "p10": 1.7,
+        "p25": 4.25,
+        "p50": 11.5,
+        "p75": 14.25,
+        "p90": 20.1,
+        "mean": 11.5,
+        "min": 1.0,
+        "max": 32.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 8,
+        "p10": 0.15,
+        "p25": 0.18,
+        "p50": 0.74,
+        "p75": 1.33,
+        "p90": 2.16,
+        "mean": 1.04,
+        "min": 0.11,
+        "max": 3.56
+      },
+      "conditional_appendix_figures": {
+        "n": 8,
+        "p10": 0.0,
+        "p25": 1.5,
+        "p50": 6.5,
+        "p75": 11.0,
+        "p90": 23.0,
+        "mean": 8.5,
+        "min": 0.0,
+        "max": 23.0
+      },
+      "conditional_appendix_tables": {
+        "n": 8,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 3.5,
+        "p75": 4.5,
+        "p90": 7.5,
+        "mean": 3.5,
+        "min": 0.0,
+        "max": 11.0
+      },
+      "recommended_soft_target_pages": 11.5,
+      "recommended_soft_ceiling_p75": 14.25,
+      "recommended_upper_warning_p90": 20.1,
+      "low_sample_exploratory": false
+    },
+    "Other_AI__llm_rl_empirical": {
+      "bucket": "Other_AI__llm_rl_empirical",
+      "total_papers_n": 16,
+      "with_appendix_n": 11,
+      "appendix_prevalence": 0.6875,
+      "appendix_prevalence_wilson95": [
+        0.444,
+        0.8584
+      ],
+      "conditional_appendix_pages": {
+        "n": 11,
+        "p10": 4.0,
+        "p25": 5.0,
+        "p50": 11.0,
+        "p75": 22.5,
+        "p90": 43.0,
+        "mean": 18.82,
+        "min": 1.0,
+        "max": 66.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 11,
+        "p10": 0.47,
+        "p25": 0.53,
+        "p50": 1.0,
+        "p75": 1.82,
+        "p90": 2.15,
+        "mean": 1.45,
+        "min": 0.14,
+        "max": 5.5
+      },
+      "conditional_appendix_figures": {
+        "n": 11,
+        "p10": 1.0,
+        "p25": 1.0,
+        "p50": 3.0,
+        "p75": 8.5,
+        "p90": 17.0,
+        "mean": 7.91,
+        "min": 0.0,
+        "max": 41.0
+      },
+      "conditional_appendix_tables": {
+        "n": 11,
+        "p10": 0.0,
+        "p25": 0.5,
+        "p50": 2.0,
+        "p75": 7.5,
+        "p90": 9.0,
+        "mean": 5.36,
+        "min": 0.0,
+        "max": 29.0
+      },
+      "recommended_soft_target_pages": 11.0,
+      "recommended_soft_ceiling_p75": 22.5,
+      "recommended_upper_warning_p90": 43.0,
+      "low_sample_exploratory": false
+    },
+    "Theory_Journal__architecture_mechanism": {
+      "bucket": "Theory_Journal__architecture_mechanism",
+      "total_papers_n": 1,
+      "with_appendix_n": 0,
+      "appendix_prevalence": 0.0,
+      "appendix_prevalence_wilson95": [
+        0.0,
+        0.7935
+      ],
+      "conditional_appendix_pages": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_figures": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_tables": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "recommended_soft_target_pages": null,
+      "recommended_soft_ceiling_p75": null,
+      "recommended_upper_warning_p90": null,
+      "low_sample_exploratory": true
+    },
+    "Theory_Journal__theory": {
+      "bucket": "Theory_Journal__theory",
+      "total_papers_n": 16,
+      "with_appendix_n": 13,
+      "appendix_prevalence": 0.8125,
+      "appendix_prevalence_wilson95": [
+        0.5699,
+        0.9341
+      ],
+      "conditional_appendix_pages": {
+        "n": 13,
+        "p10": 3.6,
+        "p25": 9.0,
+        "p50": 21.0,
+        "p75": 28.0,
+        "p90": 39.6,
+        "mean": 19.69,
+        "min": 2.0,
+        "max": 44.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 13,
+        "p10": 0.22,
+        "p25": 0.41,
+        "p50": 0.82,
+        "p75": 1.56,
+        "p90": 2.86,
+        "mean": 2.06,
+        "min": 0.12,
+        "max": 14.67
+      },
+      "conditional_appendix_figures": {
+        "n": 13,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 7.0,
+        "p90": 10.4,
+        "mean": 3.54,
+        "min": 0.0,
+        "max": 13.0
+      },
+      "conditional_appendix_tables": {
+        "n": 13,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.8,
+        "mean": 0.69,
+        "min": 0.0,
+        "max": 8.0
+      },
+      "recommended_soft_target_pages": 21.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 39.6,
+      "low_sample_exploratory": false
+    }
+  },
+  "by_edition_source": {
+    "arxiv": {
+      "bucket": "arxiv",
+      "total_papers_n": 114,
+      "with_appendix_n": 92,
+      "appendix_prevalence": 0.807,
+      "appendix_prevalence_wilson95": [
+        0.7251,
+        0.869
+      ],
+      "conditional_appendix_pages": {
+        "n": 92,
+        "p10": 3.1,
+        "p25": 5.0,
+        "p50": 11.0,
+        "p75": 21.0,
+        "p90": 34.7,
+        "mean": 16.16,
+        "min": 1.0,
+        "max": 85.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 92,
+        "p10": 0.25,
+        "p25": 0.45,
+        "p50": 0.86,
+        "p75": 2.0,
+        "p90": 3.16,
+        "mean": 1.7,
+        "min": 0.11,
+        "max": 15.67
+      },
+      "conditional_appendix_figures": {
+        "n": 92,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 3.0,
+        "p75": 7.0,
+        "p90": 13.9,
+        "mean": 6.09,
+        "min": 0.0,
+        "max": 49.0
+      },
+      "conditional_appendix_tables": {
+        "n": 92,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 5.0,
+        "p90": 9.0,
+        "mean": 3.62,
+        "min": 0.0,
+        "max": 30.0
+      },
+      "recommended_soft_target_pages": 11.0,
+      "recommended_soft_ceiling_p75": 21.0,
+      "recommended_upper_warning_p90": 34.7,
+      "low_sample_exploratory": false
+    },
+    "biorxiv": {
+      "bucket": "biorxiv",
+      "total_papers_n": 6,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 0.6667,
+      "appendix_prevalence_wilson95": [
+        0.3,
+        0.9032
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 5.6,
+        "p25": 6.5,
+        "p50": 14.0,
+        "p75": 28.0,
+        "p90": 40.6,
+        "mean": 20.5,
+        "min": 5.0,
+        "max": 49.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.57,
+        "p25": 1.04,
+        "p50": 1.53,
+        "p75": 2.42,
+        "p90": 3.64,
+        "mean": 1.94,
+        "min": 0.25,
+        "max": 4.45
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.9,
+        "p25": 2.25,
+        "p50": 6.5,
+        "p75": 13.25,
+        "p90": 19.1,
+        "mean": 9.0,
+        "min": 0.0,
+        "max": 23.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.6,
+        "p25": 1.5,
+        "p50": 2.5,
+        "p75": 5.75,
+        "p90": 10.7,
+        "mean": 4.75,
+        "min": 0.0,
+        "max": 14.0
+      },
+      "recommended_soft_target_pages": 14.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 40.6,
+      "low_sample_exploratory": true
+    },
+    "journal": {
+      "bucket": "journal",
+      "total_papers_n": 7,
+      "with_appendix_n": 4,
+      "appendix_prevalence": 0.5714,
+      "appendix_prevalence_wilson95": [
+        0.2505,
+        0.8418
+      ],
+      "conditional_appendix_pages": {
+        "n": 4,
+        "p10": 4.8,
+        "p25": 7.5,
+        "p50": 9.5,
+        "p75": 10.75,
+        "p90": 12.1,
+        "mean": 8.75,
+        "min": 3.0,
+        "max": 13.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 4,
+        "p10": 0.58,
+        "p25": 1.04,
+        "p50": 1.36,
+        "p75": 1.48,
+        "p90": 1.56,
+        "mean": 1.15,
+        "min": 0.27,
+        "max": 1.62
+      },
+      "conditional_appendix_figures": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 4,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 9.5,
+      "recommended_soft_ceiling_p75": 10.75,
+      "recommended_upper_warning_p90": 12.1,
+      "low_sample_exploratory": true
+    },
+    "other": {
+      "bucket": "other",
+      "total_papers_n": 3,
+      "with_appendix_n": 1,
+      "appendix_prevalence": 0.3333,
+      "appendix_prevalence_wilson95": [
+        0.0615,
+        0.7923
+      ],
+      "conditional_appendix_pages": {
+        "n": 1,
+        "p10": 28.0,
+        "p25": 28.0,
+        "p50": 28.0,
+        "p75": 28.0,
+        "p90": 28.0,
+        "mean": 28.0,
+        "min": 28.0,
+        "max": 28.0
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 1,
+        "p10": 1.0,
+        "p25": 1.0,
+        "p50": 1.0,
+        "p75": 1.0,
+        "p90": 1.0,
+        "mean": 1.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "conditional_appendix_figures": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "conditional_appendix_tables": {
+        "n": 1,
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "recommended_soft_target_pages": 28.0,
+      "recommended_soft_ceiling_p75": 28.0,
+      "recommended_upper_warning_p90": 28.0,
+      "low_sample_exploratory": true
+    },
+    "proceedings": {
+      "bucket": "proceedings",
+      "total_papers_n": 4,
+      "with_appendix_n": 0,
+      "appendix_prevalence": 0.0,
+      "appendix_prevalence_wilson95": [
+        0.0,
+        0.4899
+      ],
+      "conditional_appendix_pages": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_to_main_ratio": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_figures": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "conditional_appendix_tables": {
+        "n": 0,
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "mean": null,
+        "min": null,
+        "max": null
+      },
+      "recommended_soft_target_pages": null,
+      "recommended_soft_ceiling_p75": null,
+      "recommended_upper_warning_p90": null,
+      "low_sample_exploratory": true
+    }
+  }
+}

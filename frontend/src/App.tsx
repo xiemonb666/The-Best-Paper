@@ -41,6 +41,7 @@ import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
 import { V8TournamentPanel } from './components/V8TournamentPanel';
 import { V9SemanticAuditPanel } from './components/V9SemanticAuditPanel';
 import { V10RationaleLedgerPanel } from './components/V10RationaleLedgerPanel';
+import { V11StudioWorkbench } from './components/V11StudioWorkbench';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -2656,7 +2657,7 @@ export default function App() {
                     <div className="more-divider" />
                     <div className="more-section-label">{L('Gate 2/3 · Review & External Discussion', 'Gate 2/3 · 改后对比包（发给 ChatGPT / 同行）')}</div>
                     <a
-                      href={`/api/projects/${activeId}/review-bundle.zip`}
+                      href={`/api/projects/${activeId}/review-bundle.zip?mode=${encodeURIComponent(compileMode)}`}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2665,7 +2666,7 @@ export default function App() {
                       <Download size={13} /> {L('Full Review Bundle (.zip)', '修改前后完整对比包 (.zip)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/review-brief.md`}
+                      href={`/api/projects/${activeId}/review-brief.md?mode=${encodeURIComponent(compileMode)}`}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2674,7 +2675,7 @@ export default function App() {
                       <FileText size={13} /> {L('Single-File Markdown Brief (.md)', '单文件 Markdown 审阅稿 (.md)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/report.html`}
+                      href={`/api/projects/${activeId}/report.html?mode=${encodeURIComponent(compileMode)}`}
                       target="_blank"
                       rel="noreferrer"
                       className="more-item"
@@ -3479,6 +3480,16 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            {payload.v11_snapshot && (
+              <V11StudioWorkbench
+                data={payload.v11_snapshot}
+                onJumpPage={(pg) => {
+                  setLayoutMode('dual_pdf');
+                  setTab('workbench');
+                  setJumpTargetPage({ origPage: pg, revPage: pg, seq: Date.now() });
+                }}
+              />
+            )}
             <V10RationaleLedgerPanel
               assessment={payload.v10_assessment ?? null}
               ledger={payload.v10_rationale_ledger ?? null}
@@ -3533,6 +3544,7 @@ export default function App() {
                 discoveryBlueprints={payload.v8_discovery_workbench?.blueprints ?? []}
                 alignmentEdges={payload.v8_alignment_edges ?? []}
                 releaseCertificate={payload.v8_release_certificate ?? null}
+                currentCandidateHash={payload.v10_assessment?.candidate_hash ?? null}
                 onJumpToPage={(origPage, revPage) => {
                   const lp = origPage ?? revPage ?? 1;
                   const rp = revPage ?? origPage ?? lp;
@@ -3888,7 +3900,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v10.0</span>
+          <span>Paper Studio v11.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

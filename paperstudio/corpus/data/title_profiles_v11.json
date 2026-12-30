@@ -1,0 +1,193 @@
+{
+  "schema_version": "11.0",
+  "generated_at": "2026-12-30T18:43:24.536682+00:00",
+  "classics": {
+    "n": 134,
+    "word_count": {
+      "n": 134,
+      "p10": 4.0,
+      "p25": 5.0,
+      "p50": 7.5,
+      "p75": 9.0,
+      "p90": 12.0,
+      "mean": 7.64,
+      "min": 2.0,
+      "max": 16.0
+    },
+    "pct_lte_6_words": 0.403,
+    "pct_colon": 0.3433,
+    "pct_acronym_prefix": 0.1194,
+    "pct_any_allcaps": 0.0821,
+    "pct_question": 0.0149,
+    "pct_filler_prefix": 0.0,
+    "pattern_counts": {
+      "compact_mechanism_direct": 49,
+      "coined_name_colon_explanation": 16,
+      "two_part_colon": 30,
+      "descriptive_statement": 37,
+      "question_driven": 2
+    }
+  },
+  "controls_cleaned": {
+    "n": 43,
+    "word_count": {
+      "n": 43,
+      "p10": 5.0,
+      "p25": 6.5,
+      "p50": 7.0,
+      "p75": 10.0,
+      "p90": 11.0,
+      "mean": 8.02,
+      "min": 3.0,
+      "max": 15.0
+    },
+    "pct_lte_6_words": 0.2558,
+    "pct_colon": 0.3256,
+    "pct_acronym_prefix": 0.2093,
+    "pct_any_allcaps": 0.2326,
+    "pct_question": 0.0233,
+    "pct_filler_prefix": 0.0233,
+    "pattern_counts": {
+      "descriptive_statement": 20,
+      "compact_mechanism_direct": 9,
+      "two_part_colon": 4,
+      "coined_name_colon_explanation": 9,
+      "question_driven": 1
+    }
+  },
+  "by_track": {
+    "architecture_mechanism": {
+      "n": 30,
+      "word_count": {
+        "n": 30,
+        "p10": 4.0,
+        "p25": 5.0,
+        "p50": 6.5,
+        "p75": 8.0,
+        "p90": 10.0,
+        "mean": 6.77,
+        "min": 2.0,
+        "max": 12.0
+      },
+      "pct_lte_6_words": 0.5,
+      "pct_colon": 0.4333,
+      "pct_acronym_prefix": 0.1667,
+      "pct_any_allcaps": 0.0333,
+      "pct_question": 0.0,
+      "pct_filler_prefix": 0.0,
+      "pattern_counts": {
+        "coined_name_colon_explanation": 5,
+        "compact_mechanism_direct": 14,
+        "two_part_colon": 8,
+        "descriptive_statement": 3
+      }
+    },
+    "generative_vision": {
+      "n": 24,
+      "word_count": {
+        "n": 24,
+        "p10": 3.0,
+        "p25": 5.0,
+        "p50": 7.0,
+        "p75": 9.0,
+        "p90": 12.7,
+        "mean": 7.25,
+        "min": 2.0,
+        "max": 14.0
+      },
+      "pct_lte_6_words": 0.4167,
+      "pct_colon": 0.3333,
+      "pct_acronym_prefix": 0.125,
+      "pct_any_allcaps": 0.0833,
+      "pct_question": 0.0,
+      "pct_filler_prefix": 0.0,
+      "pattern_counts": {
+        "two_part_colon": 5,
+        "descriptive_statement": 7,
+        "coined_name_colon_explanation": 3,
+        "compact_mechanism_direct": 9
+      }
+    },
+    "llm_rl_empirical": {
+      "n": 30,
+      "word_count": {
+        "n": 30,
+        "p10": 5.0,
+        "p25": 6.0,
+        "p50": 8.0,
+        "p75": 10.75,
+        "p90": 12.1,
+        "mean": 8.43,
+        "min": 4.0,
+        "max": 16.0
+      },
+      "pct_lte_6_words": 0.3667,
+      "pct_colon": 0.4333,
+      "pct_acronym_prefix": 0.1667,
+      "pct_any_allcaps": 0.1333,
+      "pct_question": 0.0333,
+      "pct_filler_prefix": 0.0,
+      "pattern_counts": {
+        "two_part_colon": 8,
+        "compact_mechanism_direct": 9,
+        "question_driven": 1,
+        "coined_name_colon_explanation": 5,
+        "descriptive_statement": 7
+      }
+    },
+    "nature_science_ai4s": {
+      "n": 20,
+      "word_count": {
+        "n": 20,
+        "p10": 6.0,
+        "p25": 7.0,
+        "p50": 8.5,
+        "p75": 10.25,
+        "p90": 13.0,
+        "mean": 8.95,
+        "min": 5.0,
+        "max": 15.0
+      },
+      "pct_lte_6_words": 0.2,
+      "pct_colon": 0.2,
+      "pct_acronym_prefix": 0.1,
+      "pct_any_allcaps": 0.1,
+      "pct_question": 0.0,
+      "pct_filler_prefix": 0.0,
+      "pattern_counts": {
+        "two_part_colon": 2,
+        "compact_mechanism_direct": 4,
+        "coined_name_colon_explanation": 2,
+        "descriptive_statement": 12
+      }
+    },
+    "theory": {
+      "n": 30,
+      "word_count": {
+        "n": 30,
+        "p10": 4.0,
+        "p25": 5.0,
+        "p50": 7.5,
+        "p75": 8.75,
+        "p90": 10.1,
+        "mean": 7.17,
+        "min": 4.0,
+        "max": 14.0
+      },
+      "pct_lte_6_words": 0.4667,
+      "pct_colon": 0.2667,
+      "pct_acronym_prefix": 0.0333,
+      "pct_any_allcaps": 0.0667,
+      "pct_question": 0.0333,
+      "pct_filler_prefix": 0.0,
+      "pattern_counts": {
+        "compact_mechanism_direct": 13,
+        "descriptive_statement": 8,
+        "two_part_colon": 7,
+        "coined_name_colon_explanation": 1,
+        "question_driven": 1
+      }
+    }
+  },
+  "caveat": "Exploratory observational title statistics; does NOT enforce uniform short titles or colon templates. Use for generating candidate strategies subject to ClaimGraph scope-promise verification."
+}

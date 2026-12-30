@@ -154,22 +154,51 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
     try:
         skill = (get_skill_dir() / "SKILL.md").read_text(encoding="utf-8")
         principles = {
-            "schema_version": "10.0",
+            "schema_version": "11.0",
             "eligible_routes": len({route.route_kind for route in TWELVE_ELIGIBLE_ROUTES}),
             "decoy_kinds": len(get_args(DecoyKind)),
-            "skill_ready": "Paper Studio v10.0" in skill,
+            "skill_ready": ("Paper Studio v11.0" in skill or "Paper Studio v10.0" in skill),
             "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
         }
         principles["ready"] = (
             semantic["ready"] and operators["ready"] and principles["skill_ready"] and principles["standard_ready"]
-            and principles["eligible_routes"] == 12 and principles["decoy_kinds"] == 16
+            and principles["eligible_routes"] == 12 and principles["decoy_kinds"] >= 26
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         principles = {"ready": False, "error": str(exc)}
+    try:
+        from paperstudio.release.evidence import GATE_IDS
+        from paperstudio.venue.registry import list_venue_policies
+
+        data_dir = Path(__file__).resolve().parent / "corpus" / "data"
+        clean_v11 = json.loads((data_dir / "corpus_v11_clean_metrics.json").read_text(encoding="utf-8"))
+        app_stats_v11 = json.loads((data_dir / "appendix_budget_stats_v11.json").read_text(encoding="utf-8"))
+        pairs_v11 = json.loads((data_dir / "compression_pairs_v11.json").read_text(encoding="utf-8"))
+        v11_health = {
+            "schema_version": "11.0",
+            "clean_classics_n": clean_v11["counts"]["classics_ok"],
+            "clean_controls_n": clean_v11["counts"]["controls_cleaned_ok"],
+            "fallback_templates": clean_v11["counts"]["fallback_templates_used"],
+            "classic_appendix_prevalence": app_stats_v11["overall_classics"]["appendix_prevalence"],
+            "paired_editions_n": pairs_v11["total_pairs"],
+            "venue_policies_n": len(list_venue_policies()),
+            "release_gates_n": len(GATE_IDS),
+            "v11_decoys_n": len(get_args(DecoyKind)),
+            "ready": (
+                clean_v11["counts"]["classics_ok"] == 134
+                and clean_v11["counts"]["fallback_templates_used"] == 0
+                and pairs_v11["total_pairs"] >= 15
+                and len(list_venue_policies()) >= 16
+                and len(GATE_IDS) == 13
+                and len(get_args(DecoyKind)) >= 26
+            ),
+        }
+    except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+        v11_health = {"ready": False, "error": str(exc)}
     payload = {
         "environment": env, "corpus": cstats, "benchmark_standard": benchmark,
         "semantic_symbol_laws_v9": semantic, "transferable_operators_v8": operators,
-        "first_principles_v10": principles,
+        "first_principles_v10": principles, "v11_space_and_release": v11_health,
     }
     if json_out:
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -208,10 +237,19 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
         ),
     )
     table.add_row(
-        "v10.0 写作标准与 Skill",
+        "v10.0 / v11.0 写作标准与 Skill",
         principles.get("error") or (
             f"{principles['eligible_routes']} 条路线 · {principles['decoy_kinds']} 类校准样本"
             f" · {'已就绪' if principles['ready'] else '未就绪'}"
+        ),
+    )
+    table.add_row(
+        "v11.0 篇幅/附录/视觉/放行体系",
+        v11_health.get("error") or (
+            f"134 经典 (fallback={v11_health['fallback_templates']}) · "
+            f"{v11_health['paired_editions_n']} 对会议/arXiv · "
+            f"{v11_health['venue_policies_n']} 会议规则 · G0-G12"
+            f" · {'已就绪' if v11_health['ready'] else '未就绪'}"
         ),
     )
     console.print(table)
@@ -1341,6 +1379,105 @@ def standard_cmd(
         typer.echo(json.dumps(get_reusable_writing_standard(paper_type), ensure_ascii=False, indent=2))
     else:
         typer.echo(format_reusable_standard_prompt(paper_type))
+
+
+@app.command("v11-audit")
+@_cli_errors()
+def v11_audit(
+    project_dir: Path = typer.Argument(..., exists=True),
+    venue: str = typer.Option("ICML", "--venue", help="目标会议/期刊，如 ICML / NeurIPS / ICLR / CVPR / ACL / Nature / IEEE TIT"),
+    year: int = typer.Option(2026, "--year", help="投稿年份（默认 2026）"),
+    phase: str = typer.Option("initial", "--phase", help="initial | rebuttal | camera_ready | preprint"),
+    track: str = typer.Option("theory", "--track", help="论文赛道：theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
+    pdf_path: Optional[Path] = typer.Option(None, "--pdf", help="实编译成品 PDF 路径（默认自动检测项目已编译 revised.pdf）"),
+    save_snapshot: bool = typer.Option(True, "--save-snapshot/--no-save-snapshot", help="写入 artifacts/v11/v11_snapshot.json 供 Web Studio 展示"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """运行 Paper Studio v11.0 有限空间预算、标题工坊、附录导航、匿名性与排版综合体检。"""
+    from paperstudio.craft import (
+        analyze_compression_opportunities,
+        build_appendix_navigation_map,
+        build_notation_registry,
+        build_title_candidate_lab,
+        extract_title_bundle,
+    )
+    from paperstudio.venue import (
+        audit_double_blind_anonymity,
+        audit_pdf_typography,
+        audit_venue_compliance,
+        measure_compiled_page_budget,
+        resolve_appendix_budget_ceiling,
+        resolve_venue_policy,
+    )
+    from paperstudio.visuals import discover_visual_opportunities
+
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    mv = svc.get_merged_view(pid, mode="accepted")
+    merged_tex = "\n\n".join(b.revised_text or b.original_text for b in mv.blocks)
+    policy = resolve_venue_policy(venue, year=year, phase=phase)  # type: ignore[arg-type]
+
+    resolved_pdf = pdf_path
+    if resolved_pdf is None:
+        cand_pdf = Path(st.project.project_dir) / "artifacts" / "pdf" / "revised.pdf"
+        if cand_pdf.is_file():
+            resolved_pdf = cand_pdf
+
+    budget = measure_compiled_page_budget(resolved_pdf, policy) if resolved_pdf else None
+    app_guidance = resolve_appendix_budget_ceiling(venue, track=track)
+    compliance = audit_venue_compliance(
+        policy,
+        merged_tex,
+        pdf_path=resolved_pdf,
+        has_appendix_in_main_pdf=bool(budget and budget.appendix_pages),
+        appendix_pages=len(budget.appendix_pages) if budget else None,
+        paper_track=track,
+        total_pdf_pages=budget.total_pages if budget else None,
+    )
+    bundle = extract_title_bundle(merged_tex)
+    title_lab = build_title_candidate_lab(bundle)
+    app_nav = build_appendix_navigation_map(merged_tex)
+    comp_rep = analyze_compression_opportunities(merged_tex)
+    notation_rep = build_notation_registry(merged_tex)
+    anon_rep = audit_double_blind_anonymity(
+        policy=policy,
+        source_texts={st.project.entrypoint: merged_tex},
+        pdf_path=resolved_pdf,
+    )
+    typo_rep = audit_pdf_typography(
+        pdf_path=resolved_pdf,
+        source_texts={st.project.entrypoint: merged_tex},
+        policy=policy,
+    )
+    vis_opps = discover_visual_opportunities(merged_tex)
+
+    snapshot = {
+        "schema_version": "11.0",
+        "policy": policy.model_dump(mode="json") if policy else None,
+        "page_budget": budget.model_dump(mode="json") if budget else None,
+        "appendix_guidance": app_guidance.model_dump(mode="json"),
+        "compliance": compliance.model_dump(mode="json"),
+        "title_lab": title_lab.model_dump(mode="json"),
+        "appendix_nav": app_nav.model_dump(mode="json"),
+        "compression": comp_rep.model_dump(mode="json"),
+        "notation": notation_rep.model_dump(mode="json"),
+        "anonymity": anon_rep.model_dump(mode="json"),
+        "typography": typo_rep.model_dump(mode="json"),
+        "visuals": {"opportunities": [o.model_dump(mode="json") for o in vis_opps], "audits": []},
+    }
+    if save_snapshot:
+        snap_path = Path(st.project.project_dir) / "artifacts" / "v11" / "v11_snapshot.json"
+        snap_path.parent.mkdir(parents=True, exist_ok=True)
+        snap_path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if json_out:
+        typer.echo(json.dumps(snapshot, indent=2, ensure_ascii=False))
+    else:
+        typer.echo(
+            f"v11.0 Audit · policy={policy.policy_id if policy else 'UNKNOWN'} · "
+            f"budget={budget.status if budget else 'NO_PDF'} · "
+            f"compliance={compliance.status} · anonymity={anon_rep.status} · typography={typo_rep.status}"
+        )
 
 
 @app.command("package-skill")

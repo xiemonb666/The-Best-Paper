@@ -27,6 +27,7 @@ interface Props {
   discoveryBlueprints: DiscoveryBlueprint[];
   alignmentEdges?: AlignmentEdge[];
   releaseCertificate?: ReleaseCertificate | null;
+  currentCandidateHash?: string | null;
   onJumpToPage?: (beforePage?: number | null, afterPage?: number | null) => void;
 }
 
@@ -38,6 +39,7 @@ export const V8TournamentPanel: React.FC<Props> = ({
   discoveryBlueprints,
   alignmentEdges = [],
   releaseCertificate,
+  currentCandidateHash,
   onJumpToPage,
 }) => {
   const { lang } = useI18n();
@@ -68,7 +70,8 @@ export const V8TournamentPanel: React.FC<Props> = ({
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             {releaseCertificate &&
             releaseCertificate.export_kind === 'verified' &&
-            !releaseCertificate.synthetic_unverified ? (
+            !releaseCertificate.synthetic_unverified &&
+            (!currentCandidateHash || releaseCertificate.candidate_hash === currentCandidateHash) ? (
               <span
                 className="pill pill-ok"
                 title={`Verified Release Certificate H_C: ${releaseCertificate.candidate_hash}`}

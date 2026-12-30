@@ -1,0 +1,487 @@
+"""Paper Studio v11.0 4-Action Visual, Drawing-Style, Provenance & 6-Axis Verification Engine.
+
+Implements the four tightly coupled visual operations grounded in our 179-paper + 6-landmark audit:
+1. Diagnose: per-figure/table scientific utility, visual legibility, color/grayscale safety, placement, and PDF crop checks.
+2. Optimize: task-to-visual-grammar selection & cohesive palette/layout spec (TikZ, pgfplots, Matplotlib, booktabs).
+3. Supplement: ClaimGraph-driven discovery of high-leverage missing visuals (Paradox Curve, Minimal Primitive,
+   Regime Map, Toy State Evolution, Summary Comparison Table, Failure-Mode Matrix) funded via SpaceTransaction.
+4. Verify: strict 6-axis verification (`syntax`, `provenance`, `scientific`, `geometry`, `compiled_render`,
+   `reader_ablation`) with strict 5-type evidence lineage (`EMPIRICAL`, `ANALYTICAL`, `CONCEPTUAL`,
+   `REPRODUCED`, `PROPOSED_NOT_MEASURED`) — blocking fabricated empirical curves, blank SVGs, and stale crops!
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from hashlib import sha256
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import Field
+
+from paperstudio.models import Schema
+from paperstudio.v9.claim_graph import ClaimGraph
+from paperstudio.v9.visual_spec import (
+    BoundaryAssertion,
+    MathVisualSpec,
+    verify_visual_spec,
+)
+
+VisualEvidenceType = Literal[
+    "EMPIRICAL",
+    "ANALYTICAL",
+    "CONCEPTUAL",
+    "REPRODUCED",
+    "PROPOSED_NOT_MEASURED",
+]
+
+VisualBackend = Literal["tikz", "pgfplots", "matplotlib_pdf", "svg", "latex_booktabs", "raster_original"]
+
+VisualGrammarArchetype = Literal[
+    "paradox_dual_curve_resnet",
+    "minimal_primitive_blueprint_resnet",
+    "shared_grammar_state_evolution_gan",
+    "hierarchical_zoom_and_table_attention",
+    "semantic_coordinate_layout_unet",
+    "hybrid_width_vector_and_intuition_flow",
+    "multi_evidence_and_failure_panel_af3",
+    "summary_comparison_table",
+    "ablation_small_multiples",
+    "regime_map",
+]
+
+# Okabe-Ito / colorblind-safe publication palette (distinct in Deuteranopia, Protanopia, Tritanopia & grayscale)
+COLORBLIND_SAFE_PALETTE: dict[str, str] = {
+    "ink": "#1E293B",
+    "muted": "#475569",
+    "teal": "#0F766E",
+    "amber": "#B45309",
+    "rust": "#C2410C",
+    "blue": "#0369A1",
+    "purple": "#6D28D9",
+    "slate_bg": "#F1F5F9",
+}
+
+
+class VisualDataLineage(Schema):
+    evidence_type: VisualEvidenceType
+    source_description: str
+    source_file_sha256: str = ""
+    script_sha256: str = ""
+    asset_sha256: str = ""
+    candidate_pdf_sha256: str = ""
+    rendered_crop_sha256: str = ""
+    explicitly_marked_conceptual: bool = False
+    ai_generated_media: bool = False
+    ai_editorial_permission_documented: bool = False
+
+
+class VisualSpecV11(Schema):
+    figure_id: str
+    panel_ids: list[str] = Field(default_factory=list)
+    claim_ids: list[str] = Field(default_factory=list)
+    question_answered: str
+    grammar_archetype: VisualGrammarArchetype
+    backend: VisualBackend = "tikz"
+    span_mode: Literal["single_column", "full_width", "appendix_full"] = "single_column"
+    estimated_page_fraction: float = 0.22
+    palette_hex: list[str] = Field(default_factory=lambda: ["#1E293B", "#0F766E", "#C2410C"])
+    caption: str = ""
+    tikz_source: str = ""
+    svg_source: str = ""
+    latex_table_source: str = ""
+    lineage: VisualDataLineage
+    boundary_assertions: list[BoundaryAssertion] = Field(default_factory=list)
+
+
+class SixAxisVerification(Schema):
+    syntax_verified: bool = False
+    provenance_verified: bool = False
+    scientific_verified: bool = False
+    geometry_verified: bool = False
+    compiled_render_verified: bool = False
+    reader_ablation_verified: bool = False
+
+
+class VisualAuditReportV11(Schema):
+    figure_id: str
+    status: Literal["PASS", "FAIL", "UNKNOWN"]
+    evidence_type: VisualEvidenceType
+    axes: SixAxisVerification = Field(default_factory=SixAxisVerification)
+    blocking_reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    colorblind_distinct_pairs_ratio: float | None = None
+    rendered_crop_path: str = ""
+    rendered_crop_sha256: str = ""
+
+
+class VisualOpportunity(Schema):
+    opportunity_id: str
+    target_section: str
+    claim_ids: list[str]
+    reader_difficulty: str
+    recommended_archetype: VisualGrammarArchetype
+    recommended_span: Literal["single_column", "full_width", "appendix_full"]
+    alternatives_compared: list[str]
+    estimated_page_cost: float
+    funding_hint: str
+    evidence_type_required: VisualEvidenceType
+
+
+class VisualAblationStimulus(Schema):
+    figure_id: str
+    arm_original_figure_path: str = ""
+    arm_revised_figure_path: str = ""
+    arm_text_only_excerpt: str = ""
+    arm_figure_plus_text_excerpt: str = ""
+    frozen_reader_tasks: list[str] = Field(default_factory=list)
+    blind_ready: bool = False
+
+
+def _hex_to_rgb(h: str) -> tuple[float, float, float] | None:
+    s = h.strip().lstrip("#")
+    if len(s) != 6 or not re.fullmatch(r"[0-9A-Fa-f]{6}", s):
+        return None
+    return (int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0)
+
+
+def _deuteranopia_sim(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Viénot et al. deuteranopia projection in linear-approx RGB for colorblind contrast screening."""
+    r, g, b = rgb
+    return (
+        min(1.0, max(0.0, 0.625 * r + 0.375 * g)),
+        min(1.0, max(0.0, 0.700 * r + 0.300 * g)),
+        min(1.0, max(0.0, 0.300 * g + 0.700 * b)),
+    )
+
+
+def _luminance(rgb: tuple[float, float, float]) -> float:
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def check_palette_accessibility(palette_hex: list[str]) -> tuple[float, list[str]]:
+    """Verify palette discriminability under both grayscale printing and deuteranopia simulation."""
+    rgbs = [(h, _hex_to_rgb(h)) for h in palette_hex]
+    valid = [(h, c) for h, c in rgbs if c is not None]
+    if len(valid) < 2:
+        return 1.0, []
+    total_pairs = 0
+    distinct_pairs = 0
+    warnings: list[str] = []
+    for i in range(len(valid)):
+        for j in range(i + 1, len(valid)):
+            total_pairs += 1
+            h1, c1 = valid[i]
+            h2, c2 = valid[j]
+            d1, d2 = _deuteranopia_sim(c1), _deuteranopia_sim(c2)
+            deut_dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(d1, d2)))
+            gray_diff = abs(_luminance(c1) - _luminance(c2))
+            if deut_dist >= 0.14 or gray_diff >= 0.16:
+                distinct_pairs += 1
+            else:
+                warnings.append(
+                    f"Palette pair ({h1}, {h2}) has low colorblind/grayscale separation "
+                    f"(deut={deut_dist:.2f}, gray={gray_diff:.2f}); differentiate also by dash/marker shape."
+                )
+    return round(distinct_pairs / max(total_pairs, 1), 3), warnings
+
+
+def diagnose_pdf_figures(pdf_path: str | Path, *, crop_out_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Extract real compiled-PDF visual inventory & render deterministic PNG crops for Vision inspection."""
+    path = Path(pdf_path)
+    if not path.is_file():
+        return []
+    try:
+        import pymupdf as fitz  # type: ignore
+    except ImportError:
+        import fitz  # type: ignore
+
+    doc = fitz.open(str(path))
+    findings: list[dict[str, Any]] = []
+    cap_re = re.compile(r"^\s*(?:Figure|Fig\.?|Table|TABLE)\s+([A-Z]?\d+|[IVX]{1,4})\s*[.:|—–\-]", re.I)
+    try:
+        if crop_out_dir is not None:
+            crop_out_dir.mkdir(parents=True, exist_ok=True)
+        for pno in range(len(doc)):
+            page = doc[pno]
+            pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
+            d = page.get_text("dict")
+            for idx, blk in enumerate(d.get("blocks", [])):
+                if blk.get("type") != 0:
+                    continue
+                btxt = " ".join(
+                    "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
+                    for ln in blk.get("lines", [])
+                ).strip()
+                m = cap_re.match(btxt)
+                if not m:
+                    continue
+                bb = blk["bbox"]
+                kind = "table" if btxt.lower().startswith("tab") else "figure"
+                label = f"{kind}_{m.group(1)}_p{pno + 1}"
+                # Capture figure+caption band crop
+                clip_y0 = max(0.0, bb[1] - ph * 0.36) if kind == "figure" else max(0.0, bb[1] - 12.0)
+                clip_y1 = min(ph, bb[3] + 18.0) if kind == "figure" else min(ph, bb[3] + ph * 0.30)
+                clip_rect = fitz.Rect(max(0.0, bb[0] - 16.0), clip_y0, min(pw, bb[2] + 16.0), clip_y1)
+                crop_path = ""
+                crop_hash = ""
+                if crop_out_dir is not None and clip_rect.width > 30 and clip_rect.height > 30:
+                    pix = page.get_pixmap(clip=clip_rect, dpi=150)
+                    png_bytes = pix.tobytes("png")
+                    crop_hash = sha256(png_bytes).hexdigest()
+                    out_file = crop_out_dir / f"{label}.png"
+                    out_file.write_bytes(png_bytes)
+                    crop_path = str(out_file)
+                findings.append(
+                    {
+                        "visual_id": label,
+                        "kind": kind,
+                        "number": m.group(1),
+                        "page": pno + 1,
+                        "caption_words": len(btxt.split()),
+                        "caption_preview": btxt[:160],
+                        "width_frac": round((bb[2] - bb[0]) / pw, 3),
+                        "crop_path": crop_path,
+                        "crop_sha256": crop_hash,
+                    }
+                )
+    finally:
+        doc.close()
+    return findings
+
+
+def discover_visual_opportunities(
+    tex_source: str,
+    claim_graph: ClaimGraph | None = None,
+) -> list[VisualOpportunity]:
+    """Identify ClaimGraph & prose locations where a compact visual or table beats dense text."""
+    clean = re.sub(r"(?<!\\)%[^\n]*", "", tex_source)
+    opps: list[VisualOpportunity] = []
+    oid = 0
+
+    # 1. Paradox/counter-intuitive claim lacking a paradox visual
+    if re.search(r"\b(?:paradox|degradation|counter-?intuitive|fails?\s+despite|revers(?:es?|al)|worse\s+than)\b", clean, re.I):
+        if not re.search(r"\\caption\{[^}]*(?:paradox|degradation|reversal|why\s+waiting|fails?)", clean, re.I):
+            oid += 1
+            opps.append(
+                VisualOpportunity(
+                    opportunity_id=f"VOPP-{oid:02d}",
+                    target_section="Introduction",
+                    claim_ids=[c.claim_id for c in (claim_graph.claims[:2] if claim_graph else [])],
+                    reader_difficulty="Prose describes a counter-intuitive reversal/paradox without a side-by-side falsification plot.",
+                    recommended_archetype="paradox_dual_curve_resnet",
+                    recommended_span="single_column",
+                    alternatives_compared=["keep_prose", "single_column_paradox_plot", "full_width_dual_panel"],
+                    estimated_page_cost=0.19,
+                    funding_hint="Trim repetitive background setup (~0.10p) + tighten verbose intro transitions (~0.10p).",
+                    evidence_type_required="ANALYTICAL",
+                )
+            )
+
+    # 2. Multi-regime theorem/phase transition lacking a regime map
+    if re.search(r"\b(?:low-price|high-price|regime|phase\s+transition|threshold|interpolat(?:es?|ing)\s+between)\b", clean, re.I):
+        if not re.search(r"\\caption\{[^}]*(?:regime|exponent|timeline|phase|trade-?off)", clean, re.I):
+            oid += 1
+            opps.append(
+                VisualOpportunity(
+                    opportunity_id=f"VOPP-{oid:02d}",
+                    target_section="Main Results / Theory",
+                    claim_ids=[c.claim_id for c in (claim_graph.claims if claim_graph else [])[:2]],
+                    reader_difficulty="Theorem depends on multiple parameter regimes that readers struggle to track algebraically.",
+                    recommended_archetype="regime_map",
+                    recommended_span="full_width",
+                    alternatives_compared=["keep_equations_only", "single_column_curve", "full_width_timeline_plus_exponent"],
+                    estimated_page_cost=0.28,
+                    funding_hint="Relocate routine algebraic derivation steps to linked Appendix section (-0.30p).",
+                    evidence_type_required="ANALYTICAL",
+                )
+            )
+
+    # 3. Multi-method numeric comparison wall -> compact booktabs table
+    for m in re.finditer(r"(?:[^\n]+\n){3,12}", clean):
+        block = m.group(0)
+        if "\\begin{tabular}" in block:
+            continue
+        if len(re.findall(r"\b\d+(?:\.\d+)?%", block)) >= 6 and len(re.findall(r"\b(?:vs\.|versus|outperforms?|baseline|method)\b", block, re.I)) >= 3:
+            oid += 1
+            opps.append(
+                VisualOpportunity(
+                    opportunity_id=f"VOPP-{oid:02d}",
+                    target_section="Experiments / Evaluation",
+                    claim_ids=[],
+                    reader_difficulty="Multiple numeric comparisons are buried in prose paragraphs.",
+                    recommended_archetype="summary_comparison_table",
+                    recommended_span="single_column",
+                    alternatives_compared=["compress_prose", "single_column_booktabs_table", "main_summary_plus_appendix_full_table"],
+                    estimated_page_cost=-0.06,
+                    funding_hint="Net space SAVING: compact booktabs table replaces verbose prose comparison.",
+                    evidence_type_required="EMPIRICAL",
+                )
+            )
+            break
+
+    return opps
+
+
+def verify_visual_v11(
+    spec: VisualSpecV11,
+    *,
+    compile_tikz: bool = False,
+    out_pdf_path: Path | None = None,
+    rendered_crop_path: Path | None = None,
+    vision_render_inspected: bool = False,
+    reader_ablation_passed: bool = False,
+    valid_claim_ids: set[str] | None = None,
+    venue_forbids_unapproved_ai_images: bool = False,
+    require_compiled_render: bool = False,
+) -> VisualAuditReportV11:
+    """Strict 6-axis visual verification — ZERO over-certification and ZERO fabricated data tolerance."""
+    blocking: list[str] = []
+    warnings: list[str] = []
+
+    # 0. Strict 5-type evidence lineage checks (preventing curve fabrication & unapproved AI media!)
+    lin = spec.lineage
+    if lin.evidence_type == "PROPOSED_NOT_MEASURED":
+        blocking.append(
+            "PROPOSED_NOT_MEASURED visual cannot enter a submission manuscript; keep only as an external study proposal."
+        )
+    if lin.ai_generated_media and venue_forbids_unapproved_ai_images and not lin.ai_editorial_permission_documented:
+        blocking.append(
+            "AI-generated visual media lacks documented editorial permission required by target venue policy."
+        )
+
+    provenance_ok = False
+    if lin.evidence_type in {"EMPIRICAL", "REPRODUCED"}:
+        if not lin.source_file_sha256:
+            blocking.append(
+                f"{lin.evidence_type} chart lacks source_file_sha256 binding (blocks curve fabrication / swapped data)."
+            )
+        elif not lin.script_sha256 and spec.backend in {"matplotlib_pdf", "pgfplots", "tikz"}:
+            warnings.append("Missing plotting script_sha256; bind deterministic plotting script for full reproducibility.")
+            provenance_ok = True
+        else:
+            provenance_ok = True
+    elif lin.evidence_type == "ANALYTICAL":
+        if not lin.source_description.strip():
+            blocking.append("ANALYTICAL visual must state exact mathematical formula and parameter domain.")
+        else:
+            provenance_ok = True
+    elif lin.evidence_type == "CONCEPTUAL":
+        if not lin.explicitly_marked_conceptual:
+            blocking.append("CONCEPTUAL schematic must explicitly set explicitly_marked_conceptual=True so it is never mistaken for empirical data.")
+        else:
+            provenance_ok = True
+
+    # 1. Syntax & scientific boundary checks
+    syntax_ok = False
+    scientific_ok = False
+    compiled_ok = False
+
+    if spec.backend == "latex_booktabs":
+        syntax_ok = bool(spec.latex_table_source.strip()) and "\\begin{tabular" in spec.latex_table_source
+        if not syntax_ok:
+            blocking.append("Missing or malformed LaTeX tabular source for booktabs table.")
+        scientific_ok = provenance_ok
+        compiled_ok = out_pdf_path is not None and out_pdf_path.is_file()
+    else:
+        legacy_spec = MathVisualSpec(
+            figure_id=spec.figure_id,
+            claim_ids=spec.claim_ids or ["UNSPECIFIED"],
+            question_answered=spec.question_answered,
+            semantic_role="PARADOX_PROOF",
+            visual_kind=spec.grammar_archetype,
+            source_data_or_formula=lin.source_description,
+            boundary_assertions=spec.boundary_assertions,
+            tikz_source=spec.tikz_source,
+            svg_source=spec.svg_source,
+            caption=spec.caption,
+        )
+        v9_rep = verify_visual_spec(
+            legacy_spec,
+            compile_tikz=compile_tikz and spec.backend in {"tikz", "pgfplots"},
+            out_pdf_path=out_pdf_path,
+            valid_claim_ids=valid_claim_ids,
+            require_assertions=(lin.evidence_type == "ANALYTICAL"),
+        )
+        syntax_ok = (v9_rep.tikz_syntax_ok and v9_rep.svg_syntax_ok) and bool(spec.tikz_source.strip() or spec.svg_source.strip())
+        if not syntax_ok:
+            blocking.extend(v9_rep.warnings or ["Visual source syntax check failed."])
+        if v9_rep.failed_assertions:
+            blocking.extend(f"Assertion {a.case_id} failed: {a.error or a.expression}" for a in v9_rep.failed_assertions)
+        scientific_ok = (
+            not v9_rep.failed_assertions
+            and (bool(v9_rep.passed_assertions) if lin.evidence_type == "ANALYTICAL" else provenance_ok)
+        )
+        if lin.evidence_type == "ANALYTICAL" and not v9_rep.passed_assertions:
+            blocking.append("ANALYTICAL visual requires at least one verified non-tautological boundary assertion.")
+        compiled_ok = v9_rep.compile_status == "compiled" or (
+            out_pdf_path is not None and out_pdf_path.is_file() and out_pdf_path.stat().st_size > 0
+        )
+
+    # 2. Palette accessibility check
+    cb_ratio, cb_warns = check_palette_accessibility(spec.palette_hex)
+    warnings.extend(cb_warns)
+
+    # 3. Real compiled-render crop hash check (prevents reviewing original figure while delivering revised!)
+    crop_hash = ""
+    crop_str = ""
+    if rendered_crop_path is not None and rendered_crop_path.is_file():
+        crop_str = str(rendered_crop_path)
+        crop_hash = sha256(rendered_crop_path.read_bytes()).hexdigest()
+        if lin.rendered_crop_sha256 and lin.rendered_crop_sha256 != crop_hash:
+            blocking.append(
+                f"Stale visual asset review: rendered crop hash {crop_hash[:12]} != lineage hash {lin.rendered_crop_sha256[:12]}."
+            )
+
+    compiled_render_ok = compiled_ok and bool(crop_hash) and vision_render_inspected
+    geometry_ok = syntax_ok and compiled_render_ok
+
+    if require_compiled_render and not compiled_render_ok:
+        blocking.append(
+            "Final submission requires compiled_render_verified=True (compiled PDF + rendered crop + visual inspection)."
+        )
+
+    axes = SixAxisVerification(
+        syntax_verified=syntax_ok,
+        provenance_verified=provenance_ok,
+        scientific_verified=scientific_ok,
+        geometry_verified=geometry_ok,
+        compiled_render_verified=compiled_render_ok,
+        reader_ablation_verified=reader_ablation_passed,
+    )
+
+    status: Literal["PASS", "FAIL", "UNKNOWN"] = "FAIL" if blocking else "PASS"
+    return VisualAuditReportV11(
+        figure_id=spec.figure_id,
+        status=status,
+        evidence_type=lin.evidence_type,
+        axes=axes,
+        blocking_reasons=blocking,
+        warnings=warnings,
+        colorblind_distinct_pairs_ratio=cb_ratio,
+        rendered_crop_path=crop_str,
+        rendered_crop_sha256=crop_hash,
+    )
+
+
+def build_visual_ablation_stimulus(
+    figure_id: str,
+    *,
+    original_crop_path: Path | None,
+    revised_crop_path: Path | None,
+    text_only_excerpt: str,
+    figure_plus_text_excerpt: str,
+    frozen_reader_tasks: list[str],
+) -> VisualAblationStimulus:
+    """Build real isolated visual-ablation packets (Original vs Revised vs Text-Only vs Figure+Text)."""
+    has_rev = revised_crop_path is not None and revised_crop_path.is_file()
+    return VisualAblationStimulus(
+        figure_id=figure_id,
+        arm_original_figure_path=str(original_crop_path) if (original_crop_path and original_crop_path.is_file()) else "",
+        arm_revised_figure_path=str(revised_crop_path) if has_rev else "",
+        arm_text_only_excerpt=text_only_excerpt.strip(),
+        arm_figure_plus_text_excerpt=figure_plus_text_excerpt.strip(),
+        frozen_reader_tasks=list(frozen_reader_tasks),
+        blind_ready=has_rev and bool(text_only_excerpt.strip()) and bool(frozen_reader_tasks),
+    )

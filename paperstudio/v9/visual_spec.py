@@ -232,14 +232,28 @@ def _balanced_tikz(source: str) -> bool:
     return found and not stack
 
 
+_SVG_GRAPHIC_TAGS = frozenset({
+    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "image", "use",
+})
+_TIKZ_SUBSTANTIVE_RE = re.compile(
+    r"\\(?:draw|fill|filldraw|shade|shadedraw|node|path|addplot|plot|coordinate|matrix|pic|graph)\b"
+)
+
+
 def _valid_svg(source: str) -> bool:
-    """Parse SVG strictly as XML and verify the root element is <svg> (closes Exploit E2!)."""
+    """Parse SVG strictly as XML, require <svg> root, AND reject blank SVGs with zero graphical primitives."""
     try:
         root = ET.fromstring(source.strip())
     except ET.ParseError:
         return False
     tag = root.tag.split("}")[-1].lower()
-    return tag == "svg"
+    if tag != "svg":
+        return False
+    return any(elem.tag.split("}")[-1].lower() in _SVG_GRAPHIC_TAGS for elem in root.iter())
+
+
+def _has_substantive_tikz(source: str) -> bool:
+    return bool(_TIKZ_SUBSTANTIVE_RE.search(source))
 
 
 def _compile_tikz(source: str, out_pdf_path: Path | None) -> tuple[str, str]:
@@ -333,10 +347,12 @@ def verify_visual_spec(
     syntax_ok = not has_tikz or _balanced_tikz(spec.tikz_source)
     if not syntax_ok:
         warnings.append("Unbalanced TikZ groups or missing tikzpicture environment")
+    elif has_tikz and not _has_substantive_tikz(spec.tikz_source):
+        warnings.append("Empty TikZ picture with zero drawing primitives")
 
     svg_ok = not has_svg or _valid_svg(spec.svg_source)
     if not svg_ok:
-        warnings.append("Malformed SVG XML or non-<svg> root element")
+        warnings.append("Malformed or blank SVG XML (requires <svg> root with graphical primitives)")
 
     formula_idents = set(_IDENT_RE.findall(spec.source_data_or_formula)) | set(spec.variables.keys())
 
@@ -391,8 +407,9 @@ def verify_visual_spec(
         and bool(spec.question_answered.strip())
         and bool(spec.source_data_or_formula.strip()),
         formula_verified=bool(passed) and not failed,
-        data_verified=bool(spec.source_data_or_formula.strip()) and bool(passed) and not failed,
-        geometry_verified=(has_tikz and syntax_ok) or (has_svg and svg_ok),
+        # v11 anti-over-certification: syntax alone NEVER certifies data or geometry!
+        data_verified=False,
+        geometry_verified=False,
         compiled=compiled_ok,
         render_inspected=False,
         reader_interpretation_verified=False,

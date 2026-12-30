@@ -299,7 +299,8 @@ def test_optional_tikz_compiler_absence_is_explicit() -> None:
         report = verify_visual_spec(visual(tikz_source=TIKZ), compile_tikz=True)
     assert report.tikz_syntax_ok and report.compile_status == "unavailable"
     assert "pdflatex" in report.compile_log
-    assert verify_visual_spec(visual(svg_source="<svg/>")).passed
+    assert not verify_visual_spec(visual(svg_source="<svg/>")).passed
+    assert verify_visual_spec(visual(svg_source='<svg><path d="M0 0 L10 10"/></svg>')).passed
 
 
 @pytest.mark.parametrize("mode", ["compiled", "error", "missing_pdf", "timeout"])

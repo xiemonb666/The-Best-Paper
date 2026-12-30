@@ -157,9 +157,13 @@ PDF_REF_HEAD_RE = re.compile(
     re.I | re.M,
 )
 PDF_APPENDIX_HEAD_RE = re.compile(
-    r"^\s*(?:[A-Z]\.?\s+)?(?:Appendix|Appendices|APPENDIX|APPENDICES|Supplementary\s+(?:Material|Information|Methods|Note))(?:\s+[A-Z0-9]+)?(?:\s*[:.\-—]\s*[A-Z][^\n]{2,55})?\s*$",
-    re.M,
+    r"^\s*(?:[A-Z]\.?\s+)?(?:Appendix|Appendices|APPENDIX|APPENDICES|"
+    r"Supplementary\s+(?:Material|Materials|Information|Methods|Note|Notes|Text)|"
+    r"Extra\s+information)(?:\s+[A-Z0-9]+)?(?:\s*[:.\-—]\s*.{1,70})?\s*$",
+    re.I | re.M,
 )
+_PDF_LETTER_APP_RE = re.compile(r"^\s*([A-Z](?:\.\d+)*)(?:\.\s+|\s+)([A-Z][A-Za-z0-9 ,:\-()/]{2,72})\s*$")
+_PDF_BIB_LINE_RE = re.compile(r"^(?:\[\d+\]|\d+\.\s+[A-Z]|[A-Z][a-z]+,\s+[A-Z]\.|[A-Z]\.\s+[A-Z][a-z]+(?:,|\s+and\s+))")
 PDF_TOC_LINE_RE = re.compile(r"\.{4,}\s*\d+\s*$")
 _PDF_TOC_HEAD_RE = re.compile(r"^\s*(?:Table\s+of\s+)?Contents\s*$", re.I | re.M)
 PDF_EQ_NUM_LINE_RE = re.compile(r"^\s*\((\d{1,3}(?:\.\d+)?[a-z]?)\)\.?\s*$")
@@ -440,6 +444,18 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 page_blocks[pno] = blks
             return page_dicts[pno], page_texts[pno], page_blocks[pno]
 
+        toc = doc.get_toc() or []
+        toc_app_pages = {
+            int(entry[2])
+            for entry in toc
+            if len(entry) >= 3
+            and int(entry[2]) >= 4
+            and (
+                PDF_APPENDIX_HEAD_RE.match(str(entry[1]).strip())
+                or re.match(r"^[A-Z](?:\.\d+)?\s+[A-Za-z]", str(entry[1]).strip())
+            )
+        }
+
         for pno in range(total_pages):
             _, txt, _ = _get_page(pno)
             if pno <= 2 and _is_toc_page(txt):
@@ -450,13 +466,40 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 if not found_refs and PDF_REF_HEAD_RE.search(txt):
                     main_end_page = pno + 1
                     found_refs = True
+                    # Do NOT `continue` blindly: check remainder of same page for shared Refs+Appendix boundary!
+                    rm_same = PDF_REF_HEAD_RE.search(txt)
+                    post_ref_txt = txt[rm_same.end():] if rm_same else ""
+                    if any(
+                        PDF_APPENDIX_HEAD_RE.match(ln.strip())
+                        and not ln.strip().endswith((").", "),", ",", ";"))
+                        and len(ln.strip()) <= 75
+                        for ln in post_ref_txt.splitlines()
+                    ):
+                        has_appendix = True
+                        appendix_start_page = pno + 1
                     continue
-                if pno >= 3 and any(
-                    PDF_APPENDIX_HEAD_RE.match(ln.strip())
-                    and not ln.strip().endswith((").", "),", ",", ";"))
-                    and len(ln.strip()) <= 64
-                    for ln in txt.splitlines()
-                ):
+                page_lines_clean = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+                has_explicit_app = any(
+                    PDF_APPENDIX_HEAD_RE.match(s)
+                    and not s.endswith((").", "),", ",", ";"))
+                    and len(s) <= 75
+                    for s in page_lines_clean
+                )
+                has_letter_app = False
+                if found_refs and pno >= 4:
+                    for idx_l, s in enumerate(page_lines_clean[:12]):
+                        if _PDF_BIB_LINE_RE.match(s):
+                            continue
+                        if _PDF_LETTER_APP_RE.match(s) and not s.endswith((".", ",", ";")):
+                            has_letter_app = True
+                            break
+                        if re.fullmatch(r"[A-Z]", s) and idx_l + 1 < len(page_lines_clean):
+                            nxt = page_lines_clean[idx_l + 1]
+                            if 3 <= len(nxt) <= 65 and nxt[0].isupper() and not _PDF_BIB_LINE_RE.match(nxt):
+                                has_letter_app = True
+                                break
+                has_toc_app = found_refs and ((pno + 1) in toc_app_pages) and bool(page_lines_clean) and not _PDF_BIB_LINE_RE.match(page_lines_clean[0])
+                if pno >= 3 and (has_explicit_app or has_letter_app or has_toc_app):
                     if not found_refs:
                         main_end_page = pno
                     has_appendix = True

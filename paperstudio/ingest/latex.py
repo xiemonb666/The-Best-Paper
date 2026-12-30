@@ -82,6 +82,7 @@ class _LatexProject(Manuscript):
         self.graphics_dirs: list[str] = []
         self.expansions = 0
         self.finished = False
+        self.in_appendix = False
         self.conditionals = _CONDITIONALS.copy()
         self.inline = _INLINE.copy()
         self.environments = _ENV.copy()
@@ -347,6 +348,12 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
             _metadata(doc, path, text[start:end], metadata)
         if level is not None:
             metadata["level"] = level
+        if kind in {"title", "running_title"}:
+            metadata.setdefault("zone", "frontmatter")
+        elif doc.in_appendix:
+            metadata.setdefault("zone", "appendix")
+        else:
+            metadata.setdefault("zone", "main")
         node = doc.emit(file, occurrence, kind, start, end, read_only=read_only,
                         title=title, level=level, metadata=metadata,
                         label=next(iter(metadata.get("labels", [])), None))
@@ -437,6 +444,12 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                     title, level, kind, readonly = name, _SECTIONS[cmd], "section", False
                     if label := re.compile(r"\s*\\label\s*\{[^{}]*\}").match(text, pos):
                         pos = label.end()
+                elif cmd == "begin" and name == "appendices":
+                    # Treat \begin{appendices} as a transparent zone transition rather than an opaque block.
+                    doc.in_appendix = True
+                    info["environment"] = name
+                    info["zone_transition"] = "appendix"
+                    info["zone"] = "appendix"
                 elif cmd == "begin" and containers and name in {"center", "flushleft", "flushright"}:
                     # A layout wrapper inside a split float must not hide its caption.
                     info["environment"] = name
@@ -491,8 +504,37 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
             pos = arg[1]
             kind, readonly = "abstract", False
             info["command"] = cmd
-        elif cmd in {"maketitle", "tableofcontents", "appendix", "printbibliography",
-                     "title", "author", "date", "thanks", "graphicspath", "hypersetup"}:
+        elif cmd in {"title", "icmltitle"}:
+            opt = _group(text, pos, "[")
+            arg_pos = opt[1] if opt else pos
+            arg = _group(text, arg_pos)
+            if arg:
+                pos = arg[1]
+                kind, readonly = "title", False
+                title = arg[0].strip()
+                info["command"] = cmd
+                info["title_arg"] = arg[0]
+                if opt:
+                    info["short_title_arg"] = opt[0]
+            else:
+                info["command"] = cmd
+        elif cmd in {"icmltitlerunning", "titlerunning", "runningtitle", "shorttitle"}:
+            arg = _argument(text, pos)
+            if arg:
+                pos = arg[1]
+                kind, readonly = "running_title", False
+                title = arg[0].strip()
+                info["command"] = cmd
+                info["running_title_arg"] = arg[0]
+            else:
+                info["command"] = cmd
+        elif cmd == "appendix":
+            doc.in_appendix = True
+            info["command"] = cmd
+            info["zone_transition"] = "appendix"
+            info["zone"] = "appendix"
+        elif cmd in {"maketitle", "tableofcontents", "printbibliography",
+                     "author", "date", "thanks", "graphicspath", "hypersetup"}:
             if arg := _argument(text, pos):
                 pos = arg[1]
                 if cmd == "graphicspath":

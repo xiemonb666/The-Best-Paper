@@ -45,11 +45,13 @@ ISSUE_DIMENSIONS = (
     "coherence_flow", "anti_defense", "citation_bib", "scientific_rigor",
     "keep_strength", "macro_architecture", "formula_clarity", "figure_visual",
     "memory_anchor", "over_defense", "repetition_bloat", "prose_clarity", "citation_rigor",
+    "title_header", "appendix_architecture", "page_budget", "anonymity_compliance",
 )
 ProposalKind = Literal[
     "replace", "insert", "delete", "move", "split", "merge", "keep", "scientific_gap", "figure_upgrade",
 ]
 NodeType = Literal[
+    "title", "running_title",
     "section", "paragraph", "heading", "abstract", "theorem", "lemma", "proposition",
     "corollary", "definition", "assumption", "proof", "equation", "figure", "table",
     "algorithm", "list", "code", "comment", "other",
