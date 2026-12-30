@@ -39,6 +39,8 @@ class VenuePolicy(Schema):
     layout: LayoutStyle = "two_column"
     template_id: str = ""
     template_sha256: str = ""
+    requires_line_numbers: bool = False
+    style_package_patterns: list[str] = Field(default_factory=list)
 
     # Space limits (None means not constrained by that unit)
     main_page_limit: int | None = None

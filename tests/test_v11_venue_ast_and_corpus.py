@@ -295,3 +295,62 @@ def test_clean_v11_corpus_and_venue_appendix_budget_guidance() -> None:
     g_icml = resolve_appendix_budget_ceiling("ICML", track="theory")
     assert g_icml.recommended_soft_target_pages is not None
     assert g_icml.recommended_upper_warning_p90 is not None
+
+
+def test_official_venue_template_kits_resolve_and_stage_for_all_bundled_conferences(tmp_path: Path) -> None:
+    from paperstudio.venue import resolve_venue_template_kit, stage_venue_template_files
+
+    expected = {
+        "icml_2027_initial": "icml2027.sty",
+        "iclr_2027_initial": "iclr2027_conference.sty",
+        "neurips_2026_initial": "neurips_2025.sty",
+        "cvpr_2027_initial": "cvpr.sty",
+        "acl_2026_long_initial": "acl.sty",
+    }
+    for policy_id, sty_name in expected.items():
+        kit = resolve_venue_template_kit(policy_id)
+        assert kit is not None, f"Missing template kit for {policy_id}"
+        assert kit.requires_line_numbers is True
+        assert sty_name in kit.style_files
+        staged = stage_venue_template_files(policy_id, tmp_path / policy_id)
+        assert any(p.name == sty_name and p.stat().st_size > 1000 for p in staged)
+
+
+def test_g10_blocks_non_official_template_and_missing_submission_line_numbers(tmp_path: Path) -> None:
+    icml27 = resolve_venue_policy("icml_2027_initial")
+    assert icml27 is not None
+
+    # 1. Generic article.cls without icml2027.sty AND full PDF without margin line numbers -> both BLOCK!
+    unnumbered_items = [
+        {"text": f"Line {i}: Standard body prose sentence with enough length to count cleanly.", "x": 100, "y": 80 + i * 20}
+        for i in range(25)
+    ]
+    unnumbered_pdf = _make_synthetic_pdf(tmp_path / "unnumbered_icml.pdf", [{"items": unnumbered_items}])
+    rep_bad = audit_pdf_typography(
+        pdf_path=unnumbered_pdf,
+        source_texts={"main.tex": r"\documentclass[twocolumn]{article}\begin{document}Hello.\end{document}"},
+        policy=icml27,
+    )
+    assert rep_bad.status == "FAIL"
+    bad_codes = {i.code for i in rep_bad.issues}
+    assert "NON_OFFICIAL_VENUE_TEMPLATE" in bad_codes
+    assert "MISSING_SUBMISSION_LINE_NUMBERS" in bad_codes
+    assert rep_bad.official_template_detected is False
+    assert rep_bad.submission_line_numbers_detected is False
+
+    # 2. Official \usepackage{icml2027} + sequential left-margin line numbers 000..024 -> PASS!
+    numbered_items = []
+    for i in range(25):
+        numbered_items.append({"text": f"{i:03d}", "x": 42, "y": 80 + i * 20, "size": 7.5})
+        numbered_items.append(
+            {"text": f"Line {i}: Standard body prose sentence with enough length to count cleanly.", "x": 100, "y": 80 + i * 20}
+        )
+    numbered_pdf = _make_synthetic_pdf(tmp_path / "numbered_icml.pdf", [{"items": numbered_items}])
+    rep_good = audit_pdf_typography(
+        pdf_path=numbered_pdf,
+        source_texts={"main.tex": r"\documentclass{article}\usepackage{icml2027}\begin{document}Hello.\end{document}"},
+        policy=icml27,
+    )
+    assert rep_good.status == "PASS", rep_good.issues
+    assert rep_good.official_template_detected is True
+    assert rep_good.submission_line_numbers_detected is True

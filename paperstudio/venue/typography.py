@@ -41,10 +41,49 @@ class TypographyAuditReport(Schema):
     undefined_references: list[str] = Field(default_factory=list)
     undefined_citations: list[str] = Field(default_factory=list)
     margin_bleed_pages: list[int] = Field(default_factory=list)
+    submission_line_numbers_detected: bool | None = None
+    official_template_detected: bool | None = None
 
     @property
     def blocking_count(self) -> int:
         return sum(1 for i in self.issues if i.severity == "BLOCK")
+
+
+def _detect_submission_line_numbers(doc) -> tuple[bool, int]:
+    """Detect sequential conference submission line numbers (e.g. ICML 000..431, NeurIPS/ICLR/CVPR/ACL).
+
+    Inspects margin/gutter short integer tokens on the first 2 pages to verify
+    that an initial-submission PDF actually carries submission line numbers.
+    """
+    margin_ints: set[int] = set()
+    body_lines = 0
+    for pno in range(min(2, len(doc))):
+        page = doc[pno]
+        pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
+        for blk in page.get_text("dict").get("blocks", []):
+            if blk.get("type") != 0:
+                continue
+            for ln in blk.get("lines", []):
+                txt = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                bb = ln.get("bbox", [0, 0, 0, 0])
+                if not txt or bb[1] < ph * 0.05 or bb[3] > ph * 0.94:
+                    continue
+                if len(txt) >= 25:
+                    body_lines += 1
+                # Line numbers appear in left margin, center gutter (2-col), or right margin
+                in_margin = (
+                    bb[0] < pw * 0.14
+                    or bb[2] > pw * 0.86
+                    or (pw * 0.44 <= bb[0] and bb[2] <= pw * 0.56)
+                )
+                if in_margin and re.fullmatch(r"\d{1,4}", txt):
+                    margin_ints.add(int(txt))
+    # Require >= 15 distinct margin/gutter line numbers forming sequential runs
+    if len(margin_ints) < 15:
+        return (False, body_lines)
+    ordered = sorted(margin_ints)
+    step_one = sum(1 for a, b in zip(ordered, ordered[1:]) if b - a == 1)
+    return (step_one >= 12, body_lines)
 
 
 def _to_pt(val: float, unit: str) -> float:
@@ -192,9 +231,31 @@ def audit_pdf_typography(
                 )
             )
 
-    # 3. Real compiled PDF geometry, font-size, and margin-bleed audit
+    # 2b. Official venue style package check (when source_texts and policy style patterns are provided)
+    official_template_detected: bool | None = None
+    if policy is not None and policy.style_package_patterns and source_texts:
+        combined_clean = "\n".join(re.sub(r"(?<!\\)%[^\n]*", "", raw) for raw in source_texts.values())
+        if r"\documentclass" in combined_clean:
+            official_template_detected = any(
+                re.search(pat, combined_clean, re.I) for pat in policy.style_package_patterns
+            )
+            if not official_template_detected:
+                issues.append(
+                    TypographyIssue(
+                        code="NON_OFFICIAL_VENUE_TEMPLATE",
+                        severity="BLOCK",
+                        location="source_texts",
+                        message=(
+                            f"Policy '{policy.policy_id}' requires official style '{policy.template_id}', "
+                            "but LaTeX source does not load it (generic article.cls lookalikes violate conference format rules)."
+                        ),
+                    )
+                )
+
+    # 3. Real compiled PDF geometry, font-size, line-number, and margin-bleed audit
     median_body_pt: float | None = None
     margin_bleed_pages: list[int] = []
+    submission_line_numbers_detected: bool | None = None
     if pdf_path is not None and Path(pdf_path).is_file():
         try:
             import pymupdf as fitz  # type: ignore
@@ -203,10 +264,38 @@ def audit_pdf_typography(
 
         doc = fitz.open(str(pdf_path))
         try:
+            if policy is not None and policy.requires_line_numbers:
+                has_ln, body_lines = _detect_submission_line_numbers(doc)
+                submission_line_numbers_detected = has_ln
+                # Enforce hard block on full manuscripts (>= 15 body lines on pp. 1-2)
+                if not has_ln and body_lines >= 15:
+                    issues.append(
+                        TypographyIssue(
+                            code="MISSING_SUBMISSION_LINE_NUMBERS",
+                            severity="BLOCK",
+                            location=str(pdf_path),
+                            message=(
+                                f"Policy '{policy.policy_id}' requires official submission line numbers, "
+                                "but none were detected in the compiled PDF margins/gutter."
+                            ),
+                        )
+                    )
             body_sizes: list[float] = []
             for pno in range(len(doc)):
                 page = doc[pno]
                 pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
+                # Check vector drawings bleeding within 10pt of physical page edge
+                for dr in page.get_drawings():
+                    r = dr.get("rect")
+                    if r is None or r.width < 1.0 or r.height < 1.0:
+                        continue
+                    # Ignore full-page background fills
+                    if r.width > pw * 0.95 and r.height > ph * 0.95:
+                        continue
+                    if r.x0 < 10.0 or r.x1 > pw - 10.0 or r.y0 < 10.0 or r.y1 > ph - 10.0:
+                        if (pno + 1) not in margin_bleed_pages:
+                            margin_bleed_pages.append(pno + 1)
+                        break
                 d = page.get_text("dict")
                 for blk in d.get("blocks", []):
                     if blk.get("type") != 0:
@@ -263,4 +352,6 @@ def audit_pdf_typography(
         undefined_references=undef_refs,
         undefined_citations=undef_cites,
         margin_bleed_pages=margin_bleed_pages,
+        submission_line_numbers_detected=submission_line_numbers_detected,
+        official_template_detected=official_template_detected,
     )

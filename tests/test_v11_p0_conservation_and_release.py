@@ -848,3 +848,132 @@ def test_required_sections_gate_blocks_unresolved_placeholder_even_above_min_wor
     ev = required_sections_evidence(doc_path.read_bytes(), icml27)
     assert ev.status == "FAIL"
     assert any("unresolved placeholder" in r for r in ev.failure_reasons)
+
+
+def test_required_sections_gate_blocks_hyphen_wrapped_placeholder_across_narrow_columns(tmp_path):
+    """G8 must still catch [AUTHOR-RESEARCH-\\nDISCLOSURE-REQUIRED] wrapped in narrow 2-col ICML lines."""
+    icml27 = resolve_venue_policy("icml_2027_initial")
+    doc_path = _pdf(
+        tmp_path / "wrapped_placeholder.pdf",
+        [
+            (
+                "Impact Statement",
+                "This theoretical study bounds sample allocation costs and includes",
+                "concrete guidance for preserving scenario identifiers during audits.",
+                "AI Disclosure Statement",
+                "This revision was edited with automated tooling for evaluation only.",
+                "Authors must supply their own provenance history before submission.",
+                "[AUTHOR-RESEARCH-",
+                "DISCLOSURE-REQUIRED]",
+                "References",
+                "[1] Example reference.",
+            )
+        ],
+    )
+    ev = required_sections_evidence(doc_path.read_bytes(), icml27)
+    assert ev.status == "FAIL"
+    assert any("unresolved placeholder" in r for r in ev.failure_reasons)
+
+
+def test_verify_visual_v11_supports_lossless_matplotlib_pdf_preservation(tmp_path):
+    """Lossless preserved original vector PDF figures pass syntax/provenance/render with SHA binding."""
+    from paperstudio.v9.visual_spec import BoundaryAssertion
+    from paperstudio.visuals.engine import VisualDataLineage, VisualSpecV11, verify_visual_v11
+
+    fig_pdf = _pdf(tmp_path / "fig1.pdf", [("Vector figure label",)])
+    crop_png = tmp_path / "fig1_crop.png"
+    with pdf.open(fig_pdf) as d:
+        crop_png.write_bytes(d[0].get_pixmap(dpi=100).tobytes("png"))
+    fig_sha = _sha(fig_pdf.read_bytes())
+    crop_sha = _sha(crop_png.read_bytes())
+
+    spec = VisualSpecV11(
+        figure_id="fig:test_vector",
+        claim_ids=["C1"],
+        question_answered="Why does two-batch feedback beat one-batch coupling?",
+        grammar_archetype="paradox_dual_curve_resnet",
+        backend="matplotlib_pdf",
+        caption="Lossless preserved original Matplotlib vector figure.",
+        lineage=VisualDataLineage(
+            evidence_type="ANALYTICAL",
+            source_description="Losslessly extracted original vector figure for minimax excess squared risk B^{-3/2}.",
+            source_file_sha256=fig_sha,
+            asset_sha256=fig_sha,
+            rendered_crop_sha256=crop_sha,
+        ),
+        boundary_assertions=[
+            BoundaryAssertion(
+                case_id="b1",
+                description="Two-batch minimax rate B^{-3/2} at B=4 equals 0.125.",
+                params={"B": 4},
+                expression="abs(1.0 / (B ** 1.5) - 0.125) < 1e-12",
+            )
+        ],
+    )
+    rep = verify_visual_v11(
+        spec,
+        out_pdf_path=fig_pdf,
+        rendered_crop_path=crop_png,
+        vision_render_inspected=True,
+        require_compiled_render=True,
+        valid_claim_ids={"C1"},
+    )
+    assert rep.status == "PASS", rep.blocking_reasons
+    assert rep.axes.syntax_verified and rep.axes.provenance_verified and rep.axes.compiled_render_verified
+
+    # Removing hash binding MUST fail closed
+    unbound = spec.model_copy(
+        update={
+            "lineage": spec.lineage.model_copy(update={"source_file_sha256": "", "asset_sha256": ""})
+        }
+    )
+    rep_bad = verify_visual_v11(
+        unbound,
+        out_pdf_path=fig_pdf,
+        rendered_crop_path=crop_png,
+        vision_render_inspected=True,
+        valid_claim_ids={"C1"},
+    )
+    assert rep_bad.status == "FAIL"
+
+
+def test_service_pdf_compare_populates_bilateral_left_and_right_overlays(tmp_path):
+    """In pdf_compare mode, PaperStudioService._locate_proposals must map BOTH left and right PDF rects."""
+    from paperstudio.models import PatchOp, Proposal
+    from paperstudio.service import PaperStudioService
+
+    left_pdf = _pdf(
+        tmp_path / "orig.pdf",
+        [("We derive the minimax excess squared cost under each fixed target law.",)],
+    )
+    right_pdf = _pdf(
+        tmp_path / "rev.pdf",
+        [("We study matching assigned inputs to labels from an unknown target law.",)],
+    )
+    svc = PaperStudioService()
+    proj = svc.open_project(left_pdf, project_dir=tmp_path / "cmp.paperproject", compare_path=right_pdf)
+    st0 = svc.get_state(proj.id)
+    node = st0.nodes[0]
+    prop = Proposal(
+        id="p-bilateral",
+        category="curiosity_tension",
+        issue_dimension="curiosity_tension",
+        severity="high",
+        title="Sharpen opening tension",
+        why_hard_to_read="Fixed target law phrasing obscures minimax ambiguity.",
+        how_revised="Clarify unknown target law immediately.",
+        suggested_ops=[
+            PatchOp(
+                op="replace",
+                anchor=node.anchor,
+                new_text="We study matching assigned inputs to labels from an unknown target law.",
+            )
+        ],
+        source_anchors=[node.anchor],
+    )
+    st1 = svc.add_proposals(proj.id, [prop])
+    saved = st1.proposals[0]
+    assert saved.source_anchors[0].pdf_page == 1
+    assert len(saved.source_anchors[0].pdf_rects) >= 1
+    assert saved.after_pdf_page == 1
+    assert len(saved.after_pdf_rects) >= 1

@@ -347,7 +347,10 @@ def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> G
         counts[spec.name] = len(words)
         if len(words) < max(1, spec.min_words):
             failures.append(f"{spec.name}: insufficient body text ({len(words)} words)")
-        placeholder_hit = _UNRESOLVED_PLACEHOLDER_RE.search(body_text)
+        dehyphenated = re.sub(r"-\s+", "-", body_text)
+        placeholder_hit = _UNRESOLVED_PLACEHOLDER_RE.search(body_text) or _UNRESOLVED_PLACEHOLDER_RE.search(
+            dehyphenated
+        )
         if placeholder_hit:
             failures.append(
                 f"{spec.name}: unresolved placeholder marker ({placeholder_hit.group(0)})"

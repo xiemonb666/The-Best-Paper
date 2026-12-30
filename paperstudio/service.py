@@ -1066,6 +1066,54 @@ class PaperStudioService:
             if proposal.source_anchors:
                 proposal.match_confidence = confidence_tier(proposal.source_anchors[0].pdf_match_confidence)
 
+        # In pdf_compare mode, the caller already provided an external revised PDF
+        # (either state.revised_pdf_sha256 or the comparison/*.pdf file in state.files):
+        # automatically locate each proposal's revised text on the right-hand PDF so
+        # bilateral boxes, underlines, and semantic diffs render cleanly.
+        right_digest = state.revised_pdf_sha256 or pdfs.get(True)
+        if state.project.format == "pdf_compare" and right_digest:
+            after_queries: list[tuple[int, Proposal, tuple[str, str]]] = []
+            for proposal in proposals:
+                proposal.after_pdf_page, proposal.after_pdf_rects = None, []
+                proposal.after_pdf_page_rects, proposal.after_pdf_match_confidence = {}, "unmatched"
+                order = len(nodes)
+                if proposal.source_anchors and proposal.source_anchors[0].node_id in nodes:
+                    order = nodes[proposal.source_anchors[0].node_id].order_index
+                targets = [op.new_text.strip() for op in effective_ops(proposal) if op.new_text and op.new_text.strip()]
+                if not targets:
+                    # Keep / praise / diagnostic proposals highlight the preserved passage on the right PDF too.
+                    for anc in proposal.source_anchors:
+                        src = files.get(anc.source_file_id)
+                        if src is not None and src.id in maps:
+                            snippet = maps[src.id].text[anc.char_start:anc.char_end].strip()
+                            if snippet:
+                                targets.append(snippet)
+                for text in targets:
+                    after_queries.append((order, proposal, (text, text)))
+            if after_queries:
+                after_queries.sort(key=lambda item: item[0])
+                after_matches = locate_many_on_pdf(
+                    store.read_object(right_digest),
+                    [q for _, _, q in after_queries],
+                )
+                after_confs: dict[str, list[str]] = defaultdict(list)
+                for (_, prop, _), match in zip(after_queries, after_matches, strict=True):
+                    after_confs[prop.id].append(match[2])
+                    for page, rects in match.page_rects.items():
+                        group = prop.after_pdf_page_rects.setdefault(page, [])
+                        group.extend(r for r in rects if r not in group)
+                for prop in proposals:
+                    if prop.after_pdf_page_rects:
+                        prop.after_pdf_page = min(prop.after_pdf_page_rects)
+                        prop.after_pdf_rects = prop.after_pdf_page_rects[prop.after_pdf_page]
+                        vals = set(after_confs[prop.id])
+                        prop.after_pdf_match_confidence = vals.pop() if len(vals) == 1 else "approximate"
+            state.rendered_proposal_ids = sorted(
+                {p.id for p in state.proposals if p.after_pdf_page and p.kind not in {"keep", "scientific_gap"}}
+            )
+            state.rendered_compile_mode = "preview"
+            state.revised_pdf_stale = False
+
     def attach_pdf(
         self, project_id: str, pdf_path: str | Path, *, expected_version: int | None = None,
     ) -> ProjectState:

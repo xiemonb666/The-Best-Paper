@@ -27,6 +27,11 @@ from .registry import (
     resolve_appendix_budget_ceiling,
     resolve_venue_policy,
 )
+from .template_kit import (
+    VenueTemplateKit,
+    resolve_venue_template_kit,
+    stage_venue_template_files,
+)
 from .typography import TypographyAuditReport, TypographyIssue, audit_pdf_typography
 
 __all__ = [
@@ -48,6 +53,7 @@ __all__ = [
     "TypographyIssue",
     "VenueComplianceReport",
     "VenuePolicy",
+    "VenueTemplateKit",
     "audit_double_blind_anonymity",
     "audit_pdf_typography",
     "audit_venue_compliance",
@@ -55,5 +61,7 @@ __all__ = [
     "measure_compiled_page_budget",
     "resolve_appendix_budget_ceiling",
     "resolve_venue_policy",
+    "resolve_venue_template_kit",
+    "stage_venue_template_files",
     "verify_space_transaction",
 ]

@@ -404,9 +404,16 @@ def verify_visual_v11(
             valid_claim_ids=valid_claim_ids,
             require_assertions=(lin.evidence_type == "ANALYTICAL"),
         )
-        syntax_ok = (v9_rep.tikz_syntax_ok and v9_rep.svg_syntax_ok) and bool(spec.tikz_source.strip() or spec.svg_source.strip())
-        if not syntax_ok:
-            blocking.extend(v9_rep.warnings or ["Visual source syntax check failed."])
+        if spec.backend in {"matplotlib_pdf", "raster_original"}:
+            syntax_ok = bool(lin.source_file_sha256 or lin.asset_sha256)
+            if not syntax_ok:
+                blocking.append(
+                    f"Backend '{spec.backend}' requires source_file_sha256 or asset_sha256 binding."
+                )
+        else:
+            syntax_ok = (v9_rep.tikz_syntax_ok and v9_rep.svg_syntax_ok) and bool(spec.tikz_source.strip() or spec.svg_source.strip())
+            if not syntax_ok:
+                blocking.extend(v9_rep.warnings or ["Visual source syntax check failed."])
         if v9_rep.failed_assertions:
             blocking.extend(f"Assertion {a.case_id} failed: {a.error or a.expression}" for a in v9_rep.failed_assertions)
         scientific_ok = (
