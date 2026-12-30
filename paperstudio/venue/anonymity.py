@@ -13,6 +13,10 @@ from paperstudio.models import Schema
 from .policy import VenuePolicy
 
 _ANON_PLACEHOLDER_RE = re.compile(r"\b(?:anonymous|blind|hidden\s+for\s+review|redacted)\b", re.I)
+_ANON_EMAIL_RE = re.compile(
+    r"(?:^anon(?:ymous)?[._+-]|@(?:domain|example|anonymous|anon)\.(?:com|org|edu|net)$)",
+    re.I,
+)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _ORCID_RE = re.compile(r"\b\d{4}-\d{4}-\d{4}-\d{3}[0-9X]\b")
 _GRANT_RE = re.compile(
@@ -112,7 +116,8 @@ def audit_double_blind_anonymity(
                 )
 
         for m in _EMAIL_RE.finditer(text):
-            if not _ANON_PLACEHOLDER_RE.search(m.group(0)) and "example.com" not in m.group(0).lower():
+            email_val = m.group(0)
+            if not _ANON_PLACEHOLDER_RE.search(email_val) and not _ANON_EMAIL_RE.search(email_val):
                 leaks.append(
                     AnonymityLeak(
                         code="EMAIL_LEAK",
@@ -259,7 +264,8 @@ def audit_double_blind_anonymity(
                             )
                     ptxt = page.get_text("text") or ""
                     for m in _EMAIL_RE.finditer(ptxt):
-                        if not _ANON_PLACEHOLDER_RE.search(m.group(0)) and "example.com" not in m.group(0).lower():
+                        email_val = m.group(0)
+                        if not _ANON_PLACEHOLDER_RE.search(email_val) and not _ANON_EMAIL_RE.search(email_val):
                             leaks.append(
                                 AnonymityLeak(
                                     code="PDF_TEXT_EMAIL_LEAK",

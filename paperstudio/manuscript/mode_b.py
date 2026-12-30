@@ -30,6 +30,7 @@ class StitchReport:
     mixed_boundary: bool
     mixed_boundary_policy: str
     issues: tuple[str, ...]
+    preserved_link_count: int = 0
 
     @property
     def passed(self) -> bool:
@@ -173,6 +174,136 @@ def _mismatches(source, main, output, start: int) -> list[str]:
     return issues
 
 
+def _convert_link_to(fitz_mod, doc, page_idx: int, raw_to, *, flip_y: bool):
+    """Normalize a link target Point into PyMuPDF top-down page coordinates.
+
+    PyMuPDF's ``get_links()`` returns top-down coordinates for ``LINK_GOTO``
+    annotations, whereas ``LINK_NAMED`` / ``resolve_names()`` return raw PDF
+    bottom-up coordinates from the ``/Dests`` array.
+    """
+    if raw_to is None:
+        return None
+    try:
+        x = float(raw_to[0])
+        y = float(raw_to[1])
+    except (TypeError, IndexError, ValueError):
+        return None
+    rect = doc[page_idx].rect
+    if flip_y:
+        y = rect.height - y
+    x = max(0.0, min(rect.width, x))
+    y = max(0.0, min(rect.height, y))
+    return fitz_mod.Point(x, y)
+
+
+def _preserve_links(fitz_mod, stitched, main, source, start: int) -> int:
+    """Restore internal & external links across the Mode B-Preserve boundary.
+
+    Handles all four navigation directions without modifying any page content
+    stream or visible pixels (PyMuPDF writes zero-width border annotations):
+      1. Prefix -> Prefix (from ``main``)
+      2. Prefix -> Preserved Appendix (unresolved named links in ``main`` that
+         match an appendix named destination in ``source``)
+      3. Preserved Appendix -> Preserved Appendix (rebased by page offset)
+      4. Preserved Appendix -> Prefix (remapped to ``main``'s matching named
+         destination when present, or the corresponding prefix page otherwise)
+    """
+    main_names = main.resolve_names() if hasattr(main, "resolve_names") else {}
+    source_names = source.resolve_names() if hasattr(source, "resolve_names") else {}
+    offset = len(main) - (start - 1)
+    inserted = 0
+
+    def _add_goto(dst_pno: int, from_rect, target_pno: int, raw_to, *, flip_y: bool) -> None:
+        nonlocal inserted
+        if not (0 <= target_pno < len(stitched)):
+            return
+        payload = {
+            "kind": fitz_mod.LINK_GOTO,
+            "from": from_rect,
+            "page": target_pno,
+        }
+        pt = _convert_link_to(fitz_mod, stitched, target_pno, raw_to, flip_y=flip_y)
+        if pt is not None:
+            payload["to"] = pt
+        stitched[dst_pno].insert_link(payload)
+        inserted += 1
+
+    # 1 & 2. Reconstructed prefix pages (0 .. len(main) - 1)
+    for pno in range(len(main)):
+        for lnk in main[pno].get_links():
+            kind = lnk.get("kind")
+            from_rect = lnk.get("from")
+            if from_rect is None:
+                continue
+            if kind == fitz_mod.LINK_URI and lnk.get("uri"):
+                stitched[pno].insert_link(
+                    {"kind": fitz_mod.LINK_URI, "from": from_rect, "uri": lnk["uri"]}
+                )
+                inserted += 1
+            elif kind == fitz_mod.LINK_GOTO:
+                tp = lnk.get("page", -1)
+                if isinstance(tp, int) and 0 <= tp < len(main):
+                    _add_goto(pno, from_rect, tp, lnk.get("to"), flip_y=False)
+            elif kind == fitz_mod.LINK_NAMED:
+                name = lnk.get("nameddest") or ""
+                if name and name in main_names:
+                    dest = main_names[name]
+                    tp = dest.get("page", -1)
+                    if isinstance(tp, int) and 0 <= tp < len(main):
+                        _add_goto(pno, from_rect, tp, dest.get("to"), flip_y=True)
+                        continue
+                if name and name in source_names:
+                    dest = source_names[name]
+                    tp = dest.get("page", -1)
+                    if isinstance(tp, int) and tp >= start - 1:
+                        _add_goto(pno, from_rect, tp + offset, dest.get("to"), flip_y=True)
+                        continue
+                tp = lnk.get("page", -1)
+                if isinstance(tp, int) and 0 <= tp < len(main):
+                    _add_goto(pno, from_rect, tp, lnk.get("to"), flip_y=True)
+
+    # 3 & 4. Preserved appendix pages (start - 1 .. len(source) - 1)
+    for src_pno in range(start - 1, len(source)):
+        dst_pno = src_pno + offset
+        for lnk in source[src_pno].get_links():
+            kind = lnk.get("kind")
+            from_rect = lnk.get("from")
+            if from_rect is None:
+                continue
+            if kind == fitz_mod.LINK_URI and lnk.get("uri"):
+                stitched[dst_pno].insert_link(
+                    {"kind": fitz_mod.LINK_URI, "from": from_rect, "uri": lnk["uri"]}
+                )
+                inserted += 1
+            elif kind in (fitz_mod.LINK_GOTO, fitz_mod.LINK_NAMED):
+                is_named = kind == fitz_mod.LINK_NAMED
+                name = lnk.get("nameddest") or ""
+                tp = lnk.get("page", -1)
+                if (not isinstance(tp, int) or tp < 0) and name and name in source_names:
+                    tp = source_names[name].get("page", -1)
+                if not isinstance(tp, int) or tp < 0:
+                    continue
+                if tp >= start - 1:
+                    raw_to = lnk.get("to")
+                    if raw_to is None and name and name in source_names:
+                        raw_to = source_names[name].get("to")
+                    _add_goto(dst_pno, from_rect, tp + offset, raw_to, flip_y=is_named)
+                elif len(main) > 0:
+                    if name and name in main_names:
+                        dest = main_names[name]
+                        m_tp = dest.get("page", -1)
+                        if isinstance(m_tp, int) and 0 <= m_tp < len(main):
+                            _add_goto(dst_pno, from_rect, m_tp, dest.get("to"), flip_y=True)
+                            continue
+                    target_prefix = min(tp, len(main) - 1)
+                    raw_to = lnk.get("to")
+                    if raw_to is None and name and name in source_names:
+                        raw_to = source_names[name].get("to")
+                    _add_goto(dst_pno, from_rect, target_prefix, raw_to, flip_y=is_named)
+
+    return inserted
+
+
 def stitch_preserved_appendix_pdf(
     source_pdf_path: str | Path,
     compiled_main_pdf_path: str | Path,
@@ -220,8 +351,9 @@ def stitch_preserved_appendix_pdf(
             fitz.open(stream=_checked_bytes(main_path, main_inventory), filetype="pdf") as main,
             fitz.open() as stitched,
         ):
-            stitched.insert_pdf(main)
-            stitched.insert_pdf(source, from_page=start - 1)
+            stitched.insert_pdf(main, links=False)
+            stitched.insert_pdf(source, from_page=start - 1, links=False)
+            preserved_links = _preserve_links(fitz, stitched, main, source, start)
             toc = _bookmarks(main, source, start)
             stitched.set_toc(toc)
             stitched.save(str(candidate), garbage=3, deflate=True)
@@ -253,6 +385,7 @@ def stitch_preserved_appendix_pdf(
         mixed,
         mixed_boundary_policy,
         tuple(issues),
+        preserved_links,
     )
 
 

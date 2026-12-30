@@ -755,3 +755,96 @@ def test_budget_digest_cannot_be_transplanted_or_replaced_by_a_flag(ready):
     manifest.gates["G7"] = budget
     manifest.venue_policy = POLICY.model_copy(update={"main_page_limit": 99})
     assert "G7" in _evaluate(manifest, data).stale_gates
+
+
+def test_mode_b_preserve_retains_and_rebases_internal_and_external_links(tmp_path):
+    """Mode B-Preserve must retain internal & external hyperlinks without mutating streams."""
+    source = _pdf(tmp_path / "src_links.pdf", [*MAIN, *APPENDIX])
+    # Add internal (appendix->appendix, appendix->prefix) and external URI links to source
+    with pdf.open(source) as doc:
+        # Page 2 (index 1, first appendix page) -> Page 4 (index 3, last appendix page)
+        doc[1].insert_link(
+            {
+                "kind": pdf.LINK_GOTO,
+                "from": pdf.Rect(40, 80, 120, 96),
+                "page": 3,
+                "to": pdf.Point(45, 92),
+            }
+        )
+        # Page 3 (index 2, appendix) -> Page 1 (index 0, main)
+        doc[2].insert_link(
+            {
+                "kind": pdf.LINK_GOTO,
+                "from": pdf.Rect(40, 80, 120, 96),
+                "page": 0,
+                "to": pdf.Point(45, 92),
+            }
+        )
+        # Page 4 (index 3, appendix) -> External URI
+        doc[3].insert_link(
+            {
+                "kind": pdf.LINK_URI,
+                "from": pdf.Rect(40, 120, 180, 136),
+                "uri": "https://example.org/reference",
+            }
+        )
+        source.write_bytes(doc.tobytes())
+
+    # Compiled main now has 2 pages (offset = +1 for preserved appendix pages!)
+    compiled_main = _pdf(tmp_path / "main_two_pages.pdf", [*MAIN, ("Extra main page.",)])
+    with pdf.open(compiled_main) as mdoc:
+        mdoc[0].insert_link(
+            {
+                "kind": pdf.LINK_GOTO,
+                "from": pdf.Rect(40, 120, 120, 136),
+                "page": 1,
+                "to": pdf.Point(45, 92),
+            }
+        )
+        compiled_main.write_bytes(mdoc.tobytes())
+
+    output = tmp_path / "stitched_with_links.pdf"
+    report = stitch_preserved_appendix_pdf(source, compiled_main, output, appendix_start_page=2)
+    assert report.passed and report.lossless
+    assert report.preserved_link_count == 4
+
+    with pdf.open(output) as out:
+        assert len(out) == 5
+        # Prefix -> Prefix (page 0 -> page 1)
+        p0_links = out[0].get_links()
+        assert len(p0_links) == 1 and p0_links[0]["kind"] == pdf.LINK_GOTO and p0_links[0]["page"] == 1
+        # Rebased Appendix -> Appendix (old 1->3 becomes 2->4)
+        p2_links = out[2].get_links()
+        assert len(p2_links) == 1 and p2_links[0]["kind"] == pdf.LINK_GOTO and p2_links[0]["page"] == 4
+        assert abs(p2_links[0]["to"].y - 92.0) < 1.0
+        # Preserved Appendix -> Prefix (old 2->0 becomes 3->0)
+        p3_links = out[3].get_links()
+        assert len(p3_links) == 1 and p3_links[0]["kind"] == pdf.LINK_GOTO and p3_links[0]["page"] == 0
+        # External URI preserved on last page (index 4)
+        p4_links = out[4].get_links()
+        assert len(p4_links) == 1 and p4_links[0]["kind"] == pdf.LINK_URI
+        assert p4_links[0]["uri"] == "https://example.org/reference"
+
+
+def test_required_sections_gate_blocks_unresolved_placeholder_even_above_min_words(tmp_path):
+    """G8 must block unresolved placeholders like [AUTHOR-RESEARCH-DISCLOSURE-REQUIRED] even if >= 10 words."""
+    icml27 = resolve_venue_policy("icml_2027_initial")
+    doc_path = _pdf(
+        tmp_path / "placeholder_disclosure.pdf",
+        [
+            (
+                "Impact Statement",
+                "This theoretical study bounds sample allocation costs and includes",
+                "concrete guidance for preserving scenario identifiers during audits.",
+                "AI Disclosure Statement",
+                "This revision was edited with automated tooling for evaluation only.",
+                "Authors must supply their own provenance history before submission.",
+                "[AUTHOR-RESEARCH-DISCLOSURE-REQUIRED]",
+                "References",
+                "[1] Example reference.",
+            )
+        ],
+    )
+    ev = required_sections_evidence(doc_path.read_bytes(), icml27)
+    assert ev.status == "FAIL"
+    assert any("unresolved placeholder" in r for r in ev.failure_reasons)

@@ -159,9 +159,16 @@ _APPENDIX_PROSE_FILTER = re.compile(
     r"details?|analy[sz]es?|is|are|was|were|has|have|can|will|may|also|further)\b)",
     re.I,
 )
+_FIRST_LETTER_APPENDIX_HEAD = re.compile(
+    r"^A(?:\.\s+|\s+)[A-Z][A-Za-z0-9 ,:\-–—'/()]{3,110}$"
+)
 _LETTER_APPENDIX_HEAD = re.compile(
     r"^[A-Z](?:[A-Z0-9]{0,3})?(?:\.\s+|\s+)[A-Z][A-Za-z0-9 ,:\-–—'/()]{3,110}$"
 )
+_DANGLING_PROSE_END = re.compile(
+    r"(?:\b(?:and|or|of|for|with|in|to|on|by|from|the|a|an|as|at)|[:,;])$", re.I
+)
+_BIB_HINT = re.compile(r"\b(?:pp\.|vol\.|volume|proceedings|arxiv:|doi:|https?://|in\s+[A-Z]{3,})\b", re.I)
 _HEADING = {
     "references": RegionKind.REFERENCES,
     "bibliography": RegionKind.REFERENCES,
@@ -203,7 +210,9 @@ _ALIASES = {
 }
 
 
-def _is_appendix_heading(text: str, *, after_backmatter: bool = False) -> bool:
+def _is_appendix_heading(
+    text: str, *, after_backmatter: bool = False, already_in_appendix: bool = False
+) -> bool:
     stripped = text.strip()
     if not stripped or len(stripped) > 130:
         return False
@@ -214,15 +223,26 @@ def _is_appendix_heading(text: str, *, after_backmatter: bool = False) -> bool:
         if len(stripped) > 65 and stripped.endswith("."):
             return False
         return True
-    if after_backmatter and _LETTER_APPENDIX_HEAD.match(stripped):
-        if stripped.endswith(".") or re.match(r"^[A-Z]\.\s+[A-Z][a-z]+,", stripped):
-            return False
-        return True
+    if after_backmatter or already_in_appendix:
+        pat = _LETTER_APPENDIX_HEAD if already_in_appendix else _FIRST_LETTER_APPENDIX_HEAD
+        if pat.match(stripped):
+            if (
+                stripped.endswith(".")
+                or _DANGLING_PROSE_END.search(stripped)
+                or _BIB_HINT.search(stripped)
+                or re.match(r"^[A-Z]\.\s+[A-Z][a-z]+,", stripped)
+            ):
+                return False
+            return True
     return False
 
 
-def _line_kind(text: str, *, after_backmatter: bool = False) -> str | None:
-    if _is_appendix_heading(text, after_backmatter=after_backmatter):
+def _line_kind(
+    text: str, *, after_backmatter: bool = False, already_in_appendix: bool = False
+) -> str | None:
+    if _is_appendix_heading(
+        text, after_backmatter=after_backmatter, already_in_appendix=already_in_appendix
+    ):
         return "appendix_section"
     if m := _STATEMENT.match(text):
         name = m[1].lower()
@@ -276,7 +296,11 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins: frozenset[s
             RegionKind.MANDATORY_STATEMENT,
             RegionKind.ACKNOWLEDGEMENTS,
         }
-        kind = _line_kind(text, after_backmatter=after_backmatter)
+        kind = _line_kind(
+            text,
+            after_backmatter=after_backmatter,
+            already_in_appendix=(context == RegionKind.APPENDIX),
+        )
         math_count += kind == "equation"
         heading = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", text.casefold()).rstrip(":")
         if kind == "appendix_section":

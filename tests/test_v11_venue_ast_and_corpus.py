@@ -233,11 +233,11 @@ def test_anonymity_auditor_catches_source_and_pdf_metadata_leaks(tmp_path: Path)
         "PDF_TEXT_GRANT_LEAK",
     } <= codes
 
-    # Clean anonymous submission -> PASS
+    # Clean anonymous submission (including official ICML placeholder anon.email@domain.com) -> PASS
     clean_pdf = _make_synthetic_pdf(
         tmp_path / "clean.pdf",
-        [{"items": [{"text": "Anonymous Authors. Code at https://anonymous.4open.science/r/demo-1234."}]}],
-        metadata={"author": ""},
+        [{"items": [{"text": "Anonymous Authors. Correspondence: <anon.email@domain.com>. Code at https://anonymous.4open.science/r/demo-1234."}]}],
+        metadata={"author": "Anonymous Authors"},
     )
     rep_clean = audit_double_blind_anonymity(
         policy=icml26,
@@ -245,6 +245,26 @@ def test_anonymity_auditor_catches_source_and_pdf_metadata_leaks(tmp_path: Path)
         pdf_path=clean_pdf,
     )
     assert rep_clean.status == "PASS"
+
+    # Wrapped author-initial line ("N. Learning with...") inside References must NOT trigger false appendix start
+    from paperstudio.manuscript.inventory import build_pdf_page_inventory
+
+    ref_wrap_pdf = _make_synthetic_pdf(
+        tmp_path / "ref_wrap.pdf",
+        [
+            {"items": [{"text": "1. Introduction", "size": 12, "bold": True}, {"text": "Main prose.", "size": 10}]},
+            {"items": [
+                {"text": "References", "size": 11, "bold": True},
+                {"text": "Fatras, K., Zine, Y., and Courty,", "size": 9},
+                {"text": "N. Learning with minibatch Wasserstein: Asymptotic and", "size": 9},
+                {"text": "gradient properties. In AISTATS, pp. 2131-2141, 2020.", "size": 9},
+            ]},
+            {"items": [{"text": "A. Scalar sampling and proofs", "size": 12, "bold": True}, {"text": "Proof details.", "size": 10}]},
+        ],
+    )
+    inv_wrap = build_pdf_page_inventory(ref_wrap_pdf)
+    assert inv_wrap.appendix_start_page == 3
+    assert inv_wrap.mixed_boundary_pages == ()
 
     # Camera-ready (double_blind_required=False) -> NOT_APPLICABLE
     icml_cr = resolve_venue_policy("icml_2026_camera_ready")

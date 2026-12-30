@@ -302,7 +302,14 @@ def anonymity_evidence(
 _BOUNDARY = re.compile(
     r"(?:\d+\.?\s*)?(References|Bibliography|Conclusions?|Acknowledg(?:e)?ments?|"
     r"Appendix(?:\s+.*)?|Appendices|Supplementary Material|Ethics Statement|"
-    r"Impact Statement|Broader Impact|Limitations|Reproducibility Statement)",
+    r"Impact Statement|AI Disclosure(?:\s+Statement)?|Broader Impact|Limitations|"
+    r"Reproducibility Statement)",
+    re.I,
+)
+
+_UNRESOLVED_PLACEHOLDER_RE = re.compile(
+    r"\[\s*(?:AI-DISCLOSURE-PENDING|AUTHOR-[A-Z0-9_-]*REQUIRED|TODO|TBD|PENDING|"
+    r"PLACEHOLDER|INSERT\b[^\]]*)\s*\]|\b(?:TO\s+BE\s+FILLED|PENDING\s+AUTHOR)\b",
     re.I,
 )
 
@@ -335,10 +342,16 @@ def required_sections_evidence(pdf_bytes: bytes, venue_policy: VenuePolicy) -> G
             failures.append(f"{spec.name}: missing")
             continue
         end = next((n for n in headings if n > start), len(lines))
-        words = re.findall(r"[^\W\d_]+", " ".join(lines[start + 1 : end]))
+        body_text = " ".join(lines[start + 1 : end])
+        words = re.findall(r"[^\W\d_]+", body_text)
         counts[spec.name] = len(words)
         if len(words) < max(1, spec.min_words):
             failures.append(f"{spec.name}: insufficient body text ({len(words)} words)")
+        placeholder_hit = _UNRESOLVED_PLACEHOLDER_RE.search(body_text)
+        if placeholder_hit:
+            failures.append(
+                f"{spec.name}: unresolved placeholder marker ({placeholder_hit.group(0)})"
+            )
         for n, name in headings.items():
             if (name == spec.must_appear_before and n < start) or (
                 name == spec.must_appear_after and n > start
