@@ -21,6 +21,7 @@ from paperstudio.v10 import (
     DecoyCalibrationTrial, DecoyKind, FrozenScientificReference, HiddenTransferTask,
     ReconstructionOrchestrator, RouteCandidateProposal,
 )
+from tests._valid_pdf import make_valid_pdf
 
 
 ROUTE = "controlled_incremental_discovery"
@@ -523,7 +524,7 @@ def test_skill_quickstart_end_to_end(tmp_path, monkeypatch):
 
     def compile_pdf(files, paths, entry, dest):
         assert entry == Path("main.tex") and any(AFTER.encode() in raw for raw in files.values())
-        builds.append(b"%PDF-1.7\nfixture-build-" + str(len(builds)).encode())
+        builds.append(make_valid_pdf(f"fixture-build-{len(builds)}"))
         dest.write_bytes(builds[-1])
         return "compiled", "fixture"
 

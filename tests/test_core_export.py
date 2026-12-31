@@ -12,6 +12,7 @@ from paperstudio.models import (
 )
 from paperstudio.patch import apply_patches, export
 from paperstudio.patch.export import export_files, restore_export
+from tests._valid_pdf import make_valid_pdf
 
 
 def manuscript(tmp_path, *, latex=False, replacement="修订"):
@@ -199,7 +200,7 @@ def test_controlled_compilation(tmp_path, monkeypatch, engine):
             raise subprocess.TimeoutExpired(argv, 60)
         if engine == "failure":
             return subprocess.CompletedProcess(argv, 1)
-        (output / "main.pdf").write_bytes(b"%PDF-1.4")
+        (output / "main.pdf").write_bytes(make_valid_pdf("controlled"))
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr("paperstudio.patch.export.subprocess.run", run)
@@ -214,8 +215,8 @@ def test_controlled_compilation(tmp_path, monkeypatch, engine):
         assert not (out / "compiled").exists()
     else:
         assert Path(exported.compiled_pdf_path) == out / "compiled/main.pdf"
-        assert Path(exported.compiled_pdf_path).read_bytes() == b"%PDF-1.4"
-        assert exported.compiled_pdf_sha256 == sha256(b"%PDF-1.4").hexdigest()
+        assert Path(exported.compiled_pdf_path).read_bytes() == make_valid_pdf("controlled")
+        assert exported.compiled_pdf_sha256 == sha256(make_valid_pdf("controlled")).hexdigest()
         assert restore_export(out, tmp_path / "restore") == originals
 
 
@@ -251,7 +252,7 @@ def test_latexmk_fallback_is_offline_and_isolated(tmp_path, monkeypatch, timeout
             raise subprocess.TimeoutExpired(argv, 60)
         output = cwd / next(s.split("=", 1)[1] for s in argv if s.startswith("-outdir="))
         assert output.parent == cwd
-        (output / "main.pdf").write_bytes(b"%PDF-1.4")
+        (output / "main.pdf").write_bytes(make_valid_pdf("latexmk"))
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setenv("PERL5OPT", "-MUnsafe")
@@ -326,7 +327,13 @@ def test_full_tex_export_avoids_collisions_and_restores_only_inputs(tmp_path, mo
     state, originals, patch = manuscript(tmp_path, latex=True)
     state.project.entrypoint = state.files[0].path = "source/Full.tex"
     state.files[1].path = existing
-    pdf = b"%PDF-1.7\ncompiled"
+    if existing.lower().endswith(".pdf"):
+        valid_existing = make_valid_pdf("existing-input")
+        originals[state.files[1].id] = valid_existing
+        patch.merged[state.files[1].id] = valid_existing
+        state.files[1].size_bytes = len(valid_existing)
+        state.files[1].sha256 = sha256(valid_existing).hexdigest()
+    pdf = make_valid_pdf("compiled")
 
     def compile_tex(tree, entry, *, out_pdf):
         assert entry == Path("source/Full.tex")

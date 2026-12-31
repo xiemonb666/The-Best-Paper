@@ -13,6 +13,7 @@ from paperstudio.guard import guard_change
 from paperstudio.models import PatchOp, Proposal, ReleaseCertificate
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.v8 import issue_release_certificate, verify_attestation
+from tests._valid_pdf import make_valid_pdf
 
 
 # Blind study integrity (G1–G6)
@@ -843,7 +844,7 @@ def test_compiled_release_reuses_only_current_verified_bytes(tmp_path, monkeypat
         calls.append(entry)
         if len(calls) == 1:
             return "failed", "compile failure"
-        dest.write_bytes(b"%PDF-1.7\nreviewed")
+        dest.write_bytes(make_valid_pdf("reviewed"))
         return "compiled", "ok"
 
     monkeypatch.setattr("paperstudio.v8.materialize.compile_latex_to_pdf", compile_pdf)
@@ -855,7 +856,7 @@ def test_compiled_release_reuses_only_current_verified_bytes(tmp_path, monkeypat
     assert pre["compilation_status"] == "COMPLETE" and pre["can_export"]
     out = svc.export_project(pid, tmp_path / "out", compile_tex=True, export_kind="verified")
     assert out.success and out.compiled_pdf_sha256 == cert.evidence_digests["rendered_pdf"]
-    assert len(calls) == 2 and Path(out.compiled_pdf_path).read_bytes() == b"%PDF-1.7\nreviewed"
+    assert len(calls) == 2 and Path(out.compiled_pdf_path).read_bytes() == make_valid_pdf("reviewed")
     assert not svc.export_preflight(pid, export_kind="verified", compile_tex=False)["can_export"]
 
 

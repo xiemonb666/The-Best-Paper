@@ -23,6 +23,7 @@ from paperstudio.v8.compiler import compile_exposition_plan
 from paperstudio.v8.convergence import AXES, BranchCoordinator
 from paperstudio.v8.fingerprint import compute_candidate_fingerprint, issue_release_certificate, verify_attestation
 from paperstudio.v8.materialize import materialize_and_reingest
+from tests._valid_pdf import make_valid_pdf
 
 
 def project(tmp_path, text, name="main.tex"):
@@ -614,7 +615,7 @@ def test_revised_pdf_bytes_are_bound_to_the_materialized_candidate(tmp_path, mon
     svc.add_proposals(pid, [Proposal(id="edit", status="accept", suggested_ops=[
         PatchOp(op="replace", anchor=state.nodes[0].anchor, new_text="Edited."),
     ])])
-    pdf = b"%PDF-1.7\nFirst render"
+    pdf = make_valid_pdf("First render")
 
     def compile_pdf(files, paths, entrypoint, dest, **kwargs):
         assert files[state.files[0].id] == b"Edited."
@@ -627,7 +628,7 @@ def test_revised_pdf_bytes_are_bound_to_the_materialized_candidate(tmp_path, mon
     assert first.compiled_pdf_sha256 == first.fingerprint.rendered_pdf_hash == sha256(pdf).hexdigest()
     assessment = svc.assess_candidate(pid, compile_pdf=True, gate3_report=gate3_scores(first, "edit"))
     first_cert = issue_release_certificate(assessment, first)
-    pdf += b"\nSecond render"
+    pdf = make_valid_pdf("Second render")
     second = materialize_and_reingest(svc, pid, compile_pdf=True)
     assert second.compiled_pdf_sha256 == sha256(pdf).hexdigest()
     assert verify_attestation(first_cert, second.fingerprint) == (False, "candidate_hash_mismatch")
@@ -735,7 +736,7 @@ def test_reopened_service_reuses_the_reviewed_pdf_and_never_mixes_it_into_a_new_
 
     def compile_once(files, paths, entry, dest, **kwargs):
         builds.append(files[first.anchor.source_file_id])
-        dest.write_bytes(b"%PDF-" + builds[-1] + str(len(builds)).encode())
+        dest.write_bytes(make_valid_pdf(builds[-1].decode("utf-8", errors="ignore") + str(len(builds))))
         return "compiled", ""
 
     monkeypatch.setattr("paperstudio.v8.materialize.compile_latex_to_pdf", compile_once)
@@ -753,7 +754,7 @@ def test_reopened_service_reuses_the_reviewed_pdf_and_never_mixes_it_into_a_new_
     draft = reopened.export_project(pid, tmp_path / "draft", compile_tex=True, release_certificate=cert)
     assert draft.success and draft.export_kind == "draft"
     assert builds == [b"Opening.", b"Changed."]
-    assert Path(draft.compiled_pdf_path).read_bytes() == b"%PDF-Changed.2"
+    assert Path(draft.compiled_pdf_path).read_bytes() == make_valid_pdf("Changed.2")
 
 
 def test_unseparated_whole_paragraph_relocation_fails_reingestion_guard(tmp_path):
