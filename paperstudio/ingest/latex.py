@@ -398,7 +398,19 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
             elif cmd in {"newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"}:
                 if macro := re.compile(r"\s*\{?\s*\\([A-Za-z@]+)").match(text, pos):
                     doc.inline.add(macro[1])
-            pos = _macro_end(text, pos, cmd)
+            m_end = _macro_end(text, pos, cmd)
+            # If a custom macro wraps \includegraphics{subdir/#1...}, ingest static image assets in that subdir
+            # so 1:1 LaTeX recompilation succeeds automatically even with custom figure wrapper macros.
+            macro_body = text[pos:m_end]
+            if "\\includegraphics" in macro_body:
+                for dir_m in re.finditer(r"\\includegraphics(?:\[[^\]]*\])?\{([^}#\\]+/)", macro_body):
+                    rel_dir = dir_m.group(1).strip().strip("/")
+                    cand_dir = (doc.root / rel_dir).resolve()
+                    if cand_dir.is_dir() and cand_dir.is_relative_to(doc.root):
+                        for asset in sorted(cand_dir.iterdir()):
+                            if asset.is_file() and asset.suffix.lower() in _ASSETS["includegraphics"]:
+                                doc.add_file(asset)
+            pos = m_end
         elif cmd == "newif":
             # The control sequence is an argument, not an opening conditional.
             declaration = _NEW_IF.match(text, pos)

@@ -707,6 +707,23 @@ def studio(
             console.print(f"[red]目标路径不存在:[/red] {target}")
             raise typer.Exit(code=1)
 
+    if initial_dirs:
+        from paperstudio.compile.latex import detect_tex_compilers
+
+        if detect_tex_compilers():
+            for pdir_init in initial_dirs:
+                try:
+                    p_obj = svc.load_project(pdir_init)
+                    st_init = svc.get_state(p_obj.id)
+                    has_after = any(pg.side == "after" for pg in st_init.pdf_pages)
+                    if st_init.project.format == "latex" and (not has_after or st_init.revised_pdf_stale):
+                        console.print("[cyan]正在自动编译右侧 1:1 对照 PDF…[/cyan]")
+                        _, c_status, _ = svc.compile_preview_pdf(p_obj.id, mode="preview")
+                        if c_status == "compiled":
+                            console.print("[green]右侧 1:1 对照 PDF 自动编译完成。[/green]")
+                except Exception:
+                    pass
+
     fastapi_app = create_app(service=svc, initial_project_dirs=initial_dirs)
     url = f"http://{host}:{port}"
     console.print(f"[bold green]Paper Studio v{__version__}[/bold green] 运行于 [underline]{url}[/underline]")

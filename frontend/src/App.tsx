@@ -212,6 +212,7 @@ export default function App() {
   const [activeDimFilter, setActiveDimFilter] = useState<'all' | CanonicalDimension>('all');
   const [compileMode, setCompileMode] = useState<'preview' | 'accepted'>('preview');
   const [compilingPdf, setCompilingPdf] = useState<boolean>(false);
+  const autoCompileKeyRef = useRef<string>('');
   const [selectedPid, setSelectedPid] = useState<string | null>(null);
   const [jumpTargetPage, setJumpTargetPage] = useState<{ origPage: number; revPage: number; seq: number } | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -1626,6 +1627,19 @@ export default function App() {
   const revisedPdfStale = Boolean(payload?.state.revised_pdf_stale ?? payload?.revised_pdf_stale);
   const renderedProposalIds = payload?.state.rendered_proposal_ids ?? payload?.rendered_proposal_ids ?? [];
   const renderedCompileMode = payload?.state.rendered_compile_mode ?? payload?.rendered_compile_mode ?? null;
+
+  // Auto-compile right-side 1:1 revised PDF whenever a LaTeX project has no right-side PDF yet
+  // or becomes stale after analysis / proposal edits (guarded by revision key so failures never loop).
+  useEffect(() => {
+    if (!activeId || !payload || compilingPdf || analyzing || !hasCompiler) return;
+    if (payload.state.project.format !== 'latex') return;
+    const afterCount = payload.pdf_renders?.after?.length ?? 0;
+    if (afterCount > 0 && !revisedPdfStale) return;
+    const key = `${activeId}:${payload.state.project.version}:${compileMode}:${afterCount}:${revisedPdfStale ? 1 : 0}`;
+    if (autoCompileKeyRef.current === key) return;
+    autoCompileKeyRef.current = key;
+    void handleCompilePdf(compileMode);
+  }, [activeId, payload, compilingPdf, analyzing, hasCompiler, compileMode, revisedPdfStale]);
 
   function renderInspectorContent() {
     const curPos = activeProposal ? filteredProposals.findIndex((p) => p.id === activeProposal.id) : -1;
