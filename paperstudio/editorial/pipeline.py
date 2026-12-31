@@ -1323,12 +1323,19 @@ def _extract_preamble_macros(nodes: list[StructuralNode] | None, blocks: list[An
     return "[MACRO GLOSSARY]\n" + "\n".join(macros) + "\n\n"
 
 
+def _comparison_file_ids(state: ProjectState) -> set[str]:
+    from paperstudio.patch.engine import is_comparison
+
+    return {f.id for f in state.files if is_comparison(f.path)}
+
+
 def _score_context(
     view,
     *,
     pairs: list[dict[str, Any]] | None = None,
     nodes: list[StructuralNode] | None = None,
     max_chars: int | None = None,
+    exclude_file_ids: set[str] | None = None,
 ) -> str:
     """Preserve complete blocks with v7.1 evidence-pinned budgeting:
     1. Detects `\\appendix` BEFORE skipping `other` nodes!
@@ -1336,7 +1343,11 @@ def _score_context(
     3. Pins `\\ref`/`\\eqref`/`\\cref` & Table/Figure/Theorem targets referenced in `pairs` at Priority 0!
     4. Partitions appendix by top-level `\\section` (not `\\subsection`/`\\paragraph`).
     """
-    blocks = list(getattr(view, "blocks", []) or [])
+    excluded = set(exclude_file_ids or ())
+    blocks = [
+        b for b in (getattr(view, "blocks", []) or [])
+        if not (excluded and getattr(getattr(b, "anchor", None), "source_file_id", None) in excluded)
+    ]
     macro_glossary = _extract_preamble_macros(nodes, blocks)
 
     # Collect Priority-0 target labels & numbered objects cited by the pairs under review
@@ -1724,7 +1735,12 @@ class PaperAnalysisPipeline:
             packet["proposal_set_hash"] = proposal_set_hash
             packet["proposal_hashes"] = prop_hashes
             packet["figure_image_paths"] = rel_images
-            packet["merged_manuscript_context"] = _score_context(mv, pairs=pairs, nodes=root_nodes_score)
+            packet["merged_manuscript_context"] = _score_context(
+                mv,
+                pairs=pairs,
+                nodes=root_nodes_score,
+                exclude_file_ids=_comparison_file_ids(state),
+            )
             # Persist issued Gate 3 manifest so ingest_native_scores detects ANY post-export tampering!
             art_dir = proj_root / "artifacts" / "analysis"
             art_dir.mkdir(parents=True, exist_ok=True)
@@ -3648,8 +3664,14 @@ class PaperAnalysisPipeline:
             harnesses.append((f"{peer_prov.name}/{peer_prov.model}", peer_prov))
 
         mv = service.get_merged_view(project_id, mode="preview")
-        merged_preview_txt = _score_context(mv, pairs=pairs, nodes=state.nodes)
-        score_images = _collect_figure_images(state, _body_nodes(state.nodes, True))
+        root_nodes_score = _root_nodes(state)
+        merged_preview_txt = _score_context(
+            mv,
+            pairs=pairs,
+            nodes=root_nodes_score,
+            exclude_file_ids=_comparison_file_ids(state),
+        )
+        score_images = _collect_figure_images(state, _body_nodes(root_nodes_score, True))
         score_prompt = (
             "You are an INDEPENDENT SCIENTIFIC EDITOR & REVIEWER in a BRAND-NEW ISOLATED CLOSED-BOOK CONTEXT.\n"
             "You did NOT write these edits. Score EVERY SINGLE edit below honestly and ruthlessly (1.0–10.0) "

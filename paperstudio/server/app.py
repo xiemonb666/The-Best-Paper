@@ -2520,6 +2520,8 @@ def create_app(
 
         orig_files_map: dict[str, str] = {}
         for f in st.files:
+            if is_comparison(f.path):
+                continue
             try:
                 orig_files_map[f.path] = store.read_object(f.sha256).decode("utf-8", errors="replace")
             except Exception:
@@ -2534,6 +2536,8 @@ def create_app(
 
         rev_files_map: dict[str, str] = {}
         for f in st.files:
+            if is_comparison(f.path):
+                continue
             raw_b = rev.merged.get(f.id)
             if raw_b is not None:
                 rev_files_map[f.path] = raw_b.decode("utf-8", errors="replace")

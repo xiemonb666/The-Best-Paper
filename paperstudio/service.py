@@ -792,10 +792,11 @@ def _assess_gate3(review: _CandidateReview, supplied: dict[str, Any] | None) -> 
         a.evidence_digests["gate3"] = _hash({
             "required": sorted(selected), "reports": reports[:1] if selected else [],
         })
-        # Legacy counters describe per-edit votes. Clearance also requires
-        # the exact candidate identity, including operation order.
+        # Legacy counters describe per-edit votes while validating any supplied
+        # candidate_hash against the verified candidate identity; clearance
+        # strictly requires exact candidate_hash binding.
         for data in reports:
-            for pid, result in _gate3_statuses(state, data).items():
+            for pid, result in _gate3_statuses(state, data, allowed_candidate_hashes={a.candidate_hash}).items():
                 if review.scores.get(pid) not in {"fail", "stale"}:
                     review.scores[pid] = result
         votes = [_gate3_statuses(state, r, candidate_hash=a.candidate_hash) for r in reports] or [{}]
@@ -821,12 +822,15 @@ def _assess_gate3(review: _CandidateReview, supplied: dict[str, Any] | None) -> 
 
 
 def _assess_manuscript(review: _CandidateReview) -> None:
+    from .patch.engine import is_comparison
     from .v8.fingerprint import _hash, revision_evidence_digests
     from .v8.materialize import expand_materialized_manuscript
     from .v9.baseline_audit import audit_manuscript_baseline
 
     state, revision, a = review.state, review.revision, review.assessment
-    files = revision.files_by_path
+    files = {p: b for p, b in revision.files_by_path.items() if not is_comparison(p)}
+    primary_ids = {f.id for f in state.files if not is_comparison(f.path)}
+    root_rev_nodes = [n for n in revision.nodes if n.anchor.source_file_id in primary_ids]
     entry = state.project.entrypoint
     a.evidence_digests.update(revision_evidence_digests(revision))
     complete = True
@@ -849,13 +853,13 @@ def _assess_manuscript(review: _CandidateReview) -> None:
             ))
         a.visual_status = "COMPLETE" if not book.missing_assets else "FAILED"
     else:
-        text = "\n\n".join(n.text for n in revision.nodes)
+        text = "\n\n".join(n.text for n in root_rev_nodes)
         a.evidence_digests["coverage"] = _hash([entry, text])
         a.visual_status = "COMPLETE" if state.project.format == "markdown" else "UNVERIFIABLE"
         if a.visual_status != "COMPLETE":
             a.missing_evidence.append(EvidenceRequirement(code="visual_verification", status=a.visual_status))
     baseline = audit_manuscript_baseline(
-        text, nodes=revision.nodes, asset_paths=asset_paths, bib_keys=set(state.bib_keys),
+        text, nodes=root_rev_nodes, asset_paths=asset_paths, bib_keys=set(state.bib_keys),
         verify_assets_and_citations=True,
     )
     a.evidence_digests["baseline"] = _hash(baseline)

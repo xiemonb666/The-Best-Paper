@@ -1337,17 +1337,18 @@ def v9_audit_cmd(
     st = svc.get_state(pid)
     store = svc._store(pid)
     try:
-        originals = {f.path: store.read_object(f.sha256) for f in st.files}
+        from paperstudio.patch.engine import is_comparison
+
+        originals = {f.path: store.read_object(f.sha256) for f in st.files if not is_comparison(f.path)}
         rev = svc.materialize_and_reingest(pid, mode=mode, compile_pdf=False)  # type: ignore[arg-type]
         if rev.project_revision_id != st.project_revision_id:
             raise ValueError("project_revision_changed")
-        from paperstudio.patch.engine import is_comparison
-
         comp_ids = {f.id for f in st.files if is_comparison(f.path)}
         orig_root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
         rev_root_nodes = [n for n in rev.nodes if n.anchor.source_file_id not in comp_ids]
+        rev_root_files = {p: b for p, b in rev.files_by_path.items() if not is_comparison(p)}
         b0, original = audit_snapshot(st, originals, orig_root_nodes)
-        b1, revised = audit_snapshot(st, rev.files_by_path, rev_root_nodes)
+        b1, revised = audit_snapshot(st, rev_root_files, rev_root_nodes)
         chash = rev.fingerprint.candidate_hash
     except Exception as exc:
         if json_out:

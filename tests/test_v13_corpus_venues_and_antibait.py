@@ -276,6 +276,42 @@ def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp
     assert web_valid.status_code == 200
     assert web_valid.json()["updated_count"] == 1
 
+    # Accepted candidate preflight MUST report gate3_stale_count == 0 when evaluation_status == COMPLETE!
+    from paperstudio.v10.orchestrator import ReconstructionOrchestrator
+
+    orch = ReconstructionOrchestrator(svc)
+    acc_pkt = orch.accepted_score_packet(proj.id, compile_pdf=False)
+    acc_payload = {
+        "evaluation_run_id": acc_pkt["evaluation_run_id"],
+        "candidate_hash": acc_pkt["candidate_hash"],
+        "manuscript_sha256": acc_pkt["manuscript_sha256"],
+        "proposal_hashes": acc_pkt["proposal_hashes"],
+        "required_harness_count": 1,
+        "summary_zh": "ok",
+        "summary_en": "ok",
+        "items": [
+            {
+                "proposal_id": "P1",
+                "scientific_fidelity_pass": True,
+                "scientific_fidelity_score": 5.0,
+                "curiosity_and_pull_score": 4.5,
+                "coherence_fit_score": 4.5,
+                "voice_naturalness_score": 4.5,
+                "verdict": "strong_upgrade",
+                "evidence_status": "verified",
+                "rationale_zh": "ok",
+                "rationale_en": "ok",
+            }
+        ],
+    }
+    orch.ingest_accepted_scores(proj.id, acc_payload)
+    preflight = svc.get_export_preflight(proj.id)
+    assert preflight["evaluation_status"] == "COMPLETE"
+    assert preflight["gate3_stale_count"] == 0
+    assert preflight["gate3_fail_count"] == 0
+    assert preflight["gate3_unscored_count"] == 0
+    assert not any(str(r.get("code", "")).startswith("gate3") for r in preflight.get("blocking_reasons", []))
+
 
 def test_human_reader_mixed_simulation_and_flag_types_blocked() -> None:
     stats = {"transfer_total": 1, "transfer_accuracy": 1.0}
@@ -376,3 +412,52 @@ def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_p
     proj_m = svc.open_project(orig_macro_pdf, project_dir=tmp_path / "cmp_macro.paperproject", compare_path=comp_macro_pdf)
     macros = _extract_latex_macros(svc.get_state(proj_m.id))
     assert macros["\\R"] == "\\mathbb{R}"
+
+    # Gate 3 preview AND accepted score packets MUST exclude comparison PDF from merged_manuscript_context!
+    from paperstudio.v10.orchestrator import ReconstructionOrchestrator
+
+    proj_s = svc.open_project(orig_pdf, project_dir=tmp_path / "cmp_score.paperproject", compare_path=comp_pdf)
+    st_s = svc.get_state(proj_s.id)
+    root_node = next(n for n in st_s.nodes if "4.2e-1" in n.text)
+    idx_find = root_node.text.index("We find")
+    anc_find = svc.make_anchor(proj_s.id, root_node.id, idx_find, idx_find + len("We find"))
+    svc.add_proposals(
+        proj_s.id,
+        [
+            Proposal(
+                id="P_FIND",
+                kind="replace",
+                category="Clarity",
+                severity="low",
+                evidence_source="author",
+                title="Tighten verb",
+                why_hard_to_read="Vague",
+                how_revised="Sharper",
+                source_anchors=[anc_find],
+                suggested_ops=[PatchOp(op="replace", anchor=anc_find, new_text="We report")],
+            )
+        ],
+    )
+    prev_pkt = pipe.export_native_packet(svc, proj_s.id, stage="score")
+    assert len(prev_pkt["pairs"]) == 1
+    assert "We report a nonsignificant effect (p = 4.2e-1)." in prev_pkt["merged_manuscript_context"]
+    assert "5e-2" not in prev_pkt["merged_manuscript_context"]
+
+    svc.decide_proposal(proj_s.id, "P_FIND", "accept")
+    acc_pkt = ReconstructionOrchestrator(svc).accepted_score_packet(proj_s.id, compile_pdf=False)
+    assert len(acc_pkt["pairs"]) == 1
+    assert "We report a nonsignificant effect (p = 4.2e-1)." in acc_pkt["merged_manuscript_context"]
+    assert "5e-2" not in acc_pkt["merged_manuscript_context"]
+
+    # Web /v9-audit MUST NOT expand comparison files even if root contains literal \input{comparison/reconstruction.md}!
+    orig_inc_pdf = tmp_path / "orig_inc.pdf"
+    comp_inc_pdf = tmp_path / "comp_inc.pdf"
+    _make_pdf(orig_inc_pdf, r"1. Intro. Literal ref \input{comparison/reconstruction.md} p = 4.2e-1.")
+    _make_pdf(comp_inc_pdf, "1. Intro. Comparison secret p < 5e-2.")
+    proj_inc = svc.open_project(orig_inc_pdf, project_dir=tmp_path / "cmp_inc.paperproject", compare_path=comp_inc_pdf)
+    v9_resp = client.get(f"/api/projects/{proj_inc.id}/v9-audit")
+    assert v9_resp.status_code == 200
+    v9_body = v9_resp.json()
+    assert not any("comparison/" in f for f in v9_body["baseline_before"].get("included_files", []))
+    assert not any("comparison/" in f for f in v9_body["baseline_after"].get("included_files", []))
+    assert "5e-2" not in json.dumps(v9_body)
