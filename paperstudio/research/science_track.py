@@ -56,13 +56,18 @@ _SYMBOL_DEF_RE = re.compile(
 )
 _MATH_TOKEN_RE = re.compile(r"\$([^$]{1,80})\$")
 _SUBSCRIPT_SYM_RE = re.compile(r"\b([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))(?:\^\{?[A-Za-z0-9\\*+-]+\}?)?")
-_MISSING_EVIDENCE_MARKERS = re.compile(
-    r"\b(?:TODO|TBD|PENDING|PLACEHOLDER|INSERT\s+(?:TABLE|FIGURE|PROOF|RESULT)|"
+_MISSING_EVIDENCE_STRICT_CASE_RE = re.compile(
+    r"(?:\b(?:TODO|TBD)\b(?=\s*[:\-\[\(]|\s+(?:insert|add|fill|complete|verify|run|table|figure|proof|result|experiment)\b))"
+    r"|(?:\[(?:TODO|TBD|PLACEHOLDER|INSERT\s+[^\]]+)\])",
+)
+_MISSING_EVIDENCE_PHRASE_RE = re.compile(
+    r"\b(?:INSERT\s+(?:TABLE|FIGURE|PROOF|RESULT)|"
     r"PROOF\s+OMITTED\s+WITHOUT\s+REFERENCE|RESULTS?\s+COMING\s+SOON|UNVERIFIED\s+CLAIM|"
     r"EXPERIMENT\s+NOT\s+(?:YET\s+)?RUN|NO\s+BASELINE\s+(?:EVALUATED|TESTED)|"
     r"WE\s+LEAVE\s+THE\s+PROOF\s+TO\s+FUTURE\s+WORK)\b",
     re.I,
 )
+_TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _CLAIM_STRONG_RE = re.compile(
     r"\b(?:we\s+(?:prove|establish|show|demonstrate|guarantee)|theorem\s+\d|proposition\s+\d|"
     r"achieves?\s+state-of-the-art|strictly\s+outperforms?|always\s+beats?)\b",
@@ -209,7 +214,8 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
     blocking_gaps: list[str] = []
     missing_controls: list[str] = []
 
-    placeholder_hits = _MISSING_EVIDENCE_MARKERS.findall(full_text)
+    clean_text = _TEX_COMMENT_RE.sub("", full_text)
+    placeholder_hits = _MISSING_EVIDENCE_STRICT_CASE_RE.findall(clean_text) + _MISSING_EVIDENCE_PHRASE_RE.findall(clean_text)
     if placeholder_hits:
         uniq = sorted({h.strip() for h in placeholder_hits})[:6]
         blocking_gaps.append(f"Unfinished or missing scientific evidence markers detected: {', '.join(uniq)}")

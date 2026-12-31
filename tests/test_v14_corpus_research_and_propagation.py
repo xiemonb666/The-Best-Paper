@@ -215,7 +215,24 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert prop_res.status_code == 200
     assert prop_res.json()["impact"]["frozen_intervention_ids"] == impact.frozen_intervention_ids
 
-    # Case 2: Flawed-evidence stress manuscript MUST trigger STOP_EVIDENCE_GAP!
+    # Case 2: Valid manuscript with normal prose words ("placeholder", "pending", "[AI-DISCLOSURE-PENDING]") & TeX comment MUST NOT falsely halt!
+    benign_tex = tmp_path / "benign_vla.tex"
+    benign_tex.write_text(
+        "\\documentclass{article}\n\\begin{document}\n"
+        "\\section{Introduction}\n"
+        "% TODO: polish caption later\n"
+        "We replace the placeholder token with a learned query for pending actions compared to the standard baseline. "
+        "Theorem 1 proves convergence under bounded variance in Section 2.\n"
+        "\\section*{AI Disclosure Statement}\n[AI-DISCLOSURE-PENDING]\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    proj_benign = svc.open_project(benign_tex, project_dir=tmp_path / "benign.paperproject")
+    bundle_benign = build_research_bundle(svc.get_state(proj_benign.id))
+    assert bundle_benign.science_track.sufficiency_gate.status == "SUFFICIENT_FOR_EXPOSITION"
+    assert bundle_benign.science_track.sufficiency_gate.should_halt_polishing is False
+
+    # Case 3: Flawed-evidence stress manuscript MUST trigger STOP_EVIDENCE_GAP!
     flawed_md = tmp_path / "broken_draft.md"
     flawed_md.write_text(
         "# Universal Optimizer Without Proof\n\n"
