@@ -1,3 +1,3 @@
 /** Single release-version definition for all Paper Studio Web UI headings & footer. */
-export const APP_VERSION = 'v15.0';
+export const APP_VERSION = 'v16.0';
 export const APP_NAME_VERSION = `Paper Studio ${APP_VERSION}`;

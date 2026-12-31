@@ -35,6 +35,7 @@ from paperstudio.research import (
     DeliveredArtifactCheck,
     FivePassReconstructionLedger,
     NarrativeRouteCandidate,
+    ObjectionResolution,
     RefutableScientificClaim,
     audit_five_pass_ledger,
     build_research_bundle,
@@ -177,6 +178,13 @@ def test_v15_five_pass_reconstruction_ledger_rejects_splicing_and_enforces_keep_
                 most_dangerous_misread="Implying lower wall-clock latency without memory-overhead check.",
                 abort_conditions=["Readers infer latency speedup on uniform workloads"],
             ),
+        ],
+        pass3_objection_steps=[
+            ObjectionResolution(
+                page_or_section="Sec. 2",
+                reader_stop_question="Does the frequency sketch overhead outweigh hit-rate gains on uniform streams?",
+                required_next_evidence="Table 2 reports uniform-stream degradation explicitly and bounds the crossover at alpha=1.2.",
+            )
         ],
         pass4_commitments=[
             CommitmentPayoffCheck(

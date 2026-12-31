@@ -404,13 +404,15 @@ class AnalysisConfig(BaseModel):
     domain: str = "auto"
     venue: str = "GENERAL"
     language_for_explanations: Literal["zh-CN", "en"] = "zh-CN"
-    max_nodes_to_send: int = 180
+    max_nodes_to_send: int | None = None
+    max_output_tokens: int | None = None
+    harness_count: int | None = None
     timeout_seconds: float = 180.0
     run_semantic_audit: bool = True
     consent_granted: bool = False
     trust_env: bool = False
     disable_web_search: bool = False
-    max_requests: int | None = 30
+    max_requests: int | None = None
     max_cost_usd: float | None = None
 
 
@@ -448,6 +450,7 @@ class AnalysisOutcome(BaseModel):
     project_id: str
     provider: str
     model: str
+    execution_status: Literal["complete", "halted_stop_gate", "hold", "blocked"] = "complete"
     provider_tier: str
     metrics: dict[str, Any]
     best_paper_audit: dict[str, Any] = Field(default_factory=dict)
@@ -496,7 +499,7 @@ class _ConfiguredCodex(CodexCLIProvider):
 
     def __init__(
         self,
-        max_output_tokens: int,
+        max_output_tokens: int | None,
         *,
         trust_env: bool = False,
         disable_web_search: bool = False,
@@ -533,9 +536,22 @@ class _ConfiguredCodex(CodexCLIProvider):
             return codex.Reply(output.decode("utf-8"))
 
 
+def _resolve_provider_max_output_tokens(cfg: AnalysisConfig) -> int | None:
+    """Default to None (unlimited) whenever ModelProvider accepts None (v16); fallback only on unmerged v15 base."""
+    if cfg.max_output_tokens is not None:
+        return cfg.max_output_tokens
+    default_val = getattr(ModelProvider, "max_output_tokens", 2048)
+    if default_val is None:
+        return None
+    ann = str(getattr(ModelProvider, "__annotations__", {}).get("max_output_tokens", ""))
+    if "None" in ann:
+        return None
+    return 16384 if cfg.analysis_depth == "exhaustive" else 8192
+
+
 def build_provider_from_config(cfg: AnalysisConfig) -> ModelProvider:
     """Instantiate an explicit, non-fallback ModelProvider from AnalysisConfig."""
-    output_tokens = 16384 if cfg.analysis_depth == "exhaustive" else 8192
+    output_tokens = _resolve_provider_max_output_tokens(cfg)
     if cfg.provider == "offline":
         return OfflineProvider()
     if cfg.provider == "ollama":
@@ -667,10 +683,11 @@ def _node_theorem_ratio(nodes: list[StructuralNode]) -> tuple[int, float, int]:
 
 
 def _guess_paper_type_and_domain(nodes: list[StructuralNode]) -> tuple[str, str]:
-    """3-axis orthogonal classifier (excludes preamble & references, weights title/abstract/headings,
-    separates physical PDE diffusion from generative diffusion models, and avoids ICML \\newtheorem traps)."""
+    """3-axis orthogonal classifier (excludes preamble & references, weights title/abstract/headings once,
+    separates physical PDE diffusion from generative diffusion models, avoids single-sentence abstract hijacks
+    such as 'We also report latency.' flipping an RL paper to systems, and avoids ICML \\newtheorem traps)."""
     first_body = next(
-        (i for i, n in enumerate(nodes) if n.type in ("abstract", "section", "heading")),
+        (i for i, n in enumerate(nodes) if n.type in ("title", "abstract", "section", "heading")),
         0,
     )
     lead_chunks: list[str] = []
@@ -686,19 +703,29 @@ def _guess_paper_type_and_domain(nodes: list[StructuralNode]) -> tuple[str, str]
             continue
         if n.type in ("section", "heading") and _REF_HEADING_RE.match((n.title or n.text).strip()):
             break
-        if n.type in ("abstract", "section", "heading"):
+        if n.type in ("title", "abstract"):
+            lead_chunks.append(n.text)
+        elif n.type in ("section", "heading"):
             lead_chunks.append(n.title or n.text)
-            if n.type == "abstract":
-                lead_chunks.append(n.text)
         body_chunks.append(n.text)
 
     lead = " ".join(lead_chunks).lower()
     body = " ".join(body_chunks).lower()
+    non_lead_body = " ".join(
+        n.text for n in nodes
+        if n.type not in ("comment", "code", "other", "title", "abstract")
+        and not (n.type in ("section", "heading") and _REF_HEADING_RE.match((n.title or n.text).strip()))
+    ).lower()
     thm_count, thm_ratio, table_count = _node_theorem_ratio(nodes)
 
-    # Axis 1: Application domain (weighted: 3x lead + 1x body)
+    # Axis 1: Application domain (body-corroborated so 1 incidental mention in abstract cannot hijack!)
     def score_dom(pat: re.Pattern[str]) -> int:
-        return 3 * len(pat.findall(lead)) + len(pat.findall(body))
+        lead_hits = len(pat.findall(lead))
+        body_hits = len(pat.findall(non_lead_body))
+        if body_hits == 0:
+            # Incidental single mention in abstract without body support gets weight 1, not 4+!
+            return lead_hits
+        return 2 * min(lead_hits, body_hits + 1) + body_hits
 
     ai4s_score = score_dom(_AI4S_STRONG_KW_RE)
     gen_score = score_dom(_GEN_MODEL_KW_RE)
@@ -717,7 +744,7 @@ def _guess_paper_type_and_domain(nodes: list[StructuralNode]) -> tuple[str, str]
     dom = best_dom if best_dom_score >= 2 else "general"
 
     # Axis 2: Primary paper type (orthogonal to incidental \newtheorem macros!)
-    thm_kw_score = 3 * len(_THM_BODY_KW_RE.findall(lead)) + len(_THM_BODY_KW_RE.findall(body))
+    thm_kw_score = score_dom(_THM_BODY_KW_RE)
     sys_score = score_dom(_SYSTEMS_KW_RE)
     arch_score = score_dom(_ARCH_KW_RE)
     mech_score = score_dom(_MECH_KW_RE)
@@ -734,7 +761,7 @@ def _guess_paper_type_and_domain(nodes: list[StructuralNode]) -> tuple[str, str]
         ptype = "nature_science_ai4s"
     elif is_theory_dominant:
         ptype = "theory"
-    elif sys_score >= max(4, arch_score, algo_score):
+    elif sys_score >= max(4, arch_score, algo_score) and (dom == "systems" or len(_SYSTEMS_KW_RE.findall(non_lead_body)) >= 2):
         ptype = "systems"
     elif arch_score >= max(3, mech_score, algo_score):
         ptype = "architecture"
@@ -791,7 +818,7 @@ def _root_nodes(state: ProjectState) -> list[StructuralNode]:
 
 def _body_nodes(nodes: list[StructuralNode], exhaustive: bool) -> list[StructuralNode]:
     substantive_types = {
-        "abstract", "heading", "section", "paragraph",
+        "title", "abstract", "heading", "section", "paragraph",
         "theorem", "lemma", "proposition", "corollary",
         "definition", "assumption", "proof", "equation",
         "figure", "table", "algorithm", "list",
@@ -799,7 +826,7 @@ def _body_nodes(nodes: list[StructuralNode], exhaustive: bool) -> list[Structura
     if exhaustive:
         return [n for n in nodes if n.type != "comment" and n.text.strip() and not _is_tex_control_fragment(n)
                 and (n.type in substantive_types or n.type == "code" or n.type == "other")]
-    start = next((i for i, n in enumerate(nodes) if n.type in ("abstract", "section", "heading")), 0)
+    start = next((i for i, n in enumerate(nodes) if n.type in ("title", "abstract", "section", "heading")), 0)
     body = [n for i, n in enumerate(nodes) if n.type in substantive_types and not _is_tex_control_fragment(n)
             and (n.type != "paragraph" or (i >= start and n.text.strip()))]
     if not body:
@@ -810,18 +837,19 @@ def _body_nodes(nodes: list[StructuralNode], exhaustive: bool) -> list[Structura
 
 def _compact_manuscript_digest(
     nodes: list[StructuralNode],
-    max_nodes: int = 180,
+    max_nodes: int | None = None,
     *,
-    exhaustive: bool = False,
+    exhaustive: bool | None = None,
     prepared: bool = False,
     section_numbers: dict[str, str] | None = None,
 ) -> str:
-    """Standard mode samples paragraphs. Exhaustive mode retains even very long nodes.
-    Injects AST-computed `sec=<number>` onto section headings so agents never miscount sections."""
+    """Lossless manuscript digest (v16). Never drops nodes or truncates characters unless explicitly bounded."""
+    if exhaustive is None:
+        exhaustive = max_nodes is None
     body = nodes if prepared else _body_nodes(nodes, exhaustive)
     sec_nums = section_numbers if section_numbers is not None else compute_latex_section_numbers(body)
     selected = body
-    if not exhaustive and len(body) > max_nodes:
+    if not exhaustive and max_nodes is not None and len(body) > max_nodes:
         groups: list[list[int]] = [[]]
         keep = set()
         for i, n in enumerate(body):
@@ -849,7 +877,7 @@ def _compact_manuscript_digest(
     for n in selected:
         snippet = n.text.strip()
         trunc_note = ""
-        if not exhaustive and len(snippet) > 3600:
+        if not exhaustive and max_nodes is not None and len(snippet) > 3600:
             cut = snippet.rfind(". ", 0, 3500)
             if cut < 2000:
                 cut = snippet.rfind(" ", 0, 3500)
@@ -967,16 +995,14 @@ def _collect_figure_images(
     return images
 
 
-def _extract_offline_claims(nodes: list[StructuralNode], *, exhaustive: bool = False) -> list[Claim]:
-    """Extract conservative, verifiable claim skeletons deterministically offline."""
+def _extract_offline_claims(nodes: list[StructuralNode], *, exhaustive: bool = True) -> list[Claim]:
+    """Extract lossless, verifiable claim skeletons deterministically offline (v16: zero 25/320/3 caps)."""
     claims: list[Claim] = []
     for n in nodes:
-        if n.type in ("theorem", "lemma", "proposition", "corollary", "abstract", "paragraph"):
+        if n.type in ("theorem", "lemma", "proposition", "corollary", "abstract", "paragraph", "definition", "assumption"):
             if n.type in ("theorem", "lemma", "proposition", "corollary") or _CLAIM_RE.search(n.text):
                 rels: list[ClaimRelation] = []
-                for index, m in enumerate(_CLAIM_NUM_RE.finditer(n.text)):
-                    if not exhaustive and index >= 3:
-                        break
+                for m in _CLAIM_NUM_RE.finditer(n.text):
                     val, unit = m.group(1), m.group(2) or ""
                     if unit or len(val) >= 2:
                         rels.append(
@@ -989,15 +1015,13 @@ def _extract_offline_claims(nodes: list[StructuralNode], *, exhaustive: bool = F
                         )
                 claims.append(
                     Claim(
-                        text=(n.text if exhaustive else n.text[:320]).strip(),
+                        text=n.text.strip(),
                         relations=rels,
                         anchors=[n.anchor],
                         evidence_source="computed",
                         verified=False,
                     )
                 )
-        if not exhaustive and len(claims) >= 25:
-            break
     return claims
 
 
@@ -1809,7 +1833,7 @@ class PaperAnalysisPipeline:
         claims_payload = [c.model_dump(mode="json") for c in state.claims]
         if stage == "diagnose" and not claims_payload:
             packet["offline_claim_skeletons"] = [
-                c.model_dump(mode="json") for c in _extract_offline_claims(root_nodes, exhaustive=False)
+                c.model_dump(mode="json") for c in _extract_offline_claims(root_nodes, exhaustive=True)
             ]
         packet.update(
             nodes=slim_nodes,
@@ -1870,7 +1894,7 @@ class PaperAnalysisPipeline:
                     verified=False,
                 ))
         elif not state.claims:
-            claims_to_save = _extract_offline_claims(_root_nodes(state), exhaustive=False)
+            claims_to_save = _extract_offline_claims(_root_nodes(state), exhaustive=True)
         if claims_to_save:
             state = service.add_claims(project_id, claims_to_save, replace=True, expected_version=base_version)
             base_version = state.project.version
@@ -2437,6 +2461,7 @@ class PaperAnalysisPipeline:
                 project_id=project_id,
                 provider=config.provider,
                 model=config.model or config.provider,
+                execution_status="halted_stop_gate",
                 provider_tier="offline" if config.provider == "offline" else "configured",
                 metrics=stop_metrics,
                 best_paper_audit={},
@@ -2446,18 +2471,19 @@ class PaperAnalysisPipeline:
                 proposals_count=0,
                 dependencies_count=0,
                 validation_status="fail",
-                stages_completed=["v14_science_sufficiency_stop_gate"],
+                stages_completed=["v16_science_sufficiency_stop_gate"],
                 pipeline_trace={
                     "workflow_stage": "diagnose_only",
+                    "execution_status": "halted_stop_gate",
                     "total_duration_sec": 0.0,
                     "halted_by_stop_gate": True,
                     "sufficiency_gate": sufficiency_gate.model_dump(mode="json"),
-                    "stages": [{"stage": "v14_science_sufficiency_stop_gate", "status": "STOP_EVIDENCE_GAP"}],
+                    "stages": [{"stage": "v16_science_sufficiency_stop_gate", "status": "STOP_EVIDENCE_GAP"}],
                 },
                 warnings=warnings,
             )
             self._save_analysis_artifact(state.project.project_dir, outcome_stop)
-            emit("done", "STOP_EVIDENCE_GAP: Core scientific evidence gaps detected — polishing halted.", 100)
+            emit("halted_stop_gate", "STOP_EVIDENCE_GAP: Core scientific evidence gaps detected — polishing halted.", 100)
             return outcome_stop
         explicit_plan = config.approved_plan is not None
         plan = config.approved_plan
@@ -2526,11 +2552,9 @@ class PaperAnalysisPipeline:
             t_s1,
         )
 
-        # Prepare ProviderGateway
+        # Prepare ProviderGateway (v16: unlimited requests by default unless caller passes an explicit cap!)
         provider = build_provider_from_config(config)
         request_cap = config.max_requests
-        if exhaustive and "max_requests" not in config.model_fields_set:
-            request_cap = max(30, 2 * len(waves) + 5)
         budget = Budget(max_requests=request_cap, max_cost_usd=config.max_cost_usd)
         gateway = ProviderGateway(state.project.project_dir, budget=budget)
         peer = None
@@ -3514,7 +3538,7 @@ class PaperAnalysisPipeline:
                 if stitch_res.coherence_summary_zh:
                     coherence_audit["ai_summary_zh"] = stitch_res.coherence_summary_zh
 
-                raw_stitches = list(stitch_res.stitch_proposals[:5])
+                raw_stitches = list(stitch_res.stitch_proposals)
                 superseded_ids = {
                     it.supersedes_proposal_id
                     for it in raw_stitches
@@ -3763,8 +3787,12 @@ class PaperAnalysisPipeline:
         if config.consent_granted:
             gateway.set_consent(primary_prov, True)
 
-        harnesses: list[tuple[str, ModelProvider]] = [(f"{primary_prov.name}/{primary_prov.model}", primary_prov)]
-        if dual_harness and config.peer_provider != "none":
+        harnesses: list[tuple[str, ModelProvider]] = []
+        available_providers: list[tuple[str, ModelProvider]] = [
+            (f"{primary_prov.name}/{primary_prov.model}", primary_prov)
+        ]
+        target_harnesses = max(int(config.harness_count) if config.harness_count is not None else (2 if dual_harness else 1), 1)
+        if (dual_harness or target_harnesses >= 2) and config.peer_provider != "none":
             peer_prov = build_provider_from_config(config.model_copy(update={
                 "provider": config.peer_provider,
                 "model": config.peer_model,
@@ -3774,7 +3802,13 @@ class PaperAnalysisPipeline:
             }))
             if config.consent_granted:
                 gateway.set_consent(peer_prov, True)
-            harnesses.append((f"{peer_prov.name}/{peer_prov.model}", peer_prov))
+            available_providers.append((f"{peer_prov.name}/{peer_prov.model}", peer_prov))
+        if dual_harness and config.peer_provider == "none" and config.harness_count is None:
+            # Preserve explicit opt-in semantics for legacy dual_harness=True without peer_provider
+            harnesses = list(available_providers)
+        else:
+            for slot in range(target_harnesses):
+                harnesses.append(available_providers[slot % len(available_providers)])
 
         mv = service.get_merged_view(project_id, mode="preview")
         root_nodes_score = _root_nodes(state)
@@ -3812,7 +3846,7 @@ class PaperAnalysisPipeline:
                 prompt=score_prompt,
                 images=score_images,
                 schema=LLMPerEditScoreBatch,
-                prompt_version="v7.1",
+                prompt_version=f"v16.0-h{idx_h}",
                 timeout=config.timeout_seconds,
                 retries=0,
             )
@@ -3821,7 +3855,7 @@ class PaperAnalysisPipeline:
             state,
             batches,
             config.language_for_explanations,
-            required_harness_count=2 if dual_harness else 1,
+            required_harness_count=target_harnesses,
         )
 
     @staticmethod

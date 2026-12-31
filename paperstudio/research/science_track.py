@@ -1,9 +1,11 @@
-"""Science Track — Domain-general scientific decision reconstruction, assumption & symbol auditing,
-evidence sufficiency stop-gate, and independent second-path falsification.
+"""Science Track (v16) — Lossless domain-general scientific decision reconstruction,
+untruncated assumption & footnote auditing, denominator-aware claim-evidence grounding,
+multi-domain/contribution typing, non-bypassable evidence sufficiency stop-gate, and
+full-verbatim independent falsification.
 
-Strictly separates `author_verbatim`, `recomputable_corollary`, `external_literature`,
-`unverified_conjecture`, and `editorial_suggestion`. Quarantines unverified conjectures so
-they never leak into executable edits. Contains ZERO paper-specific hardcoding.
+Zero artificial truncation caps (no [:18] node cap, no [:24] assumption cap, no [:280]/[:320]
+character slicing, no 40-char prefix false confirmation, no <4-word premise drops).
+Contains ZERO paper-specific or fixture-specific hardcoding.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Any
 from paperstudio.models import ProjectState, StructuralNode
 from paperstudio.patch.engine import is_comparison
 
+from .field_guide import build_domain_and_contribution_guidance
 from .models import (
     AssumptionCheck,
     DecisionReconstruction,
@@ -27,9 +30,9 @@ from .models import (
 )
 
 _ASSUMPTION_RE = re.compile(
-    r"\b(?:assume|assuming|suppose|under\s+(?:the\s+)?(?:condition|assumption|regime|constraint)s?|"
-    r"provided\s+that|if\s+and\s+only\s+if|iff\b|for\s+every|for\s+all|whenever|subject\s+to|"
-    r"holds\s+when|given\s+that)\b",
+    r"\b(?:assume|assuming|suppose|under\s+(?:the\s+)?(?:condition|assumption|regime|constraint|burst|load|sla)s?|"
+    r"provided\s+that|if\s+and\s+only\s+if|iff\b|for\s+every|for\s+all|for\s+each|for\s+some|"
+    r"whenever|subject\s+to|holds\s+when|given\s+that|requires?|must\s+not\s+exceed|at\s+most|penalized\s+at)\b",
     re.I,
 )
 _BASELINE_RE = re.compile(
@@ -40,9 +43,9 @@ _BASELINE_RE = re.compile(
 )
 _COST_AXIS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sample_or_query_budget", re.compile(r"\b(?:sample\s+complexity|budget|queries?|calls?|draws?|oracle|evaluations?|cost)\b", re.I)),
-    ("compute_or_latency", re.compile(r"\b(?:FLOPs?|runtime|latency|memory|throughput|wall-?clock|parallel|sequential\s+operations?)\b", re.I)),
+    ("compute_or_latency", re.compile(r"\b(?:FLOPs?|runtime|latency|memory|throughput|wall-?clock|parallel|sequential\s+operations?|timeouts?)\b", re.I)),
     ("statistical_error_or_risk", re.compile(r"\b(?:MSE|RMSE|risk|regret|error|loss|excess|variance|bias|Wasserstein|TV|KL|accuracy|BLEU|FID)\b", re.I)),
-    ("hard_constraint_or_exactness", re.compile(r"\b(?:exact|unbiased|constraint|hard\s+cap|feasible|guarantees?|invariance|conservation)\b", re.I)),
+    ("hard_constraint_or_exactness", re.compile(r"\b(?:exact|unbiased|constraint|hard\s+cap|feasible|guarantees?|invariance|conservation|SLA)\b", re.I)),
 )
 _IMPERATIVE_ADVICE_RE = re.compile(
     r"\b(?:shuffle\s+\w+|run\s+a\s+\w+\s+test|replace\s+\w+\s+with|always\s+check|verify\s+by|"
@@ -54,7 +57,7 @@ _SYMBOL_DEF_RE = re.compile(
     r"\$?([A-Za-z](?:_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))?(?:\^\{?[A-Za-z0-9\\*+-]+\}?)?)\$?",
     re.I,
 )
-_MATH_TOKEN_RE = re.compile(r"\$([^$]{1,80})\$")
+_MATH_TOKEN_RE = re.compile(r"\$([^$]{1,120})\$")
 _SUBSCRIPT_SYM_RE = re.compile(r"\b([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))(?:\^\{?[A-Za-z0-9\\*+-]+\}?)?")
 _MISSING_EVIDENCE_STRICT_CASE_RE = re.compile(
     r"(?:\b(?:TODO|TBD)\b(?=\s*[:\-\[\(]|\s+(?:insert|add|fill|complete|verify|run|table|figure|proof|result|experiment)\b))"
@@ -71,21 +74,70 @@ _TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _TEX_MACRO_DEF_RE = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\[A-Za-z@]+\}?[^\n]*")
 _CLAIM_STRONG_RE = re.compile(
     r"\b(?:we\s+(?:prove|establish|show|demonstrate|guarantee)|"
-    r"achieves?\s+state-of-the-art|strictly\s+outperforms?|always\s+beats?)\b",
+    r"achieves?\s+state-of-the-art|strictly\s+outperforms?|always\s+beats?|"
+    r"all\s+[a-z]+\s+are\s+[a-z]+)\b",
     re.I,
 )
-_EVIDENCE_SUPPORT_RE = re.compile(
-    r"(?:\\begin\{proof\}|\bproof\s+of\s+(?:theorem|lemma|proposition|corollary)|"
-    r"\btable\s+\d|\bfig(?:ure)?\.?\s*\d|\\begin\{(?:table|figure|tabular)\*?\}|"
-    r"\bappendix(?:\s+[A-Z0-9])?|\bsection\s+\d|§\s*\d|\\ref\{|"
-    r"\b(?:ablation|empirical\s+results?|experimental\s+results?|evaluated\s+on|measured\s+on)\b)",
+_EXPLICIT_PROOF_OR_DATA_RE = re.compile(
+    r"(?:\\begin\{proof\}|\\begin\{(?:table|figure|tabular)\*?\}|"
+    r"\bproof\s*[:.]\s+\S+|\btherefore\b|\bhence\b|\bthus\b|\bQ\.E\.D\.|\bqedhere\b|"
+    r"\b(?:evaluated\s+on|measured\s+on|experimental\s+results?\s+on|ablation\s+on)\s+\w+)",
     re.I,
 )
+_SECTION_NUM_REF_RE = re.compile(r"\b(?:Section|Sec\.?|§)\s*(\d+)\b", re.I)
+_TABLE_NUM_REF_RE = re.compile(r"\b(?:Table|Tab\.?)\s*(\d+)\b", re.I)
+_FIG_NUM_REF_RE = re.compile(r"\b(?:Figure|Fig\.?)\s*(\d+)\b", re.I)
+_APPENDIX_REF_RE = re.compile(r"\bAppendix(?:\s+([A-Z0-9]+))?\b", re.I)
 _PREAMBLE_OR_CONTROL_RE = re.compile(
     r"^\s*(?:\\documentclass\b|\\usepackage\b|\\newtheorem\b|\\(?:re)?newcommand\b|"
     r"\\DeclareMathOperator\b|\\begin\{document\}|\\end\{document\}|\\bibliographystyle\b|\\bibliography\b)",
     re.M,
 )
+
+# Multi-label contribution & 22-domain profiles (Field-Guide.zh-CN.md)
+_CONTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("new_problem_or_formulation", re.compile(r"\b(?:formulate|new\s+problem|new\s+task|problem\s+definition|formalize)\b", re.I)),
+    ("algorithm_or_architecture", re.compile(r"\b(?:algorithm|architecture|layer|attention|module|routing|network|optimizer|solver)\b", re.I)),
+    ("mechanism_explanation", re.compile(r"\b(?:mechanism|explain(?:s|ing)?\s+why|causal\s+path|ablation|degradation|phenomenon)\b", re.I)),
+    ("theorem_bound_or_impossibility", re.compile(r"\b(?:theorem|lemma|proposition|minimax|lower\s+bound|upper\s+bound|impossibility|convergence\s+rate)\b", re.I)),
+    ("dataset_benchmark_or_measurement", re.compile(r"\b(?:dataset|benchmark|annotation|evaluation\s+metric|measurement|corpus)\b", re.I)),
+    ("systems_or_engineering", re.compile(r"\b(?:kernel|throughput|wall-?clock|GPU|CUDA|quantization|serving|memory\s+footprint|scheduler)\b", re.I)),
+    ("empirical_finding_or_negative_result", re.compile(r"\b(?:negative\s+result|pitfall|fails?\s+to|counterexample|reproduc|empirical\s+study)\b", re.I)),
+    ("survey_or_unified_framework", re.compile(r"\b(?:survey|unified\s+framework|taxonomy|unifies|review\s+of)\b", re.I)),
+)
+
+_DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("learning_theory_stats", re.compile(r"\b(?:minimax|sample\s+complexity|generalization\s+bound|PAC|estimator|concentration|Wasserstein|Rademacher|information-theoretic)\b", re.I)),
+    ("optimization", re.compile(r"\b(?:SGD|Adam|sharpness|Hessian|convex|non-convex|saddle|step\s+size|gradient\s+descent|Lipschitz)\b", re.I)),
+    ("architectures_dynamic_compute", re.compile(r"\b(?:transformer|residual|MoE|mixture\s+of\s+experts|routing|early\s+exit|state\s+space|attention\s+head)\b", re.I)),
+    ("representation_ssl_transfer", re.compile(r"\b(?:self-supervised|contrastive|pretraining|linear\s+probe|domain\s+generalization|transfer\s+learning)\b", re.I)),
+    ("graph_geometric_ml", re.compile(r"\b(?:GNN|graph\s+neural|message\s+passing|equivariant|manifold|sheaf|molecular\s+graph)\b", re.I)),
+    ("vision_video_3d", re.compile(r"\b(?:computer\s+vision|vision\s+(?:architecture|inspection|model)|image\s+(?:classification|defect|recognition)|object\s+detection|segmentation|video\s+understanding|NeRF|3D\s+reconstruction|ViT|ResNet)\b", re.I)),
+    ("nlp_llm", re.compile(r"\b(?:language\s+model|LLM|tokenization|translation|instruction\s+tuning|prompting|reasoning\s+chain|KV\s+cache)\b", re.I)),
+    ("multimodal_vlm", re.compile(r"\b(?:vision-language|multimodal|VLM|VideoLLM|CLIP|cross-modal|captioning)\b", re.I)),
+    ("generative_modeling", re.compile(r"\b(?:diffusion|flow\s+matching|GAN|adversarial\s+net|score\s+matching|VAE|autoregressive\s+generation|FID)\b", re.I)),
+    ("speech_audio", re.compile(r"\b(?:speech\s+recognition|ASR|WER|acoustic|audio|TTS|speaker\s+verification|waveform)\b", re.I)),
+    ("retrieval_recsys_ranking", re.compile(r"\b(?:retrieval|recommendation|ranking|NDCG|BM25|dense\s+passage|exposure\s+bias)\b", re.I)),
+    ("rl_offline_decision", re.compile(r"\b(?:reinforcement\s+learning|Bellman|MDP|policy\s+gradient|Q-learning|offline\s+RL|imitation\s+learning|behavior\s+cloning|regret)\b", re.I)),
+    ("agents_tool_use", re.compile(r"\b(?:agentic|tool\s+use|function\s+calling|autonomous\s+agent|trajectory\s+planning)\b", re.I)),
+    ("robotics_embodied", re.compile(r"\b(?:robot|manipulation|locomotion|embodied|action\s+chunking|closed-loop\s+control|sim-to-real)\b", re.I)),
+    ("ml_systems_hw", re.compile(r"\b(?:latency|throughput|wall-?clock|GPU\s+kernel|CUDA|serving|batching|memory\s+bandwidth|quantization|FLOPs)\b", re.I)),
+    ("continual_federated", re.compile(r"\b(?:continual\s+learning|catastrophic\s+forgetting|federated\s+learning|distributed\s+training|communication\s+rounds)\b", re.I)),
+    ("datasets_eval", re.compile(r"\b(?:benchmark\s+suite|inter-annotator|data\s+contamination|evaluation\s+protocol|human\s+evaluation)\b", re.I)),
+    ("reliability_fairness_uq", re.compile(r"\b(?:conformal\s+prediction|calibration|abstention|fairness|disparate|out-of-distribution|uncertainty\s+quantification)\b", re.I)),
+    ("causal_sciml", re.compile(r"\b(?:causal\s+inference|confounder|counterfactual|do-calculus|structural\s+causal|treatment\s+effect)\b", re.I)),
+    ("medical_clinical_ai", re.compile(r"\b(?:clinical|patient|radiology|pathology|MRI|CT\s+scan|diagnosis|EHR|medical\s+imaging)\b", re.I)),
+    ("physics_climate_spatiotemporal", re.compile(r"\b(?:PDE|Navier-Stokes|climate|weather\s+forecasting|conservation\s+law|Hamiltonian|spatiotemporal)\b", re.I)),
+    ("hci_human_ai", re.compile(r"\b(?:user\s+study|human-AI\s+collaboration|overreliance|decision\s+aid|cognitive\s+load|interface)\b", re.I)),
+)
+
+
+def _norm_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _sha256_str(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _is_non_body_node(node: StructuralNode) -> bool:
@@ -112,16 +164,42 @@ def _is_non_body_node(node: StructuralNode) -> bool:
 def _strip_tex_noise(text: str, is_latex: bool) -> str:
     if not is_latex:
         return text
-    no_comments = _TEX_COMMENT_RE.sub("", text)
+    no_iffalse = re.sub(r"\\iffalse\b.*?\\fi\b", " ", text, flags=re.S)
+    no_comments = _TEX_COMMENT_RE.sub("", no_iffalse)
     no_macros = _TEX_MACRO_DEF_RE.sub("", no_comments)
     return re.sub(r"\\newtheorem\*?\s*\{[^}]*\}(?:\[[^\]]*\])?\{[^}]*\}(?:\[[^\]]*\])?", "", no_macros)
 
 
+def _visible_nodes(nodes: list[StructuralNode], is_latex: bool) -> list[StructuralNode]:
+    """Return nodes paired with visible text without mutating StructuralNode.text anchor bytes.
+
+    Uses `paperstudio.ingest._visibility.visible_tex_nodes` when available (post-merge),
+    falling back to `node.metadata.get('visible_text', node.text)` + `_strip_tex_noise`.
+    """
+    if not is_latex:
+        return list(nodes)
+    try:
+        from paperstudio.ingest._visibility import visible_tex_nodes  # type: ignore[import-not-found]
+
+        return list(visible_tex_nodes(nodes))
+    except Exception:
+        out: list[StructuralNode] = []
+        for n in nodes:
+            vis = n.metadata.get("visible_text") if isinstance(n.metadata, dict) else None
+            cleaned = _strip_tex_noise(str(vis) if isinstance(vis, str) else (n.text or ""), True)
+            if cleaned != (n.text or ""):
+                meta = dict(n.metadata) if isinstance(n.metadata, dict) else {}
+                meta.setdefault("visible_text", cleaned)
+                out.append(n.model_copy(update={"text": cleaned, "metadata": meta}))
+            else:
+                out.append(n)
+        return out
+
+
 def _root_nodes(state: ProjectState) -> list[StructuralNode]:
     comp_ids = {f.id for f in state.files if is_comparison(f.path)}
-    if not comp_ids:
-        return list(state.nodes)
-    return [n for n in state.nodes if n.anchor.source_file_id not in comp_ids]
+    raw = list(state.nodes) if not comp_ids else [n for n in state.nodes if n.anchor.source_file_id not in comp_ids]
+    return _visible_nodes(raw, state.project.format == "latex")
 
 
 def _manuscript_sha(state: ProjectState) -> str:
@@ -130,16 +208,49 @@ def _manuscript_sha(state: ProjectState) -> str:
 
 
 def _split_sents(text: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\\$(])", text.strip())
-    return [p.strip() for p in parts if len(p.strip().split()) >= 4]
+    """Split text into sentences without dropping short premise/condition statements (e.g., 3-word assumptions)."""
+    raw = text.strip()
+    if not raw:
+        return []
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\\$(])|\n\s*\n+", raw)
+    out: list[str] = []
+    for p in parts:
+        cleaned = p.strip()
+        if not cleaned:
+            continue
+        words = cleaned.split()
+        # Keep short sentences (>= 2 words) whenever they carry an assumption/condition/math/numeric cue,
+        # and keep all regular sentences >= 3 words.
+        if len(words) >= 3 or (len(words) >= 2 and (_ASSUMPTION_RE.search(cleaned) or "$" in cleaned or re.search(r"\d", cleaned))):
+            out.append(cleaned)
+    return out
+
+
+def classify_contributions_and_domains(nodes: list[StructuralNode]) -> tuple[list[str], list[str]]:
+    """Multi-label contribution and domain classifier across the FULL manuscript (immune to single-sentence hijack)."""
+    full_text = "\n".join(n.text or "" for n in nodes if not _is_non_body_node(n))
+    contribs: list[tuple[int, str]] = []
+    for name, pat in _CONTRIBUTION_PATTERNS:
+        hits = len(pat.findall(full_text))
+        if hits >= 1:
+            contribs.append((hits, name))
+    contribs.sort(key=lambda x: (-x[0], x[1]))
+
+    doms: list[tuple[int, str]] = []
+    for name, pat in _DOMAIN_PATTERNS:
+        hits = len(pat.findall(full_text))
+        if hits >= 1:
+            doms.append((hits, name))
+    doms.sort(key=lambda x: (-x[0], x[1]))
+    return [c for _, c in contribs], [d for _, d in doms]
 
 
 def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflictRecord]:
-    """Detect structured multi-char math symbols used before definition or redefined with conflicting roles."""
+    """Detect structured multi-char math symbols used before definition or redefined with conflicting roles (NO 25-item cap)."""
     first_use: dict[str, tuple[str, int | None, str]] = {}
     definitions: dict[str, list[tuple[str, int | None, str]]] = defaultdict(list)
 
-    for idx, node in enumerate(nodes):
+    for node in nodes:
         if _is_non_body_node(node):
             continue
         txt = node.text or ""
@@ -158,7 +269,6 @@ def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflict
                 if sym not in first_use:
                     snippet = txt[max(0, math_m.start() - 30):min(len(txt), math_m.end() + 45)].strip()
                     first_use[sym] = (node.id, page, snippet)
-                # Inline `sym = ...` or `sym := ...` counts as definition
                 if re.search(rf"{re.escape(sym)}\s*(?::=|\\coloneqq|=)\s*", inner):
                     snippet = txt[max(0, math_m.start() - 20):min(len(txt), math_m.end() + 50)].strip()
                     definitions[sym].append((node.id, page, snippet))
@@ -168,7 +278,6 @@ def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflict
     for sym, (use_nid, use_pg, use_snip) in sorted(first_use.items()):
         defs = definitions.get(sym, [])
         if not defs:
-            # Flag only non-trivial structured symbols (e.g. R^\star_{avg}, Z_{pub}) used >= 1 time with zero definition
             if len(sym) >= 4:
                 conflicts.append(
                     SymbolConflictRecord(
@@ -193,7 +302,6 @@ def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflict
                     evidence_snippets=[use_snip, first_def_snip],
                 )
             )
-        # Check conflicting multi-section redefinitions (distinct sections with distinct defining nouns)
         if len(defs) >= 2:
             first_d_idx = node_order.get(defs[0][0], 0)
             last_d_idx = node_order.get(defs[-1][0], 0)
@@ -212,25 +320,25 @@ def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflict
                             evidence_snippets=[defs[0][2], defs[-1][2]],
                         )
                     )
-    return conflicts[:25]
+    return conflicts
 
 
 def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceRecord]:
-    """Find concrete operational instructions (especially in tables/intros) never backed up later in the paper."""
+    """Find concrete operational instructions across ALL body nodes never backed up elsewhere (NO 15-item cap)."""
     full_lower = "\n".join((n.text or "").lower() for n in nodes)
     orphans: list[OrphanedAdviceRecord] = []
     for idx, node in enumerate(nodes):
         if _is_non_body_node(node):
             continue
         txt = node.text or ""
-        if node.type != "table" and idx > max(12, len(nodes) // 3):
-            continue
         for m in _IMPERATIVE_ADVICE_RE.finditer(txt):
             phrase = m.group(0).strip()
-            content_words = [w for w in re.findall(r"[a-z]{4,}", phrase.lower()) if w not in {"test", "check", "with", "that", "this", "from", "into", "copy"}]
+            content_words = [
+                w for w in re.findall(r"[a-z]{4,}", phrase.lower())
+                if w not in {"test", "check", "with", "that", "this", "from", "into", "copy"}
+            ]
             if len(content_words) < 2:
                 continue
-            # Check whether the rest of the paper (outside this node) mentions the core operation tokens together
             other_text = "\n".join((n.text or "").lower() for j, n in enumerate(nodes) if j != idx)
             if not all(w in other_text for w in content_words[:2]) and phrase.lower() in full_lower:
                 snippet = txt[max(0, m.start() - 25):min(len(txt), m.end() + 70)].strip()
@@ -242,11 +350,52 @@ def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceR
                         reason=f"Operational instruction {phrase!r} appears without downstream backing procedure or reference.",
                     )
                 )
-    return orphans[:15]
+    return orphans
+
+
+def _count_real_structural_targets(body_nodes: list[StructuralNode], clean_text: str) -> dict[str, int]:
+    """Count ACTUAL structural sections, tables, figures, proofs, and appendices present (not just prose mentions)."""
+    section_count = sum(
+        1 for n in body_nodes
+        if n.type in ("section", "heading")
+        or re.search(r"\\(?:sub)*section\*?\{|^#{1,3}\s+\S", n.text or "", re.M)
+    )
+    table_count = sum(
+        1 for n in body_nodes
+        if n.type == "table"
+        or r"\begin{table" in _strip_tex_noise(n.text or "", True)
+        or r"\begin{tabular" in _strip_tex_noise(n.text or "", True)
+        or bool(re.search(r"(?:^|\n)\|[^\n]+\|\s*\n\|\s*[-:| ]+\|", n.text or ""))
+    )
+    figure_count = sum(
+        1 for n in body_nodes
+        if n.type == "figure"
+        or r"\begin{figure" in _strip_tex_noise(n.text or "", True)
+        or r"\includegraphics" in _strip_tex_noise(n.text or "", True)
+    )
+    proof_count = sum(
+        1 for n in body_nodes
+        if n.type == "proof"
+        or r"\begin{proof}" in _strip_tex_noise(n.text or "", True)
+        or bool(re.search(r"(?:^|\n)(?:#{1,4}\s*)?proof\b", n.text or "", re.I))
+    )
+    has_appendix = any(
+        r"\appendix" in (n.text or "")
+        or (n.type in ("section", "heading") and bool(re.search(r"\bappendix\b", n.text or "", re.I)))
+        or (n.anchor and "appendix" in str(getattr(n.anchor, "source_file_id", "")).lower())
+        for n in body_nodes
+    ) or bool(re.search(r"(?:^|\n)#{1,3}\s+Appendix\b|\\appendix\b", clean_text, re.I))
+    return {
+        "sections": section_count,
+        "tables": table_count,
+        "figures": figure_count,
+        "proofs": proof_count,
+        "has_appendix": 1 if has_appendix else 0,
+    }
 
 
 def check_scientific_sufficiency(state: ProjectState, root_nodes: list[StructuralNode] | None = None) -> ScientificSufficiencyGate:
-    """Stop-gate (§7.2): detects papers with genuine missing proofs/baselines/placeholders so the system halts polishing."""
+    """Non-bypassable stop-gate (v16 §6): catches empty manuscripts, ungrounded claims, and dangling Section/Table/Appendix refs."""
     nodes = root_nodes if root_nodes is not None else _root_nodes(state)
     body_nodes = [n for n in nodes if not _is_non_body_node(n)]
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
@@ -255,24 +404,56 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
 
     is_latex = state.project.format == "latex"
     clean_text = _strip_tex_noise(full_text, is_latex)
+    if not body_nodes or not clean_text.strip():
+        return ScientificSufficiencyGate(
+            status="STOP_EVIDENCE_GAP",
+            blocking_gaps=["Manuscript is empty or contains insufficient scientific content to evaluate."],
+            missing_controls=[],
+            should_halt_polishing=True,
+            guidance="STOP POLISHING: Supply substantive manuscript text and verifiable evidence before exposition work.",
+        )
+
     placeholder_hits = _MISSING_EVIDENCE_STRICT_CASE_RE.findall(clean_text) + _MISSING_EVIDENCE_PHRASE_RE.findall(clean_text)
     if placeholder_hits:
-        uniq = sorted({h.strip() for h in placeholder_hits})[:6]
+        uniq = sorted({h.strip() for h in placeholder_hits})
         blocking_gaps.append(f"Unfinished or missing scientific evidence markers detected: {', '.join(uniq)}")
+
+    counts = _count_real_structural_targets(body_nodes, clean_text)
+
+    # Verify whether prose references to Section N / Table N / Figure N / Appendix actually exist!
+    dangling_refs: list[str] = []
+    for m in _SECTION_NUM_REF_RE.finditer(clean_text):
+        sec_num = int(m.group(1))
+        if counts["sections"] < sec_num and not re.search(rf"(?:^|\n)\s*(?:#{{1,3}}\s*)?{sec_num}[\.\s]+[A-Z]", clean_text):
+            dangling_refs.append(f"Section {sec_num}")
+    for m in _TABLE_NUM_REF_RE.finditer(clean_text):
+        tbl_num = int(m.group(1))
+        if counts["tables"] < tbl_num:
+            dangling_refs.append(f"Table {tbl_num}")
+    for m in _FIG_NUM_REF_RE.finditer(clean_text):
+        fig_num = int(m.group(1))
+        if counts["figures"] < fig_num:
+            dangling_refs.append(f"Figure {fig_num}")
+    if _APPENDIX_REF_RE.search(clean_text) and not counts["has_appendix"]:
+        # Ensure we didn't just match an appendix file itself
+        file_paths = " ".join(f.path.lower() for f in state.files if not is_comparison(f.path))
+        if "appendix" not in file_paths:
+            dangling_refs.append("Appendix")
+    if dangling_refs:
+        blocking_gaps.append(f"Dangling or nonexistent evidence reference(s): {', '.join(sorted(set(dangling_refs)))}.")
 
     strong_claims = _CLAIM_STRONG_RE.findall(clean_text)
     structural_evidence_nodes = [n for n in body_nodes if n.type in ("proof", "table", "figure", "algorithm")]
-    evidence_markers = _EVIDENCE_SUPPORT_RE.findall(clean_text)
-    if strong_claims and not structural_evidence_nodes and len(evidence_markers) == 0:
+    has_explicit_backing = bool(structural_evidence_nodes or _EXPLICIT_PROOF_OR_DATA_RE.search(clean_text))
+    if strong_claims and not has_explicit_backing:
         blocking_gaps.append(
-            f"Strong scientific claims ({len(strong_claims)} hit(s)) present with zero proof, table, figure, or experiment evidence."
+            f"Strong scientific claims ({len(strong_claims)} hit(s)) present with zero verifiable proof, table, figure, or experiment evidence."
         )
 
     has_baseline = bool(_BASELINE_RE.search(clean_text))
     if not has_baseline and len(clean_text.split()) >= 120:
         missing_controls.append("No explicit baseline or competing reference method identified in manuscript prose.")
 
-    # Detect explicit internal contradiction flagged by scientific claims or unresolved self-contradiction markers
     if re.search(r"\b(?:contradicts?\s+our\s+(?:main\s+)?theorem|numbers?\s+do\s+not\s+match|table\s+\d+\s+is\s+empty)\b", clean_text, re.I):
         blocking_gaps.append("Explicit unresolved internal scientific inconsistency flagged in manuscript text.")
 
@@ -283,7 +464,7 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
             missing_controls=missing_controls,
             should_halt_polishing=True,
             guidance=(
-                "STOP POLISHING: Core scientific evidence, proof, or baseline integrity gaps detected. "
+                "STOP POLISHING: Core scientific evidence, target grounding, or baseline integrity gaps detected. "
                 "Resolve the underlying scientific gaps first; narrative polish MUST NOT mask missing evidence."
             ),
         )
@@ -304,51 +485,233 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
     )
 
 
+def _extract_scope_phrases(text: str) -> set[str]:
+    """Extract normalized domain/dataset/condition scope modifiers like 'on the <X> set' or 'in <X> benchmark'."""
+    out: set[str] = set()
+    for m in re.finditer(r"\bon\s+the\s+([a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,3})\b", text.lower()):
+        phrase = re.sub(r"\b(?:test|eval(?:uation)?|train(?:ing)?|val(?:idation)?|data)?\s*sets?\b", "", m.group(1)).strip()
+        if phrase:
+            out.add(phrase)
+    return out
+
+
+def _content_lemmas(text: str) -> set[str]:
+    stop = {
+        "this", "that", "these", "those", "with", "from", "into", "each", "every", "some", "have", "has",
+        "been", "were", "their", "there", "where", "which", "while", "when", "then", "than", "also",
+        "only", "more", "less", "lower", "higher", "section", "table", "figure", "lists", "shows",
+    }
+    words = re.findall(r"[a-z]{3,}", text.lower())
+    lemmas: set[str] = set()
+    for w in words:
+        if w in stop:
+            continue
+        if len(w) > 4 and w.endswith("es"):
+            lemmas.add(w[:-2])
+        elif len(w) > 3 and w.endswith("s"):
+            lemmas.add(w[:-1])
+        else:
+            lemmas.add(w)
+    return lemmas
+
+
+def check_claim_against_evidence(
+    claim_id: str,
+    claim: str,
+    evidence_id: str,
+    *,
+    tables: dict[str, dict[str, Any]] | None = None,
+    sections: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Domain-general, denominator-aware claim-to-evidence grounding check (PASS/HOLD/BLOCK).
+
+    Distinguishes:
+    - HOLD / MISSING_TARGET: referenced table or section does not exist.
+    - HOLD / SCOPE_UNSUPPORTED: target exists but belongs to a different domain/test set or lacks inferential backing.
+    - BLOCK / CONTRADICTED: target matches scope, yet denominator-normalized metric contradicts claim direction.
+    - PASS / SUPPORTED: target matches scope and quantitatively or logically supports the claim.
+    """
+    tables = tables or {}
+    sections = sections or {}
+    facts: dict[str, Any] = {"evidence_id": evidence_id}
+
+    if evidence_id in tables:
+        tbl = tables[evidence_id]
+        caption = str(tbl.get("caption") or "").lower()
+        columns = [str(c).lower() for c in (tbl.get("columns") or [])]
+        rows = tbl.get("rows") or []
+
+        # 1. Domain / test-set scope alignment check
+        claim_scopes = _extract_scope_phrases(claim)
+        if claim_scopes and caption:
+            if not any(sc in caption for sc in claim_scopes):
+                return {
+                    "status": "HOLD",
+                    "reason": "SCOPE_UNSUPPORTED",
+                    "at": claim_id,
+                    "facts": facts,
+                    "detail": f"Claim scopes {sorted(claim_scopes)} do not match table caption {caption!r}.",
+                }
+
+        # 2. Identify entity rows mentioned in the claim
+        entity_col = 0
+        claim_low = claim.lower()
+        matched_rows: list[tuple[int, str, list[Any]]] = []
+        for row in rows:
+            if not row:
+                continue
+            ent = str(row[entity_col]).strip()
+            pos = claim_low.find(ent.lower())
+            if pos >= 0:
+                matched_rows.append((pos, ent, row))
+        matched_rows.sort(key=lambda x: x[0])
+
+        if len(matched_rows) >= 2:
+            # Determine numerator and denominator columns generically
+            num_idx = next(
+                (i for i, c in enumerate(columns) if any(k in c for k in ("error", "fail", "miss", "loss", "cost", "latency", "score", "acc", "hit", "success", "count"))),
+                1 if len(columns) > 1 else None,
+            )
+            den_idx = next(
+                (i for i, c in enumerate(columns) if any(k in c for k in ("trial", "total", "sample", "denom", "attempts", "runs", "count_total", "n_total")) and i != num_idx),
+                2 if len(columns) > 2 else None,
+            )
+            if num_idx is not None:
+                def _metric(r: list[Any]) -> float | None:
+                    try:
+                        num = float(r[num_idx])
+                        if den_idx is not None and den_idx < len(r):
+                            den = float(r[den_idx])
+                            if den <= 0:
+                                return None
+                            return num / den
+                        return num
+                    except (TypeError, ValueError, IndexError):
+                        return None
+
+                _, ent_a, row_a = matched_rows[0]
+                _, ent_b, row_b = matched_rows[1]
+                val_a, val_b = _metric(row_a), _metric(row_b)
+                if val_a is not None and val_b is not None:
+                    expects_lower = bool(re.search(r"\b(?:lower|smaller|less|fewer|reduced|decreas|shorter|faster)\b", claim_low))
+                    expects_higher = bool(re.search(r"\b(?:higher|greater|larger|more|beats|outperforms|exceeds|improves)\b", claim_low))
+                    if expects_lower and not expects_higher:
+                        if val_a < val_b:
+                            return {"status": "PASS", "reason": "SUPPORTED", "at": claim_id, "facts": facts}
+                        return {
+                            "status": "BLOCK",
+                            "reason": "CONTRADICTED",
+                            "at": claim_id,
+                            "facts": facts,
+                            "detail": f"Normalized rate for {ent_a} ({val_a:.4f}) is NOT lower than {ent_b} ({val_b:.4f}).",
+                        }
+                    if expects_higher and not expects_lower:
+                        if val_a > val_b:
+                            return {"status": "PASS", "reason": "SUPPORTED", "at": claim_id, "facts": facts}
+                        return {
+                            "status": "BLOCK",
+                            "reason": "CONTRADICTED",
+                            "at": claim_id,
+                            "facts": facts,
+                            "detail": f"Normalized rate for {ent_a} ({val_a:.4f}) is NOT higher than {ent_b} ({val_b:.4f}).",
+                        }
+
+        return {
+            "status": "HOLD",
+            "reason": "SCOPE_UNSUPPORTED",
+            "at": claim_id,
+            "facts": facts,
+            "detail": "Table lacks comparable entities or quantitative columns needed to verify the claim.",
+        }
+
+    if evidence_id in sections:
+        sec_text = str(sections[evidence_id] or "").strip()
+        if not sec_text:
+            return {"status": "HOLD", "reason": "SCOPE_UNSUPPORTED", "at": claim_id, "facts": facts}
+        claim_lemmas = _content_lemmas(claim)
+        sec_lemmas = _content_lemmas(sec_text)
+        overlap = claim_lemmas & sec_lemmas
+        has_inference = bool(
+            re.search(
+                r"\b(?:hence|therefore|thus|implies|follows|consequently|yields|contributes|equals|since|because|every|each|sum|divisible|even|odd|proof)\b|[=<>≤≥]",
+                sec_text,
+                re.I,
+            )
+        )
+        # Require substantive conceptual overlap (>= 2 shared content lemmas or >= 50% of claim lemmas) AND inferential reasoning
+        if has_inference and (len(overlap) >= 2 or (claim_lemmas and len(overlap) / len(claim_lemmas) >= 0.5)):
+            return {"status": "PASS", "reason": "SUPPORTED", "at": claim_id, "facts": facts}
+        return {
+            "status": "HOLD",
+            "reason": "SCOPE_UNSUPPORTED",
+            "at": claim_id,
+            "facts": facts,
+            "detail": f"Section {evidence_id!r} lacks inferential support for claim concepts {sorted(claim_lemmas)}.",
+        }
+
+    return {
+        "status": "HOLD",
+        "reason": "MISSING_TARGET",
+        "at": claim_id,
+        "facts": facts,
+        "detail": f"Referenced evidence target {evidence_id!r} does not exist.",
+    }
+
+
 def reconstruct_scientific_decision(
     state: ProjectState,
     *,
     external_conjectures: list[dict[str, Any]] | None = None,
 ) -> DecisionReconstruction:
-    """Reconstruct the practitioner decision, baselines, cost axes, assumptions, symbol conflicts & stop-gate."""
+    """Lossless Science Track reconstruction: scans ALL nodes without artificial 18/24/280/320 truncation caps."""
     nodes = _root_nodes(state)
     body_nodes = [n for n in nodes if not _is_non_body_node(n)]
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
+    files_by_id = {f.id: f.path for f in state.files}
 
-    # 1. Problem decision & strongest baseline (grounded verbatim in manuscript prose)
-    early_nodes = [n for n in nodes if n.type in ("abstract", "paragraph", "section", "heading")][:18]
-    early_sents = [s for n in early_nodes for s in _split_sents(n.text or "")]
+    # 1. Problem decision & strongest baseline across ALL body prose nodes (NO [:18] cap, NO [:320] truncation!)
+    prose_nodes = [n for n in body_nodes if n.type in ("title", "abstract", "paragraph", "section", "heading", "other")]
+    all_sents = [s for n in prose_nodes for s in _split_sents(n.text or "")]
     decision_sent = next(
-        (s for s in early_sents if re.search(r"\b(?:question|problem|decide|whether|when\s+does|trade-?off|compare|challenge|goal|task)\b", s, re.I)),
-        early_sents[0] if early_sents else "No explicit problem statement detected in manuscript opening.",
+        (s for s in all_sents if re.search(r"\b(?:question|problem|decide|whether|when\s+does|trade-?off|compare|challenge|goal|task)\b", s, re.I)),
+        all_sents[0] if all_sents else "No explicit problem statement detected in manuscript.",
     )
     baseline_sent = next(
-        (s for s in early_sents if _BASELINE_RE.search(s)),
-        "No explicit baseline comparison stated in opening sections; verify against method/experiment sections.",
+        (s for s in all_sents if _BASELINE_RE.search(s)),
+        "No explicit baseline comparison stated in manuscript; verify against method/experiment sections.",
     )
 
-    # 2. Information, cost, and objective axes
+    # 2. Information/cost axes + multi-label contributions & 22 AI domains
     axes = [name for name, pat in _COST_AXIS_PATTERNS if pat.search(full_text)]
+    contribution_types, detected_domains = classify_contributions_and_domains(nodes)
+    domain_guidance = build_domain_and_contribution_guidance(contribution_types, detected_domains)
 
-    # 3. Grounded assumptions / scope conditions
+    # 3. ALL grounded assumptions/scope/footnote conditions across ALL body nodes (NO 24-item cap, NO 280-char slice!)
     assumptions: list[AssumptionCheck] = []
     for node in body_nodes:
+        src_file = files_by_id.get(node.anchor.source_file_id, "") if node.anchor else ""
         for s in _split_sents(node.text or ""):
             if _ASSUMPTION_RE.search(s):
                 scope: Any = "general"
-                if re.search(r"\b(?:for\s+every|for\s+all|if\s+and\s+only\s+if|iff|there\s+exists|almost\s+surely)\b", s, re.I):
+                if re.search(r"\b(?:for\s+every|for\s+all|for\s+each|for\s+some|if\s+and\s+only\s+if|iff|there\s+exists|almost\s+surely)\b", s, re.I):
                     scope = "quantifier"
-                elif re.search(r"\b(?:budget|cap|cost|calls?|samples?|FLOPs?|memory)\b", s, re.I):
+                elif re.search(r"\b(?:budget|cap|cost|calls?|samples?|FLOPs?|memory|timeouts?|SLA)\b", s, re.I):
                     scope = "budget_or_cost"
-                elif re.search(r"\b(?:boundary|endpoint|compact|support|interval|monotone|Lipschitz|bounded)\b", s, re.I):
+                elif re.search(r"\b(?:boundary|endpoint|compact|support|interval|monotone|nondecreasing|Lipschitz|bounded|burst)\b", s, re.I):
                     scope = "boundary_condition"
                 elif node.type in ("theorem", "proposition", "lemma", "assumption"):
                     scope = "hypothesis"
+                preview = s if len(s) <= 240 else (s[:237] + "...")
                 assumptions.append(
                     AssumptionCheck(
                         assumption_id=f"ASM-{len(assumptions) + 1:03d}",
-                        statement=s[:280],
+                        statement=s,  # FULL untruncated statement!
                         source_node_id=node.id,
+                        source_file=src_file,
                         page=node.anchor.pdf_page if node.anchor else None,
+                        full_statement_sha256=_sha256_str(_norm_ws(s)),
+                        display_preview=preview,
+                        truncated=False,
                         scope_type=scope,
                         flip_if_dropped=(
                             f"Dropping or weakening this {scope} condition may invalidate downstream claims referencing node {node.id}."
@@ -357,26 +720,28 @@ def reconstruct_scientific_decision(
                         verified_status="grounded",
                     )
                 )
-                if len(assumptions) >= 24:
-                    break
-        if len(assumptions) >= 24:
-            break
 
     symbol_conflicts = _detect_symbol_conflicts(nodes)
     orphaned_advice = _detect_orphaned_advice(nodes)
     sufficiency = check_scientific_sufficiency(state, root_nodes=nodes)
 
-    # Quarantine any external unverified conjectures strictly outside executable manuscript edits
     quarantined = [
         {**c, "provenance": "unverified_conjecture", "quarantined": True}
         for c in (external_conjectures or [])
     ]
 
     rec = DecisionReconstruction(
+        schema_version="16.0",
+        execution_source="offline_rules_only",
         manuscript_sha256=_manuscript_sha(state),
-        problem_decision=decision_sent[:320],
-        strongest_baseline=baseline_sent[:320],
+        total_nodes_scanned=len(body_nodes),
+        truncation_occurred=False,
+        problem_decision=decision_sent,  # FULL untruncated statement!
+        strongest_baseline=baseline_sent,  # FULL untruncated statement!
         information_and_cost_axes=axes,
+        contribution_types=contribution_types,
+        detected_domains=detected_domains,
+        domain_review_guidance=domain_guidance,
         assumptions=assumptions,
         symbol_conflicts=symbol_conflicts,
         orphaned_advice=orphaned_advice,
@@ -391,27 +756,68 @@ def run_independent_falsification(
     decision: DecisionReconstruction,
     state: ProjectState,
 ) -> DecisionReconstruction:
-    """Independent second-path falsification verifying every assumption anchor and quarantining unverified claims."""
+    """Full-verbatim second-path anchor verification (NO 40-char prefix shortcut!)."""
     nodes_by_id = {n.id: n for n in _root_nodes(state)}
     verdicts: list[FalsificationVerdict] = []
 
     for asm in decision.assumptions:
         node = nodes_by_id.get(asm.source_node_id)
-        grounded = node is not None and asm.statement[:40].lower() in (node.text or "").lower()
-        verdicts.append(
-            FalsificationVerdict(
-                target_id=asm.assumption_id,
-                target_kind="assumption",
-                provenance=asm.provenance,
-                verdict="confirmed" if grounded else "refuted",
-                evidence_pointer=f"node:{asm.source_node_id}#p{asm.page or '?'}",
-                rationale=(
-                    "Assumption string verified verbatim against primary-manuscript node."
-                    if grounded
-                    else "Assumption text not found in primary-manuscript anchor; reject from downstream inference."
-                ),
+        if node is None:
+            verdicts.append(
+                FalsificationVerdict(
+                    target_id=asm.assumption_id,
+                    target_kind="assumption",
+                    provenance=asm.provenance,
+                    verdict="refuted",
+                    verification_state="missing_target",
+                    evidence_pointer=f"node:{asm.source_node_id}#p{asm.page or '?'}",
+                    rationale="Anchor node missing from manuscript; cannot verify assumption.",
+                )
             )
-        )
+            continue
+
+        norm_stmt = _norm_ws(asm.statement)
+        norm_node = _norm_ws(node.text or "")
+        exact_verbatim = bool(norm_stmt) and (norm_stmt in norm_node)
+        hash_ok = (not asm.full_statement_sha256) or (asm.full_statement_sha256 == _sha256_str(norm_stmt))
+        prefix_only = (not exact_verbatim) and bool(norm_stmt[:40]) and (norm_stmt[:40].lower() in norm_node.lower())
+
+        if exact_verbatim and hash_ok and not asm.truncated:
+            verdicts.append(
+                FalsificationVerdict(
+                    target_id=asm.assumption_id,
+                    target_kind="assumption",
+                    provenance=asm.provenance,
+                    verdict="confirmed",
+                    verification_state="verbatim_grounded",
+                    evidence_pointer=f"node:{asm.source_node_id}#p{asm.page or '?'}",
+                    rationale="Full untruncated assumption text verified verbatim (whitespace-normalized) against primary manuscript anchor.",
+                )
+            )
+        elif prefix_only:
+            verdicts.append(
+                FalsificationVerdict(
+                    target_id=asm.assumption_id,
+                    target_kind="assumption",
+                    provenance=asm.provenance,
+                    verdict="refuted",
+                    verification_state="refuted_or_drifted",
+                    evidence_pointer=f"node:{asm.source_node_id}#p{asm.page or '?'}",
+                    rationale="Prefix matched primary node, but full statement diverged (polarity, quantifier, or tail drift detected); reject silent confirmation.",
+                )
+            )
+        else:
+            verdicts.append(
+                FalsificationVerdict(
+                    target_id=asm.assumption_id,
+                    target_kind="assumption",
+                    provenance=asm.provenance,
+                    verdict="refuted",
+                    verification_state="refuted_or_drifted",
+                    evidence_pointer=f"node:{asm.source_node_id}#p{asm.page or '?'}",
+                    rationale="Full assumption text not found verbatim in primary-manuscript anchor; reject from downstream inference.",
+                )
+            )
 
     for idx, conj in enumerate(decision.unverified_conjectures_quarantined, 1):
         verdicts.append(
@@ -420,6 +826,7 @@ def run_independent_falsification(
                 target_kind="equivalence",
                 provenance="unverified_conjecture",
                 verdict="quarantined_unverified",
+                verification_state="quarantined_unverified",
                 evidence_pointer=str(conj.get("locator") or "none"),
                 rationale="Unverified new scientific conjecture quarantined; MUST NOT enter manuscript text before independent proof/code verification.",
             )

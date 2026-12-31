@@ -1,6 +1,6 @@
-# Paper Studio v15.0 — Dual-Harness & Single-Harness Operating Guide
+# Paper Studio v16.0 — Dual-Harness & Single-Harness Operating Guide
 
-This guide defines how **Antigravity** and **Codex** (via Counterpoint Pure-MCP) — or a **single harness using two isolated contexts** — operate **Paper Studio v15.0** through the **exact same unified CLI, Web API, and installed wheel logic**.
+This guide defines how **Antigravity** and **Codex** (via Counterpoint Pure-MCP) — or a **single harness using two isolated contexts** — operate **Paper Studio v16.0** through the **exact same unified CLI, Web API, and installed wheel logic**, with **unlimited lossless reading during dev & normal reading** (matched-budget caps reserved strictly for isolated B vs C confirmatory evaluations).
 
 ---
 

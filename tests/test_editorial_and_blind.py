@@ -546,7 +546,7 @@ def test_exhaustive_pipeline_preserves_tail_and_resolves_wave_dependencies(tmp_p
 
     cfg = AnalysisConfig(provider="ollama", model="primary", peer_provider="ollama", peer_model="reviewer",
                          consent_granted=True, max_nodes_to_send=1)
-    assert cfg.analysis_depth == "exhaustive" and cfg.max_requests == 30
+    assert cfg.analysis_depth == "exhaustive" and cfg.max_requests is None
     with patch.object(ProviderGateway, "run", side_effect=respond):
         result = PaperAnalysisPipeline().run(svc, project.id, cfg)
     assert len(calls) == 6 and calls[-2] == ("primary", "stage5b_coherence_stitch") and calls[-1] == ("reviewer", "stage6_semantic_audit")

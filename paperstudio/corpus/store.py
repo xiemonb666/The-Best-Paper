@@ -26,6 +26,7 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 
 DeepReadStatus = Literal[
     "PRIMARY_PAGE_VERIFIED_4TESTS",
+    "V8_DOSSIER_EXTRACTED",
     "PRIMARY_EXCERPT_VERIFIED",
     "SHA_IDENTITY_ONLY",
     "COLLECTED_STATS_ONLY",
@@ -222,6 +223,33 @@ class ExemplarCorpus:
                 v8_ops_by_id = {}
         v8_dual_ids: set[str] = set(v8_dossiers_by_id)
 
+        # v16 honest provenance: PRIMARY_PAGE_VERIFIED_4TESTS MUST come strictly from
+        # primary_deep_reads_v15.json (never inferred from v8 dossiers!).
+        v15_primary_records: list[dict[str, Any]] = []
+        v15_primary_by_key: dict[str, dict[str, Any]] = {}
+        v15_primary_path = self.data_dir / "primary_deep_reads_v15.json"
+        self._primary_4test_registry_present = v15_primary_path.is_file()
+        if v15_primary_path.is_file():
+            try:
+                p15_raw = json.loads(v15_primary_path.read_text(encoding="utf-8"))
+                for rec15 in p15_raw.get("records", []) if isinstance(p15_raw, dict) else []:
+                    if (
+                        isinstance(rec15, dict)
+                        and rec15.get("paper_id")
+                        and rec15.get("deep_read_status") == "PRIMARY_PAGE_VERIFIED_4TESTS"
+                    ):
+                        v15_primary_records.append(rec15)
+                        pid15 = str(rec15["paper_id"])
+                        v15_primary_by_key[pid15] = rec15
+                        prefix15 = pid15.split("_", 1)[0]
+                        if prefix15 and prefix15 not in v15_primary_by_key and prefix15.startswith("M"):
+                            v15_primary_by_key[prefix15] = rec15
+            except Exception:
+                v15_primary_records = []
+                v15_primary_by_key = {}
+        matched_v15_paper_ids: set[str] = set()
+        self._primary_4test_registry_count = len(v15_primary_records)
+
         for fname in (
             "exemplars_v4.json",
             "exemplars_codex_v4.json",
@@ -318,17 +346,20 @@ class ExemplarCorpus:
                 if not v_tags and isinstance(d_first_op, dict):
                     v_tags = list(d_first_op.get("bottleneck_tags") or [])[:5]
 
-                deep_status: DeepReadStatus = (
-                    "PRIMARY_PAGE_VERIFIED_4TESTS"
-                    if (eid in v8_dual_ids and bool(v_quote and v_open and v_turn and v_fail))
-                    else "PRIMARY_EXCERPT_VERIFIED"
-                    if (status in ("dual_verified", "candidate_primary_verified") and bool(v_quote))
-                    else "SHA_IDENTITY_ONLY"
-                    if status == "sha_identity_verified"
-                    else "COLLECTED_STATS_ONLY"
-                    if status in ("dual_verified", "candidate_primary_verified")
-                    else "LEGACY_UNREVIEWED"
-                )
+                v15_match = v15_primary_by_key.get(eid)
+                if v15_match is not None:
+                    matched_v15_paper_ids.add(str(v15_match["paper_id"]))
+                    deep_status: DeepReadStatus = "PRIMARY_PAGE_VERIFIED_4TESTS"
+                elif eid in v8_dual_ids and bool(v_quote and v_open and v_turn and v_fail):
+                    deep_status = "V8_DOSSIER_EXTRACTED"
+                elif status in ("dual_verified", "candidate_primary_verified") and bool(v_quote):
+                    deep_status = "PRIMARY_EXCERPT_VERIFIED"
+                elif status == "sha_identity_verified":
+                    deep_status = "SHA_IDENTITY_ONLY"
+                elif status in ("dual_verified", "candidate_primary_verified"):
+                    deep_status = "COLLECTED_STATS_ONLY"
+                else:
+                    deep_status = "LEGACY_UNREVIEWED"
 
                 rec = ExemplarRecord(
                     id=eid,
@@ -357,7 +388,11 @@ class ExemplarCorpus:
                     limitations_and_honesty=v_lim,
                     transferable_move=v_move,
                     when_it_fails=v_fail,
-                    details={**item, **({"peer_review": peer_verdicts[eid]} if eid in peer_verdicts else {})},
+                    details={
+                        **item,
+                        **({"peer_review": peer_verdicts[eid]} if eid in peer_verdicts else {}),
+                        **({"primary_deep_read_v15": v15_match} if v15_match is not None else {}),
+                    },
                 )
                 self._records[rec.id] = rec
 
@@ -502,7 +537,10 @@ class ExemplarCorpus:
             "by_tier": by_tier,
             "by_status": by_status,
             "by_deep_read_status": by_deep_read_status,
-            "primary_4test_deep_read_count": by_deep_read_status.get("PRIMARY_PAGE_VERIFIED_4TESTS", 0),
+            "primary_4test_deep_read_count": getattr(self, "_primary_4test_registry_count", 0),
+            "primary_4test_catalog_matched_count": by_deep_read_status.get("PRIMARY_PAGE_VERIFIED_4TESTS", 0),
+            "v8_dossier_count": by_deep_read_status.get("V8_DOSSIER_EXTRACTED", 0),
+            "primary_4test_registry_present": getattr(self, "_primary_4test_registry_present", False),
             "by_domain": by_domain,
             "by_paper_type": by_type,
         }

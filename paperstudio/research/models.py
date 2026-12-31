@@ -1,4 +1,4 @@
-"""Strict schemas for Paper Studio v14's Science Track, Expression Track & Evidence Propagation."""
+"""Strict schemas for Paper Studio v16's Lossless Science Track, Expression Track & Evidence Propagation."""
 
 from __future__ import annotations
 
@@ -14,6 +14,23 @@ ProvenanceTag = Literal[
     "external_literature",
     "unverified_conjecture",
     "editorial_suggestion",
+]
+
+ExecutionSourceTag = Literal[
+    "offline_rules_only",
+    "live_model_call",
+    "cached_response",
+    "external_agent_import",
+]
+
+VerificationStateTag = Literal[
+    "verbatim_grounded",
+    "condition_equivalent",
+    "evidence_supported",
+    "refuted_or_drifted",
+    "missing_target",
+    "scope_unsupported",
+    "quarantined_unverified",
 ]
 
 NarrativeMode = Literal[
@@ -35,9 +52,13 @@ InterventionStrategy = Literal[
 
 class AssumptionCheck(Schema):
     assumption_id: str
-    statement: str
+    statement: str  # FULL untruncated statement (v16 zero-truncation invariant)
     source_node_id: str
+    source_file: str = ""
     page: int | None = None
+    full_statement_sha256: str = ""
+    display_preview: str = ""
+    truncated: bool = False
     scope_type: Literal["quantifier", "hypothesis", "budget_or_cost", "boundary_condition", "general"] = "general"
     flip_if_dropped: str
     provenance: ProvenanceTag = "author_verbatim"
@@ -64,9 +85,10 @@ class OrphanedAdviceRecord(Schema):
 
 class FalsificationVerdict(Schema):
     target_id: str
-    target_kind: Literal["assumption", "equivalence", "counterexample", "missing_control", "intervention"]
+    target_kind: Literal["assumption", "equivalence", "counterexample", "missing_control", "intervention", "claim"]
     provenance: ProvenanceTag
-    verdict: Literal["confirmed", "refuted", "quarantined_unverified"]
+    verdict: Literal["confirmed", "refuted", "needs_review", "quarantined_unverified"]
+    verification_state: VerificationStateTag = "verbatim_grounded"
     evidence_pointer: str
     rationale: str
 
@@ -80,18 +102,25 @@ class ScientificSufficiencyGate(Schema):
 
 
 class DecisionReconstruction(Schema):
-    """Science Track output: reconstructs the true decision, baselines, assumptions & falsification verdicts."""
+    """Science Track output: lossless reconstruction of decision, baselines, full assumptions & falsification verdicts."""
 
-    schema_version: str = "14.0"
+    schema_version: str = "16.0"
+    execution_source: ExecutionSourceTag = "offline_rules_only"
     manuscript_sha256: str
+    total_nodes_scanned: int = 0
+    truncation_occurred: bool = False
     problem_decision: str
     strongest_baseline: str
     information_and_cost_axes: list[str] = Field(default_factory=list)
+    contribution_types: list[str] = Field(default_factory=list)
+    detected_domains: list[str] = Field(default_factory=list)
+    domain_review_guidance: list[dict[str, Any]] = Field(default_factory=list)
     assumptions: list[AssumptionCheck] = Field(default_factory=list)
     symbol_conflicts: list[SymbolConflictRecord] = Field(default_factory=list)
     orphaned_advice: list[OrphanedAdviceRecord] = Field(default_factory=list)
     unverified_conjectures_quarantined: list[dict[str, Any]] = Field(default_factory=list)
     falsification_verdicts: list[FalsificationVerdict] = Field(default_factory=list)
+    claim_evidence_checks: list[dict[str, Any]] = Field(default_factory=list)
     sufficiency_gate: ScientificSufficiencyGate
 
 
@@ -163,7 +192,7 @@ class EditorialInterventionRecord(Schema):
 class ExpressionTrace(Schema):
     """Expression Track output: Pass 1 forward lock + Pass 2 backward payoff + whole-paper coherence."""
 
-    schema_version: str = "14.0"
+    schema_version: str = "16.0"
     manuscript_sha256: str
     narrative_mode: NarrativeMode
     narrative_mode_rationale: str
@@ -179,7 +208,7 @@ class ExpressionTrace(Schema):
 class DownstreamImpactReport(Schema):
     """Deterministic propagation report when an upstream evidence item or knowledge row changes."""
 
-    schema_version: str = "14.0"
+    schema_version: str = "16.0"
     trigger_table: str
     changed_evidence_ids: list[str]
     source_version_sha256: str
@@ -190,11 +219,14 @@ class DownstreamImpactReport(Schema):
 
 
 class ResearchAnalysisBundle(Schema):
-    """Unified v14 Science + Expression + Source-Versioned Knowledge bundle."""
+    """Unified v16 Science + Expression + Source-Versioned Knowledge bundle."""
 
-    schema_version: str = "14.0"
+    schema_version: str = "16.0"
+    execution_source: ExecutionSourceTag = "offline_rules_only"
     manuscript_sha256: str
     knowledge_source_version: str
     knowledge_source_sha256: str
     science_track: DecisionReconstruction
     expression_track: ExpressionTrace
+    five_pass_ledger: Any = None
+    five_pass_audit: dict[str, Any] | None = None

@@ -1,13 +1,13 @@
 <div align="center">
 
-# The Best Paper (`Paper Studio` v15.0)
+# The Best Paper (`Paper Studio` v16.0)
 
 ### *Help researchers turn rigorous, dense manuscripts into papers where a reader closes the PDF able to make a concrete scientific judgment they could not make before.*
 
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v15.0.0-0f172a?style=flat-square" alt="Version v15.0.0">
+  <img src="https://img.shields.io/badge/Version-v16.0.0-0f172a?style=flat-square" alt="Version v16.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Corpus-227%20PDFs%20%2B%208%20Primary%204--Test%20Deep%20Reads-7c3aed?style=flat-square" alt="227-PDF Re-Audited Corpus + 8 Primary-Source 4-Test Deep Reads">
   <img src="https://img.shields.io/badge/Privacy-Anonymous%20Export%20%26%201--Click%20Rollback-047857?style=flat-square" alt="Zero-Leak Anonymous Export and Full-Tree Rollback">
@@ -24,11 +24,17 @@
 >
 > Great papers do not manufacture suspense with rhetoric, drop caveats to look crisp, or game readability metrics. They build a **decision-changing mental model** inside the target venue's real page budget, backed by verifiable math, code-rendered figures that carry independent arguments, and lossless source-to-PDF accountability.
 
-**The Best Paper** (*Paper Studio v15.0*) is a local-first, evidence-preserving scientific writing, forensic verification, and whole-paper reconstruction workbench built jointly by **Antigravity** and **Codex (`max` reasoning via Counterpoint Pure-MCP)**.
+**The Best Paper** (*Paper Studio v16.0*) is a universal, local-first, evidence-preserving scientific writing, forensic verification, and whole-paper reconstruction workbench built jointly by **Antigravity** and **Codex (`max` reasoning via Counterpoint Pure-MCP)**.
 
 ---
 
-## What Is New in v15.0
+## What Is New in v16.0
+
+0. **Unlimited Lossless Reading, Science-First Universal Routing & Strict Closure**:
+   - Removes artificial reading caps (`max_requests=None`, `max_nodes_to_send=None`, zero 18-node/24-assumption/280-char/<4-word/25-claim caps); preserves `title`, footnotes, and appendices; treats provider `finish_reason="length"` as verifiable continuation/`HOLD` (never silent `PASS` or cache hit); and classifies manuscripts across 8 contribution types × 22 AI domains without single-sentence abstract hijacks.
+   - Enforces exact 5-column venue resolution (`venue`/`year`/`track`/`article_type`/`phase`), context-aware anonymous export scanning (TeX math vs real paths/GBK/PDF `/Info`/nested ZIPs), non-bypassable `STOP_EVIDENCE_GAP` (`execution_status="halted_stop_gate"`), strict 5-pass closure auditing, and cross-provenance/cross-stratum isolation in 3-arm blind evaluation (banning self-declared `HUMAN_VERIFIED` without external custodian seal).
+
+## Core Foundations (v15.0 → v16.0)
 
 1. **Stratified Regional Metrics & Cryptographic Analysis Binding (`paperstudio/ingest/tex_metrics.py`, `paperstudio/manuscript/binding.py`)**:
    - Separates **`main_body`**, **`references`**, and **`appendix`** cleanly across multi-file TeX trees, counting `display_environments`, `equation_lines`, `numbered_equations`, `inline_math`, `prose_words`, and `sections` with clickable file/line/page drilldown (`GET /api/projects/{id}/metrics?mode=preview|accepted`).

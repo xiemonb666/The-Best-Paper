@@ -281,6 +281,8 @@ export default function App() {
     language_for_explanations: 'en' as 'en' | 'zh-CN',
     consent_granted: false,
     run_semantic_audit: true,
+    max_requests: null as number | null,
+    max_nodes_to_send: null as number | null,
   });
 
   const [showApprovalModal, setShowApprovalModal] = useState<boolean>(false);
@@ -1476,15 +1478,43 @@ export default function App() {
             msg: localizeStageProgress(String(evt.message || ''), langRef.current === 'en'),
             pct: Number(evt.percent || 0),
           });
+        } else if (evt.event === 'halted_stop_gate') {
+          streamErrored = true;
+          notify(
+            String(
+              evt.message ||
+                L(
+                  'STOP_EVIDENCE_GAP: Polishing halted due to missing core scientific evidence.',
+                  'STOP_EVIDENCE_GAP：检测到核心科学证据缺失，已停止润色，请先核验科学主张。',
+                ),
+            ),
+            true,
+          );
         } else if (evt.event === 'error') {
           streamErrored = true;
           notify(String(evt.message || L('Analysis failed', '分析失败')), true);
         } else if (evt.event === 'complete') {
-          notify(
-            cfg.workflow_stage === 'diagnose_only'
-              ? L('Gate 1 Diagnosis Plan ready for approval!', 'Gate 1 诊断清单已就绪，请审阅审批！')
-              : L('Scientific diagnosis, elevation & guard checks complete!', '科学诊断、全稿优化与守卫核验完成！'),
+          const outcomeStatus = String(
+            (evt as Record<string, unknown>).execution_status ||
+              ((evt as Record<string, unknown>).outcome as Record<string, unknown> | undefined)?.execution_status ||
+              'complete',
           );
+          if (outcomeStatus !== 'complete') {
+            streamErrored = true;
+            notify(
+              L(
+                `Execution halted (${outcomeStatus}): inspect blocking scientific gaps before editing.`,
+                `分析未进入完成态（${outcomeStatus}）：请先处理阻断性科学证据缺口。`,
+              ),
+              true,
+            );
+          } else {
+            notify(
+              cfg.workflow_stage === 'diagnose_only'
+                ? L('Gate 1 Diagnosis Plan ready for approval!', 'Gate 1 诊断清单已就绪，请审阅审批！')
+                : L('Scientific diagnosis, elevation & guard checks complete!', '科学诊断、全稿优化与守卫核验完成！'),
+            );
+          }
         }
       });
       const fresh = await refreshActive(activeId);

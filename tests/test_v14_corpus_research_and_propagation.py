@@ -151,8 +151,15 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
         "In Table 1 we recommend: shuffle keys on a copy to test hash sensitivity. "
         "Under skew alpha > 1.2, the residual error $\\mathcal{E}_{\\text{tier}}$ shrinks quadratically. "
         "We show that a two-stage sketch lowers worst-case estimation error by 40% whenever Zipfian skew exceeds alpha > 1.2.\n\n"
+        "Table 1: Skew sensitivity comparison (static Count-Min vs two-stage sketch, fixed memory budget).\n\n"
+        "| Method | Skew alpha=1.5 Error | Memory |\n"
+        "| --- | --- | --- |\n"
+        "| Static Count-Min | 0.25 | 100 KB |\n"
+        "| Two-Stage Sketch | 0.15 | 100 KB |\n\n"
         "## 2. Method and Theorem\n\n"
-        "Assume all stream keys arrive independently from a bounded Zipfian distribution. "
+        "Assume all stream keys arrive independently from a bounded Zipfian distribution.\n\n"
+        "### Proof of Theorem 1\n\n"
+        "Proof. Partitioning heavy keys into the top tier isolates head collisions; applying Markov's inequality yields the 25% variance reduction. QED.\n\n"
         "It should be noted that Theorem 1 proves that reserving 25% of counters reduces heavy-hitter collision variance versus static Count-Min in order to achieve tighter error bounds.\n",
         encoding="utf-8",
     )
@@ -223,6 +230,8 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
         "% TODO: polish caption later\n"
         "We replace the placeholder token with a learned query for pending actions compared to the standard baseline. "
         "Theorem 1 proves convergence under bounded variance in Section 2.\n"
+        "\\section{Convergence Analysis}\n"
+        "\\begin{proof}Standard telescoping yields bounded variance.\\end{proof}\n"
         "\\section*{AI Disclosure Statement}\n[AI-DISCLOSURE-PENDING]\n"
         "\\end{document}\n",
         encoding="utf-8",

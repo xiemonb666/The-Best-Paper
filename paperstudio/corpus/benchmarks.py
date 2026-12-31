@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import statistics
 from copy import deepcopy
 from functools import lru_cache
 from importlib.resources import files
@@ -966,41 +967,210 @@ def _enrich_codex(data: Record) -> list[Record]:
 CRAFT_CODEX_12D = _enrich_codex(_data())
 
 
+def compute_stratified_metrics(
+    current: dict[str, dict[str, list[Any]]],
+    *,
+    archive: dict[str, Any] | None = None,
+    views: list[str] | None = None,
+    source_name: str = "current",
+    cohort_order: list[str] | None = None,
+    metric_order: list[str] | None = None,
+) -> dict[str, Any]:
+    """Pure, single-source stratified metric calculator (v16).
+
+    - Ignores any stale `archive` snapshot completely; computes strictly from `current`.
+    - Numeric `0` / `0.0` is measurable and included in the median.
+    - `None` is applicable but non-measurable (excluded from median, counted in `applicable` & `total`).
+    - `"NA"` is structurally non-applicable (excluded from `applicable`, `measurable`, and median; counted in `total`).
+    - Guarantees identical values across `summary`, `by_discipline`, and `prompt` views with zero cache drift.
+    - Deterministic ordering: accepts optional `cohort_order` / `metric_order`; when omitted,
+      orders cohorts by descending sample count then name, and preserves discovered metric order.
+    """
+    _ = archive  # Explicitly unused: stale archived numbers must never contaminate live views.
+    if not isinstance(current, dict) or not current:
+        raise ValueError("current cohort data must be a non-empty mapping")
+
+    if cohort_order:
+        cohort_names = [c for c in cohort_order if c in current]
+        cohort_names.extend(c for c in current if c not in cohort_names)
+    else:
+        cohort_names = sorted(
+            current.keys(),
+            key=lambda c: (-max((len(v) for v in current[c].values() if isinstance(v, list)), default=0), c),
+        )
+    discovered_fields: list[str] = []
+    for cohort_data in current.values():
+        if not isinstance(cohort_data, dict):
+            raise ValueError("Each cohort entry must be a dict of metric -> values")
+        for field in cohort_data:
+            if field not in discovered_fields:
+                discovered_fields.append(field)
+    if metric_order:
+        field_names = [f for f in metric_order if f in discovered_fields]
+        field_names.extend(f for f in discovered_fields if f not in field_names)
+    else:
+        field_names = discovered_fields
+
+    def _summarize(cohort_label: str, field: str, raw_rows: list[Any]) -> dict[str, Any]:
+        applicable: list[Any] = []
+        usable: list[int | float] = []
+        for item in raw_rows:
+            if isinstance(item, str) and item.strip().upper() == "NA":
+                continue
+            applicable.append(item)
+            if item is None:
+                continue
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise ValueError(f"Unsupported metric value {item!r} in {cohort_label}.{field}")
+            usable.append(item)
+        med: int | float | None = statistics.median(usable) if usable else None
+        return {
+            "cohort": cohort_label,
+            "metric": field,
+            "median": med,
+            "measurable": len(usable),
+            "applicable": len(applicable),
+            "total": len(raw_rows),
+            "source": source_name,
+        }
+
+    summary_rows: list[dict[str, Any]] = []
+    for field in field_names:
+        combined: list[Any] = []
+        for cname in cohort_names:
+            combined.extend(current[cname].get(field, []))
+        summary_rows.append(_summarize("all", field, combined))
+
+    discipline_rows: list[dict[str, Any]] = []
+    for cname in cohort_names:
+        for field in field_names:
+            discipline_rows.append(_summarize(cname, field, list(current[cname].get(field, []))))
+
+    all_rows = [*summary_rows, *discipline_rows]
+    requested = list(views) if views is not None else ["summary", "by_discipline", "prompt"]
+    view_map = {
+        "summary": summary_rows,
+        "by_discipline": discipline_rows,
+        "prompt": all_rows,
+    }
+    return {v: deepcopy(view_map[v]) for v in requested if v in view_map}
+
+
 def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
-    """Reconcile core_laws headline stats with live descriptive_style_stats (zero 657.50 vs 680.00 split)."""
+    """Reconcile ALL core_laws headline stats AND paper_type_variations with live descriptive_style_stats."""
+    import re
+
     laws = deepcopy(raw_laws)
-    live = _live_v14_metric_blocks()
-    iw = live.get("intro_total_words")
-    if iw and iw.get("median") is not None and iw.get("n") is not None:
-        med_str = f"{float(iw['median']):.2f}"
-        n_meas = int(iw["n"])
-        n_app = int(iw.get("applicable_n", n_meas))
-        n_tot = int(iw.get("total_n", 134))
-        for law in laws:
-            law["source"] = "v15_live_descriptive_style_stats"
-            law["cohort"] = str(iw.get("cohort", "classics_134"))
-            hs = str(law.get("headline_stat") or "")
-            if "完整引言 657.50 词（n=134）" in hs:
-                law["headline_stat"] = hs.replace(
-                    "完整引言 657.50 词（n=134）",
-                    f"完整引言 {med_str} 词（n={n_meas} 可测 / {n_app} 适用 / {n_tot} 总样本，v15 实时）",
+    overall_live = _live_v14_metric_blocks_for_group("overall")
+    track_live = {
+        k: _live_v14_metric_blocks_for_group(k)
+        for k in ("nature_science_ai4s", "theory", "architecture_mechanism", "generative_vision", "llm_rl_empirical")
+    }
+
+    def _fmt_n(blk: dict[str, Any]) -> str:
+        n_m = int(blk["n"])
+        n_a = int(blk.get("applicable_n", n_m))
+        n_t = int(blk.get("total_n", n_a))
+        return f"n={n_m} 可测 / {n_a} 适用 / {n_t} 总样本，v16 实时"
+
+    for law in laws:
+        lid = str(law.get("id") or "")
+        law["source"] = "v15_live_descriptive_style_stats"
+        law["cohort"] = "classics_134"
+        ptv = law.get("paper_type_variations")
+        if lid == "BP03":
+            iw = overall_live.get("intro_total_words")
+            if iw and iw.get("median") is not None:
+                med_str = f"{float(iw['median']):.2f}"
+                hs = str(law.get("headline_stat") or "")
+                hs = re.sub(
+                    r"完整引言\s*[0-9.]+\s*词（n=\d+[^）]*）",
+                    f"完整引言 {med_str} 词（{_fmt_n(iw)}）",
+                    hs,
                 )
+                law["headline_stat"] = hs
                 law["reconciled_metric"] = {
                     "metric": "intro_total_words",
                     "median": float(iw["median"]),
-                    "measurable_n": n_meas,
-                    "applicable_n": n_app,
-                    "total_n": n_tot,
-                    "cohort": str(iw.get("cohort", "classics_134")),
+                    "measurable_n": int(iw["n"]),
+                    "applicable_n": int(iw.get("applicable_n", iw["n"])),
+                    "total_n": int(iw.get("total_n", 134)),
+                    "cohort": "classics_134",
                     "source": "v15_live_descriptive_style_stats",
                 }
-            hs_en = str(law.get("headline_stat_en") or "")
-            if "657.50" in hs_en or "657.5" in hs_en:
-                law["headline_stat_en"] = (
-                    hs_en.replace("657.50", med_str)
-                    .replace("657.5", med_str)
-                    .replace("n=134", f"n={n_meas} measurable / {n_app} applicable / {n_tot} total")
+                hs_en = str(law.get("headline_stat_en") or "")
+                if hs_en:
+                    law["headline_stat_en"] = re.sub(
+                        r"657\.50?",
+                        med_str,
+                        hs_en,
+                    ).replace("n=134", f"n={int(iw['n'])} measurable / {int(iw.get('applicable_n', iw['n']))} applicable / {int(iw.get('total_n', 134))} total")
+            if isinstance(ptv, dict):
+                for tk, tblocks in track_live.items():
+                    tiw = tblocks.get("intro_total_words")
+                    if tk in ptv and tiw and tiw.get("median") is not None:
+                        t_med = f"{float(tiw['median']):.2f}".rstrip("0").rstrip(".")
+                        ptv[tk] = re.sub(
+                            r"完整引言\s*[0-9.]+\s*词（n=\d+[^）]*）",
+                            f"完整引言 {t_med} 词（{_fmt_n(tiw)}）",
+                            str(ptv[tk]),
+                        )
+        elif lid == "BP02":
+            tn = overall_live.get("tension_per_1k_new_clf")
+            if tn and tn.get("median") is not None:
+                med_str = f"{float(tn['median']):.2f}"
+                law["headline_stat"] = re.sub(
+                    r"张力标记密度\s*[0-9.]+\s*次/千词（n=\d+[^）]*）",
+                    f"张力标记密度 {med_str} 次/千词（{_fmt_n(tn)}）",
+                    str(law.get("headline_stat") or ""),
                 )
+            if isinstance(ptv, dict):
+                for tk, tblocks in track_live.items():
+                    ttn = tblocks.get("tension_per_1k_new_clf")
+                    if tk in ptv and ttn and ttn.get("median") is not None:
+                        t_med = f"{float(ttn['median']):.2f}"
+                        ptv[tk] = re.sub(
+                            r"张力标记密度\s*[0-9.]+\s*次/千词（n=\d+[^）]*）",
+                            f"张力标记密度 {t_med} 次/千词（{_fmt_n(ttn)}）",
+                            str(ptv[tk]),
+                        )
+        elif lid == "BP06":
+            eqm = overall_live.get("equation_pre_motivation_pct")
+            shp = overall_live.get("short_punch_pct")
+            hs = str(law.get("headline_stat") or "")
+            if eqm and eqm.get("median") is not None:
+                hs = re.sub(
+                    r"公式前动机信号率\s*[0-9.]+\s*%（n=\d+[^）]*）",
+                    f"公式前动机信号率 {float(eqm['median']):.2f} %（{_fmt_n(eqm)}）",
+                    hs,
+                )
+            if shp and shp.get("median") is not None:
+                hs = re.sub(
+                    r"短句占比\s*[0-9.]+\s*%（n=\d+[^）]*）",
+                    f"短句占比 {float(shp['median']):.2f} %（{_fmt_n(shp)}）",
+                    hs,
+                )
+            law["headline_stat"] = hs
+            if isinstance(ptv, dict):
+                for tk, tblocks in track_live.items():
+                    if tk not in ptv:
+                        continue
+                    s_val = str(ptv[tk])
+                    teqm = tblocks.get("equation_pre_motivation_pct")
+                    tshp = tblocks.get("short_punch_pct")
+                    if teqm and teqm.get("median") is not None:
+                        s_val = re.sub(
+                            r"公式前动机信号率\s*[0-9.]+\s*%（n=\d+[^）]*）",
+                            f"公式前动机信号率 {float(teqm['median']):.2f} %（{_fmt_n(teqm)}）",
+                            s_val,
+                        )
+                    if tshp and tshp.get("median") is not None:
+                        s_val = re.sub(
+                            r"短句占比\s*[0-9.]+\s*%（n=\d+[^）]*）",
+                            f"短句占比 {float(tshp['median']):.2f} %（{_fmt_n(tshp)}）",
+                            s_val,
+                        )
+                    ptv[tk] = s_val
     return laws
 
 

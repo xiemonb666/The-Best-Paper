@@ -1,13 +1,13 @@
 <div align="center">
 
-# The Best Paper（`Paper Studio` v15.0）
+# The Best Paper（`Paper Studio` v16.0）
 
 ### *把科学扎实但表达生硬、公式密集的稿件，打磨为读者合上 PDF 后能比刚才多做一个具体科学判断的佳作。*
 
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-English-18181b?style=flat-square" alt="English"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v15.0.0-0f172a?style=flat-square" alt="Version v15.0.0">
+  <img src="https://img.shields.io/badge/Version-v16.0.0-0f172a?style=flat-square" alt="Version v16.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/实证语料-227篇PDF%2B8篇一手四题精读-7c3aed?style=flat-square" alt="227篇几何+目录重审语料与8篇一手原页四题精读">
   <img src="https://img.shields.io/badge/隐私与安全-匿名零泄露导出%2B整树一键回退-047857?style=flat-square" alt="匿名零泄露导出与整树一键回退">
@@ -24,11 +24,17 @@
 >
 > 真正优秀的科研论文从不靠华丽辞藻制造伪悬念、删掉限定条件换取表面流畅，或迎合内部打分器刷分。它在目标会刊的真实页数限制内，用可复核的数学推导、独立承担论证的代码绘矢量图以及无损的源码—PDF 证据链，让读者建立可以带走并改变后续研究判断的心智模型。
 
-**The Best Paper**（*Paper Studio v15.0*）是由 **Antigravity** 与 **Codex（通过 Counterpoint Pure-MCP 最高可用推理档位协作）** 共同打造的本地优先、证据保真科研论文取证、重构与验证工作台。
+**The Best Paper**（*Paper Studio v16.0*）是由 **Antigravity** 与 **Codex（通过 Counterpoint Pure-MCP 最高可用推理档位协作）** 共同打造的面向整个 AI 研究领域（顶会、顶刊与未选刊稿件）的本地优先、无损精读、科学保真写作与验证工作台。
 
 ---
 
-## v15.0 核心升级
+## v16.0 核心升级
+
+0. **无上限无损精读、科学优先通用路由与严格闭环守卫**：
+   - 取消产品层人为精读上限（默认 `max_requests=None`、`max_nodes_to_send=None`，移除前 18 节点 / 24 条假设 / 280 字符 / 少于 4 词过滤 / 25 条主张骨架等截断）；完整保留标题、脚注与附录；显式检测 `finish_reason="length"` 并进入续接/`HOLD`（绝不静默成功或缓存）；按 8 类科学贡献 × 22 个 AI 领域多标签识别，杜绝单句摘要劫持赛道。
+   - 落地五维会刊精确解析（`venue`/`year`/`track`/`article_type`/`phase`）、按文件格式精准识别的匿名零泄露扫描（区分 TeX 数学/压缩图流与真实路径/GBK/PDF 元数据/嵌套 ZIP）、不可绕过的停止门禁（`halted_stop_gate` 绝不误报完成）、严格五遍闭环审计，以及三臂盲测跨来源/跨分层严禁混算与禁止无外部印章自称 `HUMAN_VERIFIED`。
+
+## 既有一体化底座（v15.0 → v16.0）
 
 1. **分区域精确计量与密码学版本绑定（`paperstudio/ingest/tex_metrics.py`、`paperstudio/manuscript/binding.py`）**：
    - 跨多文件 TeX 工程严格拆分 **`main_body`（主文）**、**`references`（文献）** 与 **`appendix`（附录）**，分别统计 `display_environments`、`equation_lines`、`numbered_equations`、`inline_math`、`prose_words` 与 `sections`，并支持逐项回钻至源文件行号与真实页码（`GET /api/projects/{id}/metrics?mode=preview|accepted`）。

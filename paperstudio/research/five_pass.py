@@ -1,25 +1,18 @@
-"""Paper Studio v15 — Five-Pass Whole-Paper Reconstruction Engine (§5).
+"""Paper Studio v16 — Strict Five-Pass Whole-Paper Reconstruction & Closure Audit Engine.
 
-Implements the five explicitly separated reconstruction passes:
-- Pass 1 (Science-Only Claims): Reduce the paper to refutable claims (object, conditions,
-  visible info, actions, comparison class, cost, target, quantifiers, direction, magnitude,
-  evidence, original attribution, exceptions, strongest alternative explanation) and isolate
-  real scientific gaps into a separate derivation/experiment branch.
-- Pass 2 (Multi-Route Competition): Compete >=3 genuinely distinct routes (including a
-  restrained-edit route, an architectural-reordering route, and an explicit keep-original
-  control) — each with 30-second pitch, keeper figure, driving reader question, strengths,
-  most dangerous misread, and abort conditions. Bans Frankenstein splicing of flashy lines.
-- Pass 3 (Objection-Driven Progression): Map reader stop-points & strongest reasonable
-  objections to required next-paragraph evidence while trimming pure defensive padding.
-- Pass 4 (Commitment & Payoff Audit): Verify Title/Abstract promises resolve downstream,
-  first-use operational definitions appear before formulas, no double-deleted examples,
-  no half-renamed symbols, no stale captions, and no forced story on already-clear drafts.
-- Pass 5 (Delivered Artifact Verification): Bind official venue policy URL/date, rendered
-  page dimensions, density/overflow checks, banning margin/font/proof shortcuts.
+Closes all v15 ledger loopholes:
+- Empty Pass 3 (objections), empty Pass 4 (commitments), or missing Pass 5 (delivery) -> HOLD / INCOMPLETE.
+- Non-empty Pass 1 scientific gaps -> HOLD / OPEN_GAP.
+- Unknown selected_route -> BLOCK / MISSING_TARGET.
+- Failed delivery (passed=False) -> BLOCK / FAILED_DELIVERY.
+- Stale artifact hash mismatch -> HOLD / STALE_ARTIFACT.
+- Provides `audit_closure_record()` for normalized PASS/HOLD/BLOCK gating on any manuscript artifact.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any, Literal
 
@@ -33,6 +26,12 @@ RouteKind = Literal[
     "structural_reordering",
     "alternative_hook",
 ]
+
+
+def canonical_artifact_digest(obj: Any) -> str:
+    """Canonical SHA-256 digest matching deterministic JSON artifact binding."""
+    blob = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
 
 
 class RefutableScientificClaim(Schema):
@@ -121,6 +120,8 @@ class DeliveredArtifactCheck(Schema):
     main_body_pages: int
     main_body_hard_limit: int | None = None
     total_pages: int
+    artifact_sha256: str = ""
+    inspected: bool = True
     margin_or_font_cheat_detected: bool = False
     overflow_or_clip_count: int = 0
     proof_or_condition_weakened: bool = False
@@ -130,7 +131,7 @@ class DeliveredArtifactCheck(Schema):
 class FivePassReconstructionLedger(Schema):
     """Complete auditable five-pass reconstruction artifact for any manuscript."""
 
-    schema_version: str = "15.0"
+    schema_version: str = "16.0"
     manuscript_sha256: str
     pass1_claims: list[RefutableScientificClaim] = Field(default_factory=list)
     pass1_scientific_gaps: list[str] = Field(default_factory=list)
@@ -143,17 +144,71 @@ class FivePassReconstructionLedger(Schema):
     retracted_edits: list[dict[str, str]] = Field(default_factory=list)
 
 
-def audit_five_pass_ledger(ledger: FivePassReconstructionLedger) -> dict[str, Any]:
-    """Validate that a v15 five-pass reconstruction satisfies every §5 structural guardrail."""
+def audit_closure_record(payload: dict[str, Any]) -> dict[str, Any]:
+    """Strict 5-pass closure audit returning normalized status (PASS/HOLD/BLOCK), reason, at, and facts."""
+    claims = payload.get("claims") or []
+    gaps = payload.get("gaps") or []
+    routes = payload.get("routes") or []
+    selected_route = payload.get("selected_route")
+    objections = payload.get("objections") or []
+    commitments = payload.get("commitments") or []
+    delivery = payload.get("delivery")
+    artifact = payload.get("artifact")
+
+    if not claims:
+        return {"status": "HOLD", "reason": "INCOMPLETE", "at": "claims", "facts": {}}
+
+    route_ids = {str(r.get("id") or r.get("route_id")) for r in routes if isinstance(r, dict)}
+    if selected_route is not None and str(selected_route) not in route_ids:
+        return {"status": "BLOCK", "reason": "MISSING_TARGET", "at": "selected_route", "facts": {}}
+
+    if gaps:
+        return {"status": "HOLD", "reason": "OPEN_GAP", "at": "gaps", "facts": {}}
+
+    if not objections:
+        return {"status": "HOLD", "reason": "INCOMPLETE", "at": "objections", "facts": {}}
+
+    if not commitments or any(isinstance(c, dict) and c.get("resolved") is False for c in commitments):
+        return {"status": "HOLD", "reason": "INCOMPLETE", "at": "commitments", "facts": {}}
+
+    if delivery is None or not isinstance(delivery, dict):
+        return {"status": "HOLD", "reason": "INCOMPLETE", "at": "delivery", "facts": {}}
+
+    if delivery.get("passed") is False:
+        return {"status": "BLOCK", "reason": "FAILED_DELIVERY", "at": "delivery", "facts": {}}
+
+    if not delivery.get("inspected"):
+        return {"status": "HOLD", "reason": "INCOMPLETE", "at": "delivery", "facts": {}}
+
+    recorded_sha = str(delivery.get("artifact_sha256") or "")
+    if artifact is not None and recorded_sha:
+        current_sha = canonical_artifact_digest(artifact)
+        if current_sha != recorded_sha:
+            return {"status": "HOLD", "reason": "STALE_ARTIFACT", "at": "delivery", "facts": {}}
+
+    return {"status": "PASS", "reason": "COMPLETE", "at": "delivery", "facts": {}}
+
+
+def audit_five_pass_ledger(
+    ledger: FivePassReconstructionLedger,
+    *,
+    live_artifact_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Validate that a v16 five-pass reconstruction closes EVERY pass (no silent pass on empty Passes 3-5 or open gaps)."""
     issues: list[str] = []
     warnings: list[str] = []
+    status = "PASS"
+    reason = "COMPLETE"
+    at = "delivery"
 
     if not ledger.pass1_claims:
         issues.append("Pass 1 missing refutable scientific claims.")
+        status, reason, at = "HOLD", "INCOMPLETE", "claims"
     else:
         unanchored = [c.claim_id for c in ledger.pass1_claims if not c.evidence_pointer.strip()]
         if unanchored:
             issues.append(f"Pass 1 claims lack evidence pointers: {unanchored}")
+            status, reason, at = "HOLD", "INCOMPLETE", "claims"
         conjectures = [
             c.claim_id
             for c in ledger.pass1_claims
@@ -161,13 +216,17 @@ def audit_five_pass_ledger(ledger: FivePassReconstructionLedger) -> dict[str, An
         ]
         if conjectures:
             issues.append(f"Unproven conjectures must route to a separate scientific-gap branch: {conjectures}")
+            status, reason, at = "BLOCK", "UNVERIFIED_CONJECTURE", "claims"
 
-    # Pass 2: require >= 3 distinct routes including keep_original + restrained_edit + structural/alternative
+    # Pass 2: require >= 3 distinct routes including keep_original
     kinds = {r.kind for r in ledger.pass2_routes}
+    route_ids = {r.route_id for r in ledger.pass2_routes}
     if len(ledger.pass2_routes) < 3:
         issues.append(f"Pass 2 requires at least 3 competing routes (found {len(ledger.pass2_routes)}).")
+        status, reason, at = "HOLD", "INCOMPLETE", "routes"
     if "keep_original" not in kinds:
         issues.append("Pass 2 missing explicit `keep_original` control route.")
+        status, reason, at = "HOLD", "INCOMPLETE", "routes"
     if "restrained_edit" not in kinds:
         warnings.append("Pass 2 has no `restrained_edit` candidate route.")
     if not (kinds & {"structural_reordering", "alternative_hook"}):
@@ -176,41 +235,89 @@ def audit_five_pass_ledger(ledger: FivePassReconstructionLedger) -> dict[str, An
     pitches = [re.sub(r"\W+", " ", r.pitch_30s.lower()).strip() for r in ledger.pass2_routes]
     if len(pitches) != len(set(pitches)):
         issues.append("Pass 2 competing routes have duplicate 30-second pitches — routes must be genuinely distinct.")
+        status, reason, at = "BLOCK", "DUPLICATE_ROUTES", "routes"
     for r in ledger.pass2_routes:
         if not r.most_dangerous_misread.strip():
             issues.append(f"Route {r.route_id!r} missing `most_dangerous_misread`.")
         if not r.abort_conditions:
             issues.append(f"Route {r.route_id!r} missing `abort_conditions`.")
 
-    # Pass 4: commitment closure & anti-drift checks
+    if ledger.selected_route_id is not None and ledger.selected_route_id not in route_ids:
+        issues.append(f"Selected route {ledger.selected_route_id!r} not present in pass2_routes.")
+        status, reason, at = "BLOCK", "MISSING_TARGET", "selected_route"
+
+    # Open scientific gaps MUST hold release closure
+    if ledger.pass1_scientific_gaps:
+        issues.append(f"Pass 1 has {len(ledger.pass1_scientific_gaps)} unresolved scientific gap(s).")
+        if status == "PASS":
+            status, reason, at = "HOLD", "OPEN_GAP", "gaps"
+
+    # Pass 3: objection-driven transitions MUST NOT be empty
+    if not ledger.pass3_objection_steps:
+        issues.append("Pass 3 missing objection-driven progression records.")
+        if status == "PASS":
+            status, reason, at = "HOLD", "INCOMPLETE", "objections"
+
+    # Pass 4: commitment closure & anti-drift checks MUST NOT be empty
+    if not ledger.pass4_commitments:
+        issues.append("Pass 4 missing commitment-payoff verification checks.")
+        if status == "PASS":
+            status, reason, at = "HOLD", "INCOMPLETE", "commitments"
     for chk in ledger.pass4_commitments:
         if not chk.resolved:
             issues.append(f"Pass 4 unresolved promise ({chk.promise_source}): {chk.promise_text[:80]}")
+            if status == "PASS":
+                status, reason, at = "HOLD", "INCOMPLETE", "commitments"
         if chk.double_deleted_example_detected:
             issues.append(f"Pass 4 double-deleted example detected near: {chk.promise_text[:60]}")
+            status, reason, at = "BLOCK", "REGRESSION", "commitments"
         if chk.half_renamed_symbols:
             issues.append(f"Pass 4 half-renamed symbols: {chk.half_renamed_symbols}")
+            status, reason, at = "BLOCK", "SYMBOL_DRIFT", "commitments"
         if chk.stale_caption_detected:
             issues.append(f"Pass 4 stale caption detected for: {chk.promise_text[:60]}")
+            status, reason, at = "BLOCK", "STALE_CAPTION", "commitments"
 
-    # Pass 5: delivered artifact constraints
-    if ledger.pass5_delivery is not None:
+    # Pass 5: delivered artifact check MUST exist, be inspected, passed, and hash-current
+    if ledger.pass5_delivery is None:
+        issues.append("Pass 5 missing delivered artifact inspection.")
+        if status == "PASS":
+            status, reason, at = "HOLD", "INCOMPLETE", "delivery"
+    else:
         d = ledger.pass5_delivery
         if d.margin_or_font_cheat_detected:
             issues.append("Pass 5 BLOCKED: illegal margin/font/spacing compression detected.")
+            status, reason, at = "BLOCK", "FAILED_DELIVERY", "delivery"
         if d.proof_or_condition_weakened:
             issues.append("Pass 5 BLOCKED: proof or theorem condition weakened to fit budget.")
+            status, reason, at = "BLOCK", "FAILED_DELIVERY", "delivery"
         if d.main_body_hard_limit is not None and d.main_body_pages > d.main_body_hard_limit:
             issues.append(
                 f"Pass 5 BLOCKED: main_body_pages={d.main_body_pages} exceeds hard limit {d.main_body_hard_limit}."
             )
+            status, reason, at = "BLOCK", "FAILED_DELIVERY", "delivery"
         if d.overflow_or_clip_count > 0:
             issues.append(f"Pass 5 BLOCKED: {d.overflow_or_clip_count} visual overflow/clipping defect(s).")
+            status, reason, at = "BLOCK", "FAILED_DELIVERY", "delivery"
+        if not d.passed:
+            issues.append("Pass 5 BLOCKED: delivered artifact check did not pass.")
+            status, reason, at = "BLOCK", "FAILED_DELIVERY", "delivery"
+        elif not d.inspected:
+            issues.append("Pass 5 HOLD: delivered artifact has not been inspected.")
+            if status == "PASS":
+                status, reason, at = "HOLD", "INCOMPLETE", "delivery"
+        elif live_artifact_sha256 and d.artifact_sha256 and d.artifact_sha256 != live_artifact_sha256:
+            issues.append("Pass 5 HOLD: delivered artifact hash is stale relative to current artifact.")
+            if status == "PASS":
+                status, reason, at = "HOLD", "STALE_ARTIFACT", "delivery"
         if not d.official_policy_url.strip() or not d.verified_date.strip():
             warnings.append("Pass 5 missing primary-source official policy URL or verified_date.")
 
     return {
         "passed": len(issues) == 0,
+        "status": status,
+        "reason": reason,
+        "at": at,
         "issues": issues,
         "warnings": warnings,
         "route_count": len(ledger.pass2_routes),
