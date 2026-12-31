@@ -114,6 +114,73 @@ class _Sources:
                     self.bib_paths[key].add(path)
         for kind, key, fields in _parse_sources(bib, self.bib_warnings):
             self.entries[key].append((kind, fields))
+        self.macros: dict[str, tuple[int, str]] = {}
+        if not self.markdown:
+            self._index_latex_macros()
+
+    def _index_latex_macros(self) -> None:
+        """Collect simple 0-arg and 1-arg TeX macro definitions for figure-path expansion."""
+        def _read_braced(src: str, pos: int) -> tuple[str | None, int]:
+            while pos < len(src) and src[pos] in " \t\r\n":
+                pos += 1
+            if pos >= len(src) or src[pos] != "{":
+                return None, pos
+            depth, start = 0, pos + 1
+            i = pos
+            while i < len(src):
+                ch = src[i]
+                if ch == "\\" and i + 1 < len(src):
+                    i += 2
+                    continue
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return src[start:i], i + 1
+                i += 1
+            return None, pos
+
+        cmd_pat = re.compile(
+            r"\\(?:re|provide)?newcommand\*?\s*\{?\s*\\([A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?(?:\[[^\]]*\])?\s*(?=\{)"
+            r"|\\def\s*\\([A-Za-z@]+)\s*(#1)?\s*(?=\{)"
+        )
+        for f in sorted(self.files.values(), key=lambda x: x.path):
+            if not f.path.lower().endswith((".tex", ".sty", ".cls")) or f.id not in self.originals:
+                continue
+            raw = self.originals[f.id].decode("utf-8-sig", errors="replace")
+            raw = re.sub(r"(?<!\\)%[^\n]*", "", raw)
+            for m in cmd_pat.finditer(raw):
+                name = m.group(1) or m.group(3)
+                nargs = int(m.group(2)) if m.group(2) else (1 if m.group(4) else 0)
+                if nargs > 1:
+                    continue
+                body, _ = _read_braced(raw, m.end())
+                if body is not None and name not in {"newcommand", "renewcommand", "providecommand", "def"}:
+                    self.macros[name] = (nargs, body)
+
+    def _expand_macros(self, text: str) -> str:
+        if not self.macros:
+            return text
+        out = text
+        for _ in range(5):
+            changed = False
+            for name, (nargs, body) in self.macros.items():
+                token = "\\" + name
+                if token not in out:
+                    continue
+                if nargs == 0:
+                    pat = re.compile(r"\\" + re.escape(name) + r"(?![A-Za-z@])")
+                    nxt = pat.sub(lambda _: body, out)
+                else:
+                    pat = re.compile(r"\\" + re.escape(name) + r"\s*\{([^{}]*)\}")
+                    nxt = pat.sub(lambda m: body.replace("#1", m.group(1)), out)
+                if nxt != out:
+                    out = nxt
+                    changed = True
+            if not changed:
+                break
+        return out
 
     def source(self, fid):
         if fid not in self.maps:
@@ -153,7 +220,10 @@ class _Sources:
         return {nid for group in keys for key in group.split(",") for nid in self.labels.get(key.strip().rstrip("."), ())}
 
     def _images(self, text, source, links=()):
+        expanded = self._expand_macros(text) if not self.markdown else text
         names = [a or b for a, b in _FIGURE.findall(text)]
+        if expanded != text:
+            names.extend(a or b for a, b in _FIGURE.findall(expanded))
         for link in [*names, *links]:
             name = unquote(link.split("#")[0].split("?")[0]).strip()
             if not name or ":" in name or name.startswith("/"):

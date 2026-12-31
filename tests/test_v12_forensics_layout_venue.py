@@ -128,29 +128,29 @@ def test_embedded_layout_catches_fig2_legend_overflow_table_shrink_and_color_inv
     tmp_path: Path,
 ) -> None:
     def build_layout_cases(doc):
-        # Page 1: Fig 1 (teal=match to 0, rust=match to 1) + shrunk 8pt Table 1
+        # Page 1: Fig 1 (teal=class 0, rust=class 1) + shrunk 7.8pt Table 1
         p1 = doc.new_page(width=612, height=792)
         p1.insert_text((50, 120), "Regular body prose line with normal conference font size around ten points.", fontsize=10.0)
         # Fig 1 region above caption
         p1.draw_rect(fitz.Rect(330, 96, 338, 104), color=(0.0, 0.42, 0.47), fill=(0.0, 0.42, 0.47))
-        p1.insert_text((342, 103), "match to 0", fontsize=7.5)
+        p1.insert_text((342, 103), "class 0", fontsize=7.5)
         p1.draw_rect(fitz.Rect(420, 96, 428, 104), color=(0.68, 0.24, 0.07), fill=(0.68, 0.24, 0.07))
-        p1.insert_text((432, 103), "match to 1", fontsize=7.5)
-        p1.insert_text((330, 140), "Figure 1. One match flips under unknown target law.", fontsize=9.5)
+        p1.insert_text((432, 103), "class 1", fontsize=7.5)
+        p1.insert_text((330, 140), "Figure 1. Synthetic threshold diagram under shifted calibration.", fontsize=9.5)
         # Shrunk 7.8pt Table 1 below caption
-        p1.insert_text((330, 260), "Table 1. Before buying a second batch.", fontsize=9.5)
-        for row_i, rtxt in enumerate(["Task    First check", "Flow matching    Fresh ranks", "Assigned    Keep IDs", "Statistic    Fixed pool"]):
+        p1.insert_text((330, 260), "Table 1. Synthetic configuration checklist.", fontsize=9.5)
+        for row_i, rtxt in enumerate(["Workload    First check", "Queue routing    Fresh seeds", "Cache tier    Keep tags", "Counter    Fixed window"]):
             p1.insert_text((330, 282 + row_i * 14), rtxt, fontsize=7.8)
 
-        # Page 3: Fig 2 with legend border overflow ("Two batches (r=2)") AND legitimate exterior label ("plateau")!
+        # Page 2: Fig 2 with legend border overflow ("Adaptive tier (k=2)") AND legitimate exterior label ("plateau")!
         p2 = doc.new_page(width=612, height=792)
-        # White-filled stroked legend box ending at x=486 so 'Two batches (r=2)' crosses right border!
+        # White-filled stroked legend box ending at x=486 so 'Adaptive tier (k=2)' crosses right border!
         p2.draw_rect(fitz.Rect(420, 120, 486, 165), color=(0.3, 0.3, 0.3), fill=(1.0, 1.0, 1.0), width=0.8)
-        p2.insert_text((432, 134), "One batch (r=1)", fontsize=7.1)
-        p2.insert_text((432, 148), "Two batches (r=2)", fontsize=7.1)  # intentionally crosses x=486!
+        p2.insert_text((432, 134), "Static tier (k=1)", fontsize=7.1)
+        p2.insert_text((432, 148), "Adaptive tier (k=2)", fontsize=7.1)  # intentionally crosses x=486!
         # Legitimate exterior label strictly outside the legend box (positive control!)
         p2.insert_text((512, 105), "plateau", fontsize=7.1)
-        p2.insert_text((340, 200), "Figure 2. Equal-grid theoretical scaling.", fontsize=9.5)
+        p2.insert_text((340, 200), "Figure 2. Equal-grid synthetic scaling curve.", fontsize=9.5)
 
         # Page 3 (Fig 6): Swapped color semantics (Y = 0 in rust, Y = 1 in teal!) + tiny 6.2pt legend
         p3 = doc.new_page(width=612, height=792)
@@ -158,14 +158,14 @@ def test_embedded_layout_catches_fig2_legend_overflow_table_shrink_and_color_inv
         p3.insert_text((434, 132), "Y = 0", fontsize=6.2, color=(0.70, 0.24, 0.07))
         p3.draw_line((350, 130), (430, 90), color=(0.0, 0.42, 0.47), width=1.4)
         p3.insert_text((434, 94), "Y = 1", fontsize=6.2, color=(0.0, 0.42, 0.47))
-        p3.insert_text((360, 146), "Both labels possible", fontsize=6.2)
-        p3.insert_text((340, 180), "Figure 6. Independent uniform inputs and fair binary targets.", fontsize=9.5)
+        p3.insert_text((360, 146), "Both regimes active", fontsize=6.2)
+        p3.insert_text((340, 180), "Figure 6. Synthetic binary regime diagram.", fontsize=9.5)
 
     pdf_path = _make_pdf(tmp_path / "layout_regression.pdf", build_layout_cases)
     rep = audit_embedded_pdf_layout(pdf_path, crop_out_dir=tmp_path / "crops")
     assert rep.passed is False
     # 1. Caught Fig. 2 legend overflow AND did NOT false-alarm on exterior "plateau"!
-    assert any("Two batches (r=2)" in o.text and o.overflow_side == "right" for o in rep.legend_overflows)
+    assert any("Adaptive tier (k=2)" in o.text and o.overflow_side == "right" for o in rep.legend_overflows)
     assert not any("plateau" in o.text for o in rep.legend_overflows)
     assert any(o.crop_sha256 for o in rep.legend_overflows)
     # 2. Caught shrunk 7.8pt Table 1 AND shrunk 6.2pt Fig. 6 legend!
@@ -179,17 +179,17 @@ def test_reading_order_catches_float_split_sentence_split_theorem_and_line_jump(
     def build_breaks(doc):
         # Page 1: prose ends mid-sentence before Table 1, continues after Table 1; Theorem 5.1 splits to Page 2
         p1 = doc.new_page(width=612, height=792)
-        p1.insert_text((60, 100), "At fixed budget the ratio stays bounded in the", fontsize=10)
-        p1.insert_text((60, 140), "Table 1. Summary of costs across pools.", fontsize=9)
-        p1.insert_text((60, 160), "One batch    0.03531", fontsize=9)
-        p1.insert_text((60, 390), "denominator across every adaptive batch.", fontsize=10)
-        p1.insert_text((320, 620), "Theorem 5.1 (Fixed sites). Fix d >= 1 and suppose", fontsize=10)
+        p1.insert_text((60, 100), "At fixed capacity the latency stays bounded in the", fontsize=10)
+        p1.insert_text((60, 140), "Table 1. Summary of queue metrics across workloads.", fontsize=9)
+        p1.insert_text((60, 160), "Static tier    0.04120", fontsize=9)
+        p1.insert_text((60, 390), "denominator across every synthetic workload.", fontsize=10)
+        p1.insert_text((320, 620), "Theorem 5.1 (Bounded queue). Fix d >= 1 and suppose", fontsize=10)
 
         # Page 2: continuation of Theorem 5.1 + sudden line numbers starting at 550!
         p2 = doc.new_page(width=612, height=792)
         for i in range(15):
             p2.insert_text((30, 80 + i * 20), str(550 + i), fontsize=7.5)
-        p2.insert_text((60, 90), "that the target class contains a relative open ball.", fontsize=10)
+        p2.insert_text((60, 90), "that the arrival rate stays strictly below service capacity.", fontsize=10)
 
     pdf_path = _make_pdf(tmp_path / "reading_breaks.pdf", build_breaks)
     rep = audit_pdf_reading_order(pdf_path)

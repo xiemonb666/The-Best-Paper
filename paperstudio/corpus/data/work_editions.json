@@ -2396,8 +2396,8 @@
       "venue": "NeurIPS 2017",
       "editions": [
         {
-          "edition_id": "M02_arxiv_d87d482d",
-          "edition_kind": "arxiv",
+          "edition_id": "M02_conference_d87d482d",
+          "edition_kind": "conference",
           "pdf_sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
           "source_url": "https://papers.nips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
           "source_version": "",
@@ -2418,8 +2418,8 @@
       "venue": "NeurIPS 2014",
       "editions": [
         {
-          "edition_id": "M03_arxiv_33196162",
-          "edition_kind": "arxiv",
+          "edition_id": "M03_conference_33196162",
+          "edition_kind": "conference",
           "pdf_sha256": "331961622a2f6588c48a34ecddc6a3d052ffe8fcfba333f233d5f27b2da5565d",
           "source_url": "https://papers.nips.cc/paper_files/paper/2014/file/f033ed80deb0234979a61f95710dbe25-Paper.pdf",
           "source_version": "",

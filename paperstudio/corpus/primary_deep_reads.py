@@ -53,6 +53,7 @@ class PrimaryDeepReadRecord(Schema):
     matched_peer_id: str
     citation: str
     edition_verified: str
+    pdf_sha256: str = ""
     pdf_pages: int
     printed_page_map: str
     deep_read_status: Literal["PRIMARY_PAGE_VERIFIED_4TESTS"] = "PRIMARY_PAGE_VERIFIED_4TESTS"

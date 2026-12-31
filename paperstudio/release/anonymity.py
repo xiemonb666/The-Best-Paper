@@ -45,13 +45,25 @@ _ABSOLUTE = re.compile(
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
-    r"|(?<![\w./\\<])/(?:[\w.~@+-]+/[\w.~@+-]|"
-    r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$))"
+    r"|(?P<unix>(?<![\w./\\<\]\)\}])/(?:[\w.~@+-]+/[\w.~@+-]+|"
+    r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$)))"
     r"|(?:^|[\s'\"=])~[/\\]"
     r"|\.paperproject\b",
     re.I,
 )
-_MATH_CONTROL = re.compile(r"[A-Za-z]:\\([A-Za-z]+)")
+_MATH_CONTROL = re.compile(r"[A-Za-z]:\\([A-Za-z]+|[,;:! ])")
+_UNIX_ROOT_DIRS = {
+    "users", "home", "tmp", "root", "private", "var", "opt", "srv",
+    "mnt", "volumes", "etc", "usr", "media", "bin", "dev", "lib", "proc", "sys",
+}
+_MATH_UNICODE = re.compile(r"[\u0370-\u03ff\u2200-\u22ff\U0001d400-\U0001d7ff]")
+_LATEX_SPACE_CMD = re.compile(
+    r"~|\\(?:[,;:! \-]|quad\b|qquad\b|enspace\b|thinspace\b|allowbreak\b|hspace\*?\{[^{}]*\})"
+)
+_LATEX_STYLE_CMD = re.compile(
+    r"\\(?:text(?:bf|it|rm|sf|tt|sc|normal)?|emph|mbox|hbox|underline|mathrm|mathbf|mathit)\s*\{([^{}]*)\}"
+)
+_LATEX_COLOR_CMD = re.compile(r"\\textcolor\s*\{[^{}]*\}\s*\{([^{}]*)\}")
 _MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
 _NEXT_CONTROL = re.compile(r"\\([A-Za-z]+)")
 _IDENTIFIER = re.compile(
@@ -82,6 +94,9 @@ def _math_commands(text: str) -> set[int]:
     positions = set()
     for start, stop in scan(masked).math_spans:
         for cmd in _MATH_CONTROL.finditer(masked, start, stop):
+            if cmd[1] in (",", ";", ":", "!", " "):
+                positions.add(cmd.start())
+                continue
             argument = _MATH_ARGUMENT.match(masked, cmd.end(), stop)
             if not argument and cmd[1] not in _SYMBOL and cmd[1] not in _STYLE:
                 continue
@@ -100,9 +115,21 @@ def _math_commands(text: str) -> set[int]:
     return positions
 
 
+def _is_math_slash_fraction(token: str) -> bool:
+    """Exclude PDF-flattened math fractions such as '/2J/σ' without exempting real paths."""
+    parts = [p for p in token.split("/") if p]
+    if len(parts) < 2 or parts[0].casefold() in _UNIX_ROOT_DIRS:
+        return False
+    if any("." in p for p in parts):
+        return False
+    return any(_MATH_UNICODE.search(p) and len(p) <= 3 for p in parts) and all(len(p) <= 4 for p in parts)
+
+
 def _has_local_path(text: str) -> bool:
     math_commands = None
     for match in _ABSOLUTE.finditer(text):
+        if match["unix"] and _is_math_slash_fraction(match["unix"]):
+            continue
         if not match["drive"] or not _MATH_CONTROL.match(text, match.start()):
             return True
         if math_commands is None:
@@ -158,13 +185,28 @@ def _normalized(text: str) -> str:
     return text
 
 
+def _identity_text(text: str) -> str:
+    """Normalize LaTeX formatting and invisible characters for sensitive-term matching."""
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    cleaned = _LATEX_SPACE_CMD.sub(" ", cleaned)
+    for _ in range(4):
+        unwrapped = _LATEX_COLOR_CMD.sub(r"\1", cleaned)
+        unwrapped = _LATEX_STYLE_CMD.sub(r"\1", unwrapped)
+        if unwrapped == cleaned:
+            break
+        cleaned = unwrapped
+    return re.sub(r"\s+", " ", cleaned)
+
+
 def _leak(text: str, identities: re.Pattern | None) -> str | None:
     from .public_leaks import private_phrase_hits
 
     normalized = _normalized(text)
     if _has_local_path(normalized) or (text != normalized and _has_local_path(text)):
         return "local path"
-    if _IDENTIFIER.search(normalized) or (identities and identities.search(normalized)):
+    if _IDENTIFIER.search(normalized) or (
+        identities and (identities.search(normalized) or identities.search(_identity_text(normalized)))
+    ):
         return "local identity"
     if private_phrase_hits(normalized.encode("utf-8", "replace")):
         return "private phrase"

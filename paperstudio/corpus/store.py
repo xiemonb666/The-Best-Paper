@@ -224,9 +224,11 @@ class ExemplarCorpus:
         v8_dual_ids: set[str] = set(v8_dossiers_by_id)
 
         # v16 honest provenance: PRIMARY_PAGE_VERIFIED_4TESTS MUST come strictly from
-        # primary_deep_reads_v15.json (never inferred from v8 dossiers!).
+        # primary_deep_reads_v15.json with exact edition verification (SHA-256 or exact ID + page match).
         v15_primary_records: list[dict[str, Any]] = []
-        v15_primary_by_key: dict[str, dict[str, Any]] = {}
+        v15_primary_by_sha: dict[str, dict[str, Any]] = {}
+        v15_primary_by_id: dict[str, dict[str, Any]] = {}
+        v15_primary_by_prefix: dict[str, list[dict[str, Any]]] = {}
         v15_primary_path = self.data_dir / "primary_deep_reads_v15.json"
         self._primary_4test_registry_present = v15_primary_path.is_file()
         if v15_primary_path.is_file():
@@ -240,15 +242,40 @@ class ExemplarCorpus:
                     ):
                         v15_primary_records.append(rec15)
                         pid15 = str(rec15["paper_id"])
-                        v15_primary_by_key[pid15] = rec15
+                        v15_primary_by_id[pid15] = rec15
+                        sha15 = str(rec15.get("pdf_sha256") or "").strip().lower()
+                        if sha15:
+                            v15_primary_by_sha[sha15] = rec15
                         prefix15 = pid15.split("_", 1)[0]
-                        if prefix15 and prefix15 not in v15_primary_by_key and prefix15.startswith("M"):
-                            v15_primary_by_key[prefix15] = rec15
+                        if prefix15 and prefix15.startswith("M"):
+                            v15_primary_by_prefix.setdefault(prefix15, []).append(rec15)
             except Exception:
                 v15_primary_records = []
-                v15_primary_by_key = {}
+                v15_primary_by_sha = {}
+                v15_primary_by_id = {}
+                v15_primary_by_prefix = {}
         matched_v15_paper_ids: set[str] = set()
         self._primary_4test_registry_count = len(v15_primary_records)
+
+        def _match_v15_edition(eid_key: str, item_sha: str, item_pages: int | None) -> dict[str, Any] | None:
+            sha_norm = (item_sha or "").strip().lower()
+            if sha_norm and sha_norm in v15_primary_by_sha:
+                return v15_primary_by_sha[sha_norm]
+            cand = v15_primary_by_id.get(eid_key)
+            candidates = [cand] if cand is not None else list(v15_primary_by_prefix.get(eid_key, ()))
+            for rec15 in candidates:
+                rec_sha = str(rec15.get("pdf_sha256") or "").strip().lower()
+                if sha_norm and rec_sha and sha_norm != rec_sha:
+                    continue
+                rec_pages = _parse_int(rec15.get("pdf_pages"))
+                if rec_pages is not None and item_pages is not None and rec_pages != item_pages:
+                    continue
+                if cand is None and rec_pages is None and not rec_sha:
+                    continue
+                if cand is None and item_pages is None and not sha_norm:
+                    continue
+                return rec15
+            return None
 
         for fname in (
             "exemplars_v4.json",
@@ -346,7 +373,8 @@ class ExemplarCorpus:
                 if not v_tags and isinstance(d_first_op, dict):
                     v_tags = list(d_first_op.get("bottleneck_tags") or [])[:5]
 
-                v15_match = v15_primary_by_key.get(eid)
+                item_pdf_pages = _parse_int(item.get("pdf_pages"))
+                v15_match = _match_v15_edition(eid, str(item.get("pdf_sha256", "")), item_pdf_pages)
                 if v15_match is not None:
                     matched_v15_paper_ids.add(str(v15_match["paper_id"]))
                     deep_status: DeepReadStatus = "PRIMARY_PAGE_VERIFIED_4TESTS"

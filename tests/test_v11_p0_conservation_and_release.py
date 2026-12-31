@@ -890,13 +890,13 @@ def test_verify_visual_v11_supports_lossless_matplotlib_pdf_preservation(tmp_pat
     spec = VisualSpecV11(
         figure_id="fig:test_vector",
         claim_ids=["C1"],
-        question_answered="Why does two-batch feedback beat one-batch coupling?",
+        question_answered="Why does adaptive cache prefetching beat static batching?",
         grammar_archetype="paradox_dual_curve_resnet",
         backend="matplotlib_pdf",
         caption="Lossless preserved original Matplotlib vector figure.",
         lineage=VisualDataLineage(
             evidence_type="ANALYTICAL",
-            source_description="Losslessly extracted original vector figure for minimax excess squared risk B^{-3/2}.",
+            source_description="Losslessly extracted original vector figure for analytical decay curve k^{-3/2}.",
             source_file_sha256=fig_sha,
             asset_sha256=fig_sha,
             rendered_crop_sha256=crop_sha,
@@ -904,9 +904,9 @@ def test_verify_visual_v11_supports_lossless_matplotlib_pdf_preservation(tmp_pat
         boundary_assertions=[
             BoundaryAssertion(
                 case_id="b1",
-                description="Two-batch minimax rate B^{-3/2} at B=4 equals 0.125.",
-                params={"B": 4},
-                expression="abs(1.0 / (B ** 1.5) - 0.125) < 1e-12",
+                description="Analytical decay curve k^{-3/2} at k=4 equals 0.125.",
+                params={"k": 4},
+                expression="abs(1.0 / (k ** 1.5) - 0.125) < 1e-12",
             )
         ],
     )

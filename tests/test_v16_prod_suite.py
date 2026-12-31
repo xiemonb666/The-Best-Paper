@@ -294,8 +294,11 @@ def test_v16_corpus_deep_read_separation_and_benchmarks_reconciliation(tmp_path:
     assert st["by_tier"]["curated_v4"] == 134
     assert st["total"] == 194
     assert st["primary_4test_deep_read_count"] == 8
-    assert st["primary_4test_catalog_matched_count"] == 3
-    assert st["v8_dossier_count"] == 131  # 134 v8 dossiers minus 3 upgraded to PRIMARY_PAGE_VERIFIED_4TESTS
+    assert st["primary_4test_catalog_matched_count"] == 2  # M02 (11pp) + M03 (9pp); M01 9pp CVF must NOT inherit 12pp arXiv 4-test!
+    assert st["v8_dossier_count"] == 132
+    assert corpus.get("M01").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"
+    assert corpus.get("M02").deep_read_status == "PRIMARY_PAGE_VERIFIED_4TESTS"
+    assert corpus.get("M03").deep_read_status == "PRIMARY_PAGE_VERIFIED_4TESTS"
 
     # Removing primary_deep_reads_v15.json MUST drop primary_4test counts to 0!
     temp_data = tmp_path / "corpus_data"
@@ -558,5 +561,133 @@ def test_v16_reference_checks_resolves_paragraph_labels_and_blocks_missing(tmp_p
     targets = {c.details["target"] for c in checks}
     assert "app:detail" not in targets
     assert "app:ghost" in targets
+
+
+def test_v16_0_1_remediation_d1_to_d6_counterexamples(tmp_path: Path) -> None:
+    import hashlib
+    import json
+    from paperstudio.guard.semantic import compare_edit
+    from paperstudio.ingest.latex import ingest_latex
+    from paperstudio.manuscript.grounding import reconcile_sources
+    from paperstudio.models import AuthorSignOff, PatchOp, Project, ProjectState, Proposal
+    from paperstudio.release.anonymity import scan_export_bytes
+    from paperstudio.venue import audit_venue_compliance, resolve_venue_policy
+
+    # D1: Imperative / procedural step reordering must NEVER receive PASS PRESERVED
+    for left, right in [
+        ("Freeze the model. Score the test set.", "Score the test set. Freeze the model."),
+        ("Divide by two. Add one.", "Add one. Divide by two."),
+        ("Randomize the cohorts. Measure the response.", "Measure the response. Randomize the cohorts."),
+    ]:
+        res = compare_edit("step_swap", left, right)
+        assert res["status"] == "HOLD", (left, res)
+
+    # D2: LaTeX spacing, styling, and zero-width chars cannot bypass sensitive_terms
+    for payload in [
+        br"\author{Jane~Doe}",
+        br"\author{Jane\ Doe}",
+        br"\author{Jane \textbf{Doe}}",
+        "Jane\u200b Doe".encode("utf-8"),
+    ]:
+        res = scan_export_bytes("x.tex", payload, sensitive_terms=["Jane Doe"])
+        assert res["status"] == "BLOCK" and res["reason"] == "LOCAL_IDENTITY", (payload, res)
+
+    # D3: Valid TeX math spacing ($P:\, x$) and PDF-flattened math fractions (/2J/σ) must NOT trigger LOCAL_PATH
+    assert scan_export_bytes("m.tex", br"$P:\, x$")["status"] == "PASS"
+    assert scan_export_bytes("m.tex", "/2J/σ".encode("utf-8"))["status"] == "PASS"
+    # Real Unix and Windows paths still strictly block
+    assert scan_export_bytes("m.tex", b"/" + b"ho" + b"me/alice/data")["status"] == "BLOCK"
+    assert scan_export_bytes("m.tex", b"/" + b"ho" + b"me/\xcf\x83")["status"] == "BLOCK"
+    assert scan_export_bytes("m.tex", b"P:" + b"\\" + b"Us" + b"ers\\alice")["status"] == "BLOCK"
+
+    # D4: Impact Statement inside verbatim/comment must NOT pass venue compliance
+    pol = resolve_venue_policy("ICML", year=2026, phase="initial")
+    stmt = (
+        r"\section*{Impact Statement}"
+        "Our approach may reduce costs but requires independent human review before any deployment in safety critical settings."
+    )
+    in_verb = audit_venue_compliance(
+        pol,
+        r"\begin{document}Main." + "\n\\begin{verbatim}\n" + stmt + "\n\\end{verbatim}\n" + r"\end{document}",
+    )
+    assert in_verb.status == "FAIL" and in_verb.checked_mandatory_sections["Impact Statement"] == "MISSING"
+    in_prose = audit_venue_compliance(
+        pol,
+        r"\begin{document}Main." + "\n" + stmt + "\n" + r"\end{document}",
+    )
+    assert in_prose.status == "PASS" and in_prose.checked_mandatory_sections["Impact Statement"] == "PASS"
+
+    # D5: Macro-loaded figure asset byte changes MUST revoke author signoff
+    fig_dir = tmp_path / "figs"
+    fig_dir.mkdir()
+    (fig_dir / "curve-narrow.pdf").write_bytes(b"%PDF-1.4 original curve")
+    (tmp_path / "macros.tex").write_text(
+        r"\newcommand{\FigVariant}{narrow}" "\n"
+        r"\newcommand{\LoadFig}[1]{\includegraphics[width=\linewidth]{figs/#1-\FigVariant.pdf}}" "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "main.tex").write_text(
+        r"\documentclass{article}" "\n"
+        r"\input{macros}" "\n"
+        r"\begin{document}" "\n"
+        r"\begin{figure}\centering\LoadFig{curve}\caption{Curve.}\label{fig:c}\end{figure}" "\n"
+        r"\end{document}" "\n",
+        encoding="utf-8",
+    )
+    doc = ingest_latex(tmp_path)
+    old_bytes = {f.id: (tmp_path / f.path).read_bytes() for f in doc.files}
+    fig_node = next(n for n in doc.nodes if n.type == "figure")
+    st_a = ProjectState(
+        project=Project(name="m", project_dir=".", format="latex", entrypoint="main.tex"),
+        files=doc.files,
+        nodes=doc.nodes,
+    )
+    st_b = st_a.model_copy(deep=True)
+    op = PatchOp(op="replace", anchor=fig_node.anchor, new_text=fig_node.text.replace(r"\centering", r"\centering "))
+    sig = AuthorSignOff(pair_sha256="a" * 64, codes=["checked"], reason="ok")
+    st_a.proposals = [
+        Proposal(
+            id="p_macro_fig",
+            source_anchors=[fig_node.anchor],
+            suggested_ops=[op],
+            status="accept",
+            author_signoff=sig,
+            author_decision="accepted",
+            approval_status="author_approved",
+        )
+    ]
+    fig_file = next(f for f in st_b.files if f.path == "figs/curve-narrow.pdf")
+    new_bytes = dict(old_bytes)
+    new_bytes[fig_file.id] = b"%PDF-1.4 mutated curve bytes"
+    fig_file.sha256 = hashlib.sha256(new_bytes[fig_file.id]).hexdigest()
+    fig_file.size_bytes = len(new_bytes[fig_file.id])
+    reconcile_sources(st_a, st_b, old_bytes, new_bytes)
+    assert "p_macro_fig" in st_b.invalidation["invalidated_signoff_ids"]
+    assert st_b.proposals[0].author_signoff is None
+    assert st_b.proposals[0].status == "pending"
+    assert st_b.proposals[0].verification_status == "STALE"
+
+    # D6: Mismatched edition (999pp M02_WRONG_EDITION) must NEVER grant PRIMARY_PAGE_VERIFIED_4TESTS to 11pp M02
+    corpus_dir = tmp_path / "corpus_d6"
+    shutil.copytree(ExemplarCorpus().data_dir, corpus_dir)
+    (corpus_dir / "primary_deep_reads_v15.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "15.0",
+                "records": [
+                    {
+                        "paper_id": "M02_WRONG_EDITION",
+                        "pdf_pages": 999,
+                        "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    c_d6 = ExemplarCorpus(data_dir=corpus_dir)
+    assert c_d6.get("M02").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"
+    assert c_d6.stats()["primary_4test_catalog_matched_count"] == 0
+
 
 

@@ -796,6 +796,23 @@ def resolve_appendix_budget_ceiling(
     )
 
 
+def _mask_non_prose(text: str) -> str:
+    """Blank out verbatim/code/comment blocks while preserving line structure."""
+    def _blank(match: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", match.group(0))
+
+    masked = re.sub(
+        r"\\begin\s*\{(verbatim\*?|Verbatim|lstlisting|minted|comment|filecontents\*?)\}.*?\\end\s*\{\1\}",
+        _blank,
+        text,
+        flags=re.S,
+    )
+    masked = re.sub(r"```.*?```", _blank, masked, flags=re.S)
+    masked = re.sub(r"\\verb\*?([^A-Za-z\s]).*?\1", _blank, masked)
+    masked = re.sub(r"(?<!\\)%[^\n]*", _blank, masked)
+    return masked
+
+
 def audit_venue_compliance(
     policy: VenuePolicy | None,
     manuscript_text: str,
@@ -831,18 +848,19 @@ def audit_venue_compliance(
 
     findings: list[ComplianceFinding] = []
     checked_sections: dict[str, str] = {}
+    visible_text = _mask_non_prose(manuscript_text)
 
     ref_m = re.search(
         r"(?:^|\n)\s*(?:\\bibliography\b|\\begin\s*\{thebibliography\}|\\printbibliography\b|"
         r"(?:\\section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?(?:References|Bibliography)\b)",
-        manuscript_text,
+        visible_text,
         re.I,
     )
     ref_pos = ref_m.start() if ref_m else -1
 
     concl_m = re.search(
         r"(?:^|\n)\s*(?:\\section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?Conclusion(?:s)?\b",
-        manuscript_text,
+        visible_text,
         re.I,
     )
     concl_pos = concl_m.start() if concl_m else -1
@@ -853,7 +871,7 @@ def audit_venue_compliance(
         body = ""
         pos = -1
         for pat in spec.section_patterns:
-            found, wc, body, pos = _extract_section_body(manuscript_text, pat)
+            found, wc, body, pos = _extract_section_body(visible_text, pat)
             if found:
                 break
         if not found:
