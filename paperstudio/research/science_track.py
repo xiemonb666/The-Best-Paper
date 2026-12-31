@@ -32,7 +32,10 @@ from .models import (
 _ASSUMPTION_RE = re.compile(
     r"\b(?:assume|assuming|suppose|under\s+(?:the\s+)?(?:condition|assumption|regime|constraint|burst|load|sla)s?|"
     r"provided\s+that|if\s+and\s+only\s+if|iff\b|for\s+every|for\s+all|for\s+each|for\s+some|"
-    r"whenever|subject\s+to|holds\s+when|given\s+that|requires?|must\s+not\s+exceed|at\s+most|penalized\s+at)\b",
+    r"whenever|subject\s+to|holds\s+when|given\s+that|requires?|must\s+not\s+exceed|at\s+most|penalized\s+at|"
+    r"ceiling|threshold|inclusive|exclusive|no\s+retr(?:y|ies)|when\s+computing|after\s+warm-?up|"
+    r"distinct\s+\w+\s+populations?|over\s+completed|count(?:ed|ing)?\s+\w+\s+at|denominators?|"
+    r"defined\s+as|excluded\s+from|omitted\s+from|unreported|not\s+reported|per\s+request|per\s+sample)\b",
     re.I,
 )
 _BASELINE_RE = re.compile(
@@ -721,6 +724,27 @@ def reconstruct_scientific_decision(
                     )
                 )
 
+    # 3b. Preserve ALL tables, figures, and measurement/footnote blocks verbatim so downstream steps never lose table cells or notes!
+    evidence_tables_and_notes: list[dict[str, Any]] = []
+    for node in body_nodes:
+        txt = (node.text or "").strip()
+        if not txt:
+            continue
+        is_tbl_or_fig = node.type in ("table", "figure") or bool(re.search(r"^\s*[^|\n]+\|[^|\n]+\n\s*---", txt, re.M))
+        is_meas_note = bool(
+            re.search(r"\b(?:measurement\s+note|footnote|supplement|protocol|definition|denominator|timeout|burst)\b", (node.title or "") + " " + txt[:120], re.I)
+        )
+        if is_tbl_or_fig or is_meas_note:
+            evidence_tables_and_notes.append({
+                "node_id": node.id,
+                "node_type": node.type,
+                "title": node.title or "",
+                "source_file": files_by_id.get(node.anchor.source_file_id, "") if node.anchor else "",
+                "page": node.anchor.pdf_page if node.anchor else None,
+                "verbatim_text": txt,
+                "sha256": _sha256_str(_norm_ws(txt)),
+            })
+
     symbol_conflicts = _detect_symbol_conflicts(nodes)
     orphaned_advice = _detect_orphaned_advice(nodes)
     sufficiency = check_scientific_sufficiency(state, root_nodes=nodes)
@@ -743,6 +767,7 @@ def reconstruct_scientific_decision(
         detected_domains=detected_domains,
         domain_review_guidance=domain_guidance,
         assumptions=assumptions,
+        evidence_tables_and_notes=evidence_tables_and_notes,
         symbol_conflicts=symbol_conflicts,
         orphaned_advice=orphaned_advice,
         unverified_conjectures_quarantined=quarantined,

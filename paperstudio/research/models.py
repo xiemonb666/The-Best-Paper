@@ -116,6 +116,7 @@ class DecisionReconstruction(Schema):
     detected_domains: list[str] = Field(default_factory=list)
     domain_review_guidance: list[dict[str, Any]] = Field(default_factory=list)
     assumptions: list[AssumptionCheck] = Field(default_factory=list)
+    evidence_tables_and_notes: list[dict[str, Any]] = Field(default_factory=list)
     symbol_conflicts: list[SymbolConflictRecord] = Field(default_factory=list)
     orphaned_advice: list[OrphanedAdviceRecord] = Field(default_factory=list)
     unverified_conjectures_quarantined: list[dict[str, Any]] = Field(default_factory=list)
