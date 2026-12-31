@@ -9,6 +9,7 @@ from hashlib import sha256
 from itertools import accumulate
 import re
 from typing import Literal
+import unicodedata
 
 from paperstudio.ingest.common import SourceMap
 from paperstudio.models import Anchor, PatchOp, ProjectState, Proposal, StructuralNode
@@ -21,6 +22,95 @@ class PatchError(ValueError):
     def __init__(self, code: str, message: str):
         self.code = code
         super().__init__(f"{code}: {message}")
+
+
+def is_comparison(path: str) -> bool:
+    return path.replace("\\", "/").casefold().startswith("comparison/")
+
+
+_META = re.compile(
+    r"\b(?:standalone\s+form\s+xobject|actual_replacement_text|edit_instruction|how_revised|"
+    r"why_hard_to_read|reader_misconception|guard_conditions|rationale_id)\b"
+    r"|(?:^|\n)\s*(?:rationale|edit instruction|replacement text|revision notes?|"
+    r"修改理由|编辑指令|修改建议|改写说明)\s*[:：]"
+    r"|\[(?:truncated|long_node_partial_view|caption:|todo\b)", re.I)
+_DIRECTIVE = re.compile(
+    r"^(?:(?:please|you should|we should|the author should)\s+)?"
+    r"(?:rewrite|rephrase|revise|reword|shorten|expand|clarify|replace|remove|delete|"
+    r"insert|add|move|tighten|split|merge|redraw|reorder|improve|edit)\s+"
+    r"(?:(?:this|the|that|a|an|these|those|following|original|previous|new)\s+)*"
+    r"(?:abstract|title|introduction|section|paragraph|sentence|text|phrase|caption|"
+    r"wording|figure|table|hook|citation|equation|explanation|transition|conclusion|"
+    r"claim|example|context|details?|motivation|prose|opening|heading|it|here)\b"
+    r"|^(?:please\s+|please$|rewrite\s+(?:to|as|for)|replace\s+.+\s+with\s+)"
+    r"|^(?:rewrite|revise|rephrase|shorten|expand|clarify|delete|redraw)(?:\s+(?:this|it))?$"
+    r"|^(?:请|建议|应当|需要)(?:将|把|在|对|修改|重写|改写|补充|添加|删除|替换|精简|拆分|调整|扩展)"
+    r"|^(?:改写|重写|删除|替换|润色|精简|补充|合并|拆分)(?:此|该|这|原|上|下|段落|句子|标题|图注)", re.I)
+
+
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    return " ".join(text.split()).casefold().strip(" .。!\u200b")
+
+
+def validate_payload(proposal: Proposal, ops: list[PatchOp]) -> None:
+    """Enforce text roles at execution, including on mutable or legacy objects."""
+    if proposal.is_blocking:
+        raise PatchError("blocked_severity", proposal.id)
+    explanations = {_plain(value) for value in (
+        proposal.rationale, proposal.why_hard_to_read, proposal.edit_instruction, proposal.how_revised,
+        *(s for op in (*proposal.suggested_ops, *proposal.custom_ops, *ops)
+          for s in (op.rationale, op.edit_instruction)),
+    ) if value.strip()}
+    empty = False
+    for op in ops:
+        if op.op == "delete":
+            if op.new_text:
+                raise PatchError("invalid_patch", "Deletion carries replacement text")
+            continue
+        text = op.new_text
+        if not text.strip():
+            empty = True
+            continue
+        if _plain(text) in explanations:
+            raise PatchError("explanation_as_text", proposal.id)
+        normalized = unicodedata.normalize("NFKC", text)
+        sentences = re.split(r"[\r\n]+|(?<=[.!?])\s+|(?<=[。！？])", normalized)
+        if _META.search(normalized) or any(_DIRECTIVE.match(_plain(s)) for s in sentences):
+            raise PatchError("editorial_instruction", proposal.id)
+    if empty:
+        raise PatchError("empty_replacement", proposal.id)
+
+
+_SPLICE_DEFECT = re.compile(
+    r"\b(?P<repeat>[a-z]{2,}(?:[ \t]+[a-z]+){0,3})[ \t]+(?P=repeat)\b"
+    r"|(?<![\w./@-])[a-z]{2,}\.[a-z]{2,}\b(?![./@-])"
+    r"|(?:^|(?<=[.!?])\s+)[ \t]*for\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)"
+    r"(?=[ \t]*(?:[.!?](?:\s|$)|$))", re.I | re.M)
+
+
+def _validate_splices(source: SourceMap, merged: bytes, edits: list[_Edit]) -> None:
+    """Inspect the final joint splice, including seams made by adjacent edits."""
+    text = merged.decode("utf-8")
+    for edit in edits:
+        lo, hi = edit.out_start, edit.out_end
+        left, right = max(0, lo - 128), hi + 128
+        for pattern in (_SPLICE_DEFECT, _META):
+            for match in pattern.finditer(text, left, right):
+                if match.end() < lo or match.start() > hi:
+                    continue
+                defect = match[0].strip()
+                if pattern is _SPLICE_DEFECT and re.search(
+                    r"\.(?:com|org|edu|net|io|ai|pdf|tex|md|csv|py|json|png|jpg|svg|bib)$", defect, re.I
+                ):
+                    continue
+                # Preserve pre-existing findings only when the source already
+                # matched the rule. A deletion can turn a valid prefix into a fragment.
+                if any(old[0].strip() == defect and old.start() <= edit.end and old.end() >= edit.start
+                       for old in pattern.finditer(source.text, max(0, edit.start - 128), edit.end + 128)):
+                    continue
+                code = "splice_hygiene" if pattern is _SPLICE_DEFECT else "editorial_instruction"
+                raise PatchError(code, f"{edit.proposal_id}: {defect!r}")
 
 
 @dataclass
@@ -72,7 +162,14 @@ def effective_ops(proposal: Proposal) -> list[PatchOp]:
     the explicit target of a merge replacement, identify absorbed spans.
     Never infer a deletion from physical adjacency.
     """
+    if proposal.is_blocking:
+        return []
     ops = proposal.custom_ops if proposal.status == "custom" else proposal.suggested_ops
+    # Legacy diagnostic markers and compound plans can include a zero-width
+    # empty insert. It supplies no text, edit, or dependency. Never execute it.
+    if proposal.kind in {"keep", "scientific_gap"} or len(ops) > 1:
+        ops = [op for op in ops if not (op.op == "insert" and op.new_text == ""
+               and op.anchor.char_start == op.anchor.char_end and op.target_anchor is None)]
     if proposal.kind != "merge" or not any(op.op == "replace" for op in ops):
         return ops
 
@@ -241,6 +338,21 @@ def apply_patches(
     compute_reverse: bool = True,
 ) -> PatchResult:
     """Merge a decision snapshot without mutating the state or source bundle."""
+    for proposal in state.proposals:
+        if proposal.guard_status == "BLOCK" and not proposal.is_blocking and (
+            proposal.status in ("accept", "custom") or mode == "preview" and proposal.status == "pending"
+        ):
+            raise PatchError("blocked_guard", proposal.id)
+    return _merge_for_review(state, originals, mode=mode, shared_policy=shared_policy,
+                             compute_reverse=compute_reverse)
+
+
+def _merge_for_review(
+    state: ProjectState, originals: dict[str, bytes], *,
+    mode: Mode = "accepted", shared_policy: SharedPolicy = "reject",
+    compute_reverse: bool = True,
+) -> PatchResult:
+    """Allow scientific checks on a trial. Content and severity vetoes always apply."""
     if mode not in ("accepted", "preview"):
         raise PatchError("invalid_mode", mode)
     if shared_policy not in ("reject", "all_occurrences"):
@@ -295,7 +407,7 @@ def apply_patches(
     def add(edit: _Edit):
         fid = edit.anchor.source_file_id
         file = files[fid]
-        if file.read_only or file.encoding is None:
+        if file.read_only or file.encoding is None or is_comparison(file.path):
             raise PatchError("read_only", file.path)
         spans = protected[fid]
         named = protected_ids.get((fid, edit.anchor.node_id))
@@ -338,8 +450,11 @@ def apply_patches(
         ):
             continue
         pid = proposal.id
+        if proposal.is_blocking and proposal.status == "pending":
+            continue  # Keep the diagnostic visible without selecting it in previews.
         selected.add(pid)
         ops = effective_ops(proposal)
+        validate_payload(proposal, ops)
         if proposal.kind == "merge" and any(op.op == "replace" for op in ops):
             # Validate even anchors subsumed by an explicit multi-node span.
             for anchor in proposal.source_anchors:
@@ -354,6 +469,8 @@ def apply_patches(
             source = checked(op.anchor)
             if is_annotation(op, originals):
                 continue
+            if is_comparison(files[op.anchor.source_file_id].path):
+                raise PatchError("read_only", files[op.anchor.source_file_id].path)
             if op.target_anchor is not None:
                 checked(op.target_anchor)
             if op.op == "insert":
@@ -372,6 +489,7 @@ def apply_patches(
     reverse = []
     for fid, group in edits.items():
         merged[fid] = _splice(maps[fid], group)
+        _validate_splices(maps[fid], merged[fid], group)
         if compute_reverse:
             reverse.extend(_inverse(fid, maps[fid], merged[fid], group))
     warnings = [f"Editing all occurrences of {path}" for path in sorted(shared)]

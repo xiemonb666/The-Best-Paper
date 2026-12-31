@@ -44,7 +44,7 @@ _SUBJECT = (
 _METRIC = (
     rf"{_SUBJECT}|"
     r"(?i:accuracy|precision|recall|latency|throughput|speed|memory|runtime|time|"
-    r"cost|error|loss|perplexity|F1|AUC|FLOPs|IO|traffic|reads?|writes?|bandwidth|"
+    r"cost|error|loss|perplexity|F1|AUC|FLOPs|IO|traffic|transfers?|reads?|writes?|bandwidth|"
     r"baseline|ours|standard|vanilla)|[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]+"
 )
 _QUANT = re.compile(
@@ -277,6 +277,7 @@ def _metric_data(text: str, metric_pattern: re.Pattern):
         denominators.append(denominator[1].casefold() if denominator else "")
         ends.append(denominator.end() if denominator else end)
     pairs, reversed_pairs = Counter(), set()
+    shared_rates = set()
     for i in range(len(numbers) - 1):
         if numbers[i+1].start() - ends[i] > 48:
             continue
@@ -291,6 +292,8 @@ def _metric_data(text: str, metric_pattern: re.Pattern):
             pairs[op, a, b] += 1
             if not units[i]:
                 units[i] = units[i+1]
+                if denominators[i+1]:
+                    shared_rates.add(i)
     bindings = defaultdict(Counter)
     readings = list(zip(values, units, denominators))
     postfix_end = 0
@@ -306,6 +309,14 @@ def _metric_data(text: str, metric_pattern: re.Pattern):
             continue
         matches = list(metric_pattern.finditer(text, start, number.start()))
         metrics = [(m[1] or m[0]).casefold() for m in matches]
+        # A byte volume transferred to/from memory describes traffic. Counts,
+        # rates, operation times and transfers between models are distinct.
+        if (len(metrics) >= 2 and metrics[-1] in {"transfer", "transfers"}
+                and metrics[-2] in {"memory", "dram", "sram", "ram", "hbm", "vram"}
+                and text[matches[-2].end():matches[-1].start()].isspace()
+                and re.fullmatch(r"(?:[kKMGTPE]i?)?B|[Bb]ytes?", units[i])
+                and not denominators[i] and i not in shared_rates):
+            metrics[-1] = "traffic"
         if not metrics:
             continue
         if len(metrics) >= 2 and i + 1 < len(values) and number.end() < last_respectively:

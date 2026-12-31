@@ -17,7 +17,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -27,6 +27,7 @@ from paperstudio.guard._syntax import (
     citation_links, citation_spans as citation_spans, expand_latex_inputs, visible,
 )
 from paperstudio.models import ProjectState, SourceFile
+from .layers import measure_citation_layers as measure_citation_layers
 
 
 class CitationEntryAudit(BaseModel):
@@ -38,6 +39,7 @@ class CitationEntryAudit(BaseModel):
     raw_venue: str = ""
     raw_doi: str = ""
     raw_arxiv: str = ""
+    raw_reference: str = ""
     cited_in_body: bool = False
     cite_count: int = 0
     local_issues: list[str] = Field(default_factory=list)
@@ -61,8 +63,9 @@ class CitationAuditReport(BaseModel):
     mode: Literal["offline", "online"] = "offline"
     manuscript_sha256: str = ""
     bib_sha256: str = ""
-    total_bib_entries: int = 0
-    total_cited_keys: int = 0
+    total_bib_entries: int | None = 0
+    total_cited_keys: int | None = 0
+    citation_layers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     undefined_keys: list[str] = Field(default_factory=list)
     unused_keys: list[str] = Field(default_factory=list)
     duplicate_keys: list[list[str]] = Field(default_factory=list)
@@ -429,7 +432,7 @@ def _duplicates(report: CitationAuditReport) -> None:
                 mark(edition + unknown)
 
 
-def _read_text(root: Path, file: SourceFile, report: CitationAuditReport) -> str | None:
+def _read_object(root: Path, file: SourceFile) -> bytes | None:
     for folder in ("objects/sha256", "objects"):
         obj = root / folder / file.sha256
         try:
@@ -437,9 +440,19 @@ def _read_text(root: Path, file: SourceFile, report: CitationAuditReport) -> str
                 continue
             data = obj.read_bytes()
             if hashlib.sha256(data).hexdigest() == file.sha256:
-                return data.decode(file.encoding or "utf-8")
-        except (OSError, UnicodeError, LookupError, RuntimeError):
+                return data
+        except (OSError, RuntimeError):
             continue
+    return None
+
+
+def _read_text(root: Path, file: SourceFile, report: CitationAuditReport) -> str | None:
+    data = _read_object(root, file)
+    if data is not None:
+        try:
+            return data.decode(file.encoding or "utf-8")
+        except (UnicodeError, LookupError):
+            pass
     report.warnings.append(f"Cannot read, decode or verify the SHA-256 of {file.path}. Check missing citations.")
     return None
 
@@ -461,7 +474,7 @@ def _body_texts(state: ProjectState, root: Path, report: CitationAuditReport):
             report.warnings.extend(f"{code}: {path}" for code, path in issues)
             return
     for node in state.nodes:
-        if node.type not in ("comment", "code"):
+        if node.type not in ("comment", "code") and node.metadata.get("pdf_role") != "comparison":
             yield node.text
 
 
@@ -469,7 +482,9 @@ def _local_audit(state: ProjectState, report: CitationAuditReport):
     root = Path(state.project.project_dir).resolve()
     counts = Counter()
     inline = set()
-    for text in _body_texts(state, root, report):
+    texts = list(_body_texts(state, root, report))
+    body_warnings = len(report.warnings)
+    for text in texts:
         for _, _, op, keys in citation_links(text, latex=state.project.format == "latex"):
             if op == "bibitem":
                 inline.update(keys)
@@ -503,6 +518,42 @@ def _local_audit(state: ProjectState, report: CitationAuditReport):
         ))
     for entry in report.entries:
         entry.reason_codes.extend(entry.local_issues)
+    report.citation_layers = measure_citation_layers(
+        source_text="\n".join(texts), latex=state.project.format == "latex",
+        bib_keys=[e.key for e in report.entries if e.entry_type],
+        source_errors=report.warnings[:body_warnings], bibliography_errors=report.warnings[body_warnings:],
+    )
+
+
+def _pdf_audit(state: ProjectState, report: CitationAuditReport):
+    primary = next((f for f in state.files if f.path.lower().endswith(".pdf")
+                    and not f.path.replace("\\", "/").casefold().startswith("comparison/")), None)
+    data = _read_object(Path(state.project.project_dir).resolve(), primary) if primary else None
+    if data is None:
+        report.warnings.append("Primary PDF missing or SHA-256 mismatch. Link coverage unavailable.")
+    report.citation_layers = measure_citation_layers(
+        nodes=state.nodes, pdf_data=data, source_errors=report.warnings,
+    )
+    links = report.citation_layers["in_text_links"]
+    bibliography = report.citation_layers["bibliography"]
+    for layer in (links, bibliography):
+        if layer["reason"]:
+            report.warnings.append(layer["reason"])
+    records = bibliography["evidence"]["parsed_references"]
+    # Ordinals identify records locally. They do not imply a mapping to
+    # hyperref destinations or to source BibTeX keys.
+    report.entries = [
+        CitationEntryAudit(key=f"pdf-reference-{i}", entry_type="pdf_reference", raw_reference=text,
+                           explanation="PDF reference text only. Registry and source support not verified.")
+        for i, text in enumerate(records, 1)
+    ]
+    report.total_bib_entries = len(records) if records or bibliography["status"] == "VERIFIED_ABSENT" else None
+    destinations = links["evidence"]["destination_fragments"]
+    report.total_cited_keys = len(destinations) if destinations or links["status"] == "VERIFIED_ABSENT" else None
+    if report.total_cited_keys is None:
+        report.warnings.append("Unique citation keys unavailable. Text matches cannot establish unique works.")
+    report.warnings.append("PDF-only audit counts named destinations and parsed references. "
+                           "No registry metadata or claim support was verified.")
 
 
 class _Record(BaseModel):
@@ -791,7 +842,10 @@ def verify_project_citations(state: ProjectState, *, online: bool = False, max_o
     manuscript_sha256, bib_sha256 = _fingerprints(state)
     report = CitationAuditReport(mode="online" if online else "offline", manuscript_sha256=manuscript_sha256,
                                  bib_sha256=bib_sha256)
-    _local_audit(state, report)
+    if state.project.format in ("pdf", "pdf_compare"):
+        _pdf_audit(state, report)
+    else:
+        _local_audit(state, report)
     cited = [e for e in report.entries if e.cited_in_body and e.entry_type and e.entry_type != "bibitem"]
     cited.sort(key=lambda e: -e.cite_count)
     limit = max(0, max_online)
@@ -816,6 +870,19 @@ def verify_project_citations(state: ProjectState, *, online: bool = False, max_o
     report.ambiguous_match_count = counts["AMBIGUOUS_MATCH"]
     report.unverified_count = (counts["UNVERIFIED_OFFLINE"] + counts["LOOKUP_ERROR"]
                                + counts["NO_CONFIDENT_MATCH"] + counts["AMBIGUOUS_MATCH"])
+    if online and cited:
+        from paperstudio.docgraph.models import FieldMeasurement, MeasurementStatus as Status
+
+        conflict = report.mismatch_count + report.suspect_hallucination_count
+        status = (Status.EVIDENCE_CONFLICT if conflict else
+                  Status.MEASURED if report.verified_count == len(cited) else Status.EXTRACTION_FAILED)
+        evidence = {"eligible": len(cited), "verified": report.verified_count,
+                    "mismatches": conflict, "outcomes": dict(Counter(e.verification_status for e in cited))}
+        report.citation_layers["external_metadata"] = FieldMeasurement(
+            status=status, value=evidence if status == Status.MEASURED else None, evidence=evidence,
+            reason=("Registry records contradict manuscript metadata." if conflict else
+                    "Registry coverage incomplete." if status == Status.EXTRACTION_FAILED else None),
+        ).model_dump(mode="json")
     return report
 
 
@@ -839,6 +906,10 @@ def load_citation_audit(project_dir: Path, *, state: ProjectState | None = None)
     if not path.is_file():
         return None
     report = CitationAuditReport.model_validate_json(path.read_bytes())
+    if not report.citation_layers:
+        # Older reports contain no proof that the PDF was inspected. Readers
+        # without a ProjectState cannot safely infer the original input type.
+        return None
     if state is not None and _fingerprints(state) != (report.manuscript_sha256, report.bib_sha256):
         return None
     return report

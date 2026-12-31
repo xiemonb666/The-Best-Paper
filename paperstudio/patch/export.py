@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, BinaryIO, Literal
 from pydantic import BaseModel, ConfigDict
 
 from paperstudio.models import ExportResult, PatchOp, ProjectState, ValidationReport
+from .engine import apply_patches, is_comparison
 
 if TYPE_CHECKING:
     from paperstudio.patch import PatchResult
@@ -505,11 +506,19 @@ def export_files(
         before, after = originals[file.id], merged[file.id]
         if len(before) != file.size_bytes or sha256(before).hexdigest() != file.sha256:
             raise ValueError(f"Stale original: {file.path}")
-        if (file.read_only or file.encoding is None) and before != after:
+        if (file.read_only or file.encoding is None or is_comparison(file.path)) and before != after:
             raise ValueError(f"Read-only file changed: {file.path}")
         files.append(_File(id=file.id, path=file.path, original_sha256=file.sha256,
                            merged_sha256=sha256(after).hexdigest()))
     paths = _paths(files)
+    # A caller can retain a valid inverse while changing the proposal, or
+    # supply an unrelated PatchResult. Reproduce the approved bytes here.
+    from paperstudio.service import _patch_state
+    replay = apply_patches(_patch_state(state, "accepted"), originals, shared_policy="all_occurrences",
+                           compute_reverse=False)
+    if (replay.merged != merged or replay.selected_ids != result.selected_ids
+            or replay.edits != result.edits):
+        raise ValueError("Export differs from the accepted patch snapshot")
     changed_files, effective_edits = result.change_counts(originals)
     manifest = _Manifest(version=1, files=files, snapshot_sha256=_snapshot_hash(files),
                          selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops)

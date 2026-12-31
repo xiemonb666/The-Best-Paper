@@ -1,7 +1,7 @@
 """Build the unified v7.1 (Schema 2.1) empirical writing standard.
 
 Key v7.1 mathematical integrity upgrades (eliminates v7.0 dual-engine drift):
-1. Runs ONE unified parser (`paperstudio.editorial.pdf_metrics.measure_pdf_visuals(..., return_cropped_text=True)`
+1. Runs ONE unified parser (`scripts.legacy_pdf_metrics_v7.measure_pdf_visuals(..., return_cropped_text=True)`
    + `split_sentences_safe` + `extract_abstract_from_pages`) across ALL 110 verified classics AND the cleaned
    ordinary non-survey arXiv control group (43 papers after excluding contaminated CTRL16 Landscape Architecture
    and CTRL53 pure tight-binding/DFT graphene).
@@ -51,6 +51,7 @@ from paperstudio.corpus.benchmarks import (  # noqa: E402
     render_handbook,
     render_handbook_en,
 )
+from scripts.legacy_pdf_metrics_v7 import measure_pdf_visuals  # noqa: E402
 from paperstudio.editorial.pdf_metrics import (  # noqa: E402
     DEFENSIVE_PHRASE_RE,
     EPISTEMIC_TENSION_RE,
@@ -58,7 +59,6 @@ from paperstudio.editorial.pdf_metrics import (  # noqa: E402
     count_natural_words,
     count_question_sentences,
     extract_abstract_from_pages,
-    measure_pdf_visuals,
     split_sentences_safe,
 )
 
@@ -236,7 +236,7 @@ def _extract_intro_text(cropped_pages: list[str]) -> tuple[str, list[int]]:
 
 
 def measure_unified_pdf_record(pdf_path: Path) -> dict[str, Any]:
-    """Single-engine unified measurement using `pdf_metrics.measure_pdf_visuals(..., return_cropped_text=True)`."""
+    """Replay archived v7/v8 denominators using `pdf_metrics.measure_pdf_visuals(..., return_cropped_text=True)`."""
     vis = measure_pdf_visuals(pdf_path, return_cropped_text=True)
     cropped_pages: list[str] = vis.get("cropped_pages_text") or []
     full_main = "\n".join(cropped_pages)
@@ -788,7 +788,7 @@ def main() -> None:
         s: sum(1 for r in control_records if r["abstract_status"] == s)
         for s in ("exact", "inferred", "missing")
     }
-    provenance["unified_parser"] = "paperstudio.editorial.pdf_metrics.measure_pdf_visuals"
+    provenance["unified_parser"] = "scripts.legacy_pdf_metrics_v7.measure_pdf_visuals"
     provenance["rebuilt_v71_at"] = datetime.now(timezone.utc).isoformat()
 
     data = dict(

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 
 def new_id() -> str:
@@ -214,11 +214,29 @@ class PatchOp(Schema):
     op: Literal["replace", "insert", "delete"]
     anchor: Anchor
     new_text: str = ""
+    rationale: str = ""
+    edit_instruction: str = ""
     target_anchor: Anchor | None = None
     op_id: str = ""
     rationale_id: str = ""
     claim_ids: list[str] = Field(default_factory=list)
     role: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def replacement_input(cls, data):
+        if isinstance(data, dict) and "actual_replacement_text" in data:
+            data = dict(data)
+            text = data.pop("actual_replacement_text")
+            if data.setdefault("new_text", text) != text:
+                raise ValueError("Conflicting replacement text fields")
+        return data
+
+    @computed_field
+    @property
+    def actual_replacement_text(self) -> str:
+        """Keep a single source of truth for v12 operations and reverse manifests."""
+        return self.new_text
 
 
 class PatchSet(Entity):
@@ -351,6 +369,8 @@ def canonical_issue_dimension(value: str) -> str:
 
 
 class Proposal(Entity):
+    model_config = ConfigDict(validate_assignment=True)
+
     theme_id: str | None = None
     issue_id: str | None = None
     supersedes_proposal_id: str | None = None
@@ -361,6 +381,7 @@ class Proposal(Entity):
     semantic_paraphrases: list[SemanticParaphraseDisposition] = Field(default_factory=list)
     bundle_id: str | None = None
     reading_status: ReadingStatus = "unread"
+    approval_status: Literal["proposed", "author_approved"] = "proposed"
     guard_exempt_intent: Literal["none", "illustrative_toy_example", "global_alpha_renaming"] = "none"
     match_confidence: MatchConfidence | None = None
     rationales_i18n: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -382,6 +403,8 @@ class Proposal(Entity):
     why_hard_to_read: str = ""
     reader_misconception: str = ""
     how_revised: str = ""
+    rationale: str = ""
+    edit_instruction: str = ""
     tradeoff_cost: str = ""
     guard_conditions: list[str] = Field(default_factory=list)
     exemplar_ids: list[str] = Field(default_factory=list)
@@ -398,8 +421,56 @@ class Proposal(Entity):
     reader_takeaway_after: str = ""
 
 
+    @field_validator("severity", "status")
+    @classmethod
+    def validate_block_decision(cls, value, info):
+        severity = value if info.field_name == "severity" else info.data.get("severity", "")
+        status = value if info.field_name == "status" else info.data.get("status")
+        if severity.strip().casefold() == "block" and status in ("accept", "custom"):
+            raise ValueError("BLOCK severity is diagnostic only")
+        return value
+
+    @property
+    def is_blocking(self) -> bool:
+        return self.severity.strip().casefold() == "block"
+
+    @computed_field
+    @property
+    def actual_replacement_text(self) -> str | None:
+        """Multiple replacements retain their own text on each operation."""
+        ops = self.custom_ops if self.status == "custom" else self.suggested_ops
+        texts = [op.new_text for op in ops if op.op != "delete"]
+        return texts[0] if len(texts) == 1 else None
+
+    @model_validator(mode="before")
+    @classmethod
+    def replacement_input(cls, data):
+        if not isinstance(data, dict) or "actual_replacement_text" not in data:
+            return data
+        data = dict(data)
+        text = data.pop("actual_replacement_text")
+        key = "custom_ops" if data.get("status") == "custom" else "suggested_ops"
+        ops = [PatchOp.model_validate(op) for op in data.get(key, ())]
+        texts = [op.new_text for op in ops if op.op != "delete"]
+        if text is not None and not ops:
+            anchors = data.get("source_anchors", ())
+            kind = data.get("kind", "replace")
+            if len(anchors) != 1 or kind not in ("replace", "insert", "split", "figure_upgrade"):
+                raise ValueError("Replacement text requires one unambiguous source anchor")
+            data[key] = [PatchOp(op="insert" if kind == "insert" else "replace",
+                                 anchor=anchors[0], new_text=text)]
+        elif text != (texts[0] if len(texts) == 1 else None):
+            raise ValueError("Proposal and operation replacement text disagree")
+        return data
+
     @model_validator(mode="after")
     def check_after_rects(self) -> Proposal:
+        if self.approval_status == "author_approved" and self.status not in ("accept", "custom"):
+            self.approval_status = "proposed"
+        if not self.rationale and self.why_hard_to_read:
+            self.rationale = self.why_hard_to_read
+        if not self.edit_instruction and self.how_revised:
+            self.edit_instruction = self.how_revised
         if self.after_pdf_rects or self.after_pdf_page_rects:
             _check_rects(self.after_pdf_rects, self.after_pdf_page_rects)
         return self
@@ -542,6 +613,20 @@ class ProjectState(Schema):
     consents: list[ProviderConsent] = Field(default_factory=list)
     can_undo: bool = False
     can_redo: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_supplied_tally(cls, data):
+        if isinstance(data, dict) and "author_signoffs" in data:
+            data = dict(data)
+            data.pop("author_signoffs")
+        return data
+
+    @computed_field
+    @property
+    def author_signoffs(self) -> int:
+        return sum(p.approval_status == "author_approved" and p.status in ("accept", "custom")
+                   for p in self.proposals)
 
 
 class ExportResult(Schema):

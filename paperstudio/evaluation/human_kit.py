@@ -327,13 +327,13 @@ def aggregate_human_responses(
             if ok:
                 bucket["transfer_correct"] += 1
         by_role[r.reader_role][arm] += 1
+        # A vote records preference only. It does not establish comprehension,
+        # successful transfer, recall, or even that those outcomes were measured.
         if r.preference_pair_winner_code:
             if r.preference_pair_winner_code in ("TIE", "NEITHER"):
                 pref_votes[r.preference_pair_winner_code] += 1
-                total_measured_evidence += 1
             elif r.preference_pair_winner_code in blind_code_map:
                 pref_votes[str(blind_code_map[r.preference_pair_winner_code]["arm_label"])] += 1
-                total_measured_evidence += 1
 
     verified = len(valid_responses) >= 1 and total_measured_evidence >= 1
     return {

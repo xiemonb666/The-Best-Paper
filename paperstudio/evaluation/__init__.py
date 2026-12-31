@@ -1,13 +1,17 @@
-"""Paper Studio v12.0 Anti-Goodhart 4-Channel Evaluation, Isolation, Red-Team Scorer Attacks & Human Blind-Read Kit (§8, §9)."""
+"""Independent evaluation axes, evidence channels, isolation checks and human blind-read kits."""
 
 from .channels import (
+    AestheticPreference,
     ChannelVerdict,
+    ComparisonOutcome,
     DevDiagnosticObservation,
+    EvaluationAxes,
     EvaluationChannel,
     FourChannelEvaluationBoard,
     HeldOutEvalRecord,
     HumanReaderEvidence,
     MechanicalCheckSummary,
+    ScientificFidelityEvidence,
     evaluate_four_channel_board,
 )
 from .human_kit import (
@@ -35,11 +39,14 @@ from .redteam import (
 )
 
 __all__ = [
+    "AestheticPreference",
     "AdversarialAttackCase",
     "AdversarialAttackFamily",
     "BlindReadArm",
     "ChannelVerdict",
+    "ComparisonOutcome",
     "DevDiagnosticObservation",
+    "EvaluationAxes",
     "EvaluationChannel",
     "FourChannelEvaluationBoard",
     "FrozenEvaluationBundle",
@@ -49,6 +56,7 @@ __all__ = [
     "IsolationAuditReceipt",
     "IsolationLevel",
     "MechanicalCheckSummary",
+    "ScientificFidelityEvidence",
     "RedTeamAuditReport",
     "RedTeamCaseOutcome",
     "TransferScenarioPair",
