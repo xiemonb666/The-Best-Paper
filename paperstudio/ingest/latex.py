@@ -1,4 +1,4 @@
-"""Conservative LaTeX block parser. It never executes or expands TeX."""
+"""Conservative LaTeX block parser with a separate static measurement pass."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ _ENV.update(dict.fromkeys("align gather multline alignat flalign displaymath eqn
 _ENV.update(dict.fromkeys(["enumerate", "itemize", "description"], "list"))
 _ENV.update(dict.fromkeys(["verbatim", "Verbatim", "lstlisting", "minted"], "code"))
 _ENV.update(dict.fromkeys("remark example claim fact observation conjecture".split(), "theorem"))
+_ENV.update(dict.fromkeys(["wrapfigure", "SCfigure", "sidewaysfigure"], "figure"))
+_METADATA_WRAPPERS = {"minipage", "center", "tcolorbox", "subequations"}
 _DRAWING = re.compile(r"\\(?:begin\s*\{(?:tikzpicture|pgfpicture|axis|groupplot)\*?\}|tikz\b)")
 _CONDITIONALS = set((
     "if ifcat ifnum ifdim ifodd ifvmode ifhmode ifmmode ifinner ifvoid ifhbox ifvbox "
@@ -60,7 +62,7 @@ _ASSETS = {
     "documentclass": (".cls",), "lstinputlisting": (".py", ".cpp", ".c", ".m", ".r", ".jl"),
     "includepdf": (".pdf",),
 }
-_STRUCTURE = {"input", "include", "begin", "end"} | _SECTIONS.keys() | _ASSETS.keys()
+_STRUCTURE = {"input", "include", "includeonly", "begin", "end"} | _SECTIONS.keys() | _ASSETS.keys()
 _INCLUDE = re.compile(r"\\(?:input|include)(?![a-zA-Z@])")
 _DRAWING_EXTENSIONS = {".tikz", ".pgf"}
 _INCLUDE_EXTENSIONS = {"", ".tex", ".ltx"} | _DRAWING_EXTENSIONS
@@ -82,6 +84,7 @@ class _LatexProject(Manuscript):
         self.graphics_dirs: list[str] = []
         self.expansions = 0
         self.finished = False
+        self.include_only: set[str] | None = None
         self.in_appendix = False
         self.conditionals = _CONDITIONALS.copy()
         self.inline = _INLINE.copy()
@@ -226,10 +229,54 @@ def _asset(doc: _LatexProject, path: Path, command: str, raw: str):
         if target:
             doc.add_file(target)
         elif command in {"bibliography", "addbibresource", "includegraphics"}:
-            doc.result.warnings.append(f"{path.name}: unavailable local asset {name!r}")
+            warning = f"{path.name}: unavailable local asset {name!r}"
+            if warning not in doc.result.warnings:
+                doc.result.warnings.append(warning)
+
+
+def _wrapper_content(doc: _LatexProject, block: str):
+    """Exclude literal examples, declarations and inactive branches inside opaque wrappers."""
+    pos = start = 0
+    skip_else = {}
+    while token := _TOKEN.search(block, pos):
+        pos = token.end()
+        cmd = (token[1] or "").rstrip("*")
+        if cmd in _MACROS:
+            pos = _macro_end(block, pos, cmd)
+        elif cmd == "endinput":
+            pos = len(block)
+        elif cmd == "begin" and (arg := _group(block, pos)) and (
+            arg[0] == "comment" or _ENV.get(arg[0].rstrip("*")) == "code"
+        ):
+            close = re.compile(r"\\end\s*\{" + re.escape(arg[0]) + r"\}").search(block, arg[1])
+            pos = close.end() if close else len(block)
+        elif cmd in doc.conditionals:
+            bounds = _conditional_bounds(block, pos, cmd, doc.conditionals)
+            if bounds:
+                other, close = bounds
+                if cmd == "iftrue":
+                    if other:
+                        skip_else[other.start()] = close.end()
+                elif cmd == "iffalse" and other:
+                    pos = other.end()
+                else:
+                    pos = close.end()
+            else:
+                pos = _unclosed_end(block, pos, cmd)
+        elif cmd == "else" and token.start() in skip_else:
+            pos = skip_else.pop(token.start())
+        else:
+            continue
+        yield block[start:token.start()]
+        start = pos
+    yield block[start:]
 
 
 def _metadata(doc: _LatexProject, path: Path, block: str, metadata: dict):
+    if metadata.get("environment", "").rstrip("*") in _METADATA_WRAPPERS | {
+        "wrapfigure", "SCfigure", "sidewaysfigure", "figure", "table",
+    }:
+        block = " ".join(_wrapper_content(doc, block))
     for match in _REF.finditer(block):
         arg = _argument(block, match.end())
         if not arg:
@@ -238,6 +285,7 @@ def _metadata(doc: _LatexProject, path: Path, block: str, metadata: dict):
         if cmd == "caption":
             metadata["caption"] = value
         elif cmd == "includegraphics":
+            metadata.setdefault("includegraphics", []).append(value)
             _asset(doc, path, cmd, value)
         else:
             key = "labels" if cmd == "label" else "cites" if "cite" in cmd else "refs"
@@ -253,6 +301,7 @@ def _structure_arg(text: str, pos: int, cmd: str) -> tuple[str, int] | None:
 
 
 def _include_target(doc: _LatexProject, path: Path, name: str) -> Path | None:
+    name = name.strip().strip('"')
     suffix = Path(name.strip()).suffix.lower()
     if "\\" in name or suffix not in _INCLUDE_EXTENSIONS:
         return None
@@ -262,15 +311,21 @@ def _include_target(doc: _LatexProject, path: Path, name: str) -> Path | None:
 def _static_inputs(doc: _LatexProject, text: str):
     """Find literal dependencies even inside environments kept as a single node."""
     conditionals = doc.conditionals.copy()
+    include_only = doc.include_only
     pos = 0
     skip_else = {}
     while token := _TOKEN.search(text, pos):
         pos = token.end()
         cmd = (token[1] or "").rstrip("*")
-        if cmd in {"input", "include"}:
+        if cmd == "endinput":
+            return
+        if cmd in {"input", "include", "includeonly"}:
             if arg := _structure_arg(text, pos, cmd):
                 name, pos = arg
-                yield name
+                if cmd == "includeonly":
+                    include_only = _include_set(name)
+                elif cmd == "input" or _included(name, include_only):
+                    yield name
         elif cmd in _MACROS:
             pos = _macro_end(text, pos, cmd)
         elif cmd == "newif" and (switch := _NEW_IF.match(text, pos)):
@@ -303,6 +358,14 @@ def _static_inputs(doc: _LatexProject, text: str):
         elif cmd.isalpha():
             # Arguments of opaque macros are not unconditional includes.
             pos = _args_end(text, pos)
+
+
+def _include_set(name):
+    return {item.strip().strip('"').removesuffix(".tex") for item in name.split(",")}
+
+
+def _included(name, include_only):
+    return include_only is None or name.strip().strip('"').removesuffix(".tex") in include_only
 
 
 def _add_dependency(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...]) -> None:
@@ -344,7 +407,8 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
     containers = []
 
     def emit(start, end, kind, *, read_only=False, title=None, level=None, **metadata):
-        if kind not in {"comment", "code", "other"}:
+        environment = metadata.get("environment", "").rstrip("*")
+        if kind not in {"comment", "code", "other"} or environment in _METADATA_WRAPPERS:
             _metadata(doc, path, text[start:end], metadata)
         if level is not None:
             metadata["level"] = level
@@ -398,19 +462,8 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
             elif cmd in {"newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"}:
                 if macro := re.compile(r"\s*\{?\s*\\([A-Za-z@]+)").match(text, pos):
                     doc.inline.add(macro[1])
-            m_end = _macro_end(text, pos, cmd)
-            # If a custom macro wraps \includegraphics{subdir/#1...}, ingest static image assets in that subdir
-            # so 1:1 LaTeX recompilation succeeds automatically even with custom figure wrapper macros.
-            macro_body = text[pos:m_end]
-            if "\\includegraphics" in macro_body:
-                for dir_m in re.finditer(r"\\includegraphics(?:\[[^\]]*\])?\{([^}#\\]+/)", macro_body):
-                    rel_dir = dir_m.group(1).strip().strip("/")
-                    cand_dir = (doc.root / rel_dir).resolve()
-                    if cand_dir.is_dir() and cand_dir.is_relative_to(doc.root):
-                        for asset in sorted(cand_dir.iterdir()):
-                            if asset.is_file() and asset.suffix.lower() in _ASSETS["includegraphics"]:
-                                doc.add_file(asset)
-            pos = m_end
+            # The active-source pass collects images at resolved macro call sites.
+            pos = _macro_end(text, pos, cmd)
         elif cmd == "newif":
             # The control sequence is an argument, not an opening conditional.
             declaration = _NEW_IF.match(text, pos)
@@ -442,7 +495,12 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                           default=len(text))
             else:
                 name, pos = arg
-                if cmd in {"input", "include"}:
+                if cmd == "includeonly":
+                    doc.include_only = _include_set(name)
+                    info["command"] = cmd
+                elif cmd == "include" and not _included(name, doc.include_only):
+                    info.update(include=name, kind_detail="inactive_include")
+                elif cmd in {"input", "include"}:
                     info["include"] = name
                     include = _include_target(doc, path, name)
                     if not include:
@@ -543,6 +601,8 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 info["running_title_arg"] = arg[0]
             else:
                 info["command"] = cmd
+        elif cmd in {"endinput", "EndOfMain"}:
+            info["command"] = cmd
         elif cmd == "appendix":
             doc.in_appendix = True
             info["command"] = cmd
@@ -579,7 +639,7 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
         pending = pos
         if include:
             _parse(doc, include, ancestors + (path,), containers[-1][1] if containers else container_id)
-        if doc.finished:
+        if doc.finished or cmd == "endinput":
             if _NONSPACE.search(text, pending):
                 emit(pending, len(text), "other", read_only=True, kind_detail="after_document")
             return
@@ -617,6 +677,8 @@ def _entrypoint(directory: Path) -> Path:
 
 
 def ingest_latex(path: str | Path) -> IngestResult:
+    from .tex_metrics import attach_tex_metrics
+
     path = Path(path).resolve(strict=True)
     directory = path.is_dir()
     if directory:
@@ -625,6 +687,6 @@ def ingest_latex(path: str | Path) -> IngestResult:
             raise ValueError("LaTeX entrypoint outside project directory")
     doc = _LatexProject(path)
     _parse(doc, path)
-    if directory:
-        doc.collect_assets()
+    doc.collect_assets(tex_support_only=not directory)
+    attach_tex_metrics(doc)
     return doc.result

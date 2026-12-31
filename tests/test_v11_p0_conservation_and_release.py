@@ -488,7 +488,7 @@ def test_replay_after_one_byte_edit_and_certificate_claim_tampering(tmp_path, re
     assert not (tmp_path / "replay").exists()
     with pytest.raises(ValueError):
         deliver_release_bundle(tmp_path / "swapped", cert, data, {"main.tex": "new contents"})
-    for name in ("../outside.tex", "C:/file.tex", "a/../b.tex", "NUL.tex"):
+    for name in ("../outside.tex", "C:" + "/file.tex", "a/../b.tex", "NUL.tex"):
         with pytest.raises(ValueError):
             source_snapshot_sha256({name: "content"})
 
@@ -944,11 +944,11 @@ def test_service_pdf_compare_populates_bilateral_left_and_right_overlays(tmp_pat
 
     left_pdf = _pdf(
         tmp_path / "orig.pdf",
-        [("We derive the minimax excess squared cost under each fixed target law.",)],
+        [("A graph coloring assigns a time slot to every job.",)],
     )
     right_pdf = _pdf(
         tmp_path / "rev.pdf",
-        [("We study matching assigned inputs to labels from an unknown target law.",)],
+        [("Pairwise conflicts determine which jobs can share a time slot.",)],
     )
     svc = PaperStudioService()
     proj = svc.open_project(left_pdf, project_dir=tmp_path / "cmp.paperproject", compare_path=right_pdf)
@@ -960,13 +960,13 @@ def test_service_pdf_compare_populates_bilateral_left_and_right_overlays(tmp_pat
         issue_dimension="curiosity_tension",
         severity="high",
         title="Sharpen opening tension",
-        why_hard_to_read="Fixed target law phrasing obscures minimax ambiguity.",
-        how_revised="Clarify unknown target law immediately.",
+        why_hard_to_read="The role of graph edges is unclear.",
+        how_revised="Start with the jobs that conflict.",
         suggested_ops=[
             PatchOp(
                 op="replace",
                 anchor=node.anchor,
-                new_text="We study matching assigned inputs to labels from an unknown target law.",
+                new_text="Pairwise conflicts determine which jobs can share a time slot.",
             )
         ],
         source_anchors=[node.anchor],

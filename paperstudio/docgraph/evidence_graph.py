@@ -46,7 +46,8 @@ def _derive(spec, values):
             raise TypeError("numeric observations required")
         return sum(values) if op == "sum" else mean(values)
     if op == "page_text":
-        return "\n".join(obj["raw_text"] for obj in values)
+        return "\n".join(obj["normalized_text"] if obj.get("folio_recovery") else obj["raw_text"]
+                         for obj in values)
     if op == "document_text":
         return "\n".join(values)
     if op == "word_count":
@@ -163,24 +164,45 @@ def build_evidence_graph(graph: DocumentGraph, *, sources=None, derived=None) ->
 
     by_page = defaultdict(list)
     all_objects = defaultdict(list)
-    for obj in graph.objects:
-        by_page[obj.page].append(obj.object_id)
+    body_reviews, math_reviews, panel_reviews = defaultdict(list), defaultdict(list), defaultdict(list)
+    for row in graph.pending_review:
+        key = row["review_id"]
+        add(key, row)
+        if "body_text" in row["frozen_fields"]:
+            body_reviews[row["page"]].append(key)
+        if "spatial_math" in row["frozen_fields"]:
+            math_reviews[row["page"], row["provenance"].get("math_region_index")].append(key)
+        if "panels" in row["frozen_fields"]:
+            panel_reviews[row["page"], row["provenance"].get("panel_index")].append(key)
+    readings = {}
     for obj in (*graph.objects, *graph.discards):
         all_objects[obj.page].append(obj.object_id)
-        add(obj.object_id, obj.model_dump(mode="json", include={
+        value = obj.model_dump(mode="json", include={
             "object_id", "page", "bbox", "role", "raw_text", "review_reason", "conflict_evidence",
-            "formula_tree", "table_topology", "reason", "quarantine",
-        }))
+            "formula_tree", "table_topology", "reason", "quarantine", "normalized_text", "norm_ops_inverse_map",
+        })
+        if obj.metadata.get("inference_frozen") or obj.metadata.get("data_only"):
+            value.update(status="INVALIDATED", data_only=bool(obj.metadata.get("data_only")))
+        add(obj.object_id, value)
+        readings[obj.object_id] = obj.object_id
+        if recovery := obj.metadata.get("folio_recovery"):
+            value["folio_recovery"] = recovery
+            key = readings[obj.object_id] = f"folio:{obj.object_id}"
+            add(key, value, [obj.object_id, recovery["folio_anchor"]["object_id"]])
+    for obj in graph.objects:
+        if not obj.metadata.get("data_only"):
+            by_page[obj.page].append(readings[obj.object_id])
     pages = sorted(set(all_objects) | {p["page"] for p in graph.pages})
     for number in pages:
-        add(f"page:{number}:text", None, by_page[number], "page_text")
-        add(f"page:{number}:roles", None, by_page[number], "role_counts")
+        deps = by_page[number] + body_reviews[number]
+        add(f"page:{number}:text", None, deps, "page_text")
+        add(f"page:{number}:roles", None, deps, "role_counts")
     add("document:text", None, [f"page:{p}:text" for p in pages], "document_text")
     add("document:word_count", None, ["document:text"], "word_count")
     add("document:roles", None, [f"page:{p}:roles" for p in pages], "merge_counts")
     if "body_text" in graph.metadata:
         # This extraction additionally uses section boundaries and word joins.
-        add("document:body_text", graph.metadata["body_text"], [o.object_id for o in graph.objects])
+        add("document:body_text", graph.metadata["body_text"], [f"page:{p}:text" for p in pages])
     audits = []
     for page in graph.pages:
         if "audit" in page:
@@ -188,7 +210,15 @@ def build_evidence_graph(graph: DocumentGraph, *, sources=None, derived=None) ->
             add(audits[-1], page["audit"], all_objects[page["page"]])
         for index, region in enumerate(page.get("math_regions", [])):
             add(f"page:{page['page']}:math:{index}", region,
-                region.get("object_ids") or all_objects[page["page"]])
+                (region.get("object_ids") or all_objects[page["page"]]) + math_reviews[page["page"], index])
+        if "panels" in page:
+            number = page["page"]
+            panels = []
+            for index, panel in enumerate(page["panels"] or []):
+                key = f"page:{number}:panel:{index}"
+                add(key, panel, panel_reviews[number, index])
+                panels.append(key)
+            add(f"page:{number}:panels", None, panels + panel_reviews[number, None], "collect")
     if audits and "page_audit" in graph.metadata:
         add("document:audit", graph.metadata["page_audit"], audits)
 
@@ -200,7 +230,7 @@ def build_evidence_graph(graph: DocumentGraph, *, sources=None, derived=None) ->
     for match in graph.source_evidence.get("matches", []):
         oid = match["object_id"]
         add(f"source:{oid}", match)
-        deps = [f"source:{oid}", *(match.get("object_ids") or [oid])]
+        deps = [f"source:{oid}", *(readings[o] for o in match.get("object_ids") or [oid])]
         for span in match.get("source_spans") or [match]:
             origins = [span, *(macros[index] for index in span.get("macro_definitions", []))]
             for origin in origins:
@@ -213,7 +243,7 @@ def build_evidence_graph(graph: DocumentGraph, *, sources=None, derived=None) ->
     for name, measurement in graph.measurements.items():
         deps = [a.object_id for a in measurement.anchors if a.object_id]
         if name == "source_alignment":
-            deps = [*alignment, *all_ids]
+            deps = [*alignment, *all_ids, *(r["review_id"] for r in graph.pending_review)]
         add(f"measurement:{name}", measurement.model_dump(mode="json"),
             list(dict.fromkeys(deps or all_ids)))
     for name, value in (sources or {}).items():

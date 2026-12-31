@@ -12,14 +12,29 @@ from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
-from typing import Callable, Iterator
+from threading import local
+from typing import Callable, Iterator, Literal, TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from paperstudio.models import DecisionEvent, ProjectState, SourceFile
 
-from ._sqlite import configure_checkpoints
+from ._sqlite import BUSY_TIMEOUT_MS, configure_checkpoints, enable_wal, read_snapshot
+
+
+_SCHEMA_VERSION = 15
+_Result = TypeVar("_Result")
+
+
+class _Transactions(local):
+    """Synchronous units of work shared by handles to the same resolved path."""
+
+    def __init__(self) -> None:
+        self.active: dict[Path, sqlite3.Connection] = {}
+
+
+_transactions = _Transactions()
 
 
 class _Manifest(BaseModel):
@@ -99,6 +114,9 @@ _TRANSIENT_FIELDS = {"can_undo", "can_redo", "project_revision_id", "evidence_po
 
 def _migrate(db: sqlite3.Connection) -> None:
     """Run under the writer lock. Old databases remain readable before the first write."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > _SCHEMA_VERSION:
+        raise ValueError(f"Unsupported project schema version {version}")
     columns = {row["name"] for row in db.execute("PRAGMA table_info(decision_events)")}
     for name, definition in _EVENT_COLUMNS.items():
         if name not in columns:
@@ -109,6 +127,10 @@ def _migrate(db: sqlite3.Connection) -> None:
         sha256 TEXT NOT NULL,
         PRIMARY KEY (revision_id, artifact_path)
     )""")
+    # v13 and v14 used the same, unversioned schema. Model additions are
+    # defaulted at read time, preserving original revision JSON and IDs.
+    if version < _SCHEMA_VERSION:
+        db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 def _validate_pointer(path: str, digest: str) -> None:
@@ -128,18 +150,38 @@ class ProjectStore:
 
     @contextmanager
     def _transaction(self, *, create: bool = False, write: bool = False) -> Iterator[sqlite3.Connection]:
+        active = _transactions.active.get(self.db_path)
+        if active is not None:
+            if create:
+                raise FileExistsError(f"Project already exists: {self.project_dir}")
+            if not active.in_transaction:
+                raise RuntimeError("Project transaction has been rolled back")
+            # Rolling back a failed inner call must leave the outer transaction
+            # usable even when its caller catches the exception and continues.
+            if write:
+                active.execute("SAVEPOINT project_change")
+            try:
+                yield active
+            except BaseException:
+                if write and active.in_transaction:
+                    active.execute("ROLLBACK TO project_change")
+                raise
+            finally:
+                if write and active.in_transaction:
+                    active.execute("RELEASE project_change")
+            return
         if create:
             self.project_dir.mkdir(parents=True, exist_ok=True)
         elif not self.db_path.is_file():
             raise FileNotFoundError(self.db_path)
         uri = self.db_path.as_uri() + ("?mode=rwc" if create else "?mode=rw")
-        with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=15)) as db, db:
+        with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)) as db, db:
             db.row_factory = sqlite3.Row
             configure_checkpoints(db)
             db.execute("PRAGMA foreign_keys = ON")
+            if create or write:
+                enable_wal(db)
             if create:
-                if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
-                    raise RuntimeError("Could not enable SQLite WAL mode")
                 db.executescript(_SCHEMA)
             else:
                 # Acquire the writer lock before observing and checking the version.
@@ -147,6 +189,28 @@ class ProjectStore:
             if create or write:
                 _migrate(db)
             yield db
+
+    @contextmanager
+    def atomic(self) -> Iterator[ProjectState]:
+        """Read the current head under the SQLite writer lock for a short edit.
+
+        Call save/undo/redo explicitly. Synchronous calls on this thread to
+        the same project share one commit, including calls via other handles.
+        Exceptions roll back all database changes in this scope. Filesystem
+        and provider operations are outside this transaction.
+        """
+        with self._transaction(write=True) as db:
+            active = _transactions.active
+            outermost = self.db_path not in active
+            if outermost:
+                active[self.db_path] = db
+            try:
+                yield self._load(db)
+                if not db.in_transaction:
+                    raise RuntimeError("Project transaction has been rolled back")
+            finally:
+                if outermost:
+                    del active[self.db_path]
 
     def _object_path(self, digest: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
@@ -274,17 +338,20 @@ class ProjectStore:
         manifest = _Manifest.model_validate_json(row[0])
         return manifest.files if "files" in manifest.model_fields_set else self._sources(db)
 
-    def _load(self, db: sqlite3.Connection) -> ProjectState:
+    def _load(self, db: sqlite3.Connection, *, depth: int | None = None) -> ProjectState:
         row = db.execute(
-            """SELECT p.*, t.revision_id, r.state_json, EXISTS(
-                   SELECT 1 FROM timeline WHERE depth > p.depth
+            """SELECT p.id, p.version, p.updated_at, t.depth, t.revision_id, r.state_json, EXISTS(
+                   SELECT 1 FROM timeline WHERE depth > t.depth
                ) AS can_redo
-               FROM project p JOIN timeline t ON t.depth = p.depth
-               JOIN revisions r ON r.id = t.revision_id"""
+               FROM project p JOIN timeline t ON t.depth = COALESCE(?, p.depth)
+               JOIN revisions r ON r.id = t.revision_id""",
+            (depth,),
         ).fetchone()
         if row is None:
             raise FileNotFoundError(f"No project in {self.project_dir}")
         state = ProjectState.model_validate_json(row["state_json"])
+        if state.project.id != row["id"]:
+            raise ValueError("Revision belongs to a different project")
         if "files" not in state.model_fields_set:  # Initial and all pre-v7 revisions.
             state.files = self._sources(db)
         state.project.project_dir = str(self.project_dir)
@@ -303,9 +370,42 @@ class ProjectStore:
         state.can_redo = bool(row["can_redo"])
         return state
 
+    def _read(self, read: Callable[[sqlite3.Connection], _Result]) -> _Result:
+        if self.db_path in _transactions.active:
+            with self._transaction() as db:
+                return read(db)
+        return read_snapshot(self.db_path, read)
+
     def load(self) -> ProjectState:
-        with self._transaction() as db:
-            return self._load(db)
+        return self._read(self._load)
+
+    def peek(self, *, redo: bool) -> ProjectState | None:
+        """Read the adjacent revision and current version in one snapshot.
+
+        The caller must still check that version when committing navigation.
+        """
+        def adjacent(db: sqlite3.Connection) -> ProjectState | None:
+            row = db.execute(
+                "SELECT t.depth FROM project p LEFT JOIN timeline t ON t.depth = p.depth + ?",
+                (1 if redo else -1,),
+            ).fetchone()
+            if row is None:
+                raise FileNotFoundError(f"No project in {self.project_dir}")
+            return None if row[0] is None else self._load(db, depth=row[0])
+
+        return self._read(adjacent)
+
+    def original_state(self) -> ProjectState:
+        """Read the import revision without moving the cursor or editing history.
+
+        As with undo, project.version is the current optimistic version token.
+        Verify immutable source bytes before handing the revision to a caller.
+        """
+        original = self._read(lambda db: self._load(db, depth=0))
+        for source in original.files:
+            if len(self.read_object(source.sha256)) != source.size_bytes:
+                raise ValueError(f"Corrupt source object: size mismatch for {source.path}")
+        return original
 
     def bind_evidence(
         self, *, project_revision_id: str, pointers: dict[str, str], expected_version: int,
@@ -348,12 +448,16 @@ class ProjectStore:
         )
 
     def sync_sources(
-        self, state: ProjectState, objects: dict[str, bytes], *, expected_version: int
+        self, state: ProjectState, objects: dict[str, bytes], *, expected_version: int,
+        action: Literal["sync_external_source", "rollback_project"] = "sync_external_source",
+        before_commit: Callable[[ProjectState], None] | None = None,
     ) -> ProjectState:
         """Commit a re-ingested manuscript and its complete file-ID-to-bytes mapping."""
         if not isinstance(objects, dict):
             raise ValueError("Expected a complete mapping of source file IDs to bytes")
-        return self._change("sync_external_source", expected_version, state, objects=objects.copy())
+        if action not in {"sync_external_source", "rollback_project"}:
+            raise ValueError("Invalid source synchronization action")
+        return self._change(action, expected_version, state, objects=objects.copy(), before_commit=before_commit)
 
     def undo(self, *, expected_version: int,
              before_commit: Callable[[ProjectState], None] | None = None) -> ProjectState:
@@ -399,6 +503,11 @@ class ProjectStore:
                     raise ValueError("Project identity is immutable")
                 if state.project.version != expected_version:
                     raise VersionConflict(state.project.version, head["version"])
+                if (state.project_revision_id and state.project_revision_id != head["revision_id"]
+                        and not (objects is not None and action == "rollback_project"
+                                 and db.execute("SELECT 1 FROM timeline WHERE depth = 0 AND revision_id = ?",
+                                                (state.project_revision_id,)).fetchone())):
+                    raise ValueError("Edit belongs to a different project revision")
                 if objects is None:
                     if state.files != self._revision_files(db, head["revision_id"]):
                         raise ValueError("Source manifest is immutable during ordinary saves")

@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 from .coverage import _font_has_valid_tounicode, _is_math_font
@@ -108,7 +109,7 @@ def grade_pdf_equations(
     if crop_dir is not None:
         crop_dir.mkdir(parents=True, exist_ok=True)
 
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     records: list[EquationGradeRecord] = []
     eq_counter = 0

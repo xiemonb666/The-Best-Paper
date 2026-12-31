@@ -148,7 +148,7 @@ def test_e07_e12_forensics_catches_invisible_3tr_text_and_garbage_tounicode(tmp_
 def test_e08_e09_e10_e11_e17_redteam_and_prose_hardening():
     """E08 inequality reversal, E09 empty suite, E10 PaperStudio leak, E11 i.i.d. scope, E17 A/A invariance."""
     # E08: inequality reversal rejected
-    r_ineq = default_v12_defender("The mean is at most 734.", "The mean is at least 734.")
+    r_ineq = default_v12_defender("The machine count is at most 17.", "The machine count is at least 17.")
     assert r_ineq["rejected"] is True
 
     # E09: empty attack suite fails closed

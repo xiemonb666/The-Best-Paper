@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 PageExtractionState = Literal[
@@ -434,7 +435,7 @@ def audit_pdf_forensics(
     raw = path.read_bytes()
     digest = sha256(raw).hexdigest()
 
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     font_map: dict[tuple[int, str], FontCMapFinding] = {}
     page_texts: list[str] = []

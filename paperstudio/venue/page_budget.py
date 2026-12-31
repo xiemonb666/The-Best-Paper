@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 from .policy import VenuePolicy
@@ -71,7 +72,9 @@ class CompiledPageRegion(Schema):
 class PageBudgetReport(Schema):
     """Independent compiled-PDF spatial compliance & soft-budget measurement."""
 
-    pdf_path: str = ""
+    # Accept legacy reports, but never serialize a local filename into evidence.
+    # The digest identifies the PDF even when it is copied or renamed.
+    pdf_path: str = Field(default="", exclude=True, repr=False)
     pdf_sha256: str = ""
     policy_id: str = ""
     status: BudgetStatus = "UNKNOWN"
@@ -266,26 +269,22 @@ def measure_compiled_page_budget(
     path = Path(pdf_path)
     if not path.is_file():
         return PageBudgetReport(
-            pdf_path=str(path),
             policy_id=policy.policy_id if policy else "unknown",
             status="UNKNOWN",
-            failure_reasons=[f"Compiled PDF not found: {path}"],
+            failure_reasons=["Compiled PDF not found."],
         )
 
     pdf_bytes = path.read_bytes()
     pdf_hash = sha256(pdf_bytes).hexdigest()
 
-    try:
-        import pymupdf as fitz  # type: ignore
-    except ImportError:
-        import fitz  # type: ignore
+    fitz = require_pymupdf()
 
-    doc = fitz.open(str(path))
+    # Inspect exactly the bytes that were hashed, without reopening the path.
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     try:
         total_pages = len(doc)
         if total_pages == 0:
             return PageBudgetReport(
-                pdf_path=str(path),
                 pdf_sha256=pdf_hash,
                 policy_id=policy.policy_id if policy else "unknown",
                 status="FAIL",
@@ -685,7 +684,6 @@ def measure_compiled_page_budget(
                     )
 
         return PageBudgetReport(
-            pdf_path=str(path),
             pdf_sha256=pdf_hash,
             policy_id=policy.policy_id if policy else "unknown",
             status=status,

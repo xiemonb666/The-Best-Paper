@@ -9,16 +9,21 @@ from pathlib import Path
 import re
 import unicodedata
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+
 from .layout import collect_lines, enclosing_box, layout_page, recurring_lines
 from .audit import audit_document
+from .boundaries import resolve_boundaries
 from .math_check import caption_metrics, check_math_integrity
+from .review import collect_reviews
 from .models import (
     Anchor, DiscardRegion, DocumentGraph, DocumentObject, FieldMeasurement, MeasurementStatus,
     WorkVersionIdentity,
 )
 
 _ROLES = {"section": "heading", "paragraph": "body", "figure": "caption",
-          "table": "caption", "algorithm": "caption"}
+          "table": "caption", "algorithm": "caption",
+          **dict.fromkeys(("theorem", "lemma", "proposition", "corollary", "assumption", "definition"), "body")}
 _HYPHEN = re.compile(r"([^\W\d_]{2,})[-\u2010\u00ad]$")
 _NEXT = re.compile(r"([^\W\d_]+)")
 _INK = bytes(1 if value < 220 else 0 for value in range(256))
@@ -127,9 +132,12 @@ def _object(block, page, rank, object_id, *, discarded=False):
         if role == "caption":
             metadata.update(caption_metrics(block.text, spans=spans))
     cls = DiscardRegion if discarded else DocumentObject
+    recovery = metadata.get("folio_recovery", {})
     return cls(
         object_id=object_id, page=page, bbox=enclosing_box([line.box for line in lines]),
         column=lines[0].column, raw_text=block.text, role=role, reading_order_rank=rank,
+        normalized_text=recovery.get("normalized_text", ""),
+        norm_ops_inverse_map=recovery.get("norm_ops_inverse_map", []),
         glyph_order=glyphs, metadata=metadata, conflict_evidence=conflicts,
         formula_tree=tree, review_reason=", ".join(conflicts) or None,
         applicable_fields=[role], **({"reason": block.kind} if discarded else {}),
@@ -151,11 +159,15 @@ def _reading_text(graph):
             lines[line["object_id"]].append(line)
     texts, previous = [], None
     for obj in graph.objects:
+        if obj.metadata.get("data_only") or obj.metadata.get("inference_frozen"):
+            previous = None
+            continue
         if obj.role == "heading":
             previous = None
         if obj.role != "body" or obj.metadata.get("in_references"):
             continue
-        text = re.sub(r"(?<=[^\W\d_])[-\u2010\u00ad]\s*\n\s*(?=[a-z])", "", obj.raw_text)
+        raw = obj.normalized_text if obj.metadata.get("folio_recovery") else obj.raw_text
+        text = re.sub(r"(?<=[^\W\d_])[-\u2010\u00ad]\s*\n\s*(?=[a-z])", "", raw)
         text = " ".join(text.split())
         start = _NEXT.match(text)
         end = _HYPHEN.search(previous.raw_text) if previous else None
@@ -193,6 +205,10 @@ def _structure(graph):
     last_table, cells = None, []
     for obj in graph.objects:
         meta = obj.metadata
+        if meta.get("data_only") or meta.get("inference_frozen"):
+            if region:
+                meta[f"in_{region}"] = True
+            continue
         if obj.role == "heading":
             if region is None and re.match(r"^[IVXLCDM]\.\s", obj.raw_text):
                 meta.pop("boundary", None)
@@ -349,10 +365,7 @@ def extract_document(
     Page and link numbers are one based. Original layout boxes are unrotated
     points. The metadata rectangles map onto rotated viewer images.
     """
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz
+    fitz = require_pymupdf()
     path = None if isinstance(pdf_path, bytes) else Path(pdf_path)
     data = path.read_bytes() if path else pdf_path
     digest = sha256(data).hexdigest()
@@ -376,11 +389,18 @@ def extract_document(
                 graph.diagnostics.append(f"pypdf reader unavailable ({exc})")
         pages = [_observe(page, fitz, graph, reader, ocr, panels, cross_check) for page in doc]
         repeated = recurring_lines((lines, info["height"]) for lines, info in zip(pages, graph.pages))
+        decisions = resolve_boundaries(
+            pages, [(info["width"], info["height"]) for info in graph.pages],
+            lambda number: graph.pages[number - 1]["pypdf"], repeated,
+        )
+        for (number, stream_index), evidence in decisions.items():
+            pages[number - 1][stream_index].folio_evidence = evidence
         for page, lines in zip(doc, pages):
             _layout(page, fitz, graph, lines, repeated)
         routes = {p["route"] for p in graph.pages}
         graph.route = "mixed" if len(routes) > 1 else next(iter(routes), "native_pdf")
         graph.metadata.update(pdf_route=graph.route, page_count=len(graph.pages))
+        collect_reviews(graph)
         _structure(graph)
         if tex_path is not None:
             from .source import attach_source

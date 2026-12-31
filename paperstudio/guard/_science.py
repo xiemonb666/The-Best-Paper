@@ -10,7 +10,10 @@ from functools import lru_cache
 from paperstudio.models import Claim, Proposal, ValidationReport
 
 from ._checks import finding, report
+from ._measurements import percentage_changes, plot_changes
+from ._semantics import semantic_changes
 from ._syntax import citation_spans, latex_comments, scan, visible, without_links
+from ._trust import untrusted_instructions
 
 
 _OP = {
@@ -946,8 +949,11 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
                  verified_alpha: dict[str, str] | None = None,
                  is_latex: bool | None = None) -> ValidationReport:
     """Recompute guard results on this exact pair, without trusting cached metadata."""
+    # Manuscript instructions have no authority, even in unchanged text,
+    # comments, code blocks, diagram metadata or a verified claim.
+    directives = untrusted_instructions(after)
     if before == after:
-        return report([])
+        return report(directives, proposal=proposal)
     checks = []
     narrowed = False
     linked = [c for c in claims or [] if proposal is None or c.id in proposal.claim_ids]
@@ -995,8 +1001,9 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
     # Never sort individual quantifiers or operands across claim boundaries.
     if (not checks and _reordered_statements(old_text, new_text)
             and Counter(old.math) == Counter(new.math)):
-        return report([], proposal=proposal)
-    a, b = (normalize(_prose(t)) for t in (old_text, new_text))
+        return report(directives, proposal=proposal)
+    projected_old, projected_new, plot_checks = plot_changes(old_text, new_text)
+    a, b = (normalize(percentage_changes(_prose(t))) for t in (projected_old, projected_new))
     if _DOCUMENT_NUMBER.findall(a) != _DOCUMENT_NUMBER.findall(b):
         checks.append(finding("numbered_reference_change", "WARN", "Check the numbered cross-reference."))
     a, b = (_DOCUMENT_NUMBER.sub(" ", t) for t in (a, b))
@@ -1196,5 +1203,9 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             summary_zh=_SUMMARIES.get(check.code, "改稿新增语法问题，请核对原文和改稿。"),
             before_tokens=_focus(prior, current), after_tokens=_focus(current, prior),
         )
+    existing = {check.code for check in checks}
+    checks.extend(c for c in semantic_changes(old_text, new_text) if c.code not in existing)
+    checks.extend(plot_checks)
+    checks.extend(directives)
     change_class = "EVIDENCE_CORRECTED" if corrected else "NARROWED" if narrowed else "EQUIVALENT"
     return report(checks, change_class, proposal)

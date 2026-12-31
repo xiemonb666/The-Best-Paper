@@ -20,6 +20,7 @@ from paperstudio.ingest import SourceMap, ingest
 from paperstudio.ingest.latex import (
     _ASSETS, _CONDITIONALS, _MACROS, _conditional_bounds, _macro_end, _structure_arg,
 )
+from paperstudio.manuscript.grounding import source_provenance
 from paperstudio.models import (
     AlignmentEdge, Anchor, BidirectionalClaimAudit, CandidateFingerprint, ClaimDisposition,
     ExpositionPlan, PatchOp, ProjectState, Schema, SemanticParaphraseDisposition, StructuralNode,
@@ -220,6 +221,11 @@ def _fingerprint(state: ProjectState, patch: PatchResult, mode: Mode, policy: Sh
     relevant = {pid for group in closure.values() for pid in group}
     dependencies = [edge for edge in state.dependencies if edge.source_proposal_id in relevant
                     or edge.target_proposal_id in relevant]
+    # Locations extracted for an edit belong to that candidate's dependencies.
+    # Changing a move destination must not change the source manuscript's identity.
+    locations = source_provenance(state)
+    linked = {e.claim_id for e in dependencies if e.kind == "claim_evidence"}
+    evidence = [c for c in state.claims if c.id in locations and c.id in linked]
     operations = [(p.id, p.status, p.kind, p.claim_ids, effective_ops(p), p.structural_kind,
                    p.destination_position, p.semantic_paraphrases, p.allow_read_only_replace)
                   for p in selected]
@@ -228,9 +234,9 @@ def _fingerprint(state: ProjectState, patch: PatchResult, mode: Mode, policy: Sh
     files = sorted(state.files, key=lambda f: f.path)
     return compute_candidate_fingerprint(
         source_manifest={"files": files, "companion_pdf": state.companion_pdf_sha256,
-                         "claim_ledger": state.claims},
+                         "claim_ledger": [c for c in state.claims if c.id not in locations]},
         patch_ops=operations, anchors={"proposals": anchors, "alignment": edges},
-        dependency_closure={"required": closure, "edges": dependencies, "plan": plan},
+        dependency_closure={"required": closure, "edges": dependencies, "plan": plan, "source_evidence": evidence},
         materialized_files={f.path: patch.merged[f.id] for f in files},
         build_config={"format": state.project.format, "entrypoint": state.project.entrypoint,
                       "compile_pdf": compile_pdf, "mode": mode, "shared_policy": policy},
@@ -749,7 +755,14 @@ def audit_bidirectional_claims(
             return "MERGED"
         return "PRESERVED_EXACT" if [n.text for n in old] == [n.text for n in new] else "PRESERVED_EQUIVALENT"
 
+    # A proposal's source quote supplies a location, not an additional assertion.
+    # Leave its node unaccounted so the independent scientific pass below still
+    # checks lost, changed and newly introduced science in both directions.
+    locations = source_provenance(state)
+    source_ids = {node_id: key for key, node_id in locations.items()}
     for claim in state.claims:
+        if claim.id in locations:
+            continue
         evidence = [r.evidence_anchor for r in claim.relations if r.evidence_anchor]
         anchors = claim.anchors or evidence
         old = owners(anchors)
@@ -793,7 +806,7 @@ def audit_bidirectional_claims(
             rev_anchors = mapped_rev
             note = f"Author-confirmed Tier 4-5 rewrite ({disp_obj.verification_status})"
         before.append(ClaimDisposition(
-            claim_id=f"source:{old.id}", disposition=kind,
+            claim_id=source_ids.get(old.id, f"source:{old.id}"), disposition=kind,
             source_anchors=[old.anchor], revised_anchors=rev_anchors, note=note,
         ))
 
@@ -998,7 +1011,39 @@ def _materialize_snapshot(
         else:
             edges = expected_plan.alignment_edges
         plan = expected_plan.plan
+    markers = []
+    if state.project.format in {"pdf", "pdf_compare"}:
+        from paperstudio.ingest.pdf import reconstruction_markers
+        markers = reconstruction_markers(state, originals)
+        # This private audit view leaves the project's editable selection and
+        # ordinal indices intact. Comparison sources have no revised manuscript.
+        state = state.model_copy(update={"nodes": [*state.nodes, *markers]})
     graph = _Lineage(state, revised, patch, edges, originals)
+    for marker in markers:
+        a = marker.anchor
+        targets = graph.targets[marker.id]
+        if (len(targets) != 1 or targets[0].text != marker.text
+                or len(graph.sources[targets[0].id]) != 1 or marker.id in graph.moved
+                or any(e.start < a.char_end and a.char_start < e.end
+                       for e in patch.edits.get(a.source_file_id, ()))):
+            raise PatchError("pdf_marker_modified", "A read-only PDF reconstruction marker changed")
+        target = targets[0]
+        target.type, target.read_only = "other", True
+        target.anchor.pdf_page = marker.anchor.pdf_page
+        target.metadata.update(marker.metadata)
+    if markers:
+        # Markdown parsing cannot recover PDF trust and review decisions. Keep
+        # them on every descendant, including a paragraph split by the parser.
+        for old in state.nodes:
+            if old.metadata.get("pdf_role") != "primary" or old.metadata.get("pdf_generated"):
+                continue
+            for target in graph.targets[old.id]:
+                target.metadata.update(trust="untrusted_data", pdf_role="primary")
+                if old.metadata.get("data_only") or old.metadata.get("inference_frozen"):
+                    target.read_only = True
+                    for key in ("untrusted_instruction", "data_only", "inference_frozen", "pending_review"):
+                        if key in old.metadata:
+                            target.metadata[key] = old.metadata[key]
     checks.extend(_context_checks(state, revised, graph))
     if plan:
         checks.extend(_plan_checks(plan, edges, state, revised, graph, patch, originals))

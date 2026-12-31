@@ -612,5 +612,9 @@ def test_profiles_and_overlap_denominators():
 def test_no_source_pdfs_in_project():
     source_hashes = {m["sha256"] for m in MANIFEST}
     for path in ROOT.rglob("*.pdf"):
+        # Collision tests create a directory with this suffix. Its children
+        # are still visited by rglob and every actual PDF must be checked.
+        if path.is_dir():
+            continue
         assert hashlib.sha256(path.read_bytes()).hexdigest() not in source_hashes
         assert ".pytest_cache" in path.parts or "tests" in path.parts

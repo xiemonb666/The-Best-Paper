@@ -21,7 +21,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from paperstudio.models import ModelRun, ProviderConsent
-from paperstudio.storage._sqlite import configure_checkpoints
+from paperstudio.storage._sqlite import configure_checkpoints, read_snapshot
 
 from .base import (IMAGE_MIME, Budget, BudgetExceeded, ConsentRequired, ModelProvider, ProviderError,
                    Reply, RetryableError, RunCancelled, UsageEstimate)
@@ -245,15 +245,39 @@ class ProviderGateway:
                        (_scope(provider), consent.model_dump_json()))
         return consent
 
+    @staticmethod
+    def _consents(db: sqlite3.Connection) -> list[ProviderConsent]:
+        return [ProviderConsent.model_validate_json(row[0])
+                for row in db.execute("SELECT data FROM consent ORDER BY seq")]
+
+    @staticmethod
+    def _runs(db: sqlite3.Connection) -> list[ModelRun]:
+        return [ModelRun.model_validate_json(row[0])
+                for row in db.execute("SELECT data FROM runs ORDER BY rowid")]
+
+    @classmethod
+    def read_ledger(cls, project_dir: str | Path) -> tuple[list[ProviderConsent], list[ModelRun]]:
+        """Read both lists at the same commit, without initializing or migrating a ledger."""
+        path = Path(project_dir) / "provider.sqlite3"
+        if not path.is_file():
+            return [], []
+
+        def read(db: sqlite3.Connection) -> tuple[list[ProviderConsent], list[ModelRun]]:
+            # A first-time writer may still be creating the tables. An older
+            # project can also lack the newer budget cache and its triggers.
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('consent', 'runs')"
+            )}
+            return (cls._consents(db) if "consent" in tables else [],
+                    cls._runs(db) if "runs" in tables else [])
+
+        return read_snapshot(path, read)
+
     def consents(self) -> list[ProviderConsent]:
-        with self._db() as db:
-            return [ProviderConsent.model_validate_json(row[0])
-                    for row in db.execute("SELECT data FROM consent ORDER BY seq")]
+        return read_snapshot(self.path, self._consents)
 
     def runs(self) -> list[ModelRun]:
-        with self._db() as db:
-            return [ModelRun.model_validate_json(row[0])
-                    for row in db.execute("SELECT data FROM runs ORDER BY rowid")]
+        return read_snapshot(self.path, self._runs)
 
     @staticmethod
     def estimate(provider: ModelProvider, prompt: str, schema: type[BaseModel] | None = None) -> UsageEstimate:

@@ -88,7 +88,7 @@ def test_tamper_prevents_restore(tmp_path, tamper):
 
 
 @pytest.mark.parametrize("path", [
-    "../escape", "/root", "X:/project", r"..\escape", "nul.txt", "file:ads",
+    "../escape", "/" + "root", "X:" + "/project", r"..\escape", "nul.txt", "file:ads",
     "reverse.JSON", "changes.diff", "img/FIGURE.PNG", "img",
 ])
 def test_reject_unsafe_and_colliding_names(tmp_path, path):

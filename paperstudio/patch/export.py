@@ -17,7 +17,7 @@ from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, BinaryIO, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from paperstudio.models import ExportResult, PatchOp, ProjectState, ValidationReport
 from .engine import apply_patches, is_comparison
@@ -46,11 +46,12 @@ class _File(BaseModel):
 
 class _Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    version: Literal[1]
+    version: Literal[1, 2]
     files: list[_File]
     snapshot_sha256: str
     selected_ids: list[str]
     reverse_ops: list[PatchOp]
+    directories: list[str] = Field(default_factory=list)
 
 
 def _snapshot_hash(files: list[_File]) -> str:
@@ -66,7 +67,7 @@ def _paths(files: list[_File]) -> dict[str, Path]:
 def validated_source_paths(entries: Iterable[tuple[str, str]]) -> dict[str, Path]:
     """Check both POSIX and Windows semantics, even when restoring on POSIX."""
     paths: dict[str, Path] = {}
-    names = {_DIFF, _REVERSE}
+    names = {_DIFF, _REVERSE, "export_manifest.json"}
     for fid, name in entries:
         parts = name.split("/")
         if any(
@@ -150,7 +151,9 @@ def _publish(tree: Path, target: Path) -> None:
     # Preserve the ownership and permissions of an existing empty directory.
     # The reverse manifest is published last so incomplete copies cannot restore.
     for source in sorted(tree.rglob("*"), key=lambda path: path == tree / _REVERSE):
-        if source.is_file():
+        if source.is_dir():
+            (target / source.relative_to(tree)).mkdir(parents=True, exist_ok=True)
+        elif source.is_file():
             destination = target / source.relative_to(tree)
             data = source.read_bytes()
             _write(destination, data)
@@ -165,10 +168,10 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _recover(tree: Path) -> tuple[dict[str, Path], dict[str, bytes], dict[str, bytes]]:
+def _recover(tree: Path, manifest: _Manifest | None = None) -> tuple[dict[str, Path], dict[str, bytes], dict[str, bytes]]:
     from paperstudio.patch import apply_reverse
 
-    manifest = _Manifest.model_validate_json(_read(tree / _REVERSE))
+    manifest = manifest or _Manifest.model_validate_json(_read(tree / _REVERSE))
     paths = _paths(manifest.files)
     if _snapshot_hash(manifest.files) != manifest.snapshot_sha256:
         raise ValueError("Original file inventory SHA-256 mismatch")
@@ -188,10 +191,20 @@ def _recover(tree: Path) -> tuple[dict[str, Path], dict[str, bytes], dict[str, b
 def restore_export(export_dir: str | Path, output_dir: str | Path) -> dict[str, bytes]:
     """Replay reverse.json without a database. Check all hashes before publishing."""
     source = Path(export_dir).absolute()
-    paths, _, originals = _recover(source)
+    has_inventory = (source / "EXPORT_MANIFEST.json").exists()
+    if has_inventory:
+        from paperstudio.release.package import verify_export_tree
+        verify_export_tree(source)
+    manifest = _Manifest.model_validate_json(_read(source / _REVERSE))
+    if manifest.version == 2 and not has_inventory:
+        raise ValueError("Missing export file inventory")
+    paths, _, originals = _recover(source, manifest)
     target = _destination(output_dir)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         tree = Path(tmp) / "original"
+        for directory in manifest.directories:
+            relative = validated_source_paths([("directory", directory)])["directory"]
+            (tree / relative).mkdir(parents=True, exist_ok=True)
         for key, path in paths.items():
             _write(tree / path, originals[key])
             if _read(tree / path) != originals[key]:
@@ -261,10 +274,13 @@ def _executable(name: str) -> str | None:
         directories = _search_path(path) if '"' in path else []
         if name in {"pdflatex", "pdftex", "latexmk", "bibtex", "biber"}:
             roots = [Path.home() / "AppData/Local/Programs"]
-            if program_files := os.environ.get("ProgramFiles"):
-                roots.append(Path(program_files))
-            directories.extend(str(root / "MiKTeX/miktex/bin/x64") for root in roots
-                               if root.is_absolute())
+            if local := os.environ.get("LOCALAPPDATA"):
+                roots.append(Path(local) / "Programs")
+            roots.extend(Path(os.environ[key]) for key in ("ProgramFiles", "ProgramFiles(x86)")
+                         if os.environ.get(key))
+            directories.extend(str(root / "MiKTeX/miktex/bin" / architecture)
+                               for root in dict.fromkeys(roots) if root.is_absolute()
+                               for architecture in ("x64", ""))
         for directory in directories:
             candidate = Path(directory) / (name + suffix)
             if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -277,6 +293,19 @@ def _executable(name: str) -> str | None:
     if engine and (not Path(engine).is_absolute() or Path(engine).name.lower() != name + suffix):
         raise ValueError(f"Refusing an unsafe {name} path or wrapper.")
     return engine
+
+
+def detect_tex_compilers() -> dict[str, str]:
+    """Return the same safe compiler paths used by the actual build, in fallback order."""
+    found = {}
+    for name in ("tectonic", "pdflatex", "latexmk"):
+        try:
+            executable = _executable(name)
+        except ValueError:
+            continue
+        if executable:
+            found[name] = executable
+    return found
 
 
 def _search_path(value: str) -> list[str]:
@@ -488,12 +517,18 @@ def _combine(first: ValidationReport, second: ValidationReport) -> ValidationRep
 def export_files(
     state: ProjectState, originals: dict[str, bytes], result: PatchResult,
     output_dir: str | Path, *, validation: ValidationReport, compile_tex: bool = False,
+    export_mode: Literal["anonymous", "private_audit"] = "anonymous", finalize: bool = True,
 ) -> ExportResult:
     """Export the exact validated merge. Enable TeX only for trusted input."""
     from paperstudio.guard import validate_structure
+    from paperstudio.manuscript.binding import bind_tree
+    from paperstudio.release.anonymity import scan_export_tree, validate_export_mode
+    from paperstudio.release.package import finalize_export_tree
+    from paperstudio.storage.snapshot import revised_snapshot
 
+    validate_export_mode(export_mode)
     if validation.status == "BLOCK" or any(c.status == "BLOCK" for c in validation.checks):
-        return ExportResult(success=False, output_dir=str(output_dir),
+        return ExportResult(success=False, output_dir=str(output_dir), export_mode=export_mode,
                             validation=validation.model_copy(update={"status": "BLOCK"}))
     decided = {p.id for p in state.proposals if p.status in ("accept", "custom")}
     if not result.selected_ids <= decided:
@@ -520,11 +555,15 @@ def export_files(
             or replay.edits != result.edits):
         raise ValueError("Export differs from the accepted patch snapshot")
     changed_files, effective_edits = result.change_counts(originals)
-    manifest = _Manifest(version=1, files=files, snapshot_sha256=_snapshot_hash(files),
-                         selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops)
+    directories = revised_snapshot(state, merged)["directories"]
+    manifest = _Manifest(version=2, files=files, snapshot_sha256=_snapshot_hash(files),
+                         selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops,
+                         directories=directories)
     target = _destination(output_dir)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         tree = Path(tmp) / "export"
+        for directory in directories:
+            (tree / directory).mkdir(parents=True, exist_ok=True)
         for key, path in paths.items():
             _write(tree / path, merged[key])
         _write(tree / _DIFF, b"".join(
@@ -536,7 +575,7 @@ def export_files(
             raise ValueError("Export failed byte-exact round-trip verification")
         report = _combine(validation, validate_structure(state, originals, saved))
         if report.status == "BLOCK":
-            return ExportResult(success=False, output_dir=str(target), validation=report)
+            return ExportResult(success=False, output_dir=str(target), validation=report, export_mode=export_mode)
         status, log = "not_requested", ""
         pdf_path = pdf_hash = None
         warnings = list(result.warnings)
@@ -554,9 +593,14 @@ def export_files(
                     pdf_hash = sha256(_read(tree / pdf_rel)).hexdigest()
                 else:
                     warnings.append(f"TeX verification: {status}")
+        if finalize:
+            finalize_export_tree(tree, export_mode=export_mode, project_dir=state.project.project_dir)
+        elif export_mode == "anonymous":
+            scan_export_tree(tree, project_dir=state.project.project_dir)
         _publish(tree, target)
     return ExportResult(
-        success=True, output_dir=str(target), diff_path=str(target / _DIFF),
+        success=True, output_dir=str(target), diff_path=str(target / _DIFF), export_mode=export_mode,
+        analysis_binding=bind_tree({file.path: merged[file.id] for file in files}),
         reverse_path=str(target / _REVERSE), validation=report, compiler_status=status,
         compiler_log=log, files=[f.path for f in files], warnings=warnings,
         compiled_pdf_path=pdf_path, compiled_pdf_sha256=pdf_hash,

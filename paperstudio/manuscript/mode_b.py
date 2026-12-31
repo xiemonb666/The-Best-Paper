@@ -12,6 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+
 from .inventory import (
     PageInventory,
     ScientificAtom,
@@ -317,10 +319,7 @@ def stitch_preserved_appendix_pdf(
     non-appendix part of that page out of the compiled main. Mismatch diagnostics
     are returned with the stitched artifact and block a clean report.
     """
-    try:
-        import pymupdf as fitz
-    except ImportError:  # PyMuPDF < 1.24
-        import fitz
+    fitz = require_pymupdf()
 
     source_path, main_path, output_path = map(
         Path, (source_pdf_path, compiled_main_pdf_path, output_pdf_path)

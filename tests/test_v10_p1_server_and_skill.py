@@ -120,16 +120,24 @@ def test_server_v10_ledger_standard_and_tournament_admissible_routes(tmp_path: P
     assert len(std_json["twelve_eligible_routes"]) == 12
     assert "EXECUTABLE MENTAL MODEL" in std_json["prompt_constitution_en"]
 
-    # PUT & GET /v10/ledger round-trip
-    chash = "e" * 64
+    # Round-trip a genuine edited candidate. Fabricated hashes are rejected.
+    from paperstudio.models import PatchOp, Proposal
+
+    node = next(n for n in svc.get_state(proj.id).nodes if n.text == "Hello.")
+    replacement = "The next equation counts the occupied slots."
+    current = svc.add_proposals(proj.id, [Proposal(
+        id="motivation", status="accept",
+        suggested_ops=[PatchOp(op="replace", anchor=node.anchor, new_text=replacement)],
+    )])
+    chash = svc.assess_candidate(proj.id).candidate_hash
     ed = build_atomic_record(
         edit_id="ED-1",
         transaction_id="TX-1",
         candidate_hash=chash,
         category="formula_motivation",
-        source_node_ids=["n1"],
-        original_excerpt="Old text.",
-        revised_excerpt="New motivated text.",
+        source_node_ids=[node.id],
+        original_excerpt=node.text,
+        revised_excerpt=replacement,
         rationale=StructuredEditorialRationale(
             observed_problem="Formula appeared without prior mathematical motivation.",
             intervention="State the charging requirement before the equation.",
@@ -140,7 +148,7 @@ def test_server_v10_ledger_standard_and_tournament_admissible_routes(tmp_path: P
     )
     ledger = RationaleLedger(
         project_id=proj.id,
-        revision_id="rev1",
+        revision_id=current.project_revision_id,
         candidate_hash=chash,
         transactions=[
             EditorialTransactionRecord(

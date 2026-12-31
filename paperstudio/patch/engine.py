@@ -358,9 +358,12 @@ def _merge_for_review(
     if shared_policy not in ("reject", "all_occurrences"):
         raise PatchError("invalid_policy", shared_policy)
     files = {file.id: file for file in state.files}
+    if (len(files) != len(state.files) or originals.keys() - files.keys()
+            or len({f.path.casefold() for f in state.files}) != len(files)):
+        raise PatchError("stale_source", "Source inventory differs from the review snapshot")
     for file in state.files:
         data = originals.get(file.id)
-        if data is None or len(data) != file.size_bytes or sha256(data).hexdigest() != file.sha256:
+        if not isinstance(data, bytes) or len(data) != file.size_bytes or sha256(data).hexdigest() != file.sha256:
             raise PatchError("stale_source", file.path)
 
     maps: dict[str, SourceMap] = {}

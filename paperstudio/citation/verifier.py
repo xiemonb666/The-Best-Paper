@@ -33,6 +33,7 @@ from .layers import measure_citation_layers as measure_citation_layers
 class CitationEntryAudit(BaseModel):
     key: str
     entry_type: str = ""
+    publication_version: str = ""
     raw_title: str = ""
     raw_authors: str = ""
     raw_year: str = ""
@@ -354,6 +355,20 @@ def _arxiv_id(fields: dict[str, str]) -> str:
     return ""
 
 
+def _publication_year(fields: dict[str, str]) -> str:
+    """Prefer an explicit year. Accept BibLaTeX dates at year, month or day precision."""
+    if year := fields.get("year", "").strip():
+        return year
+    value = fields.get("date", "").strip()
+    if not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", value):
+        return ""
+    try:
+        date.fromisoformat(value + "-01" * (2 - value.count("-")))
+    except ValueError:
+        return ""
+    return value[:4]
+
+
 def _entry(kind, key, fields, count):
     doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", fields.get("doi", ""), flags=re.I)
     if not doi and (url := re.match(r"https?://(?:dx\.)?doi\.org/(.+)", fields.get("url", ""), re.I)):
@@ -363,9 +378,21 @@ def _entry(kind, key, fields, count):
     venue = next((fields[name] for name in venues if fields.get(name)), "")
     if not venue and arxiv and kind == "misc":
         venue = "arXiv"
+    # Preserve explicit edition information even when titles and authors
+    # coincide. These are local descriptors, never external verification.
+    description = " ".join(fields.get(k, "") for k in ("title", "note", "version", "edition"))
+    if re.search(r"\b(?:extended|expanded|full)\s+(?:paper|version|edition)\b", _normalize(description)):
+        version = "extended"
+    elif kind in {"conference", "inproceedings"}:
+        version = "conference"
+    elif kind == "article" and fields.get("journal") and "arxiv" not in _normalize(venue):
+        version = "journal"
+    else:
+        version = "preprint" if arxiv else ""
     entry = CitationEntryAudit(
-        key=key, entry_type=kind, raw_title=fields.get("title", ""), raw_authors=fields.get("author", ""),
-        raw_venue=venue, raw_year=fields.get("year", ""), raw_doi=doi, raw_arxiv=arxiv,
+        key=key, entry_type=kind, publication_version=version,
+        raw_title=fields.get("title", ""), raw_authors=fields.get("author", ""),
+        raw_venue=venue, raw_year=_publication_year(fields), raw_doi=doi, raw_arxiv=arxiv,
         cite_count=count, cited_in_body=bool(count),
     )
     issues = entry.local_issues
@@ -397,7 +424,7 @@ def _duplicates(report: CitationAuditReport) -> None:
         if title:
             surnames = {last for last, _ in _authors(entry.raw_authors)} - {"others"}
             for surname in sorted(surnames):
-                by_title_author[title, surname].append(entry)
+                by_title_author[title, surname, entry.publication_version].append(entry)
 
     seen = set()
 
@@ -655,7 +682,7 @@ def _get(client: httpx.Client, timeout: float, url: str, **params) -> httpx.Resp
                 if wait > 0:
                     time.sleep(wait)
                 _arxiv_next = time.monotonic() + _ARXIV_INTERVAL
-            response = client.get(url, params=params, timeout=timeout, headers={
+            response = client.get(url, params=params, timeout=timeout, follow_redirects=True, headers={
                 "User-Agent": "PaperStudio/7.1 (scientific-citation-audit)",
             })
         if response.status_code not in (429, 503) or attempt == 2:
@@ -779,11 +806,15 @@ def _lookup(entry: CitationEntryAudit, client: httpx.Client, timeout: float):
     def title_search():
         names = _authors(entry.raw_authors)
         params = {"query.title": clean, "rows": 10}
+        # OpenAlex interprets commas and colons as filter syntax even after
+        # URL decoding. Keep punctuation intact for matching and other registries.
+        openalex_title = " ".join(re.sub(r"[,:]", " ", clean).split())
         if names:
             params["query.author"] = names[0][0]
         for source, request in (
             ("openalex", lambda: _records(
-                get(_OPENALEX, filter="title.search:" + clean, **{"per-page": 10}).json()["results"], _openalex,
+                get(_OPENALEX, filter="title.search:" + openalex_title, **{"per-page": 10}).json()["results"],
+                _openalex,
             )),
             ("crossref", lambda: _records(get(_CROSSREF, **params).json()["message"]["items"], _crossref)),
             ("arxiv", lambda: _atom(get(
@@ -854,7 +885,7 @@ def verify_project_citations(state: ProjectState, *, online: bool = False, max_o
         for entry in cited[limit:]:
             entry.reason_codes.append("online_limit")
     if online and cited and limit:
-        with (nullcontext(http_client) if http_client is not None else httpx.Client()) as client:
+        with (nullcontext(http_client) if http_client is not None else httpx.Client(follow_redirects=True)) as client:
             for entry in cited[:limit]:
                 try:
                     _lookup(entry, client, timeout)

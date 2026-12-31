@@ -8,6 +8,7 @@ import sys
 import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,17 +22,17 @@ from paperstudio.corpus.benchmarks import load_empirical_benchmarks
 from paperstudio.corpus.profiles import get_editorial_brief
 from paperstudio.corpus.store import RetrievalQuery, get_default_corpus
 from paperstudio.editorial.diagnostics import compute_document_metrics
-from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
+from paperstudio.editorial.pipeline import AnalysisConfig, AnalysisOutcome, PaperAnalysisPipeline
 from paperstudio.eval.blind_lab import BlindEvaluator, save_blind_review_report
+from paperstudio.models import ProjectState
 from paperstudio.providers import ConsentRequired, ProviderError
 from paperstudio.resources import get_handbook_path, get_skill_dir
 from paperstudio.server.app import (
     _detect_environment,
-    _invalidate_stale_sidecars,
+    _find_companion_pdf,
     build_diagnosis_bundle_bytes,
     build_review_bundle_bytes,
     create_app,
-    render_standalone_html_report,
 )
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.storage import VersionConflict
@@ -68,7 +69,7 @@ def _cli_errors(*, json_out: bool = False) -> Iterator[None]:
     except ProviderError as exc:
         typer.echo(f"Provider call failed: {exc}", err=True)
         raise typer.Exit(1) from exc
-    except (OSError, ValueError, KeyError, RuntimeError, OverflowError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, OverflowError, ImportError) as exc:
         if json_out:
             typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         else:
@@ -90,12 +91,99 @@ def _issue_ids(raw: str | None) -> list[str] | None:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _validate_export_mode(export_mode: str) -> None:
+    if export_mode not in ("anonymous", "private_audit"):
+        raise typer.BadParameter("--export-mode must be anonymous | private_audit")
+
+
+def _revision_info(state: ProjectState) -> dict[str, Any]:
+    return {
+        "version": state.project.version,
+        **state.model_dump(mode="json", include={"project_revision_id", "invalidation", "analysis_binding"}),
+    }
+
+
+def _run_analysis(
+    svc: PaperStudioService, pid: str, config: AnalysisConfig, *, json_out: bool,
+) -> AnalysisOutcome:
+    from paperstudio.manuscript.binding import bind_state
+
+    source = bind_state(svc.get_state(pid))
+    outcome = PaperAnalysisPipeline().run(
+        svc, pid, config,
+        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
+    )
+    state = svc.get_state(pid)
+    if source != bind_state(state):
+        raise ValueError("Analysis inputs changed. Re-run the analysis against the current manuscript.")
+    bound = svc.bind_analysis_result(pid, source, outcome)
+    if json_out:
+        payload = {**bound, **_revision_info(state)}
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    return outcome
+
+
 def _use_peer(provider: str, peer_provider: str, harnesses: int | None = None) -> bool:
     if provider == "offline" and peer_provider != "none":
         raise typer.BadParameter("offline 模式禁止配置外部 --peer-provider")
     if harnesses == 2 and peer_provider == "none":
         typer.echo("警告：--harnesses 2 未指定 --peer-provider，将使用单 Harness。", err=True)
     return peer_provider != "none" and harnesses != 1
+
+
+def _recent_health() -> dict[str, dict[str, Any]]:
+    """Probe packaged data and features without opening a user project or contacting a provider."""
+    health: dict[str, dict[str, Any]] = {}
+    try:
+        from paperstudio.corpus.knowledge import load_knowledge_tables
+
+        tables = load_knowledge_tables()
+        counts = {name: len(table.rows) for name, table in tables}
+        health["v13_knowledge_tables"] = {
+            "schema_version": "13.0", "row_counts": counts,
+            "human_status": tables.reader_tested_interventions.human_status,
+            "ready": all(counts[k] for k in counts if k != "reader_tested_interventions"),
+        }
+    except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
+        health["v13_knowledge_tables"] = {"ready": False, "error": str(exc)}
+    try:
+        raw = (Path(__file__).parent / "corpus" / "data" / "corpus_v13_full_reaudit.json").read_bytes()
+        audit = json.loads(raw)
+        counts = audit["cohort_counts"]
+        total = sum(counts.values())
+        sha_audit = audit["deduplication_and_sha_audit"]
+        health["v14_corpus_reaudit"] = {
+            "schema_version": audit["schema_version"], "cohort_counts": counts,
+            "reaudit_sha256": sha256(raw).hexdigest(), "unique_sha256_count": sha_audit["unique_sha256_count"],
+            "ready": (
+                audit["schema_version"] == "14.0" and total > 0
+                and {name: len(rows) for name, rows in audit["records"].items()} == counts
+                and total == sha_audit["total_pdfs_checked"] == sha_audit["unique_sha256_count"]
+                and bool(audit["grid_2x2_extractor_x_classifier"]) and bool(audit["missing_case_sensitivity_bounds"])
+            ),
+        }
+    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        health["v14_corpus_reaudit"] = {"ready": False, "error": str(exc)}
+    try:
+        from paperstudio.editorial.best_paper_audit import benchmark_binding
+        from paperstudio.ingest.tex_metrics import count_tex_prose_words
+        from paperstudio.release.package import verify_export_tree
+        from paperstudio.storage.snapshot import read_original_bundle
+
+        binding = benchmark_binding()
+        checks = {
+            "snapshot_reader": callable(read_original_bundle),
+            "export_verifier": callable(verify_export_tree),
+            "tex_prose_excludes_math": count_tex_prose_words("One two $x+y$.") == 2,
+            **{name: callable(getattr(PaperStudioService, name, None))
+               for name in ("project_metrics", "rollback_project", "accept_group")},
+        }
+        health["v15_revision_and_export"] = {
+            "schema_version": "15.0", "checks": checks, "benchmark_binding": binding, "ready": all(checks.values()),
+        }
+    except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        health["v15_revision_and_export"] = {"ready": False, "error": str(exc)}
+    return health
 
 
 @app.command()
@@ -159,7 +247,7 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             "decoy_kinds": len(get_args(DecoyKind)),
             "skill_ready": any(
                 tag in skill
-                for tag in ("Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
+                for tag in ("Paper Studio v15.0", "Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
             ),
             "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
         }
@@ -227,11 +315,13 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
         }
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         v12_health = {"ready": False, "error": str(exc)}
+    recent = _recent_health()
     payload = {
         "environment": env, "corpus": cstats, "benchmark_standard": benchmark,
         "semantic_symbol_laws_v9": semantic, "transferable_operators_v8": operators,
         "first_principles_v10": principles, "v11_space_and_release": v11_health,
         "v12_forensics_and_anti_goodhart": v12_health,
+        **recent,
     }
     if json_out:
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -285,6 +375,8 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             f" · {'已就绪' if v11_health['ready'] else '未就绪'}"
         ),
     )
+    for name, status in recent.items():
+        table.add_row(name, status.get("error") or ("已就绪" if status["ready"] else "未就绪"))
     console.print(table)
 
 
@@ -298,27 +390,43 @@ def _root_nodes_only(st: Any) -> list[Any]:
     return [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
 
 
+def _discover_companion(source: Path) -> Path | None:
+    """Use only the selected manuscript entrypoint, never a recursive PDF search."""
+    if source.is_dir():
+        from paperstudio.ingest.latex import _entrypoint
+
+        root = source.resolve(strict=True)
+        source = _entrypoint(root)
+        if not source.resolve(strict=True).is_relative_to(root):
+            raise ValueError("LaTeX entrypoint outside project directory")
+    return _find_companion_pdf(source)
+
+
 @app.command("open")
 @_cli_errors()
 def open_paper(
     source: Path = typer.Argument(..., exists=True, help="原始论文路径 (.tex / .md / .txt / .pdf)"),
     project_dir: Optional[Path] = typer.Option(None, "--project", "-p", help="本地 .paperproject 存储目录"),
     compare: Optional[Path] = typer.Option(None, "--compare", help="可选第二份 PDF 对照稿"),
+    pdf: Optional[Path] = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="显式指定配套 PDF"),
     name: Optional[str] = typer.Option(None, "--name", help="项目显示名称"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """导入原始论文（不可变保存原始字节与 SHA-256），建立本地项目库。"""
     pdir = project_dir or source.with_suffix(".paperproject")
     svc = PaperStudioService()
-    proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name)
+    companion = pdf or _discover_companion(source)
+    proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name, companion_pdf=companion)
     st = svc.get_state(proj.id)
     root_nodes = _root_nodes_only(st)
-    metrics = compute_document_metrics(root_nodes)
+    metrics = compute_document_metrics(root_nodes, tex_metrics=st.ingest_metadata.get("tex_metrics"))
     res = {
         "project": proj.model_dump(mode="json"),
+        **_revision_info(st),
         "nodes_count": len(st.nodes),
         "files_count": len(st.files),
         "metrics": metrics,
+        "companion_assessment": st.companion_assessment,
         "warnings": st.warnings,
     }
     if json_out:
@@ -373,16 +481,8 @@ def diagnose(
         run_semantic_audit=True,
         timeout_seconds=timeout,
     )
-    pipe = PaperAnalysisPipeline()
-    outcome = pipe.run(
-        svc,
-        pid,
-        cfg,
-        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
-    )
-    if json_out:
-        typer.echo(outcome.model_dump_json(indent=2))
-    else:
+    outcome = _run_analysis(svc, pid, cfg, json_out=json_out)
+    if not json_out:
         console.print(f"[green]✓ Gate 1 诊断清单已生成（正文未改动）[/green]：共 {outcome.proposals_count} 项待审批问题")
         console.print(f"  审批清单路径: {project_dir / 'artifacts' / 'analysis' / 'diagnosis_plan.json'}")
         console.print("  下一步：审阅清单，使用 `paperstudio approve` 确认范围，再运行 `paperstudio analyze`。")
@@ -479,15 +579,8 @@ def analyze(
         run_semantic_audit=not no_semantic_audit,
         timeout_seconds=timeout,
     )
-    outcome = PaperAnalysisPipeline().run(
-        svc,
-        pid,
-        cfg,
-        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
-    )
-    if json_out:
-        typer.echo(outcome.model_dump_json(indent=2))
-    else:
+    outcome = _run_analysis(svc, pid, cfg, json_out=json_out)
+    if not json_out:
         for warning in outcome.warnings:
             typer.echo(f"警告：{warning}", err=True)
         console.print(f"[green]✓ 分析完成[/green] ({outcome.provider}/{outcome.model}, tier={outcome.provider_tier})")
@@ -577,7 +670,7 @@ def ingest_proposals(
     state = PaperAnalysisPipeline().ingest_native_proposals(svc, pid, _read_object(proposals))
     typer.echo(json.dumps({
         "proposals_count": len(state.proposals),
-        "version": state.project.version,
+        **_revision_info(state),
         "validation_status": state.validation.status if state.validation else None,
     }))
 
@@ -603,19 +696,83 @@ def ingest_scores(
 
 
 @app.command()
-@_cli_errors()
 def sync(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
     file_path: Path = typer.Argument(..., exists=True, dir_okay=False),
     rel_path: Optional[str] = typer.Option(None, "--rel-path", help="项目中的相对路径，默认使用源文件名"),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
+    json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """同步外部源文件，重新解析论文、清理过期衍生缓存并保留撤销历史。"""
-    svc, pid = _load_service_and_project(project_dir)
-    old_version = svc.get_state(pid).project.version
-    state = svc.sync_external_source(pid, {rel_path or file_path.name: file_path.read_bytes()})
-    if state.project.version != old_version:
-        _invalidate_stale_sidecars(Path(state.project.project_dir))
-    typer.echo(f"同步完成 (v{state.project.version})")
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        state = svc.sync_external_source(
+            pid, {rel_path or file_path.name: file_path.read_bytes()}, expected_version=expected_version,
+        )
+        if json_out:
+            typer.echo(json.dumps(_revision_info(state), ensure_ascii=False, indent=2))
+        else:
+            typer.echo(f"同步完成 (v{state.project.version})")
+
+
+@app.command()
+def rollback(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """回滚项目并报告新版本及已失效的分析结果。"""
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        state = svc.rollback_project(pid, expected_version=expected_version)
+        info = _revision_info(state)
+        if json_out:
+            typer.echo(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            typer.echo(f"回滚完成 (v{state.project.version})")
+            typer.echo(json.dumps(info["invalidation"], ensure_ascii=False, indent=2))
+
+
+@app.command()
+def metrics(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    mode: str = typer.Option("preview", "--mode", help="preview | accepted"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """计算当前预览稿或已采纳稿的指标并显示其版本依据。"""
+    if mode not in ("preview", "accepted"):
+        raise typer.BadParameter("--mode must be preview | accepted")
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        result = svc.project_metrics(pid, mode=mode)  # type: ignore[arg-type]
+        if json_out:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            console.print_json(data=result, ensure_ascii=False)
+
+
+@app.command("accept-group")
+def accept_group(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    proposal_ids: Optional[list[str]] = typer.Argument(None, help="提案 ID 列表"),
+    ids: Optional[str] = typer.Option(None, "--ids", help="用逗号分隔的提案 ID"),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """将指定提案作为一组原子采纳，遇到冲突时整组拒绝。"""
+    if ids is not None and proposal_ids:
+        raise typer.BadParameter("请使用提案 ID 位置参数或 --ids，不能同时使用")
+    raw = [ids] if ids is not None else proposal_ids or []
+    group = [item.strip() for value in raw for item in value.split(",")]
+    if not group or not all(group) or len(set(group)) != len(group):
+        raise typer.BadParameter("请提供非空且不重复的提案 ID 列表")
+    with _cli_errors(json_out=json_out):
+        svc, pid = _load_service_and_project(project_dir)
+        state = svc.accept_group(pid, group, expected_version=expected_version)
+        if json_out:
+            typer.echo(json.dumps({**_revision_info(state), "proposal_ids": group}, ensure_ascii=False, indent=2))
+        else:
+            typer.echo(f"已成组采纳 {len(group)} 项提案 (v{state.project.version})")
 
 
 @app.command("batch-decide")
@@ -655,8 +812,10 @@ def bundle(
     kind: str = typer.Option(..., "--kind", help="diagnosis | review"),
     mode: str = typer.Option("preview", "--mode", help="preview | accepted"),
     lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
+    export_mode: str = typer.Option("anonymous", "--export-mode", help="anonymous | private_audit（仅限私下核查）"),
 ) -> None:
     """直接导出 Gate 1 诊断审批包或 Gate 2 审阅包（纯 Python 打包，无需启动服务器）。"""
+    _validate_export_mode(export_mode)
     if (out_zip is None) == (out is None):
         raise typer.BadParameter("请提供一个输出路径，使用 OUT_ZIP 或 --out")
     if kind not in ("diagnosis", "review") or mode not in ("preview", "accepted") or lang not in ("en", "zh-CN"):
@@ -665,18 +824,46 @@ def bundle(
     assert target is not None
     svc, pid = _load_service_and_project(project_dir)
     if kind == "diagnosis":
-        _, raw_bytes = build_diagnosis_bundle_bytes(svc, pid, lang=lang)  # type: ignore[arg-type]
+        _, raw_bytes = build_diagnosis_bundle_bytes(svc, pid, lang=lang, export_mode=export_mode)  # type: ignore[arg-type]
     else:
-        _, raw_bytes = build_review_bundle_bytes(svc, pid, mode=mode, lang=lang)  # type: ignore[arg-type]
+        _, raw_bytes = build_review_bundle_bytes(svc, pid, mode=mode, lang=lang, export_mode=export_mode)  # type: ignore[arg-type]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(raw_bytes)
     typer.echo(str(target))
 
 
+def _check_studio_source(target: Path, state: ProjectState) -> None:
+    """Only reuse a sibling project when the source bundle still matches."""
+    from paperstudio.ingest import ingest
+    from paperstudio.storage.snapshot import complete_bundle
+
+    if target.is_file() and target.suffix.lower() == ".pdf":
+        matches = state.project.format in ("pdf", "pdf_compare") and any(
+            f.path == target.name and f.media_type == "application/pdf"
+            and f.sha256 == sha256(target.read_bytes()).hexdigest()
+            for f in state.files
+        )
+    else:
+        current = ingest(target)
+        directories = complete_bundle(current, target, Path(state.project.project_dir))
+        matches = (
+            current.format == state.project.format
+            and current.entrypoint == state.project.entrypoint
+            and directories == state.source_directories
+            and {f.path: f.sha256 for f in current.files} == {f.path: f.sha256 for f in state.files}
+        )
+    if not matches:
+        raise ValueError(
+            "Source differs from the existing project. Use paperstudio sync for changed text sources, "
+            "paperstudio open --project NEW_DIR for a fresh import, or studio PROJECT_DIR to open the saved revision."
+        )
+
+
 @app.command()
+@_cli_errors()
 def studio(
     target: Optional[Path] = typer.Argument(None, help="可选：直接打开原稿文件或已有 .paperproject 目录"),
-    pdf: Optional[Path] = typer.Option(None, "--pdf", help="可选：绑定原版编译 PDF 用于原版高清页面红框圈注"),
+    pdf: Optional[Path] = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="可选：绑定原版编译 PDF 用于原版高清页面红框圈注"),
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
     no_browser: bool = typer.Option(False, "--no-browser", help="不自动打开系统浏览器"),
@@ -687,42 +874,46 @@ def studio(
     if target is not None:
         if target.is_dir() and (target / "project.sqlite3").is_file():
             proj = svc.load_project(target)
-            if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
+            if pdf is not None:
                 svc.attach_pdf(proj.id, pdf)
             initial_dirs.append(target)
-        elif target.is_file():
+        elif target.is_file() or target.is_dir():
             pdir = target.with_suffix(".paperproject")
+            companion = pdf or _discover_companion(target)
             if (pdir / "project.sqlite3").is_file():
                 proj = svc.load_project(pdir)
-                if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
-                    svc.attach_pdf(proj.id, pdf)
+                state = svc.get_state(proj.id)
+                _check_studio_source(target, state)
+                if companion is not None and sha256(companion.read_bytes()).hexdigest() != state.companion_pdf_sha256:
+                    svc.attach_pdf(proj.id, companion, expected_version=state.project.version)
                 initial_dirs.append(pdir)
             else:
-                open_kw: dict[str, object] = {"project_dir": pdir}
-                if pdf is not None and pdf.is_file() and hasattr(svc, "attach_pdf"):
-                    open_kw["companion_pdf"] = pdf
-                proj = svc.open_project(target, **open_kw)  # type: ignore[arg-type]
+                proj = svc.open_project(target, project_dir=pdir, companion_pdf=companion)
                 initial_dirs.append(Path(proj.project_dir))
         else:
             console.print(f"[red]目标路径不存在:[/red] {target}")
             raise typer.Exit(code=1)
 
     if initial_dirs:
-        from paperstudio.compile.latex import detect_tex_compilers
+        from paperstudio.patch.export import detect_tex_compilers
 
         if detect_tex_compilers():
             for pdir_init in initial_dirs:
                 try:
                     p_obj = svc.load_project(pdir_init)
                     st_init = svc.get_state(p_obj.id)
-                    has_after = any(pg.side == "after" for pg in st_init.pdf_pages)
+                    has_after = st_init.rendered_compile_mode == "preview" and any(
+                        pg.side == "after" for pg in st_init.pdf_pages
+                    )
                     if st_init.project.format == "latex" and (not has_after or st_init.revised_pdf_stale):
                         console.print("[cyan]正在自动编译右侧 1:1 对照 PDF…[/cyan]")
                         _, c_status, _ = svc.compile_preview_pdf(p_obj.id, mode="preview")
                         if c_status == "compiled":
                             console.print("[green]右侧 1:1 对照 PDF 自动编译完成。[/green]")
-                except Exception:
-                    pass
+                        else:
+                            typer.echo(f"自动编译未完成：{c_status}", err=True)
+                except (OSError, ValueError, RuntimeError, ImportError) as exc:
+                    typer.echo(f"自动编译未完成：{exc}", err=True)
 
     fastapi_app = create_app(service=svc, initial_project_dirs=initial_dirs)
     url = f"http://{host}:{port}"
@@ -1000,7 +1191,7 @@ def v10_decoys(
     out: Optional[Path] = typer.Option(None, "--out", file_okay=False, help="新目录或空目录，默认 artifacts/v10/decoys"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """从项目原稿生成 16 类对抗样本和校准对照，保存正文及核验清单。"""
+    """从项目原稿生成 26 类对抗样本和校准对照，保存正文及核验清单。"""
     from tempfile import TemporaryDirectory
 
     from paperstudio.patch.export import _destination, _publish
@@ -1018,7 +1209,7 @@ def v10_decoys(
                 name = f"{decoy.decoy_id}.tex"
                 (staged / name).write_bytes(decoy.mutated_tex.encode("utf-8"))
                 entries.append({**decoy.model_dump(mode="json", exclude={"mutated_tex"}), "file": name})
-            payload = {"count": len(entries), "out_dir": str(target), "decoys": entries}
+            payload = {"count": len(entries), "out_dir": ".", "decoys": entries}
             encoded = json.dumps(payload, ensure_ascii=False, indent=2)
             (staged / "manifest.json").write_text(encoded + "\n", encoding="utf-8")
             _publish(staged, target)
@@ -1037,9 +1228,11 @@ def export(
     require_compiled: bool = typer.Option(False, "--require-compiled", help="要求编译成功否则以非零退出"),
     shared_policy: str = typer.Option("reject", "--shared-policy", help="reject | all_occurrences"),
     export_kind: str = typer.Option("auto", "--export-kind", help="auto | verified | draft"),
+    export_mode: str = typer.Option("anonymous", "--export-mode", help="anonymous | private_audit（仅限私下核查）"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """无损导出已采纳修改的论文工程、统一 diff 补丁、可恢复逆补丁、编译 PDF、发布签章清单与离线 HTML 审阅报告。"""
+    _validate_export_mode(export_mode)
     if export_kind not in ("auto", "verified", "draft"):
         raise typer.BadParameter("--export-kind 应为 auto | verified | draft")
     svc, pid = _load_service_and_project(project_dir)
@@ -1050,21 +1243,16 @@ def export(
         compile_tex=compile_tex or require_compiled,
         shared_policy=shared_policy,  # type: ignore[arg-type]
         export_kind=export_kind,  # type: ignore[arg-type]
+        export_mode=export_mode,  # type: ignore[arg-type]
+        include_report=True,
     )
-    report_path: Path | None = None
-    if res.success and Path(res.output_dir).is_dir():
-        st = svc.get_state(pid)
-        mv = svc.get_merged_view(pid, mode="accepted", shared_policy=shared_policy)  # type: ignore[arg-type]
-        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
-        report_path = Path(res.output_dir) / "paperstudio_report.html"
-        report_path.write_text(
-            render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
-            encoding="utf-8",
-        )
+    # The service stages and checks the report before publishing the directory.
+    report_path = Path(res.output_dir) / "paperstudio_report.html"
+    has_report = res.success and report_path.is_file()
     compile_failed = require_compiled and res.compiler_status != "compiled"
     if json_out:
         payload = res.model_dump(mode="json")
-        if report_path is not None:
+        if has_report:
             payload["html_report"] = str(report_path)
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
         if not res.success or compile_failed:
@@ -1091,7 +1279,7 @@ def export(
         console.print(f"  差异补丁: {res.diff_path}")
     if res.reverse_path:
         console.print(f"  逆向恢复补丁: {res.reverse_path}")
-    if report_path is not None:
+    if has_report:
         console.print(f"  离线审阅报告: {report_path}")
     if not res.success or compile_failed:
         raise typer.Exit(code=1)
@@ -1511,94 +1699,26 @@ def v11_audit(
     year: int = typer.Option(2026, "--year", help="投稿年份（默认 2026）"),
     phase: str = typer.Option("initial", "--phase", help="initial | rebuttal | camera_ready | preprint"),
     track: str = typer.Option("theory", "--track", help="论文赛道：theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
-    pdf_path: Optional[Path] = typer.Option(None, "--pdf", help="实编译成品 PDF 路径（默认自动检测项目已编译 revised.pdf）"),
+    pdf_path: Optional[Path] = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="外部 PDF 路径，默认仅使用当前已采纳稿的编译结果"),
     save_snapshot: bool = typer.Option(True, "--save-snapshot/--no-save-snapshot", help="写入 artifacts/v11/v11_snapshot.json 供 Web Studio 展示"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """运行 Paper Studio v11.0 有限空间预算、标题工坊、附录导航、匿名性与排版综合体检。"""
-    from paperstudio.craft import (
-        analyze_compression_opportunities,
-        build_appendix_navigation_map,
-        build_notation_registry,
-        build_title_candidate_lab,
-        extract_title_bundle,
-    )
-    from paperstudio.venue import (
-        audit_double_blind_anonymity,
-        audit_pdf_typography,
-        audit_venue_compliance,
-        measure_compiled_page_budget,
-        resolve_appendix_budget_ceiling,
-        resolve_venue_policy,
-    )
-    from paperstudio.visuals import discover_visual_opportunities
+    from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue
 
     svc, pid = _load_service_and_project(project_dir)
-    st = svc.get_state(pid)
-    mv = svc.get_merged_view(pid, mode="accepted")
-    merged_tex = "\n\n".join(b.revised_text or b.original_text for b in mv.blocks)
-    policy = resolve_venue_policy(venue, year=year, phase=phase)  # type: ignore[arg-type]
-
-    resolved_pdf = pdf_path
-    if resolved_pdf is None:
-        cand_pdf = Path(st.project.project_dir) / "artifacts" / "pdf" / "revised.pdf"
-        if cand_pdf.is_file():
-            resolved_pdf = cand_pdf
-
-    budget = measure_compiled_page_budget(resolved_pdf, policy) if resolved_pdf else None
-    app_guidance = resolve_appendix_budget_ceiling(venue, track=track)
-    compliance = audit_venue_compliance(
-        policy,
-        merged_tex,
-        pdf_path=resolved_pdf,
-        has_appendix_in_main_pdf=bool(budget and budget.appendix_pages),
-        appendix_pages=len(budget.appendix_pages) if budget else None,
-        paper_track=track,
-        total_pdf_pages=budget.total_pages if budget else None,
-    )
-    bundle = extract_title_bundle(merged_tex)
-    title_lab = build_title_candidate_lab(bundle)
-    app_nav = build_appendix_navigation_map(merged_tex)
-    comp_rep = analyze_compression_opportunities(merged_tex)
-    notation_rep = build_notation_registry(merged_tex)
-    anon_rep = audit_double_blind_anonymity(
-        policy=policy,
-        source_texts={st.project.entrypoint: merged_tex},
-        pdf_path=resolved_pdf,
-    )
-    typo_rep = audit_pdf_typography(
-        pdf_path=resolved_pdf,
-        source_texts={st.project.entrypoint: merged_tex},
-        policy=policy,
-    )
-    vis_opps = discover_visual_opportunities(merged_tex)
-
-    snapshot = {
-        "schema_version": "11.0",
-        "policy": policy.model_dump(mode="json") if policy else None,
-        "page_budget": budget.model_dump(mode="json") if budget else None,
-        "appendix_guidance": app_guidance.model_dump(mode="json"),
-        "compliance": compliance.model_dump(mode="json"),
-        "title_lab": title_lab.model_dump(mode="json"),
-        "appendix_nav": app_nav.model_dump(mode="json"),
-        "compression": comp_rep.model_dump(mode="json"),
-        "notation": notation_rep.model_dump(mode="json"),
-        "anonymity": anon_rep.model_dump(mode="json"),
-        "typography": typo_rep.model_dump(mode="json"),
-        "visuals": {"opportunities": [o.model_dump(mode="json") for o in vis_opps], "audits": []},
-    }
-    if save_snapshot:
-        snap_path = Path(st.project.project_dir) / "artifacts" / "v11" / "v11_snapshot.json"
-        snap_path.parent.mkdir(parents=True, exist_ok=True)
-        snap_path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
-
+    options = V11AuditRequest(venue=venue, year=year, phase=phase, track=track, save_snapshot=save_snapshot)
+    snapshot = audit_project_venue(svc, pid, options, pdf_path=pdf_path)
     if json_out:
         typer.echo(json.dumps(snapshot, indent=2, ensure_ascii=False))
     else:
+        policy = snapshot["policy"] or {}
+        budget = snapshot["page_budget"] or {}
         typer.echo(
-            f"v11.0 Audit · policy={policy.policy_id if policy else 'UNKNOWN'} · "
-            f"budget={budget.status if budget else 'NO_PDF'} · "
-            f"compliance={compliance.status} · anonymity={anon_rep.status} · typography={typo_rep.status}"
+            f"v11.0 Audit · policy={policy.get('policy_id', 'UNKNOWN')} · "
+            f"budget={budget.get('status', 'NO_PDF')} · "
+            f"compliance={snapshot['compliance']['status']} · anonymity={snapshot['anonymity']['status']} · "
+            f"typography={snapshot['typography']['status']}"
         )
 
 
@@ -1655,6 +1775,9 @@ def v12_forensics(
     json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON"),
 ) -> None:
     """运行 Paper Studio v12.0 异构 PDF 取证、Type-1 /ToUnicode 数学字体审计、嵌入几何与阅读顺序检查。"""
+    from paperstudio.ingest.optional_pdf import require_pymupdf
+
+    require_pymupdf()
     from paperstudio.forensics import audit_pdf_forensics
     from paperstudio.layout import audit_embedded_pdf_layout, audit_pdf_reading_order
 

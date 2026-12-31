@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from paperstudio.models import StructuralNode
 
@@ -37,6 +38,37 @@ _PDF_CAPTION = re.compile(
 )
 _COMMENT = re.compile(r"(?<!\\)%[^\n]*")
 _MARKDOWN_CAPTION = re.compile(r"^\s*!\[((?:\\.|[^\\\]])*)\]\s*[\[(]", re.S)
+_END_COMMAND = re.compile(
+    r"^\\(?P<refs>EndOfMain\b|printbibliography\b|bibliography\s*\{|begin\s*\{thebibliography\})"
+    r"|^\\(?:appendix\b|begin\s*\{(?:appendix|appendices)\})"
+)
+_BACK_HEADING = re.compile(
+    r"(?:(?:\d+(?:\.\d+)*|[IVXLCDM]+)[.)]?\s+)?"
+    r"(?:(?P<refs>references|bibliography|literature cited|works cited|参考文献)"
+    r"|(?P<ack>acknowledg(?:e)?ments?|致谢)"
+    r"|(?P<app>appendix|appendices|supplement(?:ary|al)?(?:\s+(?:materials?|information|"
+    r"methods|notes?|text|proofs?))?|extended data|附录|补充材料)"
+    r"(?:\s+(?-i:[A-Z0-9]+))?(?:\s*[:：.–—-]\s*.+|\s+(?-i:[A-Z]).*)?)[:：]?", re.I,
+)
+
+
+def back_matter_region(text: str, metadata: dict[str, Any], *, heading: bool = False,
+                       source: bool = False) -> str | None:
+    """Prefer region evidence to the displayed title, which may be entirely custom."""
+    for key in ("tex_region", "boundary", "zone_transition", "zone", "region"):
+        value = metadata.get(key)
+        if value in ("references", "bibliography", "appendix", "appendices", "supplementary"):
+            return "references" if value in ("references", "bibliography") else "appendix"
+    if metadata.get("in_appendix"):
+        return "appendix"
+    if metadata.get("in_references"):
+        return "references"
+    text = text.strip()
+    if source and (match := _END_COMMAND.match(text)):
+        return "references" if match["refs"] else "appendix"
+    if heading and (match := _BACK_HEADING.fullmatch(text)):
+        return "references" if match["refs"] else ("acknowledgements" if match["ack"] else "appendix")
+    return None
 
 
 def _numbered(node: StructuralNode) -> bool:
@@ -58,7 +90,8 @@ def editorial_nodes(nodes: list[StructuralNode]) -> list[StructuralNode]:
     for n in nodes:
         meta = n.metadata
         role = str(meta.get("docgraph_role") or meta.get("role") or meta.get("kind") or "").lower()
-        if meta.get("pdf_role") == "comparison" or role in _NON_BODY_ROLES:
+        if (meta.get("pdf_role") == "comparison" or role in _NON_BODY_ROLES
+                or meta.get("data_only") or meta.get("inference_frozen")):
             continue
         if n.type in ("section", "heading"):
             title = (n.title or n.text).strip()
@@ -68,7 +101,7 @@ def editorial_nodes(nodes: list[StructuralNode]) -> list[StructuralNode]:
             if (numbered_pdf and n.anchor.pdf_page and not _numbered(n)
                     and not _SECTION_SYNTAX.match(n.text)
                     and role not in {"section", "subsection", "heading", "section_heading"}
-                    and not (meta.get("boundary") or meta.get("bookmark") or meta.get("run_in"))
+                    and not (back_matter_region(title, meta, heading=True) or meta.get("bookmark") or meta.get("run_in"))
                     and not re.match(r"^(?:introduction|references|bibliography|appendi[xc]|acknowledg|引言|参考文献|附录)", title, re.I)):
                 continue
         if n.type in ("paragraph", "abstract", "list"):

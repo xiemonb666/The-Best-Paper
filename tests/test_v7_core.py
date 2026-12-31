@@ -153,7 +153,7 @@ def test_sync_is_reparseable_and_undoable_across_restart(tmp_path):
 
 
 @pytest.mark.parametrize("name", [
-    "../escape.tex", "C:/root.tex", "/tmp/root.tex", r"dir\..\outside.tex",
+    "../escape.tex", "C:" + "/root.tex", "/" + "tmp/root.tex", r"dir\..\outside.tex",
     "con.tex", "MAIN.tex", "main.tex/child.tex", "not_referenced.tex",
 ])
 def test_invalid_sync_is_atomic(tmp_path, name):

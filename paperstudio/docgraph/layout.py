@@ -10,6 +10,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 import re
 
+from .boundaries import margin_folio
+
 
 @dataclass
 class _Line:
@@ -25,6 +27,7 @@ class _Line:
     source: str = "native"
     column: int = 0
     band: int = 0
+    folio_evidence: dict | None = None
 
     @property
     def center(self) -> float:
@@ -110,6 +113,17 @@ def _equation(text: str) -> bool:
 
 def _classify(line: _Line, body_size: float) -> _Block:
     text = line.text
+    if evidence := line.folio_evidence:
+        if evidence["status"] != "MEASURED":
+            return _Block(text, metadata={"folio_evidence": evidence})
+        head = evidence["heading"]
+        if head["kind"] == "section":
+            block = _classify(replace(line, text=text[head["start"]:], folio_evidence=None), body_size)
+            block.text = text
+        else:
+            block = _Block(text, head["kind"], head["title"], {"number": head["number"]})
+        block.metadata["folio_recovery"] = evidence
+        return block
     if _ABSTRACT.match(text):
         return _Block(text, "abstract", "Abstract")
     if match := _CAPTION.match(text):
@@ -279,7 +293,11 @@ def _discard_reasons(lines, width, height, repeated, rules, body):
             ):
                 reasons[id(line)] = "line_number"
     for line in lines:
-        if _margin_key(line, height) in repeated:
+        if line.folio_evidence:
+            continue
+        if margin_folio(line, width, height):
+            reasons.setdefault(id(line), "page_number")
+        elif _margin_key(line, height) in repeated:
             reasons[id(line)] = "header" if line.center < height / 2 else "footer"
         elif line.center > .92 * height and line.size < .94 * body:
             reasons.setdefault(id(line), "footer")
@@ -514,6 +532,8 @@ def _float_regions(captions, lines, shapes, rules, width, body):
 
 def _block_for(line, body, bookmarks, first, width, page_number, next_line):
     part = _classify(line, body)
+    if line.folio_evidence:
+        return part
     if part.kind == "section" and part.title not in bookmarks and not line.bold:
         # A following wrap at the paragraph line pitch suggests a list item.
         number = part.metadata.get("section_number")
@@ -543,7 +563,8 @@ def _block_for(line, body, bookmarks, first, width, page_number, next_line):
 
 
 def _append_to(previous, part, line, body):
-    if previous is None or previous.lines[-1].column != line.column:
+    if (previous is None or previous.lines[-1].column != line.column
+            or line.folio_evidence or previous.lines[-1].folio_evidence):
         return False
     last = previous.lines[-1]
     gap = line.center - last.center
@@ -610,7 +631,7 @@ def layout_page(page, fitz, repeated=frozenset(), *, ocr_lines=(), bookmarks=(),
                 row.column, row.band = line.column, line.band
             blocks.append(cap)
             continue
-        if label := labels.get(id(line)):
+        if not line.folio_evidence and (label := labels.get(id(line))):
             part = _Block(line.text, label)
         else:
             following = ordered[i + 1] if i + 1 < len(ordered) else None
@@ -663,7 +684,7 @@ def _display_groups(ordered, labels, captions, body):
         group = []
         while i < len(ordered):
             line = ordered[i]
-            if id(line) in captions or id(line) in labels or not _math_piece(line):
+            if line.folio_evidence or id(line) in captions or id(line) in labels or not _math_piece(line):
                 break
             if group and (line.column != group[-1].column
                           or abs(line.center - group[-1].center) > body * 2.45

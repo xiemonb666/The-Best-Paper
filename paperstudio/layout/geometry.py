@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 _FIG_CAP_RE = re.compile(r"^\s*(?:Figure|Fig\.?)\s+([A-Z]?\d+)\s*[.:—–\-]", re.I)
@@ -170,7 +171,7 @@ def audit_embedded_pdf_layout(
     if crop_dir is not None:
         crop_dir.mkdir(parents=True, exist_ok=True)
 
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     overflows: list[LegendOverflowFinding] = []
     font_findings: list[RenderedFontFinding] = []

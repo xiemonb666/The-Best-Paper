@@ -6,8 +6,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .anonymity import ExportMode, validate_export_mode
 from .certificate import ReleaseCertificateV11, verify_certificate_against_artifact
 from .evidence import canonical_json, sha256_bytes
+from .package import finalize_export_tree
 
 _SourceFiles = Mapping[str, str | bytes]
 _DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.I)
@@ -56,8 +58,11 @@ def deliver_release_bundle(
     certificate: ReleaseCertificateV11,
     compiled_pdf_bytes: bytes | None,
     source_files: _SourceFiles,
+    *,
+    export_mode: ExportMode = "anonymous",
 ) -> Path:
     """Stage a verified bundle and publish it into a new or empty directory."""
+    validate_export_mode(export_mode)
     files = _source_bytes(source_files)
     certificate_bytes = canonical_json(certificate.model_dump(mode="json", warnings="error"))
     cert = ReleaseCertificateV11.model_validate_json(certificate_bytes)
@@ -103,6 +108,9 @@ def deliver_release_bundle(
             )
             (bundle / "DRAFT_OR_UNVERIFIED_NOTICE.txt").write_bytes(notice.encode("utf-8"))
 
+        # Scan and seal the exact verified bytes. Never rewrite a certified field
+        # or the evaluated PDF to repair a privacy failure after issuance.
+        finalize_export_tree(bundle, export_mode=export_mode)
         # Windows cannot rename a directory over an existing empty directory.
         if output.exists():
             output.rmdir()

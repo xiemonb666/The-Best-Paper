@@ -11,6 +11,8 @@ import re
 from typing import get_args
 
 from paperstudio.docgraph import DocumentObject
+from paperstudio.docgraph.boundaries import heading_candidate
+from paperstudio.docgraph.review import mark_untrusted
 from paperstudio.docgraph.layout import (
     _CAPTION, _TAG, _Block, _Line, _classify, _margin_key, _ordered,
     _lettered_appendix as _lettered_appendix, _math_fragment as _math_fragment,
@@ -31,6 +33,58 @@ _LOSS = (
     "Lossy PDF reconstruction. Verify reading order, equations, tables and figures "
     "against the original PDF. Edits apply only to Markdown."
 )
+_NOTICE = f"> {_LOSS}"
+
+
+def _page_banner(number):
+    return f"## Page {number}"
+
+
+def reconstruction_markers(state, originals) -> list[StructuralNode]:
+    """Recover generated read-only spans for audit, outside the editable node list.
+
+    Walk the immutable draft in lockstep with its original PDF anchors. This
+    keeps authored lookalikes as content and supports old projects and blank
+    pages. Never search a revised manuscript for banner-shaped strings.
+    """
+    if state.project.format not in {"pdf", "pdf_compare"} or state.project.entrypoint != "reconstruction.md":
+        return []
+    draft = next(f for f in state.files if f.path == state.project.entrypoint)
+    source = SourceMap(originals[draft.id])
+    if source.sha256 != draft.sha256 or len(draft.occurrence_ids) != 1:
+        raise ValueError("Invalid PDF reconstruction identity")
+    contents = iter(sorted((n for n in state.nodes if n.anchor.source_file_id == draft.id),
+                           key=lambda n: n.anchor.char_start))
+    node = next(contents, None)
+    markers, cursor, page = [], 0, 0
+    while cursor < len(source.text):
+        if node and node.anchor.char_start == cursor:
+            end = node.anchor.char_end
+            if (not page or node.anchor.pdf_page != page or node.anchor.source_sha256 != source.sha256
+                    or end <= cursor or source.text[cursor:end] != node.text):
+                raise ValueError("Inconsistent PDF reconstruction content anchor")
+            node = next(contents, None)
+        else:
+            page = len(markers)
+            text = _page_banner(page) if page else _NOTICE
+            end = cursor + len(text)
+            if source.text[cursor:end] != text:
+                raise ValueError("Unexpected gap in original PDF reconstruction")
+            anchor = source.anchor(draft.id, cursor, end, occurrence_id=draft.occurrence_ids[0])
+            anchor.pdf_page = page or None
+            marker = StructuralNode(
+                id=f"pdf-marker-{draft.id}-{page}", type="other", text=text, anchor=anchor,
+                order_index=len(markers), read_only=True,
+                metadata={"pdf_generated": "page_banner" if page else "loss_notice", "pdf_role": "primary"},
+            )
+            marker.anchor.node_id = marker.id
+            markers.append(marker)
+        if source.text[end:end + 2] != "\n\n":
+            raise ValueError("Missing original PDF reconstruction separator")
+        cursor = end + 2
+    if node or len(markers) < 2:
+        raise ValueError("Incomplete PDF reconstruction ledger")
+    return markers
 
 
 def _pymupdf():
@@ -127,7 +181,10 @@ def _graph_block(obj: DocumentObject) -> _Block:
         reading_order_rank=obj.reading_order_rank,
         normalized_text=obj.normalized_text,
     )
-    return _Block(obj.raw_text, kind, title, metadata, rects)
+    if metadata.get("folio_recovery") or metadata.get("pending_review"):
+        metadata.update(raw_text=obj.raw_text, norm_ops_inverse_map=obj.norm_ops_inverse_map)
+    text = obj.normalized_text if metadata.get("folio_recovery") else obj.raw_text
+    return _Block(text, kind, title, metadata, rects)
 
 
 def _plain_blocks(text: str):
@@ -212,8 +269,17 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
         reader = PdfReader(BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise ValueError(f"{source.path}: password-protected PDF")
-        for blocks in _plain_pages(reader):
-            yield list(_join_labels(blocks)), None
+        for number, blocks in enumerate(_plain_pages(reader), 1):
+            blocks = list(_join_labels(blocks))
+            mark_untrusted(blocks)
+            if blocks and (head := heading_candidate(blocks[0].text.splitlines()[0])) and head["prefix"]:
+                reason = "text-only extraction cannot confirm a folio boundary"
+                blocks[0].metadata.update(inference_frozen=True, pending_review=dict(
+                    page=number, bbox=None, status="EXTRACTION_FAILED", reason=reason,
+                    raw_text=blocks[0].text, artifact_sha256=source.sha256,
+                ))
+                warnings.append(f"{source.path}, page {number}: pending review ({reason}).")
+            yield blocks, None
         return
 
     with fitz.open(stream=data, filetype="pdf") as doc:
@@ -297,12 +363,12 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
     if b"%PDF-" not in data[:1024]:
         raise ValueError(f"{path.name}: missing PDF header")
     original = _source(prefix + path.name, data, pdf=True)
-    markdown = [f"> {_LOSS}\n\n"]
+    markdown = [_NOTICE + "\n\n"]
     cursor = len(markdown[0])
     spans = []
     pages = _pages(original, data, render_dir, result)
     for number, (blocks, render_path) in enumerate(pages, 1):
-        heading = f"## Page {number}\n\n"
+        heading = _page_banner(number) + "\n\n"
         markdown.append(heading)
         cursor += len(heading)
         if not blocks:
@@ -355,7 +421,7 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
             order_index=len(result.nodes),
             text=text,
             anchor=anchor,
-            read_only=reference,
+            read_only=reference or bool(block.metadata.get("inference_frozen") or block.metadata.get("data_only")),
             metadata={
                 "pdf_file_id": original.id,
                 "pdf_role": role,

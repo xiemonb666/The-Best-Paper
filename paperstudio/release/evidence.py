@@ -21,10 +21,13 @@ from pydantic import (
     model_validator,
 )
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.venue.page_budget import PageBudgetReport
 from paperstudio.venue.policy import VenuePolicy
 from paperstudio.manuscript.inventory import ConservationReport
 from paperstudio.manuscript.regions import EdgeKind, ManuscriptGraph
+
+from .anonymity import redact_metadata
 
 GateId = Literal["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12"]
 GateStatus = Literal["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE", "STALE"]
@@ -48,11 +51,7 @@ def canonical_json(value: Any) -> bytes:
 
 
 def _pdf_module():
-    try:
-        import pymupdf as fitz
-    except ImportError:  # PyMuPDF 1.22
-        import fitz
-    return fitz
+    return require_pymupdf()
 
 
 def _freeze(value: Any) -> Any:
@@ -143,20 +142,31 @@ class GateEvidence(BaseModel):
 
     @classmethod
     def from_page_budget_report(cls, report: PageBudgetReport, *, artifact_sha256: str) -> Self:
-        """Bind the entire independent spatial measurement to its original PDF."""
+        """Bind portable spatial evidence to the PDF before computing either digest."""
         if not isinstance(report, PageBudgetReport):
             raise TypeError("G7 requires a PageBudgetReport")
-        payload = report.model_dump(mode="json")
+        # Legacy reports may repeat the filename in diagnostics. Use the same
+        # projection for the nested report and the gate's own failure reasons.
+        raw = report.model_dump(mode="json", exclude={"pdf_path"})
+        # A caller-supplied filename can coincide with a schema key. Project
+        # the field values together so redaction cannot remove required keys.
+        values = redact_metadata(list(raw.values()), sensitive_terms=(report.pdf_path,))
+        payload = dict(zip(raw, values, strict=True))
+        status = report.status if report.pdf_sha256 == artifact_sha256 else "STALE"
+        # G5 also uses region text to detect undeclared figures. If a preview
+        # was withheld, a claimed pass cannot establish full coverage.
+        if status == "PASS" and payload.get("regions") != raw["regions"]:
+            status = "UNKNOWN"
         return cls(
             gate_id="G7",
-            status=report.status if report.pdf_sha256 == artifact_sha256 else "STALE",
+            status=status,
             artifact_sha256=report.pdf_sha256 or artifact_sha256,
             measurements={
                 "page_budget_report": payload,
                 "report_digest": sha256_bytes(canonical_json(payload)),
             },
             provenance="paperstudio.venue.page_budget.measure_compiled_page_budget",
-            failure_reasons=tuple(report.failure_reasons),
+            failure_reasons=tuple(payload["failure_reasons"]),
         )
 
 

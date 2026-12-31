@@ -10,6 +10,7 @@ from typing import Callable, Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 DropStage = Literal["none", "download", "parse", "index", "model_input", "edit_review"]
@@ -111,7 +112,7 @@ def strip_tounicode_cmaps_fixture(
     so BOTH PyMuPDF AND pypdf emit identical corrupted ASCII (`R`/`Z` for `\\int`, `0` Unicode `∫`),
     while leaving rendered pixels 100% unchanged! Never mutates `source_pdf`.
     """
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     src = Path(source_pdf)
     dst = Path(dest_pdf)
@@ -154,7 +155,7 @@ def run_three_zone_needle_stress_test(
 ) -> ThreeZoneStressReport:
     """Plant subtle semantic/quantifier micro-differences on Page 1, middle page, and final page,
     then localize the exact pipeline stage (download/parse/index/model_input/edit_review) if any drops!"""
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     src = Path(source_pdf)
     src_sha = sha256(src.read_bytes()).hexdigest()
@@ -168,9 +169,9 @@ def run_three_zone_needle_stress_test(
             raise ValueError("Empty PDF cannot be stress tested.")
         mid = max(1, (n + 1) // 2)
         targets: list[tuple[Literal["first_page", "middle_page", "last_page"], int, str]] = [
-            ("first_page", 1, "almost everywhere under fixed budget constraint"),
-            ("middle_page", mid, "independently identically distributed sample copies"),
-            ("last_page", n, "uniform time average cancels gradient gap at t=1/2"),
+            ("first_page", 1, "at most one job per machine in each round"),
+            ("middle_page", mid, "each leaf shares its slot with every other leaf"),
+            ("last_page", n, "adjacent jobs never occupy the same slot"),
         ]
         for _zone, pno, needle in targets:
             page = doc[pno - 1]

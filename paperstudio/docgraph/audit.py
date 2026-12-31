@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from hashlib import sha256
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+
 from .models import DiscardRegion, DocumentGraph
 
 _THRESHOLD = 220
@@ -129,10 +131,7 @@ def audit_document(graph: DocumentGraph, doc) -> dict:
     Pass the extractor's own open document, or pass bytes for a digest-checked
     replay. Original line, object, discard and rendered page receipts are retained.
     """
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz
+    fitz = require_pymupdf()
 
     if isinstance(doc, bytes):
         if sha256(doc).hexdigest() != graph.identity.artifact_sha256:

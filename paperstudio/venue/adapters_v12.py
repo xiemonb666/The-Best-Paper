@@ -6,7 +6,7 @@ Strictly separates:
 3. AuthorChoiceLayer (audience, must-keep results, target total budget, narrative preference & explicit tradeoffs)
 
 Key v12.0 rules:
-- NEVER conflate project preferences (e.g., R3's 46p total / 36p appendix) with official venue rules.
+- Keep author preferences, such as a target appendix length, separate from official venue rules.
 - NEVER mark a venue COMPLIANT when official template files are pending or unverified (emit RULES_VERIFIED_TEMPLATE_PENDING or PREVIEW_SIMULATED).
 """
 

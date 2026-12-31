@@ -7,12 +7,14 @@ tokens in the whole labelled block. New dual counts exclude the figure label.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import statistics
 from pathlib import Path
 from typing import Any, Literal
 
 from paperstudio.docgraph import DocumentObject
+from paperstudio.editorial.reading_units import back_matter_region
 from paperstudio.models import StructuralNode
 
 # ---------------------------------------------------------------------------
@@ -375,7 +377,8 @@ def _caption_details(obj: DocumentObject) -> dict[str, Any]:
 
 def _reading_text(blocks: list[DocumentObject], joins: list[dict]) -> dict[str, str]:
     """Attribute a wrapped word to the page it begins on, keeping the original graph intact."""
-    text = {obj.object_id: obj.raw_text for obj in blocks}
+    text = {obj.object_id: obj.normalized_text if obj.metadata.get("folio_recovery") else obj.raw_text
+            for obj in blocks}
     for join in joins:
         left, right = join["from_id"], join["to_id"]
         suffix = re.match(r"[^\W\d_]+", text[right])
@@ -388,33 +391,52 @@ def _reading_text(blocks: list[DocumentObject], joins: list[dict]) -> dict[str, 
 def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = False) -> dict[str, Any]:
     """Measure the main body in geometric reading order, including mixed/OCR pages."""
     if not pdf_path or not pdf_path.is_file():
-        return {"pdf_measured": False}
+        return {"pdf_measured": False, "pdf_status": "MISSING"}
     try:
         import pymupdf as fitz  # type: ignore
     except Exception:
         try:
             import fitz  # type: ignore
         except Exception:
-            return {"pdf_measured": False}
+            return {"pdf_measured": False, "pdf_status": "READER_UNAVAILABLE"}
 
     from paperstudio.docgraph.extractor import extract_document
     from paperstudio.docgraph.math_check import EQUATION_DEFINITIONS, equation_counts
 
-    data = pdf_path.read_bytes()
-    graph = extract_document(data)
-    doc = fitz.open(stream=data, filetype="pdf")
+    try:
+        data = pdf_path.read_bytes()
+    except OSError:
+        return {"pdf_measured": False, "pdf_status": "UNREADABLE"}
+    try:
+        graph = extract_document(data)
+        doc = fitz.open(stream=data, filetype="pdf")
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"pdf_measured": False, "pdf_status": "EXTRACTION_FAILED",
+                "pdf_sha256": hashlib.sha256(data).hexdigest(), "error_type": type(exc).__name__}
     try:
         total_pages = len(doc)
-        main_end_page = total_pages
         methods_at_end = False
-        has_appendix = False
+        boundary = None
+        main_pages = []
         appendix_start_page: int | None = None
         found_refs = False
         page_blocks = [[] for _ in range(total_pages)]
+        excluded = []
         for obj in graph.objects:
+            if obj.metadata.get("data_only") or obj.metadata.get("inference_frozen"):
+                excluded.append(obj.object_id)
+                continue
             page_blocks[obj.page - 1].append(obj)
 
         toc = doc.get_toc() or []
+        appendix_titles = {
+            (int(entry[2]), str(entry[1]).strip().casefold())
+            for entry in toc if len(entry) >= 3 and (
+                PDF_APPENDIX_HEAD_RE.fullmatch(str(entry[1]).strip())
+                or re.fullmatch(r"A\.?\s+(?:Additional|Supplementary|Further|Proofs?|Derivations?)\b.*",
+                                str(entry[1]).strip())
+            )
+        }
         toc_app_pages = {
             int(entry[2])
             for entry in toc
@@ -426,84 +448,74 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             )
         }
 
-        seen_page_tops: set[str] = set()
-        for pno in range(total_pages):
-            txt = "\n".join(obj.raw_text for obj in page_blocks[pno])
-            if pno <= 2 and _is_toc_page(txt):
+        # A heading can share a page with the last paragraph, even on page one.
+        # Cut at its reading-order index, not its y-coordinate or a minimum page.
+        for pno, blocks in enumerate(page_blocks):
+            lines = [obj.normalized_text.strip() if obj.metadata.get("folio_recovery")
+                     else obj.raw_text.strip() for obj in blocks]
+            text = "\n".join(lines)
+            if pno <= 2 and _is_toc_page(text):
+                if boundary is None:
+                    main_pages.append(blocks)
                 continue
-            # Submission gutters can precede the running title in extraction
-            # order and consume the entire twelve-line appendix search window.
-            page_lines_clean = [
-                s for ln in txt.splitlines() if (s := ln.strip()) and not _PDF_MARGIN_NUMBER_RE.fullmatch(s)
-            ]
-            if page_lines_clean:
-                top = page_lines_clean[0]
-                if top in seen_page_tops and len(page_lines_clean) > 1:
-                    page_lines_clean.pop(0)
-                seen_page_tops.add(top)
-            if pno >= 1 or PDF_REF_HEAD_RE.search(txt):
-                # Only a statement starting the page removes it from the main
-                # body. Keep the page if it also contains preceding main prose.
-                if not found_refs and page_lines_clean and _PDF_STATEMENT_HEAD_RE.match(page_lines_clean[0]):
-                    main_end_page = min(main_end_page, pno)
-                if NATURE_METHODS_RE.search(txt) and pno >= 3:
-                    methods_at_end = True
-                if not found_refs and PDF_REF_HEAD_RE.search(txt):
-                    shared_page = not page_lines_clean or not PDF_REF_HEAD_RE.fullmatch(page_lines_clean[0])
-                    main_end_page = min(main_end_page, pno + int(shared_page))
-                    found_refs = True
-                    # Do NOT `continue` blindly: check remainder of same page for shared Refs+Appendix boundary!
-                    rm_same = PDF_REF_HEAD_RE.search(txt)
-                    post_ref_txt = txt[rm_same.end():] if rm_same else ""
-                    if any(
-                        PDF_APPENDIX_HEAD_RE.match(ln.strip())
-                        and not ln.strip().endswith((").", "),", ",", ";"))
-                        and len(ln.strip()) <= 75
-                        for ln in post_ref_txt.splitlines()
-                    ):
-                        has_appendix = True
-                        appendix_start_page = pno + 1
+            if pno >= 3 and NATURE_METHODS_RE.search(text):
+                methods_at_end = True
+            cut = None
+            for index, (obj, line) in enumerate(zip(blocks, lines)):
+                if obj.role not in {"heading", "body"}:
                     continue
-                has_explicit_app = any(
-                    PDF_APPENDIX_HEAD_RE.match(s)
-                    and not s.endswith((").", "),", ",", ";"))
-                    and len(s) <= 75
-                    for s in page_lines_clean
-                )
-                has_letter_app = False
-                if found_refs:
-                    for idx_l, s in enumerate(page_lines_clean[:12]):
-                        if _PDF_BIB_LINE_RE.match(s):
-                            continue
-                        if _PDF_LETTER_APP_RE.match(s) and not s.endswith((".", ",", ";")):
-                            has_letter_app = True
-                            break
-                        if re.fullmatch(r"[A-Z]", s) and idx_l + 1 < len(page_lines_clean):
-                            nxt = page_lines_clean[idx_l + 1]
-                            if 3 <= len(nxt) <= 65 and nxt[0].isupper() and not _PDF_BIB_LINE_RE.match(nxt):
-                                has_letter_app = True
-                                break
-                has_toc_app = found_refs and ((pno + 1) in toc_app_pages) and bool(page_lines_clean) and not _PDF_BIB_LINE_RE.match(page_lines_clean[0])
-                if (found_refs or pno >= 3) and (has_explicit_app or has_letter_app or has_toc_app):
-                    if not found_refs:
-                        main_end_page = min(main_end_page, pno)
-                    has_appendix = True
-                    if appendix_start_page is None:
-                        appendix_start_page = pno + 1
-                    if found_refs and methods_at_end:
-                        break
-                    if not found_refs:
-                        break
+                # Explicit boundaries may be on an otherwise unrecognizable
+                # heading. Ignore inherited flags after a table of contents.
+                metadata = {"boundary": obj.metadata.get("boundary")}
+                region = back_matter_region(obj.metadata.get("title") or line, metadata,
+                                            heading=obj.role == "heading")
+                if not region and PDF_REF_HEAD_RE.fullmatch(line):
+                    region = "references"
+                if not region and PDF_APPENDIX_HEAD_RE.fullmatch(line) and len(line) <= 75:
+                    region = "appendix"
+                if not region and (pno + 1, line.casefold()) in appendix_titles:
+                    region = "appendix"
+                if not region and pno and index == 0 and _PDF_STATEMENT_HEAD_RE.fullmatch(line):
+                    region = "statement"
+                if not region:
+                    continue
+                if region == "references":
+                    found_refs = True
+                if region == "appendix" and appendix_start_page is None:
+                    appendix_start_page = pno + 1
+                if boundary is None:
+                    cut = index
+                    boundary = {"region": region, "page": pno + 1, "object_id": obj.object_id,
+                                "bbox_pt": list(obj.bbox)}
+            if boundary is None:
+                main_pages.append(blocks)
+            elif cut:
+                main_pages.append(blocks[:cut])
 
-        main_end_page = max(1, min(total_pages, main_end_page))
-        appendix_page_numbers = (
-            list(range(appendix_start_page, total_pages + 1))
-            if (has_appendix and appendix_start_page is not None)
-            else []
-        )
+            # Lettered headings without a period need corroboration. A capital
+            # article in an ordinary title must not end the main body.
+            if found_refs and appendix_start_page is None:
+                clean = [s for ln in text.splitlines()
+                         if (s := ln.strip()) and not _PDF_MARGIN_NUMBER_RE.fullmatch(s)]
+                is_app = bool(clean and pno + 1 in toc_app_pages and not _PDF_BIB_LINE_RE.match(clean[0]))
+                for index, line in enumerate(clean[:12]):
+                    if _PDF_BIB_LINE_RE.match(line):
+                        continue
+                    if _PDF_LETTER_APP_RE.fullmatch(line) and not line.endswith((".", ",", ";")):
+                        is_app = True
+                    if re.fullmatch(r"[A-Z]", line) and index + 1 < len(clean):
+                        nxt = clean[index + 1]
+                        if 3 <= len(nxt) <= 65 and nxt[0].isupper() and not _PDF_BIB_LINE_RE.match(nxt):
+                            is_app = True
+                if is_app:
+                    appendix_start_page = pno + 1
+
+        main_end_page = len(main_pages)
+        has_appendix = appendix_start_page is not None
+        appendix_page_numbers = list(range(appendix_start_page, total_pages + 1)) if has_appendix else []
         # Reuse column assignments for OCR pages and short papers where
         # native line-width sampling alone cannot establish a second column.
-        body_columns = [o.column for o in graph.objects if o.page <= main_end_page and o.role == "body"]
+        body_columns = [o.column for blocks in main_pages for o in blocks if o.role == "body"]
         if 2 in body_columns and sum(c > 0 for c in body_columns) > len(body_columns) / 2:
             layout_columns = "double"
         else:
@@ -518,13 +530,6 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
         fig_bboxes: dict[int, list[float]] = {}
         tab_pages: dict[int, int] = {}
         extended_figs = 0
-        # A right-column heading must not truncate the lower left column.
-        main_pages = page_blocks[:main_end_page]
-        for index, obj in enumerate(main_pages[-1]):
-            if (obj.metadata.get("boundary") == "references"
-                    or PDF_REF_HEAD_RE.fullmatch(obj.raw_text.strip())):
-                main_pages[-1] = main_pages[-1][:index]
-                break
         main_objects = [obj for blocks in main_pages for obj in blocks]
         main_ids = {obj.object_id for obj in main_objects}
         joins = [j for j in graph.joined_words if j["from_id"] in main_ids and j["to_id"] in main_ids]
@@ -534,7 +539,10 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                         if obj.role not in {"author", "affiliation", "figure_label", "table_cell"})
             for blocks in main_pages
         ]
-        main_body_pdf_words = sum(map(count_natural_words, cropped_pages))
+        from paperstudio.editorial.diagnostics import count_prose_words
+
+        main_body_pdf_words = sum(count_prose_words(readings[obj.object_id]) for obj in main_objects
+                                  if obj.role == "body")
         for pno, blocks in enumerate(main_pages):
             page = doc[pno]
             pw = float(page.rect.width) or 612.0
@@ -542,7 +550,7 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             parea = pw * ph
             page_fig_nums: list[tuple[int, Any, str]] = []
             for obj in blocks:
-                btxt = obj.raw_text.strip()
+                btxt = readings[obj.object_id].strip()
                 if EXTENDED_FIG_RE.match(btxt):
                     extended_figs += 1
                     continue
@@ -705,7 +713,23 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             for fn in sorted(fig_pages.keys())
         ]
 
-        equations = equation_counts(main_objects)
+        equations = equation_counts(obj for obj in main_objects if obj.role != "abstract")
+        sections = [obj for obj in main_objects if obj.role == "heading"]
+        top_level = min((obj.metadata.get("level", 2) for obj in sections), default=2)
+        # Determine actual membership by reading order, not a two-page proxy.
+        intro_active = None
+        fig1_in_intro = None
+        for obj in main_objects:
+            if obj.role == "heading" and obj.metadata.get("level", 2) == top_level:
+                title = obj.metadata.get("title") or obj.normalized_text
+                if intro_active is None and (re.match(r"^(?:intro(?:duction)?\b|引言|绪论)", title, re.I)
+                                             or obj.metadata.get("section_number") in {"1", "I"}):
+                    intro_active = True
+                elif intro_active:
+                    intro_active = False
+            if obj.object_id == fig_details.get(1, {}).get("caption_object_id"):
+                fig1_in_intro = intro_active
+                break
         caption_counts = {}
         for key in ("pdf_tokens", "literal_alpha_words"):
             values = [row[key] for row in per_fig]
@@ -716,12 +740,18 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             }
         out: dict[str, Any] = {
             "pdf_measured": True,
+            "pdf_status": "REVIEW_REQUIRED" if excluded else "MEASURED",
+            "pdf_sha256": graph.identity.artifact_sha256,
+            "main_body_boundary": boundary,
+            "excluded_object_ids": excluded,
+            "main_body_pdf_words_unit": "Prose tokens in body blocks before back matter. Excludes abstract, headings, floats and displays.",
             "layout_columns": layout_columns,
             "methods_at_end": methods_at_end,
             "has_appendix": has_appendix,
             "appendix_page_numbers": appendix_page_numbers,
             "total_pdf_pages": total_pages,
             "main_body_pages": main_end_page,
+            "section_count_main": sum(obj.metadata.get("level", 2) == top_level for obj in sections),
             "main_body_pdf_words": main_body_pdf_words,
             "main_body_figures_pdf": len(fig_pages),
             "extended_data_figures_pdf": extended_figs,
@@ -744,6 +774,7 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 for obj in main_objects if obj.role == "equation"
             ],
             "fig1_page": fig_pages.get(fig1_num) if fig1_num is not None else None,
+            "fig1_in_intro": fig1_in_intro,
             "fig1_area_pct": fig_areas.get(fig1_num) if fig1_num is not None else None,
             "fig1_width_pct": fig_widths.get(fig1_num) if fig1_num is not None else None,
             "first_detected_figure": first_det_fig,

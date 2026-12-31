@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from math import dist
 from statistics import median
 
+from paperstudio.ingest.optional_pdf import require_cv2, require_numpy, require_pymupdf
+
 
 @dataclass
 class _Stroke:
@@ -77,7 +79,7 @@ def _vector_strokes(page, min_span):
 
 def _tracks(mask):
     """Return separate centre lines, leaving merged columns unobserved."""
-    import numpy as np
+    np = require_numpy()
 
     width = mask.shape[1]
     # Start and exclusive end of every vertical ink interval.
@@ -114,7 +116,7 @@ def _tracks(mask):
 
 def _fill_node_holes(mask):
     """Treat hollow markers like solid ones without filling graph faces."""
-    import cv2
+    cv2 = require_cv2()
 
     contours, tree = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if tree is None:
@@ -129,13 +131,10 @@ def _fill_node_holes(mask):
 
 
 def _pixel_strokes(page, min_span):
-    import cv2
-    import numpy as np
+    cv2 = require_cv2()
+    np = require_numpy()
 
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz
+    fitz = require_pymupdf()
 
     # Bound memory on oversize pages. Undo /Rotate to match get_drawings.
     scale = min(3.0, 3200 / max(page.rect.width, page.rect.height))

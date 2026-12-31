@@ -11,8 +11,11 @@ from paperstudio.models import PatchOp, ProjectState, Proposal, ValidationCheck,
 from paperstudio.patch.engine import PatchError, apply_patches, effective_ops, is_annotation
 
 from ._checks import attribute, finding, report
+from ._measurements import percentage_basis_checks, plot_changes
 from ._science import _ALPHA_TOKEN, citation_binding_changed, negation_binding_changed
+from ._semantics import semantic_changes
 from ._syntax import expand_latex_inputs, is_structural_command, scan, visible, without_links
+from ._trust import untrusted_instructions
 
 
 _TERM = r"(?:\\[A-Za-z]+|[A-Za-z][A-Za-z0-9_-]*)"
@@ -388,6 +391,10 @@ def _dependencies(state: ProjectState, selected: set[str], text: str,
     proposals = {p.id: p for p in state.proposals}
     checks = []
     for dep in state.dependencies:
+        # Provenance links associate a claim with its source span. They never
+        # turn a different proposal into a prerequisite for applying an edit.
+        if dep.kind == "claim_evidence":
+            continue
         source, target = dep.source_proposal_id, dep.target_proposal_id
         status = "BLOCK"
         options = ["accept_dependencies", "edit_self_contained"]
@@ -504,6 +511,28 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
             if changed(old.text, new.text):
                 checks.append(finding(code, "BLOCK", message))
     _attribute_merged(state, originals, merged, active, old, new, checks)
+    # Recheck the assembled prose to catch changes split across transactions.
+    # Keep joint findings independent of per-proposal acknowledgements.
+    if old.text != new.text:
+        _, _, plot_checks = plot_changes(old.text, new.text)
+        basis_checks = percentage_basis_checks(old.text, new.text)
+        for check in [*semantic_changes(old.text, new.text), *plot_checks, *basis_checks]:
+            attribute(check, active)
+            checks.append(check)
+    # Inspect raw source before any comments, verbatim content or secondary
+    # files can disappear from the rendered manuscript.
+    for source in state.files:
+        # Ingest records non-editable SVG and plot sources with encoding=None.
+        text_asset = source.path.casefold().endswith((".svg", ".tikz", ".pgf", ".tex", ".md", ".csv", ".tsv"))
+        if source.id not in merged or not (source.encoding or text_asset):
+            continue
+        try:
+            raw = merged[source.id].decode(source.encoding or "utf-8-sig", errors="replace")
+        except (UnicodeError, LookupError):
+            continue  # The structural scanner reports invalid source encodings.
+        for check in untrusted_instructions(raw):
+            check.details["source_file_id"] = source.id
+            checks.append(check)
     # Only the service's fresh, digest-checked review can cover a finding,
     # and only when its unique owner accounts for that merged violation.
     if reviewed:

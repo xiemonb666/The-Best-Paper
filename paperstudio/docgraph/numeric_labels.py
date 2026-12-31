@@ -5,10 +5,12 @@ from __future__ import annotations
 from functools import lru_cache
 import re
 
+from paperstudio.ingest.optional_pdf import require_cv2, require_numpy, require_pymupdf
+
 
 def _mask(image):
-    import cv2
-    import numpy as np
+    cv2 = require_cv2()
+    np = require_numpy()
 
     binary = (image < 155).astype(np.uint8)
     x, y, w, h = cv2.boundingRect(binary)
@@ -24,8 +26,8 @@ def _mask(image):
 @lru_cache(maxsize=1)
 def _templates():
     """Render a complete decimal alphabet using standard PDF base fonts."""
-    import pymupdf
-    import numpy as np
+    pymupdf = require_pymupdf()
+    np = require_numpy()
 
     templates = []
     with pymupdf.open() as doc:
@@ -40,8 +42,8 @@ def _templates():
 
 
 def _read_digits(image):
-    import cv2
-    import numpy as np
+    cv2 = require_cv2()
+    np = require_numpy()
 
     _, _, components, _ = cv2.connectedComponentsWithStats((image < 155).astype(np.uint8))
     boxes = sorted((int(x), int(y), int(w), int(h)) for x, y, w, h, area in components[1:] if area >= 4)
@@ -74,8 +76,8 @@ def _read_digits(image):
 
 def read_endpoint(page, point, side, width, row_spacing):
     """Read a number immediately outside a path endpoint in PDF coordinates."""
-    import numpy as np
-    import pymupdf
+    np = require_numpy()
+    pymupdf = require_pymupdf()
 
     x, y = point
     end, clearance = width * .55, max(2, width * .05)

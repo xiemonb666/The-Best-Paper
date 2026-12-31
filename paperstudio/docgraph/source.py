@@ -270,6 +270,9 @@ _CAPTION = re.compile(
 
 def _display(obj: DocumentObject, raw: str) -> str:
     # Retain physical lines for discretionary hyphenation and script recovery.
+    if recovery := obj.metadata.get("folio_recovery"):
+        prefix = recovery["heading"]["prefix"]
+        raw = raw.removeprefix(prefix)
     if obj.role == "heading":
         return _NUMBER.sub("", raw)
     if obj.role == "caption":
@@ -706,7 +709,7 @@ def attach_source(graph: DocumentGraph, tex_path: str | Path) -> None:
              and obj.object_id not in matched and _signature(_printed(obj))]
     unresolved = [oid for oid, group in by_object.items() if group.unverified]
     unverified = [oid for oid in unresolved if by_object[oid].comparison]
-    consistent = not (conflict or project.issues or project.result.warnings
+    consistent = not (conflict or project.issues or project.result.warnings or graph.pending_review
                       or misses or extra or unresolved) and substantive
     identity = WorkVersionIdentity(
         work_id=graph.identity.work_id if consistent else f"candidate:{digest}",

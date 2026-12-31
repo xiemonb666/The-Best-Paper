@@ -167,6 +167,7 @@ class PdfPageInfo(Schema):
 
 
 class IngestResult(Schema):
+    metadata: dict[str, Any] = Field(default_factory=dict)
     pdf_pages: list[PdfPageInfo] = Field(default_factory=list)
     format: Format
     entrypoint: str
@@ -190,6 +191,7 @@ class ClaimRelation(Schema):
 
 
 class Claim(Entity):
+    scope: Literal["assertion", "source_provenance"] = "assertion"
     text: str
     relations: list[ClaimRelation] = Field(default_factory=list)
     anchors: list[Anchor] = Field(default_factory=list)
@@ -204,10 +206,11 @@ class Dependency(Schema):
     target_proposal_id: str
     kind: Literal[
         "requires_definition", "co_required", "conflicts_with", "ordering",
-        "narrative_arc", "notation_consistency",
+        "narrative_arc", "notation_consistency", "claim_evidence",
     ] = "requires_definition"
     reason: str = ""
     term: str | None = None
+    claim_id: str | None = None
 
 
 class PatchOp(Schema):
@@ -337,6 +340,7 @@ class EvidenceRequirement(Schema):
 
 
 class CandidateAssessment(Schema):
+    analysis_binding: dict[str, str] = Field(default_factory=dict)
     candidate_hash: Digest | None = None
     project_revision_id: str = ""
     mode: Literal["preview", "accepted"] = "accepted"
@@ -390,6 +394,10 @@ class Proposal(Entity):
     after_pdf_page_rects: dict[Annotated[int, Field(ge=1)], list[list[float]]] = Field(default_factory=dict)
     after_pdf_match_confidence: Literal["exact", "sentence_span", "approximate", "unmatched"] | None = None
     author_signoff: AuthorSignOff | None = None
+    author_decision: Literal["pending", "accepted", "rejected"] = "pending"
+    verification_status: VerificationStatus = "MISSING"
+    dependency_kind: Literal["typographic_only", "scientific", "unresolved"] = "unresolved"
+    evidence_paths: list[str] = Field(default_factory=list)
     kind: ProposalKind = "replace"
     category: str = ""
     issue_dimension: str = ""
@@ -433,6 +441,23 @@ class Proposal(Entity):
     @property
     def is_blocking(self) -> bool:
         return self.severity.strip().casefold() == "block"
+
+    @computed_field
+    @property
+    def preview_status(self) -> Literal["included", "excluded"]:
+        """Preview selection is independent of who, if anyone, approved an edit."""
+        return "included" if not self.is_blocking and self.status in ("accept", "custom", "pending") else "excluded"
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_review_fields(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            data.pop("preview_status", None)
+            if ("author_decision" not in data and data.get("approval_status") == "author_approved"
+                    and data.get("status") in {"accept", "custom"}):
+                data["author_decision"] = "accepted"
+        return data
 
     @computed_field
     @property
@@ -587,6 +612,11 @@ class DiagnosisPlanHeader(Schema):
 
 
 class ProjectState(Schema):
+    ingest_metadata: dict[str, Any] = Field(default_factory=dict)
+    analysis_binding: dict[str, str] = Field(default_factory=dict)
+    companion_assessment: dict[str, Any] = Field(default_factory=dict)
+    invalidation: dict[str, Any] = Field(default_factory=dict)
+    source_directories: list[str] = Field(default_factory=list)
     project_revision_id: str = ""
     evidence_pointers: dict[Identifier, Digest] = Field(default_factory=dict)
     pdf_pages: list[PdfPageInfo] = Field(default_factory=list)
@@ -617,19 +647,28 @@ class ProjectState(Schema):
     @model_validator(mode="before")
     @classmethod
     def ignore_supplied_tally(cls, data):
-        if isinstance(data, dict) and "author_signoffs" in data:
+        if isinstance(data, dict) and ("author_signoffs" in data or "signoffs_top" in data):
             data = dict(data)
-            data.pop("author_signoffs")
+            data.pop("author_signoffs", None)
+            data.pop("signoffs_top", None)
         return data
 
     @computed_field
     @property
+    def signoffs_top(self) -> int:
+        return sum(p.author_signoff is not None for p in self.proposals)
+
+    @computed_field
+    @property
     def author_signoffs(self) -> int:
+        """Legacy count of approvals. Scientific waivers are counted by signoffs_top."""
         return sum(p.approval_status == "author_approved" and p.status in ("accept", "custom")
                    for p in self.proposals)
 
 
 class ExportResult(Schema):
+    export_mode: Literal["anonymous", "private_audit"] = "anonymous"
+    analysis_binding: dict[str, str] = Field(default_factory=dict)
     export_kind: Literal["verified", "draft"] | None = None
     candidate_hash: Digest | None = None
     compiled_pdf_path: str | None = None

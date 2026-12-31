@@ -9,10 +9,15 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+from paperstudio.docgraph.boundaries import inspect_boundaries
 from paperstudio.models import Schema
 
 _FLOAT_HEADER_RE = re.compile(r"^\s*(?:Figure|Fig\.?|Table|TABLE|Algorithm)\s+[A-Z]?\d+\b", re.I)
-_THEOREM_START_RE = re.compile(r"^\s*(?:Theorem|Proposition|Lemma|Corollary)\s+[A-Z]?\d+(?:\.\d+)*\b", re.I)
+_THEOREM_START_RE = re.compile(
+    r"^\s*(?:Theorem|Théorème|Satz|Proposition|Lemma|Lemme|Corollary)\s+"
+    r"(?:(?:[A-Z]\.?)?\d+(?:\.\d+)*|[IVXLCDM]+)\b", re.I,
+)
 _TERMINAL_PUNCT_RE = re.compile(r"[.!?:;)\]}'\"”’]$")
 _SECTION_HEAD_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+|[A-Z]\.\s+)[A-Z]")
 
@@ -43,6 +48,8 @@ class ReadingOrderReport(Schema):
     pages_audited: int
     reading_breaks: list[ReadingOrderBreakFinding] = Field(default_factory=list)
     line_number_jumps: list[LineNumberJumpFinding] = Field(default_factory=list)
+    folio_recoveries: list[dict] = Field(default_factory=list)
+    pending_review: list[dict] = Field(default_factory=list)
     passed: bool = True
 
 
@@ -77,7 +84,7 @@ def _extract_page_line_numbers(page) -> list[int]:
     return out
 
 
-def _ordered_page_blocks(page) -> tuple[list[dict], list[str]]:
+def _ordered_page_blocks(page, boundary=None) -> tuple[list[dict], list[str]]:
     """Extract main-prose blocks in true column reading order, separating figure/table/algorithm floats."""
     pw, ph = float(page.rect.width) or 612.0, float(page.rect.height) or 792.0
     left_blocks: list[dict] = []
@@ -91,13 +98,17 @@ def _ordered_page_blocks(page) -> tuple[list[dict], list[str]]:
         if blk.get("type") != 0:
             continue
         bx0, by0, bx1, by1 = [float(v) for v in blk.get("bbox", [0, 0, 0, 0])]
-        # Skip headers, page numbers, margin line numbers, and footnote bottom band
-        if by0 < ph * 0.075 or by1 > ph * 0.915:
+        first = next(iter(blk.get("lines", [])), {})
+        match = boundary and list(first.get("bbox", ())) == boundary["bbox"]
+        # A verified heading may itself be within the running-header band.
+        if not match and (by0 < ph * 0.075 or by1 > ph * 0.915):
             continue
         txt = " ".join(
             "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
             for ln in blk.get("lines", [])
         ).strip()
+        if match and boundary["status"] == "MEASURED" and txt.startswith(boundary["raw_text"]):
+            txt = boundary["normalized_text"] + txt[len(boundary["raw_text"]):]
         if not txt or re.fullmatch(r"(?:\d{1,4}\s*)+", txt):
             continue
         if (bx0 < pw * 0.13 and bx1 < pw * 0.16) or (pw * 0.45 <= bx0 and bx1 <= pw * 0.55):
@@ -152,13 +163,16 @@ def audit_pdf_reading_order(
     raw = path.read_bytes()
     digest = sha256(raw).hexdigest()
 
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     breaks: list[ReadingOrderBreakFinding] = []
     jumps: list[LineNumberJumpFinding] = []
 
-    with fitz.open(str(path)) as doc:
+    with fitz.open(stream=raw, filetype="pdf") as doc:
         n = min(len(doc), max_pages) if max_pages else len(doc)
+        decisions, _ = inspect_boundaries(doc, fitz, raw, limit=n)
+        boundaries = {row["page"]: row for row in decisions.values()}
+        unresolved = [row for row in decisions.values() if row["status"] != "MEASURED"]
         stream: list[dict] = []
         prev_ln_max: int | None = None
         prev_ln_page: int = 0
@@ -206,7 +220,7 @@ def audit_pdf_reading_order(
                 prev_ln_max = cur_max
                 prev_ln_page = pno
 
-            blocks, _floats = _ordered_page_blocks(page)
+            blocks, _floats = _ordered_page_blocks(page, boundaries.get(pno))
             for b in blocks:
                 stream.append({"page": pno, **b})
 
@@ -279,5 +293,7 @@ def audit_pdf_reading_order(
         pages_audited=n,
         reading_breaks=breaks,
         line_number_jumps=jumps,
-        passed=(not breaks and not jumps),
+        folio_recoveries=[row for row in decisions.values() if row["status"] == "MEASURED"],
+        pending_review=unresolved,
+        passed=(not breaks and not jumps and not unresolved),
     )

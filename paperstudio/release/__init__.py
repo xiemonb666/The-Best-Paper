@@ -1,5 +1,6 @@
 """Version-neutral release authority and replayable certificates."""
 
+from .anonymity import ExportLeak, ExportMode, redact_metadata, scan_export_bytes, scan_export_tree
 from .certificate import (
     ReleaseCertificateV11,
     issue_release_certificate,
@@ -7,6 +8,7 @@ from .certificate import (
 )
 from .delivery import deliver_release_bundle, source_snapshot_sha256
 from .evaluator import ReleaseEvaluation, ReleaseEvaluator
+from .package import build_export_zip, finalize_export_tree, verify_export_tree
 from .evidence import (
     DeliveryIdentity,
     EvidenceManifest,
@@ -20,6 +22,14 @@ from .evidence import (
 )
 
 __all__ = [
+    "ExportLeak",
+    "ExportMode",
+    "build_export_zip",
+    "finalize_export_tree",
+    "verify_export_tree",
+    "redact_metadata",
+    "scan_export_bytes",
+    "scan_export_tree",
     "DeliveryIdentity",
     "EvidenceManifest",
     "GateEvidence",

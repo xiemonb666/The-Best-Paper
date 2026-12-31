@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 from .page_budget import (
@@ -72,10 +73,7 @@ class TypographyAuditReport(Schema):
 def _text_blocks(page) -> list[dict]:
     # Keep the normal text clipping flags. flags=0 also exposes the off-crop
     # source of a Form XObject to the typography and bibliography checks.
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz
+    fitz = require_pymupdf()
 
     return [b for b in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"] if b["type"] == 0]
 
@@ -390,10 +388,7 @@ def audit_pdf_typography(
     margin_bleed_pages: list[int] = []
     submission_line_numbers_detected: bool | None = None
     if pdf_path is not None and Path(pdf_path).is_file():
-        try:
-            import pymupdf as fitz  # type: ignore
-        except ImportError:
-            import fitz  # type: ignore
+        fitz = require_pymupdf()
 
         doc = fitz.open(str(pdf_path))
         try:

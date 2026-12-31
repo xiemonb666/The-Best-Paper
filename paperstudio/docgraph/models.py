@@ -10,7 +10,7 @@ from typing import Any, Annotated, Iterable, Self
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field, model_validator
 
-PIPELINE_VERSION = "docgraph-14.0"
+PIPELINE_VERSION = "docgraph-15.0"
 BBox = tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat]
 Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -235,6 +235,7 @@ class DocumentGraph(BaseModel):
     measurements: dict[str, FieldMeasurement] = Field(default_factory=dict)
     diagnostics: list[str] = Field(default_factory=list)
     joined_words: list[dict[str, Any]] = Field(default_factory=list)
+    pending_review: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     def resolve(self, object_id: str) -> Anchor:

@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.models import Schema
 
 EditionStage = Literal["preprint", "submission", "camera_ready", "journal_extension", "unknown"]
@@ -168,7 +169,7 @@ def build_source_manifest(
             integrity_passed=False,
         )
 
-    import pymupdf as fitz  # type: ignore
+    fitz = require_pymupdf()
 
     supplements: dict[str, str] = {}
     for sp in supplement_paths:

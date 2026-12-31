@@ -13,10 +13,8 @@ Serves:
 from __future__ import annotations
 
 import asyncio
-import difflib
 import hashlib
 import html
-import io
 import json
 import os
 import re
@@ -26,7 +24,7 @@ import threading
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote
 
 import anyio
@@ -48,11 +46,17 @@ from paperstudio.editorial.pipeline import (
     manuscript_sha256,
 )
 from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue, read_current_venue_audit
+from paperstudio.models import ProjectState
 from paperstudio.patch.engine import is_comparison
 from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway
-from paperstudio.resources import get_handbook_path
+from paperstudio.release.anonymity import ExportMode
+from paperstudio.release.review import build_diagnosis_bundle_bytes, build_review_bundle_bytes
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.storage import VersionConflict
+
+if TYPE_CHECKING:
+    from paperstudio.v8.materialize import MaterializedRevision
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_ZIP_FILES = 500
@@ -117,7 +121,17 @@ class RegenerateReq(BaseModel):
     config: AnalysisConfig
 
 
+class VersionedReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int | None = None
+
+
+class AcceptGroupReq(VersionedReq):
+    proposal_ids: list[str] = Field(min_length=1)
+
+
 class ExportReq(BaseModel):
+    export_mode: ExportMode = "anonymous"
     output_dir: str | None = None
     compile_tex: bool = False
     shared_policy: Literal["reject", "all_occurrences"] = "reject"
@@ -154,25 +168,47 @@ class UpdateDiagnosisPlanReq(BaseModel):
     issues: list[dict[str, Any]] | None = None
 
 
+class ResearchPropagationReq(BaseModel):
+    trigger_table: str = "descriptive_style_stats"
+    changed_evidence_ids: list[str] = Field(default_factory=list)
+    freeze_on_conflict: bool = True
+    before_values: dict[str, Any] | None = None
+    after_values: dict[str, Any] | None = None
+    dry_run: bool = False
+    clear: bool = False
+
+
 class CitationVerifyReq(BaseModel):
     online: bool = False
     max_online: int = 50
 
 
 def _find_companion_pdf(source_path: Path) -> Path | None:
-    """Auto-discover a sibling or parent-directory compiled PDF next to a .tex manuscript."""
-    if source_path.suffix.lower() not in (".tex", ".md"):
+    """Only an unreferenced, same-stem PDF beside the entrypoint is a candidate."""
+    if source_path.is_dir():
+        from paperstudio.ingest.latex import _entrypoint
+
+        root = source_path.resolve(strict=True)
+        source_path = _entrypoint(root)
+        if not source_path.resolve(strict=True).is_relative_to(root):
+            raise ValueError("LaTeX entrypoint outside project directory")
+    if source_path.suffix.lower() not in {".tex", ".ltx", ".md", ".markdown"}:
         return None
-    same_stem = source_path.with_suffix(".pdf")
-    if same_stem.is_file():
-        return same_stem
-    for search_dir in (source_path.parent, source_path.parent.parent):
-        if not search_dir.is_dir():
-            continue
-        pdfs = sorted(search_dir.glob("*.pdf"))
-        if len(pdfs) == 1:
-            return pdfs[0]
-    return None
+    candidate = source_path.with_suffix(".pdf")
+    figure_dirs = {"fig", "figs", "figure", "figures", "img", "images", "graphics", "assets", "plots"}
+    if (not candidate.is_file() or candidate.is_symlink()
+            or any(part.casefold() in figure_dirs for part in candidate.parent.parts)):
+        return None
+    if source_path.suffix.lower() in {".tex", ".ltx"}:
+        from paperstudio.ingest import ingest_latex
+
+        # The parser resolves includes, extensionless references and graphicspath.
+        parsed = ingest_latex(source_path)
+        if any(f.path.casefold() == candidate.name.casefold() for f in parsed.files):
+            return None
+    elif candidate.name.casefold() in source_path.read_text(encoding="utf-8", errors="replace").casefold():
+        return None
+    return candidate
 
 
 def _extract_latex_macros(state: Any) -> dict[str, str]:
@@ -216,17 +252,9 @@ def _detect_environment() -> dict[str, Any]:
         except Exception:
             pass
 
-    compilers = {}
-    suffix = ".exe" if os.name == "nt" else ""
-    for tool in ("tectonic", "pdflatex", "bibtex", "latexmk", "xelatex"):
-        p = shutil.which(tool + suffix) or shutil.which(tool)
-        if not p and tool == "tectonic":
-            local_cand = Path.home() / ".local" / "bin" / f"tectonic{suffix}"
-            if local_cand.is_file():
-                p = str(local_cand)
-        if p:
-            compilers[tool] = p
+    from paperstudio.patch.export import detect_tex_compilers
 
+    compilers = detect_tex_compilers()
     codex_path = shutil.which("codex") or shutil.which("codex.cmd") or shutil.which("codex.ps1")
     if not codex_path and os.getenv("APPDATA"):
         try:
@@ -353,33 +381,6 @@ def _safe_extract_zip(zip_path: Path, extract_dir: Path) -> None:
                     dst_f.write(chunk)
 
 
-def _read_project_object_strict(pdir: Path, sha256_hex: str, rel_path: str) -> bytes:
-    for obj_p in (pdir / "objects" / "sha256" / sha256_hex, pdir / "objects" / sha256_hex):
-        if obj_p.is_file():
-            data = obj_p.read_bytes()
-            if hashlib.sha256(data).hexdigest() != sha256_hex:
-                raise ValueError(f"Source object digest mismatch for {rel_path}")
-            return data
-    raise FileNotFoundError(f"Missing immutable project source object for '{rel_path}' ({sha256_hex[:12]}).")
-
-
-def _invalidate_stale_sidecars(pdir: Path) -> None:
-    """Remove cached analysis/citation/score/plan sidecars after external source sync changes source bytes."""
-    for rel in (
-        Path("artifacts") / "analysis" / "latest.json",
-        Path("artifacts") / "analysis" / "diagnosis_plan.json",
-        Path("artifacts") / "analysis" / "per_edit_scores.json",
-        Path("artifacts") / "citation_audit.json",
-        Path("artifacts") / "citations" / "audit.json",
-    ):
-        target = pdir / rel
-        if target.is_file():
-            try:
-                target.unlink()
-            except OSError:
-                pass
-
-
 def _citation_summary_lines(audit: dict[str, Any]) -> list[str]:
     entries, keys = audit.get("total_bib_entries"), audit.get("total_cited_keys")
     lines = [
@@ -407,6 +408,7 @@ def render_review_markdown(
     val = state_dict.get("validation") or {}
     files_by_id = {f["id"]: f["path"] for f in state_dict.get("files", [])}
     blocks_by_node = {b["node_id"]: b for b in merged_dict.get("blocks", [])}
+    selected_ids = set(merged_dict.get("selected_ids", ()))
 
     dim_labels = {
         "curiosity_tension": "科学趣味与悬念",
@@ -436,6 +438,9 @@ def render_review_markdown(
     lines.append("")
 
     bp_audit = (analysis or {}).get("best_paper_audit") if isinstance(analysis, dict) else None
+    alignment = (bp_audit or {}).get("companion_pdf_alignment") or state_dict.get("companion_assessment") or {}
+    if alignment.get("warning"):
+        lines.extend([f"> {alignment['warning']}", ""])
     if isinstance(bp_audit, dict) and bp_audit.get("metric_comparisons"):
         lines.append("## 零、真实 Best Paper 量化对标、好奇心牵引力与版面配图蓝图")
         lines.append(
@@ -443,23 +448,34 @@ def render_review_markdown(
             f"（实测精选样本 N = {bp_audit.get('benchmark_sample_n', 0)}，总库 N = {bp_audit.get('overall_sample_n', 0)}）"
         )
         lines.append("")
-        lines.append("| 指标 | 当前稿件 | 佳作核心区间 (P25–P75) | 中位数 | 状态与建议 |")
-        lines.append("|---|---:|---:|---:|---|")
+        lines.append("| 指标 | 当前稿件 | 参照区间 (P25–P75) | 中位数 | 有效样本数 | 状态与建议 |")
+        lines.append("|---|---:|---:|---:|---:|---|")
         for c in bp_audit.get("metric_comparisons", []):
-            if c.get("user_value") is None and c.get("target_median") is None:
+            revised = c.get("diagnosis_version") == "revised"
+            value = c.get("revised_value" if revised else "user_value")
+            status = c.get("revised_status" if revised else "status")
+            if value is None and c.get("target_median") is None:
                 continue
             unit = c.get("unit") or ""
-            uval = f"{c['user_value']}{unit}" if c.get("user_value") is not None else "—"
+            uval = f"{value}{unit}" if value is not None else "—"
             band = f"[{c.get('target_q25')}, {c.get('target_q75')}]{unit}" if c.get("target_q25") is not None else "—"
             med = f"{c.get('target_median')}{unit}" if c.get("target_median") is not None else "—"
-            st_lbl = {"in_band": "✓ 落在核心区间", "above_band": "↑ 偏高", "below_band": "↓ 偏低"}.get(c.get("status", ""), "—")
-            lines.append(f"| {c.get('label_zh', '')} | {uval} | {band} | {med} | {st_lbl} {c.get('action_zh') or ''} |")
+            n = c.get("target_n") if c.get("target_n") is not None else "—"
+            if c.get("comparison_status") == "NONCOMPARABLE" or status == "noncomparable":
+                advice = "口径不同，仅作描述性参考"
+            else:
+                label = {"in_band": "落在参照区间", "above_band": "高于参照区间", "below_band": "低于参照区间"}
+                advice = f"{label.get(status, '—')} {c.get('action_zh') or ''}".rstrip()
+            lines.append(f"| {c.get('label_zh', '')} | {uval} | {band} | {med} | {n} | {advice} |")
         lines.append("")
         if bp_audit.get("intro_slot_comparison"):
-            lines.append("- **引言六槽位功能分布对照**：" + "；".join(
-                f"{s['label_zh']}：本稿 {s['user_pct']}% ({s['user_words']}词) vs 佳作 {s['target_pct']}%"
-                for s in bp_audit["intro_slot_comparison"]
-            ))
+            prefix = "revised" if bp_audit.get("layout_version") == "revised" else "user"
+            slots = []
+            for slot in bp_audit["intro_slot_comparison"]:
+                pct, words = slot.get(f"{prefix}_pct"), slot.get(f"{prefix}_words")
+                count = f"{pct}% ({words}词)" if pct is not None and words is not None else "未测得"
+                slots.append(f"{slot['label_zh']} 本稿 {count}，参照 {slot['target_pct']}%")
+            lines.append("- **引言六槽位功能分布对照** " + "，".join(slots))
         if bp_audit.get("layout_visual_blueprint"):
             lines.append("- **非文字版面/配图/字数重构建议**：")
             for mv in bp_audit["layout_visual_blueprint"]:
@@ -524,7 +540,7 @@ def render_review_markdown(
         lines.append("")
 
     if citation_audit:
-        lines.append("## 二、防幻觉参考文献核查摘要")
+        lines.append("## 二、防幻觉参考文献核查摘要（当前修订稿）")
         lines.extend(_citation_summary_lines(citation_audit))
         flagged_cits = [
             e
@@ -563,7 +579,7 @@ def render_review_markdown(
                 hi = min(len(blk["original_text"]), max(lo, int(a0.get("char_end", 0)) - int(blk["anchor"]["char_start"])))
                 orig_text = (blk["original_text"][lo:hi] or blk["original_text"]).strip()
 
-        rev_text = _format_effective_revision(p, orig_text)
+        rev_text = _format_effective_revision(p, orig_text) if p["id"] in selected_ids else ""
 
         lines.append(f"### #{idx:02d} [{dim_zh}] {p.get('title') or p.get('category') or 'Proposal'}")
         lines.append(
@@ -728,6 +744,7 @@ def render_standalone_html_report(
     proposals = state_dict.get("proposals", [])
     val = state_dict.get("validation") or {}
     blocks_by_node = {b["node_id"]: b for b in (merged_dict or {}).get("blocks", [])}
+    selected_ids = set((merged_dict or {}).get("selected_ids", ()))
     esc = html.escape
     en = lang == "en"
 
@@ -745,7 +762,7 @@ def render_standalone_html_report(
                 lo = max(0, int(a0.get("char_start", 0)) - int(blk["anchor"]["char_start"]))
                 hi = min(len(blk["original_text"]), max(lo, int(a0.get("char_end", 0)) - int(blk["anchor"]["char_start"])))
                 orig_text = (blk["original_text"][lo:hi] or blk["original_text"]).strip()
-        rev = _format_effective_revision(p, orig_text)
+        rev = _format_effective_revision(p, orig_text) if p["id"] in selected_ids else ""
         diff_html = ""
         if orig_text:
             diff_html += f"<div class='lbl'>{'Original' if en else '原稿片段'}</div><pre class='orig'>{esc(orig_text)}</pre>"
@@ -784,6 +801,11 @@ def render_standalone_html_report(
         if en
         else f"版本 v{proj['version']} · 格式 {esc(proj['format'])} · 入口 {esc(proj['entrypoint'])} · 科学守卫总状态: {esc(val.get('status', 'N/A'))} · 共 {len(proposals)} 条批注"
     )
+    if merged_dict and merged_dict.get("mode"):
+        sub_line += f" · {esc(merged_dict['mode'])}"
+    audit = (analysis or {}).get("best_paper_audit") or {}
+    alignment = audit.get("companion_pdf_alignment") or state_dict.get("companion_assessment") or {}
+    warning = f"<aside>{esc(alignment['warning'])}</aside>" if alignment.get("warning") else ""
     sec_title = "Item-by-Item Proposals & Decisions" if en else "逐项批注与决定"
     empty_msg = "<p>No proposals yet.</p>" if en else "<p>暂无批注。</p>"
 
@@ -808,10 +830,145 @@ def render_standalone_html_report(
 <body>
   <h1>{h1_title}</h1>
   <div class="sub">{sub_line}</div>
+  {warning}
   {narrative_html}
   <section><h2>{sec_title}</h2>{''.join(rows) if rows else empty_msg}</section>
 </body>
 </html>"""
+
+
+def _verified_sources(svc: PaperStudioService, st: ProjectState) -> dict[str, bytes]:
+    """Bind every source, including binary assets and comparisons, to this snapshot."""
+    from paperstudio.manuscript.binding import bind_tree
+
+    objects = svc._originals(st)
+    tree = {f.path: objects[f.id] for f in st.files}
+    binding = bind_tree(tree)
+    previous = st.analysis_binding.get("manuscript_sha256")
+    if previous is not None and previous != binding["manuscript_sha256"]:
+        raise ValueError("Source tree disagrees with the project's analysis binding")
+    st.analysis_binding = binding
+    return tree
+
+
+def _matches_snapshot(st: ProjectState, data: Any) -> bool:
+    """Reject cross-project and stale metadata, including legacy revision keys."""
+    expected = {
+        "project_id": st.project.id, "project_revision_id": st.project_revision_id,
+        "revision_id": st.project_revision_id, "analysis_binding": st.analysis_binding,
+        "manuscript_sha256": st.analysis_binding.get("manuscript_sha256"),
+    }
+    return isinstance(data, dict) and all(data[k] == v for k, v in expected.items() if k in data)
+
+
+def _current_sidecar(st: ProjectState, name: str) -> dict[str, Any] | None:
+    """A flat summary cannot authenticate a certificate or ledger by itself."""
+    from paperstudio.patch.export import _read
+
+    try:
+        raw = _read(Path(st.project.project_dir) / "artifacts" / name)
+        digest = st.evidence_pointers.get(name)
+        if digest or name in {"v8/release_certificate.json", "v10/rationale_ledger.json", "v10/calibration.json"}:
+            if hashlib.sha256(raw).hexdigest() != digest:
+                return None
+        data = json.loads(raw)
+        return data if _matches_snapshot(st, data) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _bound_analysis(st: ProjectState) -> dict[str, Any] | None:
+    try:
+        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+    except (ValueError, OSError):
+        return None
+    if (not isinstance(analysis, dict) or analysis.get("analysis_binding") != st.analysis_binding
+            or analysis.get("project_id") != st.project.id
+            or analysis.get("project_revision_id") != st.project_revision_id):
+        return None
+    # These two audits depend on the selection as well as on the source tree.
+    return {k: v for k, v in analysis.items() if k not in {"best_paper_audit", "coherence_audit"}}
+
+
+def _tex_metrics(st: ProjectState, tree: dict[str, bytes]) -> dict[str, Any] | None:
+    if st.project.format != "latex":
+        return None
+    from paperstudio.manuscript.binding import measure_tree
+
+    return measure_tree(st, tree)
+
+
+def _source_metrics(svc: PaperStudioService, st: ProjectState) -> dict[str, Any]:
+    tree = _verified_sources(svc, st)
+    return compute_document_metrics(_root_nodes_only(st), tex_metrics=_tex_metrics(st, tree))
+
+
+def _verified_pdfs(svc: PaperStudioService, st: ProjectState, mode: str) -> dict[str, bytes]:
+    """Only use content-addressed bytes. Flat artifacts may belong to other revisions."""
+    store = svc._store(st.project.id)
+    pdfs = {}
+    original = st.companion_pdf_sha256
+    if st.project.format in {"pdf", "pdf_compare"}:
+        original = next(f.sha256 for f in st.files if not is_comparison(f.path) and f.media_type == "application/pdf")
+    if original:
+        pdfs["original"] = store.read_object(original)
+    if st.revised_pdf_sha256 and st.rendered_compile_mode == mode and not st.revised_pdf_stale:
+        pdfs["revised"] = store.read_object(st.revised_pdf_sha256)
+    return pdfs
+
+
+def _audit_snapshot(
+    st: ProjectState,
+    revision: MaterializedRevision | None,
+    analysis: dict[str, Any] | None,
+    tree: dict[str, bytes],
+    tex_metrics: dict[str, Any] | None,
+    pdfs: dict[str, bytes],
+) -> dict[str, Any]:
+    from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
+    from paperstudio.ingest.tex_pages import bind_pages
+    from paperstudio.patch.companion import assess_companion
+
+    primary = {f.id for f in st.files if not is_comparison(f.path)}
+    after_nodes = None
+    revised_tex_metrics = None
+    if revision is not None:
+        after_nodes = [n for n in revision.nodes if n.anchor.source_file_id in primary]
+        revised_tree = {f.path: revision.merged[f.id] for f in st.files}
+        revised_tex_metrics = _tex_metrics(st, revised_tree)
+        if revised_tex_metrics and "revised" in pdfs:
+            revised_tex_metrics = bind_pages(revised_tex_metrics, revised_tree, pdfs["revised"])
+    alignment = None
+    if st.project.format not in {"pdf", "pdf_compare"} and "original" in pdfs:
+        prior = st.companion_assessment
+        compiled = bool(prior.get("compiled_from_source") and
+                        prior.get("source_sha256") == st.analysis_binding.get("manuscript_sha256") and
+                        prior.get("pdf_sha256") == hashlib.sha256(pdfs["original"]).hexdigest())
+        alignment = assess_companion(st, pdfs["original"], compiled_from_source=compiled, objects=tree)
+        if tex_metrics and alignment.get("causal_attribution"):
+            tex_metrics = bind_pages(tex_metrics, tree, pdfs["original"])
+    narrative = (analysis or {}).get("narrative") or {}
+    with tempfile.TemporaryDirectory() as temp:
+        paths = {}
+        for key, raw in pdfs.items():
+            if key == "original" and alignment is not None and not alignment.get("causal_attribution"):
+                continue
+            paths[key] = Path(temp) / f"{key}.pdf"
+            paths[key].write_bytes(raw)
+        audit = audit_against_best_paper_standard(
+            _root_nodes_only(st), paper_type=narrative.get("detected_paper_type") or "overall",
+            domain=narrative.get("detected_domain") or "", pdf_path=paths.get("original"),
+            revised_nodes=after_nodes, revised_pdf_path=paths.get("revised"),
+            tex_metrics=tex_metrics, revised_tex_metrics=revised_tex_metrics,
+        )
+    if alignment is not None:
+        audit["companion_pdf_alignment"] = alignment
+    if revision is not None:
+        audit["revised_source_sha256"] = {
+            f.path: hashlib.sha256(revision.merged[f.id]).hexdigest() for f in st.files
+            if f.id in primary and f.encoding is not None
+        }
+    return audit
 
 
 def _collect_review_payload_pure(
@@ -821,246 +978,45 @@ def _collect_review_payload_pure(
     *,
     corpus: ExemplarCorpus | None = None,
     lang: Literal["en", "zh-CN"] = "zh-CN",
+    export_mode: ExportMode = "anonymous",
+    return_revision: bool = False,
 ):
     corp = corpus if corpus is not None else get_default_corpus()
-    from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
 
     st, mv, revision = svc.review_snapshot(project_id, mode)
-    analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
+    tree = _verified_sources(svc, st)
+    analysis = _bound_analysis(st)
     ex_ids = {eid for p in st.proposals for eid in p.exemplar_ids}
     ex_map = {eid: rec.model_dump(mode="json") for eid, rec in corp.get_many(ex_ids).items()}
-    cit_dict = None
-    try:
-        from paperstudio.citation.verifier import load_citation_audit, verify_project_citations
+    from paperstudio.release.review import _citation_audit
 
-        cit = load_citation_audit(Path(st.project.project_dir), state=st) or verify_project_citations(st, online=False)
-        cit_dict = cit.model_dump(mode="json")
-    except Exception:
-        cit_dict = None
+    # A saved online check belongs to the import. Re-evaluate the selected
+    # source bytes before producing either standalone or bundled summaries.
+    revised = {f.path: revision.merged[f.id] for f in st.files}
+    cit_dict = _citation_audit(st, revised, export_mode)
     st_dict = st.model_dump(mode="json")
     mv_dict = mv.model_dump(mode="json")
-    pdir = Path(st.project.project_dir)
-    primary = {f.id for f in st.files if not is_comparison(f.path)}
-    before_nodes = [n for n in st.nodes if n.anchor.source_file_id in primary]
-    after_nodes = [n for n in revision.nodes if n.anchor.source_file_id in primary]
-    pdfs = {}
-    original = st.companion_pdf_sha256
-    if st.project.format in {"pdf", "pdf_compare"}:
-        original = next(f.sha256 for f in st.files if f.id in primary and f.media_type == "application/pdf")
-    if original:
-        pdfs["original"] = _read_project_object_strict(pdir, original, "original.pdf")
-    if st.revised_pdf_sha256 and st.rendered_compile_mode == mode and not st.revised_pdf_stale:
-        pdfs["revised"] = _read_project_object_strict(pdir, st.revised_pdf_sha256, "revised.pdf")
-    narrative = (analysis or {}).get("narrative") or {}
-    # A cached analysis can refer to a different selection or source version.
-    with tempfile.TemporaryDirectory() as temp:
-        paths = {}
-        for key, raw in pdfs.items():
-            paths[key] = Path(temp) / f"{key}.pdf"
-            paths[key].write_bytes(raw)
-        bp_audit = audit_against_best_paper_standard(
-            before_nodes, paper_type=narrative.get("detected_paper_type") or "overall",
-            domain=narrative.get("detected_domain") or "", pdf_path=paths.get("original"),
-            revised_nodes=after_nodes, revised_pdf_path=paths.get("revised"),
+    pdfs = _verified_pdfs(svc, st, mode)
+    audit = _audit_snapshot(st, revision, analysis, tree, _tex_metrics(st, tree), pdfs)
+    if audit.get("revised_profile") is not None:
+        audit["revised_profile"]["citation_layers"] = cit_dict["citation_layers"]
+    analysis = {**(analysis or {}), "analysis_binding": st.analysis_binding, "best_paper_audit": audit}
+    if export_mode == "anonymous":
+        from paperstudio.release.anonymity import redact_metadata, scan_export_bytes
+
+        st_dict, mv_dict, analysis, ex_map, cit_dict = redact_metadata(
+            [st_dict, mv_dict, analysis, ex_map, cit_dict], project_dir=st.project.project_dir,
         )
-    bp_audit["revised_source_sha256"] = {
-        f.path: hashlib.sha256(revision.merged[f.id]).hexdigest() for f in st.files
-        if f.id in primary and f.encoding is not None
-    }
-    analysis = {**(analysis or {}), "best_paper_audit": bp_audit}
+        st_dict["project"]["name"] = "Anonymous manuscript"
+    elif export_mode != "private_audit":
+        raise ValueError("Unknown export mode")
     md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict, lang=lang)
     html_doc = render_standalone_html_report(st_dict, mv_dict, analysis, lang=lang)
-    return st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc, pdfs
-
-
-def build_review_bundle_bytes(
-    svc: PaperStudioService,
-    project_id: str,
-    mode: Literal["preview", "accepted"] = "preview",
-    *,
-    corpus: ExemplarCorpus | None = None,
-    lang: Literal["en", "zh-CN"] = "zh-CN",
-) -> tuple[str, bytes]:
-    """Pure-Python review ZIP builder shared by FastAPI & CLI `bundle` (strict PDF mode/stale & object checks)."""
-    st, mv, st_dict, _, analysis, cit_dict, md, html_doc, pdfs = _collect_review_payload_pure(
-        svc, project_id, mode=mode, corpus=corpus, lang=lang,
-    )
-    safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
-    zip_name = f"{safe_stem}_review_bundle.zip"
-    buf = io.BytesIO()
-    pdir = Path(st.project.project_dir)
-
-    _TEXT_EXTS = {".tex", ".ltx", ".sty", ".cls", ".bib", ".bst", ".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml"}
-    diff_chunks: list[str] = []
-    orig_bytes_by_path: dict[str, bytes] = {}
-    orig_text_by_path: dict[str, str] = {}
-    for sf in st.files:
-        raw_b = _read_project_object_strict(pdir, sf.sha256, sf.path)
-        orig_bytes_by_path[sf.path] = raw_b
-        if Path(sf.path).suffix.lower() in _TEXT_EXTS or (sf.media_type or "").startswith("text/"):
-            orig_text_by_path[sf.path] = raw_b.decode("utf-8", errors="replace")
-    for rel_path, new_text in sorted(mv.files.items()):
-        if is_comparison(rel_path):
-            if orig_bytes_by_path[rel_path] != new_text.encode("utf-8"):
-                raise ValueError("Read-only comparison changed")
-            continue
-        old_text = orig_text_by_path.get(rel_path, "")
-        if old_text != new_text:
-            ud = difflib.unified_diff(
-                old_text.splitlines(keepends=True),
-                new_text.splitlines(keepends=True),
-                fromfile=f"original/{rel_path}",
-                tofile=f"revised/{rel_path}",
-            )
-            diff_chunks.append("".join(ud))
-
-    # Strict PDF mode + staleness gating: NEVER package a preview or stale revised.pdf as revised_accepted.pdf!
-    revised_pdf_valid = "revised" in pdfs
-    revised_pdf_note = None
-    if not st.revised_pdf_sha256:
-        revised_pdf_note = f"No compiled revised PDF present for mode={mode}."
-    elif st.revised_pdf_stale:
-        revised_pdf_note = f"Compiled revised PDF is stale relative to current edits; re-run compile-pdf --mode {mode}."
-    elif st.rendered_compile_mode != mode:
-        revised_pdf_note = (
-            f"Compiled revised PDF matches mode={st.rendered_compile_mode!r}, not requested mode={mode!r}; "
-            f"omitted to avoid mislabeling."
-        )
-
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("REVIEW_FOR_CHATGPT_AND_PEERS.md", md.encode("utf-8"))
-        zf.writestr("review_report.html", html_doc.encode("utf-8"))
-        zf.writestr("changes.diff", ("\n".join(diff_chunks) or "# No textual changes yet.\n").encode("utf-8"))
-        zf.writestr(
-            "review_data.json",
-            json.dumps(
-                {
-                    "project": st_dict["project"],
-                    "bundle_mode": mode,
-                    "author_signoffs": st.author_signoffs,
-                    "selected_ids": mv.selected_ids,
-                    "revised_pdf_included": revised_pdf_valid,
-                    "revised_pdf_omitted_reason": None if revised_pdf_valid else revised_pdf_note,
-                    "validation": st_dict.get("validation"),
-                    "claims": st_dict.get("claims", []),
-                    "proposals": st_dict.get("proposals", []),
-                    "dependencies": st_dict.get("dependencies", []),
-                    "analysis": analysis,
-                    "citation_audit": cit_dict,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ).encode("utf-8"),
-        )
-        for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
-            clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
-            if ".." not in Path(clean_rel).parts:
-                target = clean_rel if is_comparison(clean_rel) else f"original_manuscript/{clean_rel}"
-                zf.writestr(target, raw_b)
-        for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
-            if is_comparison(rel_path):
-                continue
-            if st.project.format in {"pdf", "pdf_compare"} and rel_path.lower().endswith(".pdf"):
-                continue  # A native input PDF was never recompiled.
-            if rel_path not in mv.files:
-                clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
-                if ".." not in Path(clean_rel).parts:
-                    zf.writestr(f"revised_manuscript/{clean_rel}", raw_b)
-        for rel_path, new_text in sorted(mv.files.items()):
-            if is_comparison(rel_path):
-                continue
-            clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
-            if ".." not in Path(clean_rel).parts:
-                zf.writestr(f"revised_manuscript/{clean_rel}", new_text.encode("utf-8"))
-        per_edit_p = pdir / "artifacts" / "analysis" / "per_edit_scores.json"
-        if per_edit_p.is_file():
-            zf.write(per_edit_p, "per_edit_independent_scores.json")
-        for std_name in ("BEST_PAPER_WRITING_STANDARD.md", "BEST_PAPER_WRITING_STANDARD.zh-CN.md"):
-            std_md = get_handbook_path(std_name)
-            if std_md is not None and std_md.is_file():
-                zf.write(std_md, std_name)
-        blind_p = pdir / "artifacts" / "blind" / "bidirectional_report.json"
-        if blind_p.is_file():
-            zf.write(blind_p, "bidirectional_blind_review.json")
-        if "original" in pdfs:
-            zf.writestr("pdfs/original.pdf", pdfs["original"])
-        if revised_pdf_valid:
-            zf.writestr(f"pdfs/revised_{mode}.pdf", pdfs["revised"])
-
-    return zip_name, buf.getvalue()
-
-
-def build_diagnosis_bundle_bytes(
-    svc: PaperStudioService,
-    project_id: str,
-    *,
-    corpus: ExemplarCorpus | None = None,
-    lang: Literal["en", "zh-CN"] = "zh-CN",
-) -> tuple[str, bytes]:
-    """Pure-Python Gate-1 diagnosis ZIP builder shared by FastAPI & CLI `bundle`."""
-    st, _, st_dict, _, analysis, cit_dict, _, _, _ = _collect_review_payload_pure(
-        svc, project_id, mode="preview", corpus=corpus, lang=lang,
-    )
-    safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
-    zip_name = f"{safe_stem}_diagnosis_approval_bundle.zip"
-    pdir = Path(st.project.project_dir)
-    plan = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
-    if not plan:
-        has_edits = any(bool(p.get("suggested_ops")) for p in st_dict.get("proposals", []))
-        nodes_by_id = {n.id: n for n in st.nodes}
-        synth_issues = []
-        for idx, p in enumerate(st_dict.get("proposals", []), 1):
-            a0 = (p.get("source_anchors") or [None])[0]
-            nid = a0.get("node_id") if isinstance(a0, dict) else ""
-            quote_txt = ""
-            nd = nodes_by_id.get(nid)
-            if nd and isinstance(a0, dict):
-                lo = max(0, int(a0.get("char_start", 0)) - nd.anchor.char_start)
-                hi = min(len(nd.text), max(lo, int(a0.get("char_end", 0)) - nd.anchor.char_start))
-                quote_txt = nd.text[lo:hi] or nd.text[:200]
-            synth_issues.append({
-                "issue_id": f"ISS-{idx:02d}",
-                "proposal_id": p.get("id"),
-                "node_id": nid,
-                "target_quote": quote_txt,
-                "section_title": p.get("section_title", ""),
-                "issue_dimension": p.get("issue_dimension", p.get("category", "")),
-                "severity": p.get("severity", "medium"),
-                "title": p.get("title", ""),
-                "why_problem_zh": p.get("why_hard_to_read", ""),
-                "proposed_direction_zh": p.get("how_revised", ""),
-                "guard_conditions": p.get("guard_conditions", []),
-                "approved": p.get("approval_status") == "author_approved",
-            })
-        plan = {
-            "workflow_stage": "synthesized_from_existing_proposals" if has_edits else "diagnose_only",
-            "is_pre_edit_plan": not has_edits,
-            "approval_status": "already_has_proposals" if has_edits else "pending_user_approval",
-            "manuscript_sha256": manuscript_sha256(st),
-            "project_version": st.project.version,
-            "executive_summary_zh": ((analysis or {}).get("narrative") or {}).get("reader_journey_summary", ""),
-            "issues": synth_issues,
-        }
-    plan_md = render_diagnosis_plan_markdown(st_dict, analysis, plan, cit_dict)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("00_DIAGNOSIS_PLAN_FOR_APPROVAL.md", plan_md.encode("utf-8"))
-        zf.writestr("01_APPROVAL_PLAN.json", json.dumps(plan, ensure_ascii=False, indent=2).encode("utf-8"))
-        zf.writestr(
-            "02_360_BENCHMARK_AUDIT.json",
-            json.dumps((analysis or {}).get("best_paper_audit") or {}, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-        zf.writestr("03_CITATION_AUDIT.json", json.dumps(cit_dict or {}, ensure_ascii=False, indent=2).encode("utf-8"))
-        for sf in st.files:
-            raw_b = _read_project_object_strict(pdir, sf.sha256, sf.path)
-            clean_rel = sf.path.lstrip("/\\").replace("\\", "/")
-            if ".." not in Path(clean_rel).parts:
-                zf.writestr(f"original_manuscript/{clean_rel}", raw_b)
-        for pdf_rel in (pdir / "artifacts" / "pdf" / "before.pdf", pdir / "artifacts" / "pdf" / "original.pdf"):
-            if pdf_rel.is_file():
-                zf.write(pdf_rel, "pdfs/original.pdf")
-                break
-    return zip_name, buf.getvalue()
+    if export_mode == "anonymous":
+        scan_export_bytes(md.encode(), name="review.md", project_dir=st.project.project_dir)
+        scan_export_bytes(html_doc.encode(), name="report.html", project_dir=st.project.project_dir)
+    payload = st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc, pdfs
+    return (*payload, revision) if return_revision else payload
 
 
 def create_app(
@@ -1086,7 +1042,7 @@ def create_app(
     # Registry of known projects across restarts (locked + atomic temp-file replace!)
     registry_file = work_dir / "projects_registry.json"
     registry_lock = threading.Lock()
-    audit_cache: dict[tuple[Any, ...], tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
+    audit_cache: dict[tuple[Any, ...], tuple[dict[str, Any], dict[str, Any] | None, list[dict[str, Any]]]] = {}
     audit_cache_lock = threading.Lock()
     active_sse_tasks: set[asyncio.Task[Any]] = set()
 
@@ -1143,7 +1099,7 @@ def create_app(
             pass
         pdir = known_projects.get(project_id)
         if pdir and Path(pdir).is_dir():
-            svc.load_project(pdir)
+            svc.load_project(pdir, restore_layout=False)
             return
         raise HTTPException(status_code=404, detail=f"Project not found: {project_id}")
 
@@ -1205,23 +1161,32 @@ def create_app(
         src = Path(req.path).expanduser()
         if not src.exists():
             raise HTTPException(status_code=400, detail=f"Source file not found: {src}")
-        src_hash = hashlib.sha256(str(src.resolve()).encode("utf-8")).hexdigest()[:10]
-        pdir = Path(req.project_dir) if req.project_dir else (work_dir / f"{_safe_project_slug(src.stem)}_{src_hash}.paperproject")
-        comp_pdf = Path(req.companion_pdf).expanduser() if req.companion_pdf else _find_companion_pdf(src)
+        if req.project_dir:
+            pdir = Path(req.project_dir).expanduser()
+        elif (src / "project.sqlite3").is_file():
+            pdir = src
+        else:
+            src_hash = hashlib.sha256(str(src.resolve()).encode("utf-8")).hexdigest()[:10]
+            pdir = work_dir / f"{_safe_project_slug(src.stem)}_{src_hash}.paperproject"
         try:
-            open_kwargs: dict[str, Any] = {
-                "project_dir": pdir,
-                "compare_path": req.compare_path,
-                "name": req.name,
-            }
-            if comp_pdf and comp_pdf.is_file() and hasattr(svc, "attach_pdf"):
-                open_kwargs["companion_pdf"] = comp_pdf
-            proj = svc.open_project(src, **open_kwargs)
+            if (pdir / "project.sqlite3").is_file():
+                proj = svc.load_project(pdir)
+                primary_name = Path(proj.entrypoint).name
+                if proj.format in {"pdf", "pdf_compare"}:
+                    primary_name = next(Path(f.path).name for f in svc.get_state(proj.id).files
+                                        if f.media_type == "application/pdf" and not is_comparison(f.path))
+                if src.is_file() and primary_name != src.name:
+                    raise ValueError("Project already exists with a different entrypoint")
+            else:
+                comp_pdf = Path(req.companion_pdf).expanduser() if req.companion_pdf else _find_companion_pdf(src)
+                proj = svc.open_project(
+                    src, project_dir=pdir, compare_path=req.compare_path, name=req.name, companion_pdf=comp_pdf,
+                )
             _register_project(proj.id, proj.project_dir)
             st = svc.get_state(proj.id)
             return {
                 "project": proj.model_dump(mode="json"),
-                "metrics": compute_document_metrics(_root_nodes_only(st)),
+                "metrics": _source_metrics(svc, st),
                 "warnings": st.warnings,
             }
         except Exception as exc:
@@ -1238,7 +1203,7 @@ def create_app(
             st = svc.get_state(proj.id)
             return {
                 "project": proj.model_dump(mode="json"),
-                "metrics": compute_document_metrics(_root_nodes_only(st)),
+                "metrics": _source_metrics(svc, st),
             }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1286,9 +1251,7 @@ def create_app(
                     _safe_extract_zip(saved_path, extract_dir)
                     entry_path = _find_tex_entrypoint(extract_dir, preferred=entrypoint)
                     if companion_saved is None:
-                        zip_pdfs = sorted(extract_dir.rglob("*.pdf"))
-                        if len(zip_pdfs) == 1:
-                            companion_saved = zip_pdfs[0]
+                        companion_saved = _find_companion_pdf(entry_path)
 
                 proj_name = (name or Path(filename).stem).strip() or "Untitled"
                 pdir = work_dir / f"{_safe_project_slug(proj_name)}_{uuid.uuid4().hex[:10]}.paperproject"
@@ -1297,6 +1260,8 @@ def create_app(
                     "compare_path": compare_saved,
                     "name": proj_name,
                 }
+                if suffix == ".zip":
+                    open_kwargs["source_bundle"] = True
                 if companion_saved and companion_saved.is_file() and hasattr(svc, "attach_pdf"):
                     open_kwargs["companion_pdf"] = companion_saved
                 proj = svc.open_project(entry_path, **open_kwargs)
@@ -1304,7 +1269,7 @@ def create_app(
                 st = svc.get_state(proj.id)
                 return {
                     "project": proj.model_dump(mode="json"),
-                    "metrics": compute_document_metrics(_root_nodes_only(st)),
+                    "metrics": _source_metrics(svc, st),
                     "warnings": st.warnings,
                 }
 
@@ -1362,43 +1327,45 @@ def create_app(
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
         pdir = Path(st.project.project_dir)
-        analysis = PaperAnalysisPipeline.load_analysis_artifact(pdir)
+        try:
+            tree = _verified_sources(svc, st)
+            pdfs = _verified_pdfs(svc, st, st.rendered_compile_mode or "preview")
+        except (ValueError, OSError) as exc:
+            _handle_service_error(exc)
+            raise
+        analysis = _bound_analysis(st)
         root_nodes = _root_nodes_only(st)
-        metrics = compute_document_metrics(root_nodes)
+        tex_metrics = _tex_metrics(st, tree)
+        metrics = compute_document_metrics(root_nodes, tex_metrics=tex_metrics)
 
         # Hydrate referenced exemplars in ONE batched query (eliminates N+1!)
         ex_ids = {eid for p in st.proposals for eid in p.exemplar_ids}
         exemplars_map = {eid: rec.model_dump(mode="json") for eid, rec in corpus.get_many(ex_ids).items()}
 
         # Content-hash PDF image URLs so proposal decisions NEVER invalidate 30 MB of cached browser PNGs!
-        render_dir = pdir / "artifacts" / "render"
+        before_rendered_sha = hashlib.sha256(pdfs["original"]).hexdigest() if "original" in pdfs else None
+        after_rendered_sha = None
+        after_rendered_role = None
+        if "revised" in pdfs:
+            after_rendered_sha = hashlib.sha256(pdfs["revised"]).hexdigest()
+            after_rendered_role = f"compiled_{st.rendered_compile_mode}"
+        elif st.project.format == "pdf_compare":
+            after_rendered_sha = next(
+                (f.sha256 for f in st.files if is_comparison(f.path) and f.media_type == "application/pdf"), None,
+            )
+            after_rendered_role = "comparison_reference" if after_rendered_sha else None
         pdf_pages: dict[str, list[dict[str, Any]]] = {"before": [], "after": []}
-        state_pdf_pages = getattr(st, "pdf_pages", []) or []
-        before_tag = (st.companion_pdf_sha256 or "")[:12] or f"v{st.project.version}"
-        after_tag = (st.revised_pdf_sha256 or "")[:12] or f"v{st.project.version}"
-        if state_pdf_pages:
-            for meta in sorted(state_pdf_pages, key=lambda x: (x.side, x.page)):
-                side = "after" if meta.side == "after" else "before"
-                sha_q = after_tag if side == "after" else before_tag
+        for meta in sorted(st.pdf_pages, key=lambda x: (x.side, x.page)):
+            side = "after" if meta.side == "after" else "before"
+            digest = after_rendered_sha if side == "after" else before_rendered_sha
+            if digest:
                 pdf_pages[side].append({
                     "page": meta.page,
                     "width": meta.width,
                     "height": meta.height,
                     "filename": meta.image_filename,
-                    "url": f"/api/projects/{project_id}/render/{meta.image_filename}?sha={sha_q}",
+                    "url": f"/api/projects/{project_id}/render/{meta.image_filename}?sha={digest[:12]}",
                 })
-        elif render_dir.is_dir():
-            for idx_img, img in enumerate(sorted(render_dir.glob("*")), 1):
-                if img.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
-                    side = "after" if "after" in img.stem.lower() or "compare" in img.stem.lower() else "before"
-                    sha_q = after_tag if side == "after" else before_tag
-                    pdf_pages[side].append({
-                        "page": idx_img,
-                        "width": 612,
-                        "height": 792,
-                        "filename": img.name,
-                        "url": f"/api/projects/{project_id}/render/{img.name}?sha={sha_q}",
-                    })
 
         citation_audit_dict: dict[str, Any] | None = None
         try:
@@ -1411,151 +1378,84 @@ def create_app(
         except Exception:
             citation_audit_dict = None
 
-        # Bounded cache for heavy PyMuPDF / coherence audits keyed by immutable content & version
-        latest_path = pdir / "artifacts" / "analysis" / "latest.json"
-        latest_mtime = latest_path.stat().st_mtime_ns if latest_path.is_file() else 0
+        # Verify object bytes even on cache hits. A changed filesystem alias
+        # or a re-used mtime must never authenticate a previous assessment.
         cache_key = (
-            project_id, st.project.version, st.companion_pdf_sha256, st.revised_pdf_sha256,
-            st.revised_pdf_stale, st.rendered_compile_mode, latest_mtime,
+            project_id, st.project_revision_id, st.project.version,
+            tuple(sorted(st.analysis_binding.items())), before_rendered_sha, after_rendered_sha,
+            after_rendered_role, hashlib.sha256(json.dumps(analysis, sort_keys=True).encode()).hexdigest(),
         )
         with audit_cache_lock:
             cached_audits = audit_cache.get(cache_key)
         if cached_audits is not None:
-            best_paper_audit_dict, coherence_audit_dict, v8_mat_edges, v8_mat_fp, v8_mat_claim_cert = cached_audits
+            best_paper_audit_dict, coherence_audit_dict, v8_mat_edges = cached_audits
         else:
-            best_paper_audit_dict = None
-            mv_prev_for_audit = None
-            try:
-                mv_prev_for_audit = svc.get_merged_view(project_id, mode="preview")
-            except Exception:
-                mv_prev_for_audit = None
-            try:
-                from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
-                from paperstudio.editorial.coherence import _extract_caption_braced
+            from paperstudio.editorial.coherence import audit_merged_manuscript_coherence, build_coherence_charter
 
-                p_type = (((analysis or {}).get("narrative") or {}).get("detected_paper_type") or "overall")
-                p_dom = (((analysis or {}).get("narrative") or {}).get("detected_domain") or "")
-                pdf_dir = pdir / "artifacts" / "pdf"
-                before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
-                after_pdf = None
-                if not st.revised_pdf_stale and st.rendered_compile_mode == "preview":
-                    after_pdf = next(
-                        (p for p in (pdf_dir / "revised.pdf", pdf_dir / "after_preview.pdf") if p.is_file()),
-                        None,
-                    )
-                revised_nodes = None
-                v8_mat_edges: list[dict[str, Any]] = []
-                v8_mat_fp: dict[str, Any] | None = None
-                v8_mat_claim_cert: bool | None = None
-                if st.proposals:
-                    try:
-                        mat_rev = svc.materialize_and_reingest(project_id, mode="preview")
-                        comp_ids = {f.id for f in st.files if is_comparison(f.path)}
-                        revised_nodes = [n for n in mat_rev.nodes if n.anchor.source_file_id not in comp_ids]
-                        v8_mat_edges = [e.model_dump(mode="json") for e in mat_rev.alignment_edges]
-                        v8_mat_fp = mat_rev.fingerprint.model_dump(mode="json")
-                        v8_mat_claim_cert = bool(mat_rev.claim_audit.certified)
-                    except Exception:
-                        revised_nodes = None
-                if revised_nodes is None and mv_prev_for_audit and st.proposals:
-                    by_id = {b.node_id: b.text for b in mv_prev_for_audit.blocks}
-                    revised_nodes = []
-                    for n in root_nodes:
-                        ntxt = by_id.get(n.id, n.text)
-                        if ntxt != n.text and n.type in ("figure", "table"):
-                            ncap = _extract_caption_braced(ntxt)
-                            meta = dict(n.metadata)
-                            if ncap:
-                                meta["caption"] = ncap
-                            revised_nodes.append(n.model_copy(update={"text": ntxt, "metadata": meta}))
-                        else:
-                            revised_nodes.append(n.model_copy(update={"text": ntxt}))
-                best_paper_audit_dict = audit_against_best_paper_standard(
-                    root_nodes,
-                    paper_type=p_type,
-                    domain=p_dom,
-                    pdf_path=before_pdf,
-                    revised_nodes=revised_nodes,
-                    revised_pdf_path=after_pdf,
-                )
-            except Exception:
-                best_paper_audit_dict = (analysis or {}).get("best_paper_audit")
-                v8_mat_edges = []
-                v8_mat_fp = None
-                v8_mat_claim_cert = None
-
+            revision = mv = None
+            v8_mat_edges = []
+            preview_pdfs = {key: raw for key, raw in pdfs.items() if key == "original"}
+            try:
+                snap, mv, preview = svc.review_snapshot(project_id, "preview")
+            except (ValueError, OSError):
+                # A blocked selection has no valid revised manuscript.
+                pass
+            else:
+                if snap.project_revision_id != st.project_revision_id or snap.project.version != st.project.version:
+                    raise HTTPException(status_code=409, detail="Project changed during assessment")
+                if st.proposals or st.rendered_compile_mode == "preview":
+                    revision = preview
+                    if not snap.revised_pdf_stale and snap.rendered_compile_mode == "preview" and "revised" in pdfs:
+                        preview_pdfs["revised"] = pdfs["revised"]
+                    v8_mat_edges = [e.model_dump(mode="json") for e in revision.alignment_edges]
+            try:
+                best_paper_audit_dict = _audit_snapshot(st, revision, analysis, tree, tex_metrics, preview_pdfs)
+            except (ValueError, OSError, RuntimeError):
+                best_paper_audit_dict = None
             coherence_audit_dict = None
-            try:
-                from paperstudio.editorial.coherence import audit_merged_manuscript_coherence, build_coherence_charter
-
-                mv_prev = mv_prev_for_audit or svc.get_merged_view(project_id, mode="preview")
+            if mv is not None:
                 nar_dict = (analysis or {}).get("narrative")
                 charter = build_coherence_charter(
                     root_nodes, nar_dict, best_paper_audit_dict,
                     epistemic_model=(nar_dict or {}).get("epistemic_model") or st.epistemic_model,
                 )
                 coherence_audit_dict = audit_merged_manuscript_coherence(
-                    root_nodes, mv_prev, st.proposals, st.dependencies,
-                    charter=charter,
-                    before_profile=(best_paper_audit_dict or {}).get("manuscript_profile"),
+                    root_nodes, mv, st.proposals, st.dependencies, charter=charter,
+                    before_profile=(best_paper_audit_dict or {}).get("profile"),
                     after_profile=(best_paper_audit_dict or {}).get("revised_profile"),
                 )
-                saved_coh = (analysis or {}).get("coherence_audit")
-                if isinstance(saved_coh, dict):
-                    if saved_coh.get("ai_thread_audits"):
-                        coherence_audit_dict["ai_thread_audits"] = saved_coh["ai_thread_audits"]
-                        coherence_audit_dict["evidence_source"] = "hybrid"
-                    if saved_coh.get("stitch_proposals_added"):
-                        coherence_audit_dict["stitch_proposals_added"] = saved_coh["stitch_proposals_added"]
-            except Exception:
-                coherence_audit_dict = (analysis or {}).get("coherence_audit")
 
-            with audit_cache_lock:
-                if len(audit_cache) >= _STATE_AUDIT_CACHE_MAX:
-                    audit_cache.pop(next(iter(audit_cache)))
-                audit_cache[cache_key] = (best_paper_audit_dict, coherence_audit_dict, v8_mat_edges, v8_mat_fp, v8_mat_claim_cert)
+            if best_paper_audit_dict is not None:
+                with audit_cache_lock:
+                    if len(audit_cache) >= _STATE_AUDIT_CACHE_MAX:
+                        audit_cache.pop(next(iter(audit_cache)))
+                    audit_cache[cache_key] = (best_paper_audit_dict, coherence_audit_dict, v8_mat_edges)
+        if analysis is not None:
+            analysis.update(best_paper_audit=best_paper_audit_dict, coherence_audit=coherence_audit_dict)
 
         blind_report_dict: dict[str, Any] | None = None
         try:
             from paperstudio.eval.blind_lab import load_blind_review_report
 
             blind_report_dict = load_blind_review_report(pdir)
+            if not _matches_snapshot(st, blind_report_dict):
+                blind_report_dict = None
         except Exception:
             blind_report_dict = None
 
         diagnosis_plan_dict = PaperAnalysisPipeline.load_diagnosis_plan(pdir)
         per_edit_scores_dict = PaperAnalysisPipeline.load_per_edit_scores(pdir)
+        if not _matches_snapshot(st, diagnosis_plan_dict):
+            diagnosis_plan_dict = None
+        if not _matches_snapshot(st, per_edit_scores_dict):
+            per_edit_scores_dict = None
 
         # Load persisted v8/v10 sidecars — NEVER synthesize a fake green verified certificate!
-        v8_dir = pdir / "artifacts" / "v8"
-        v10_dir = pdir / "artifacts" / "v10"
-        v8_tournament_dict: dict[str, Any] | None = None
-        v8_discovery_dict: dict[str, Any] | None = None
-        v8_cert_dict: dict[str, Any] | None = None
-        v10_ledger_dict: dict[str, Any] | None = None
-        v10_calibration_dict: dict[str, Any] | None = None
-        for fpath, target_var in (
-            (v8_dir / "tournament.json", "tourn"),
-            (v8_dir / "discovery_workbench.json", "disc"),
-            (v8_dir / "release_certificate.json", "cert"),
-            (v10_dir / "rationale_ledger.json", "ledger"),
-            (v10_dir / "calibration.json", "calib"),
-        ):
-            if fpath.is_file():
-                try:
-                    loaded_obj = json.loads(fpath.read_text(encoding="utf-8"))
-                    if target_var == "tourn":
-                        v8_tournament_dict = loaded_obj
-                    elif target_var == "disc":
-                        v8_discovery_dict = loaded_obj
-                    elif target_var == "cert":
-                        v8_cert_dict = loaded_obj
-                    elif target_var == "ledger":
-                        v10_ledger_dict = loaded_obj
-                    elif target_var == "calib":
-                        v10_calibration_dict = loaded_obj
-                except Exception:
-                    pass
+        v8_tournament_dict = _current_sidecar(st, "v8/tournament.json")
+        v8_discovery_dict = _current_sidecar(st, "v8/discovery_workbench.json")
+        v8_cert_dict = _current_sidecar(st, "v8/release_certificate.json")
+        v10_ledger_dict = _current_sidecar(st, "v10/rationale_ledger.json")
+        v10_calibration_dict = _current_sidecar(st, "v10/calibration.json")
 
         # Authoritative unified v10 CandidateAssessment (same kernel as preflight & export!)
         v10_assessment_dict: dict[str, Any] | None = None
@@ -1569,6 +1469,7 @@ def create_app(
             assessment = svc.assess_candidate(
                 project_id,
                 mode="accepted",
+                read_only=True,
                 compile_pdf=bool(compiled_cert_hash),
                 gate3_report=per_edit_scores_dict,
                 reviewed_hash=compiled_cert_hash,
@@ -1636,35 +1537,7 @@ def create_app(
                         "provenance_kind": "inferred_fallback",
                     })
 
-        v11_snapshot_dict: dict[str, Any] | None = None
-        v11_snap_path = Path(st.project.project_dir) / "artifacts" / "v11" / "v11_snapshot.json"
-        if v11_snap_path.is_file():
-            try:
-                v11_snapshot_dict = json.loads(v11_snap_path.read_text(encoding="utf-8"))
-            except Exception:
-                v11_snapshot_dict = None
-
-        # Bind rendered PDF SHA-256 digests strictly to the actual rendered PDF artifacts!
-        pdf_dir_dig = pdir / "artifacts" / "pdf"
-        before_pdf_disk = next((p for p in (pdf_dir_dig / "before.pdf", pdf_dir_dig / "original.pdf") if p.is_file()), None)
-        after_pdf_disk = next((p for p in (pdf_dir_dig / "revised.pdf", pdf_dir_dig / "after_preview.pdf", pdf_dir_dig / "after.pdf") if p.is_file()), None)
-        before_rendered_sha = (
-            st.companion_pdf_sha256
-            or (hashlib.sha256(before_pdf_disk.read_bytes()).hexdigest() if before_pdf_disk else None)
-            or next((f.sha256 for f in st.files if not is_comparison(f.path) and f.path.lower().endswith(".pdf")), None)
-        )
-        if st.revised_pdf_sha256:
-            after_rendered_sha = st.revised_pdf_sha256
-            after_rendered_role = "compiled_accepted" if st.rendered_compile_mode == "accepted" else "compiled_preview"
-        elif pdf_pages["after"]:
-            after_rendered_sha = (
-                next((f.sha256 for f in st.files if is_comparison(f.path) and f.path.lower().endswith(".pdf")), None)
-                or (hashlib.sha256(after_pdf_disk.read_bytes()).hexdigest() if after_pdf_disk else None)
-            )
-            after_rendered_role = "comparison_reference"
-        else:
-            after_rendered_sha = None
-            after_rendered_role = None
+        v11_snapshot_dict = read_current_venue_audit(svc, st)
 
         return {
             "state": st.model_dump(mode="json"),
@@ -1693,6 +1566,24 @@ def create_app(
             "v10_calibration": v10_calibration_dict,
             "v11_snapshot": v11_snapshot_dict,
         }
+
+    @app.post("/api/projects/{project_id}/v11-audit")
+    def v11_audit(project_id: str, req: V11AuditRequest | None = None) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return audit_project_venue(svc, project_id, req or V11AuditRequest())
+        except (OSError, ValueError, KeyError, RuntimeError, ImportError, OverflowError) as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.get("/api/projects/{project_id}/metrics")
+    def project_metrics(project_id: str, mode: Literal["preview", "accepted"] = "preview") -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return svc.project_metrics(project_id, mode=mode)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
 
     @app.get("/api/projects/{project_id}/merged")
     def get_merged(
@@ -1786,13 +1677,19 @@ def create_app(
             return cfg.model_copy(update={"peer_provider": "none", "peer_model": "", "review_harness_mode": "single_harness"})
         return cfg
 
+    def run_bound_analysis(project_id, config, **kwargs):
+        from paperstudio.manuscript.binding import bind_state
+
+        binding = bind_state(svc.get_state(project_id))
+        outcome = pipeline.run(svc, project_id, config, **kwargs)
+        return svc.bind_analysis_result(project_id, binding, outcome)
+
     @app.post("/api/projects/{project_id}/analyze")
     def analyze_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
         _ensure_loaded(project_id)
         safe_cfg = _enforce_offline_privacy(cfg)
         try:
-            outcome = pipeline.run(svc, project_id, safe_cfg)
-            return outcome.model_dump(mode="json")
+            return run_bound_analysis(project_id, safe_cfg)
         except ConsentRequired as exc:
             raise HTTPException(
                 status_code=403,
@@ -1812,8 +1709,7 @@ def create_app(
         _ensure_loaded(project_id)
         safe_cfg = _enforce_offline_privacy(cfg).model_copy(update={"workflow_stage": "diagnose_only"})
         try:
-            outcome = pipeline.run(svc, project_id, safe_cfg)
-            return outcome.model_dump(mode="json")
+            return run_bound_analysis(project_id, safe_cfg)
         except ConsentRequired as exc:
             raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)})
         except ProviderError as exc:
@@ -1911,10 +1807,10 @@ def create_app(
 
         def worker() -> None:
             try:
-                outcome = pipeline.run(svc, project_id, safe_cfg, on_progress=on_prog)
+                outcome = run_bound_analysis(project_id, safe_cfg, on_progress=on_prog)
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(
-                        queue.put_nowait, {"event": "complete", "outcome": outcome.model_dump(mode="json")}
+                        queue.put_nowait, {"event": "complete", "outcome": outcome}
                     )
             except ConsentRequired as exc:
                 if not loop.is_closed():
@@ -1959,6 +1855,28 @@ def create_app(
     # Review Decisions, Custom Edit, Reset, Regenerate, Undo/Redo, Restore
     # ------------------------------------------------------------------
 
+    @app.post("/api/projects/{project_id}/rollback")
+    def rollback_project(project_id: str, req: VersionedReq | None = None) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            st = svc.rollback_project(project_id, expected_version=req.expected_version if req else None)
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.post("/api/projects/{project_id}/accept-group")
+    def accept_group(project_id: str, req: AcceptGroupReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        if any(not pid.strip() for pid in req.proposal_ids) or len(set(req.proposal_ids)) != len(req.proposal_ids):
+            raise HTTPException(status_code=422, detail="Proposal IDs must be nonempty and unique")
+        try:
+            st = svc.accept_group(project_id, req.proposal_ids, expected_version=req.expected_version)
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
     @app.post("/api/projects/{project_id}/proposals/batch-decide")
     def batch_decide_proposals_route(project_id: str, req: BatchDecideReq) -> dict[str, Any]:
         """Batch accept/reject/defer proposals using unified `select_safe_pass_proposals` (respects Gate 3 + deps)."""
@@ -2002,18 +1920,29 @@ def create_app(
         project_id: str,
         file: UploadFile = File(...),
         relative_path: str | None = Form(None),
+        expected_version: int | None = Form(None),
     ) -> dict[str, Any]:
-        """Re-sync an externally edited .tex/.md file back into the SAME project and invalidate stale sidecars."""
+        """Sync an exact binary or text source file and invalidate stale sidecars."""
         _ensure_loaded(project_id)
         raw_bytes = await file.read()
 
         def _sync_work() -> dict[str, Any]:
             st = svc.get_state(project_id)
-            old_version = st.project.version
-            target_rel = (relative_path or st.project.entrypoint).replace("\\", "/").lstrip("/")
-            new_st = svc.sync_external_source(project_id, {target_rel: raw_bytes})
-            if new_st.project.version != old_version:
-                _invalidate_stale_sidecars(Path(new_st.project.project_dir))
+            if relative_path:
+                target_rel = relative_path.replace("\\", "/")
+            else:
+                # A browser usually sends only the basename. Never infer a target
+                # when two included chapters have the same filename.
+                name = file.filename or ""
+                matches = [f.path for f in st.files if not is_comparison(f.path) and
+                           (f.path == name or Path(f.path).name == name)]
+                if len(matches) != 1:
+                    raise ValueError("Upload filename has no unique source match. Specify relative_path.")
+                target_rel = matches[0]
+            new_st = svc.sync_external_source(
+                project_id, {target_rel: raw_bytes},
+                expected_version=st.project.version if expected_version is None else expected_version,
+            )
             return {"state": new_st.model_dump(mode="json"), "synced_path": target_rel}
 
         try:
@@ -2023,12 +1952,14 @@ def create_app(
             raise
 
     @app.get("/api/projects/{project_id}/export-preflight")
-    def export_preflight(project_id: str) -> dict[str, Any]:
+    def export_preflight(
+        project_id: str, export_kind: Literal["auto", "verified", "draft"] = "auto",
+    ) -> dict[str, Any]:
         """Unified export preflight backed by `service.get_export_preflight` + Gate 3 score checks."""
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
         gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
-        core = svc.get_export_preflight(project_id, gate3_report=gate3)
+        core = svc.get_export_preflight(project_id, gate3_report=gate3, export_kind=export_kind)
         actionable = [p for p in st.proposals if p.kind not in ("keep", "scientific_gap") and (p.suggested_ops or p.custom_ops)]
         return {
             **core,
@@ -2206,7 +2137,9 @@ def create_app(
         t_path = Path(st.project.project_dir) / "artifacts" / "v8" / "tournament.json"
         if not t_path.is_file():
             raise HTTPException(status_code=404, detail="No v8.0 tournament artifact exists for this project.")
-        t_data = json.loads(t_path.read_text(encoding="utf-8"))
+        t_data = _current_sidecar(st, "v8/tournament.json")
+        if t_data is None:
+            raise HTTPException(status_code=409, detail="Tournament is stale or unreadable")
         routes = list(t_data.get("routes") or [])
         if not routes:
             routes = [
@@ -2252,21 +2185,15 @@ def create_app(
                 compile_tex=req.compile_tex,
                 shared_policy=req.shared_policy,
                 export_kind=req.export_kind,
+                export_mode=req.export_mode,
+                include_report=True,
                 release_certificate=cert_obj,
                 gate3_report=gate3,
             )
-            # Also emit a zero-network archival HTML report ONLY when export succeeded
-            report_path: Path | None = None
-            if res.success and Path(res.output_dir).is_dir():
-                mv = svc.get_merged_view(project_id, mode="accepted", shared_policy=req.shared_policy)
-                analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
-                report_path = Path(res.output_dir) / "paperstudio_report.html"
-                report_path.write_text(
-                    render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis),
-                    encoding="utf-8",
-                )
+            # Reports are sanitized and staged atomically with the exported tree.
             data = res.model_dump(mode="json")
-            report_str = str(report_path) if (report_path and report_path.is_file()) else None
+            report_path = Path(res.output_dir) / "paperstudio_report.html"
+            report_str = str(report_path) if res.success and report_path.is_file() else None
             data["report_html_path"] = report_str
             data["html_report"] = report_str
             return data
@@ -2274,12 +2201,20 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/projects/{project_id}/report.html")
-    def download_html_report(project_id: str, lang: Literal["en", "zh-CN"] = "zh-CN") -> HTMLResponse:
+    def download_html_report(
+        project_id: str,
+        mode: Literal["preview", "accepted"] = "accepted",
+        lang: Literal["en", "zh-CN"] = "zh-CN",
+        export_mode: ExportMode = "anonymous",
+    ) -> HTMLResponse:
         _ensure_loaded(project_id)
-        st = svc.get_state(project_id)
-        mv = svc.get_merged_view(project_id, mode="accepted")
-        analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
-        content = render_standalone_html_report(st.model_dump(mode="json"), mv.model_dump(mode="json"), analysis, lang=lang)
+        try:
+            *_, content, _pdfs = _collect_review_payload_pure(
+                svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode,
+            )
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
         return HTMLResponse(content=content)
 
     @app.get("/api/projects/{project_id}/review-brief.md")
@@ -2287,10 +2222,17 @@ def create_app(
         project_id: str,
         mode: Literal["preview", "accepted"] = "preview",
         lang: Literal["en", "zh-CN"] = "zh-CN",
+        export_mode: ExportMode = "anonymous",
     ) -> Response:
         _ensure_loaded(project_id)
-        st, _, _, _, _, _, md, _, _ = _collect_review_payload_pure(svc, project_id, mode=mode, corpus=corpus, lang=lang)
-        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
+        try:
+            _, _, state_dict, _, _, _, md, _, _ = _collect_review_payload_pure(
+                svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode,
+            )
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", state_dict["project"]["name"]).strip("_") or "paper"
         fname = f"{safe_stem}_review_for_chatgpt.md"
         return Response(
             content=md.encode("utf-8"),
@@ -2303,14 +2245,18 @@ def create_app(
         project_id: str,
         mode: Literal["preview", "accepted"] = "preview",
         lang: Literal["en", "zh-CN"] = "zh-CN",
+        export_mode: ExportMode = "anonymous",
     ) -> Response:
         _ensure_loaded(project_id)
         try:
             zip_name, payload = await anyio.to_thread.run_sync(
-                lambda: build_review_bundle_bytes(svc, project_id, mode=mode, corpus=corpus, lang=lang)
+                lambda: build_review_bundle_bytes(svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode)
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+        except ValueError as exc:
+            _handle_service_error(exc)
+            raise
         return Response(
             content=payload,
             media_type="application/zip",
@@ -2321,15 +2267,19 @@ def create_app(
     async def download_diagnosis_plan_bundle_zip(
         project_id: str,
         lang: Literal["en", "zh-CN"] = "zh-CN",
+        export_mode: ExportMode = "anonymous",
     ) -> Response:
         """Export Gate-1 Pre-Edit Diagnosis & Approval Review Bundle (lists ALL issues for approval BEFORE editing)."""
         _ensure_loaded(project_id)
         try:
             zip_name, payload = await anyio.to_thread.run_sync(
-                lambda: build_diagnosis_bundle_bytes(svc, project_id, corpus=corpus, lang=lang)
+                lambda: build_diagnosis_bundle_bytes(svc, project_id, corpus=corpus, lang=lang, export_mode=export_mode)
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+        except ValueError as exc:
+            _handle_service_error(exc)
+            raise
         return Response(
             content=payload,
             media_type="application/zip",
@@ -2424,18 +2374,14 @@ def create_app(
         st = svc.get_state(project_id)
         gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
         cert_hash: str | None = None
-        cert_path = Path(st.project.project_dir) / "artifacts" / "v8" / "release_certificate.json"
-        if mode == "accepted" and cert_path.is_file():
-            try:
-                cert_obj = json.loads(cert_path.read_text(encoding="utf-8"))
-                if (cert_obj.get("evidence_digests") or {}).get("rendered_pdf"):
-                    cert_hash = cert_obj.get("candidate_hash")
-            except Exception:
-                cert_hash = None
+        if mode == "accepted" and (cert_obj := _current_sidecar(st, "v8/release_certificate.json")):
+            if (cert_obj.get("evidence_digests") or {}).get("rendered_pdf"):
+                cert_hash = cert_obj.get("candidate_hash")
         use_compile = bool(cert_hash) if compile_pdf is None else compile_pdf
         assessment = svc.assess_candidate(
             project_id,
             mode=mode,
+            read_only=True,
             compile_pdf=use_compile,
             gate3_report=gate3,
             reviewed_hash=cert_hash if use_compile else None,
@@ -2468,9 +2414,10 @@ def create_app(
 
         st = svc.get_state(project_id)
         lpath = Path(st.project.project_dir) / "artifacts" / "v10" / "rationale_ledger.json"
-        if not lpath.is_file():
+        data = _current_sidecar(st, "v10/rationale_ledger.json")
+        if not lpath.is_file() or data is None:
             return {"exists": False, "ledger": None, "verification": None}
-        ledger = RationaleLedger.model_validate_json(lpath.read_text(encoding="utf-8"))
+        ledger = RationaleLedger.model_validate(data)
         verification = verify_rationale_ledger(ledger)
         return {
             "exists": True,
@@ -2479,22 +2426,21 @@ def create_app(
         }
 
     @app.put("/api/projects/{project_id}/v10/ledger")
-    def v10_put_rationale_ledger(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Validate and persist an immutable operation-level RationaleLedger."""
+    def v10_put_rationale_ledger(
+        project_id: str, payload: dict[str, Any], compile_pdf: bool = False,
+    ) -> dict[str, Any]:
+        """Persist only ledgers that cover the current accepted candidate."""
         _ensure_loaded(project_id)
-        from paperstudio.editorial.rationale_ledger import RationaleLedger, verify_rationale_ledger
+        from paperstudio.editorial.rationale_ledger import RationaleLedger
+        from paperstudio.v10 import ReconstructionOrchestrator
 
-        st = svc.get_state(project_id)
         try:
             ledger = RationaleLedger.model_validate(payload)
-            verification = verify_rationale_ledger(ledger)
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
-        v10_dir = Path(st.project.project_dir) / "artifacts" / "v10"
-        v10_dir.mkdir(parents=True, exist_ok=True)
-        (v10_dir / "rationale_ledger.json").write_text(
-            ledger.model_dump_json(indent=2) + "\n", encoding="utf-8"
-        )
+            verification = ReconstructionOrchestrator(svc).save_ledger(project_id, ledger, compile_pdf=compile_pdf)
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not verification.passed:
+            raise HTTPException(status_code=422, detail=verification.model_dump(mode="json"))
         return {
             "saved": True,
             "ledger": ledger.model_dump(mode="json"),
@@ -2645,7 +2591,9 @@ def create_app(
         return build_research_bundle(st).model_dump(mode="json")
 
     @app.post("/api/projects/{project_id}/research-propagation")
-    def project_research_propagation(project_id: str, req: dict[str, Any]) -> dict[str, Any]:
+    def project_research_propagation(
+        project_id: str, req: ResearchPropagationReq, dry_run: bool = False, clear: bool = False,
+    ) -> dict[str, Any]:
         """Execute and persist upstream evidence change propagation to dependent interventions & prompt blocks."""
         from paperstudio.research.expression_track import (
             build_research_bundle,
@@ -2655,25 +2603,24 @@ def create_app(
 
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
-        trigger_table = str(req.get("trigger_table") or "descriptive_style_stats")
-        changed_ids = [str(x) for x in (req.get("changed_evidence_ids") or [])]
-        freeze_flag = bool(req.get("freeze_on_conflict", True))
-        if bool(req.get("clear", False)):
-            save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=[], clear=True)
-            base_bundle = build_research_bundle(st, apply_persisted_freezes=False)
-        else:
-            # Preserve prior cumulative persisted freezes BEFORE applying this new propagation delta
-            base_bundle = build_research_bundle(st, apply_persisted_freezes=True)
-            if freeze_flag and changed_ids:
-                save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=changed_ids)
+        dry_run = dry_run or req.dry_run
+        clear = clear or req.clear
+        base_bundle = build_research_bundle(st, apply_persisted_freezes=not clear)
+        changed_ids = [] if clear else req.changed_evidence_ids
         updated, impact = propagate_evidence_change(
             base_bundle,
-            trigger_table=trigger_table,
+            trigger_table=req.trigger_table,
             changed_evidence_ids=changed_ids,
-            freeze_on_conflict=freeze_flag,
-            before_values=req.get("before_values") if isinstance(req.get("before_values"), dict) else None,
-            after_values=req.get("after_values") if isinstance(req.get("after_values"), dict) else None,
+            freeze_on_conflict=req.freeze_on_conflict,
+            before_values=req.before_values,
+            after_values=req.after_values,
         )
+        persist = not dry_run and (clear or (req.freeze_on_conflict and bool(changed_ids)))
+        if persist:
+            save_persisted_evidence_freeze(
+                st.project.project_dir, trigger_table=req.trigger_table,
+                changed_evidence_ids=changed_ids, clear=clear,
+            )
         cum_frozen = [iv.intervention_id for iv in updated.expression_track.interventions if iv.frozen_by_upstream_conflict]
         impact = impact.model_copy(
             update={
@@ -2686,7 +2633,17 @@ def create_app(
                 },
             }
         )
-        return {"bundle": updated.model_dump(mode="json"), "impact": impact.model_dump(mode="json")}
+        return {
+            "bundle": updated.model_dump(mode="json"), "impact": impact.model_dump(mode="json"),
+            "dry_run": dry_run, "clear": clear, "persisted": persist,
+        }
+
+    @app.post("/api/projects/{project_id}/research-propagation/clear")
+    def clear_research_propagation(
+        project_id: str, req: ResearchPropagationReq | None = None, dry_run: bool = False,
+    ) -> dict[str, Any]:
+        request = ResearchPropagationReq(clear=True, dry_run=dry_run or bool(req and req.dry_run))
+        return project_research_propagation(project_id, request)
 
     @app.get("/api/corpus/search")
     def corpus_search(

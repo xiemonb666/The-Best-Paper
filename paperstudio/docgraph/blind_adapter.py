@@ -13,12 +13,13 @@ import json
 from pathlib import Path
 import re
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+
 from . import extract_document
 from .models import PIPELINE_VERSION
 from .numeric_labels import read_endpoint
 from .objectives import compare_losses, evaluate_objective
 from .semantics import ParseError, detached_instruction, failure, read_objective, read_rule
-from .visual_panels import read_panels
 
 _FIELDS = (
     "page_count sections caption joined_word footer_code_in_body targets_a targets_b "
@@ -71,15 +72,18 @@ def _read_rows(page, panel, objective, coverage, body):
 
 
 def predict_pdf(data: bytes):
-    import pymupdf
+    pymupdf = require_pymupdf()
 
-    graph = extract_document(data)
+    graph = extract_document(data, panels=True)
     if sha256(data).hexdigest() != graph.identity.artifact_sha256:
         raise ValueError("PDF and extraction provenance disagree")
     fields = dict.fromkeys(_FIELDS)
     fields["page_count"] = len(graph.pages)
-    fields["sections"] = [o.metadata["title"] for o in graph.objects if o.role == "heading"] or None
-    captions = [o for o in graph.objects if o.role == "caption" and o.metadata["kind"] == "figure"]
+    excluded = {o.object_id for o in (*graph.objects, *graph.discards)
+                if o.metadata.get("data_only") or o.metadata.get("inference_frozen")}
+    usable = [o for o in graph.objects if o.object_id not in excluded]
+    fields["sections"] = [o.metadata["title"] for o in usable if o.role == "heading"] or None
+    captions = [o for o in usable if o.role == "caption" and o.metadata["kind"] == "figure"]
     if len(captions) == 1:
         fields["caption"] = " ".join(captions[0].raw_text.split())
     if len(graph.joined_words) == 1:
@@ -88,20 +92,33 @@ def predict_pdf(data: bytes):
     codes = set()
     for page in graph.pages:
         for line in page["lines"]:
+            if line["object_id"] in excluded:
+                continue
             codes.update(re.findall(r"\b(?:footnote|footer) code\s*[:#]?\s*(\d+)", line["text"], re.I))
     if codes and body:
         fields["footer_code_in_body"] = any(re.search(rf"\b{code}\b", body) for code in codes)
     objects = [*graph.objects, *graph.discards]
-    rule = detached_instruction(objects) or read_rule(body, document=True)
+    blockers = [r for r in graph.pending_review if "body_text" in r["frozen_fields"]]
+    if blockers:
+        reason = "unresolved manuscript region"
+        rule = dict(status="FROZEN", reason=reason, abstention_reason=reason,
+                    blocked_by=[r["review_id"] for r in blockers], execution_trace=[])
+        objective, coverage = None, dict(rule)
+        for key in ("sections", "joined_word", "footer_code_in_body"):
+            fields[key] = None
+    else:
+        rule = detached_instruction(objects) or read_rule(body, document=True)
+        objective, coverage = read_objective(body, document=True)
+        if detached := detached_instruction(objects, objective=True):
+            objective, coverage = None, detached
     fields.update(accept_rule=rule.get("rule"), accept_probability=rule.get("probability"))
-    objective, coverage = read_objective(body, document=True)
-    if detached := detached_instruction(objects, objective=True):
-        objective, coverage = None, detached
     panels, by_label, conflicts = [], {}, []
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         for index, page in enumerate(doc):
-            for panel in read_panels(page):
-                name = _panel_name(graph.pages[index]["lines"], panel["bbox"])
+            for observation in graph.pages[index].get("panels") or []:
+                panel = dict(observation)
+                name = _panel_name([line for line in graph.pages[index]["lines"]
+                                    if line["object_id"] not in excluded], panel["bbox"])
                 panel.update(page=index + 1, name=name)
                 panel["calculation"] = _read_rows(page, panel, objective, coverage, body)
                 panels.append(panel)
@@ -137,6 +154,8 @@ def predict_pdf(data: bytes):
     return fields, {
         "artifact_sha256": graph.identity.artifact_sha256, "pipeline_version": PIPELINE_VERSION,
         "route": graph.route, "pages": graph.pages, "joined_words": graph.joined_words,
+        "pending_review": graph.pending_review, "folio_recoveries": graph.metadata["folio_recoveries"],
+        "untrusted_instructions": graph.metadata["untrusted_instructions"],
         "body_text": body, "footer_codes": sorted(codes), "panels": panels,
         "loss_comparison": {k: fields[k] for k in ("loss_a", "loss_b", "lower_loss")},
         "rule_evidence": rule, "objective_evidence": coverage, "abstentions": abstentions, "conflicts": conflicts,

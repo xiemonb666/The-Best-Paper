@@ -18,18 +18,23 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from paperstudio.citation.verifier import citation_spans
+from paperstudio.docgraph.math_check import equation_counts
 from paperstudio.editorial.pdf_metrics import (
     DEFENSIVE_PHRASE_RE,
     EMPTY_SUPERLATIVE_RE as _UNIFIED_EMPTY_SUPERLATIVE_RE,
     EPISTEMIC_TENSION_RE,
-    REF_SECTION_RE,
     detect_min_body_heading_level,
     is_top_level_heading,
 )
-from paperstudio.editorial.reading_units import caption_needs_review, editorial_nodes, live_caption
+from paperstudio.editorial.reading_units import (
+    back_matter_region, caption_needs_review, editorial_nodes, live_caption,
+)
 from paperstudio.models import StructuralNode
 
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
@@ -241,6 +246,7 @@ def count_words(text: str) -> int:
 def count_prose_words(text: str) -> int:
     """Count hyphenated words, Han characters and numeric literals once each."""
     text = re.sub(r"(?<=[^\W\d_])[-\u2010\u00ad]\s*\n\s*(?=[a-z])", "", text)
+    text = _REF_CITE_STRIP.sub(" ", _MATH.sub(" ", text))
     return len(_PROSE_TOKEN.findall(_LATEX_CMD_RE.sub(" ", text)))
 
 
@@ -283,14 +289,14 @@ def _reading_spans(nodes: list[StructuralNode]) -> dict[str, list[dict[str, Any]
     return spans
 
 
-def _intro_evidence(intro: list[StructuralNode]) -> list[dict[str, Any]]:
+def _intro_evidence(intro: list[StructuralNode], *, word_counter=count_prose_words) -> list[dict[str, Any]]:
     """Use the same zero-based sentence starts in diagnostics, X-ray and the profile."""
     rows = []
     offset = 0
     for spans in _reading_spans(intro).values():
         for span in spans:
             sentence = span["text"]
-            words = count_prose_words(sentence)
+            words = word_counter(sentence)
             if words:
                 rows.append({
                     **span, "word_offset": offset, "word_count": words,
@@ -352,18 +358,143 @@ def _is_run_in_heading(node: StructuralNode) -> bool:
     return bool(node.metadata.get("run_in") or _RUN_IN.match(node.text.lstrip()))
 
 
+def _ends_body(node: StructuralNode) -> bool:
+    heading = node.type in ("section", "heading") and not _is_run_in_heading(node)
+    return bool(back_matter_region(
+        _heading(node) if heading else node.text, node.metadata, heading=heading,
+        source=node.type in ("other", "paragraph") and not node.metadata.get("macro"),
+    ))
+
+
+def _main_body_nodes(nodes: list[StructuralNode]) -> list[StructuralNode]:
+    """Keep abstracts for sentence review, never include them in the main prose denominator."""
+    nodes = editorial_nodes(nodes)
+    first = _first_body_index(nodes)
+    body = []
+    abstract_heading = False
+    floats = set()
+    for i, node in enumerate(nodes):
+        if node.type in ("comment", "code"):
+            continue
+        if _ends_body(node):
+            break
+        if _is_preamble_node(node, i, first) or node.metadata.get("zone") == "frontmatter":
+            continue
+        if node.parent_id in floats:
+            continue
+        if node.type in ("figure", "table"):
+            floats.add(node.id)
+        if node.type in ("section", "heading"):
+            abstract_heading = _heading(node).casefold() in {"abstract", "摘要"}
+            if abstract_heading:
+                continue
+            # A single top-level Markdown title is not a numbered section.
+            if (i == 0 and re.match(r"^#\s+", node.text)
+                    and any(re.match(r"^##\s+", n.text) for n in nodes[1:])
+                    and not any(re.match(r"^#\s+", n.text) for n in nodes[1:])):
+                continue
+        elif abstract_heading and node.type == "paragraph":
+            node = node.model_copy(update={"type": "abstract"})
+        body.append(node)
+    return body
+
+
+def _tex_measurement(nodes: list[StructuralNode], supplied: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Use the sealed tree when available. Old node-only callers get a labelled reconstruction."""
+    if supplied and isinstance(((supplied.get("regions") or {}).get("main_body") or {}).get("prose_words"), int):
+        return supplied
+    if not any(n.type == "other" and re.match(r"^\\begin\s*\{document\}", n.text.lstrip()) for n in nodes):
+        return None
+    from paperstudio.ingest.tex_metrics import analyze_tex_tree
+
+    # The ingest stream already expands static inputs in occurrence order.
+    text = "\n".join(n.text for n in nodes if not n.metadata.get("include")
+                     and n.metadata.get("pdf_role") != "comparison"
+                     and not n.metadata.get("data_only") and not n.metadata.get("inference_frozen"))
+    entry = "ordered-nodes.tex"
+    result = analyze_tex_tree(Path("."), entry, files={entry: text.encode()})
+    result["status"] = "REVIEW_REQUIRED"
+    result["uncertainties"].append({
+        "file": entry, "line": 1, "code": "NODE_RECONSTRUCTION",
+        "detail": "Ordered structural spans only. Source spacing and original file offsets are unavailable.",
+    })
+    return result
+
+
+def _word_counter(tex_metrics: dict[str, Any] | None) -> Callable[[str], int]:
+    if tex_metrics:
+        from paperstudio.ingest.tex_metrics import count_tex_prose_words
+
+        # Keep the cache local to this single manuscript pass.
+        return lru_cache(maxsize=4096)(count_tex_prose_words)
+    return count_prose_words
+
+
+def _body_measurement(
+    body: list[StructuralNode], tex_metrics: dict[str, Any] | None, prose_words: int,
+    heading: StructuralNode | None, intro_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Use the same source region, section and units in diagnostics and the profile."""
+    counts = equation_counts(n for n in body if n.type != "abstract")
+    level = detect_min_body_heading_level(body)
+    sections = [n for n in body if is_top_level_heading(n, level) and not _is_run_in_heading(n)]
+    intro_words = sum(row["word_count"] for row in intro_rows)
+    section_count = len(sections)
+    scope = {
+        "region": "main_body", "word_unit": "Prose words, numeric literals and individual Han characters.",
+        "exclusions": ["front_matter", "abstract", "headings", "figures", "tables", "captions",
+                       "delimited_math", "citation_keys", "comments", "code", "references", "appendix"],
+        "equation_unit": "display_environments", "section_unit": "top_level_sections",
+        "source": "structural_nodes", "status": "COMPUTED", "uncertainties": [],
+    }
+    if tex_metrics:
+        region = tex_metrics["regions"]["main_body"]
+        scope.update(source="tex_metrics", status=tex_metrics["status"],
+                     word_unit=tex_metrics["tokenization"], uncertainties=list(tex_metrics["uncertainties"]))
+        prose_words = region["prose_words"]
+        section_count = region["sections"]
+        counts.update(display_env=region["display_environments"], derivation_lines=region["equation_lines"],
+                      numbered_display=region["numbered_equations"], inline_math=region["inline_math"])
+        details = [s for s in tex_metrics.get("section_details", ()) if s["region"] == "main_body"]
+        if heading and heading in sections and (index := sections.index(heading)) < len(details):
+            section = details[index]
+            if section["prose_words"] != intro_words:
+                # Macro expansion can differ between an isolated sentence and
+                # the complete source. Never invent sentence-level attribution.
+                scope["status"] = "REVIEW_REQUIRED"
+                scope["uncertainties"].append({
+                    "code": "INTRO_SPAN_COVERAGE", "file": section["file"], "line": section["line"],
+                    "detail": "Section count differs from individually measurable sentence spans.",
+                    "sentence_words": intro_words, "section_words": section["prose_words"],
+                })
+                intro_words = section["prose_words"]
+    if intro_words > prose_words:
+        scope["status"] = "REVIEW_REQUIRED"
+        scope["uncertainties"].append({
+            "code": "INTRO_SCOPE_CONFLICT",
+            "detail": "The measured introduction exceeds the main-body prose denominator.",
+        })
+    return {
+        "main_body_words": prose_words, "section_count_main": section_count,
+        "intro_total_words": intro_words,
+        "intro_share_pct": (round(100.0 * intro_words / prose_words, 2)
+                            if heading is not None and 0 <= intro_words <= prose_words and prose_words else None),
+        "equation_count_main": counts["display_env"], "equation_counts": counts, "measurement_scope": scope,
+    }
+
+
 def _introduction(nodes: list[StructuralNode]) -> tuple[StructuralNode | None, list[StructuralNode]]:
     top_lvl = detect_min_body_heading_level(nodes)
     heading = None
     prose = []
     for node in nodes:
+        if _ends_body(node):
+            break
         if node.type in ("heading", "section"):
             if _is_run_in_heading(node):
                 continue
             if heading is None:
                 title = _heading(node)
-                if REF_SECTION_RE.match(title) or node.metadata.get("zone") == "appendix":
-                    break
                 number = node.section_number or node.metadata.get("section_number")
                 if (
                     _INTRO.match(title)
@@ -407,9 +538,6 @@ def find_cross_paragraph_repetitions(
     Returns list of `(later_node, matched_earlier_node_id, gram_overlap, content_jaccard)`,
     or `(hits, total_pair_count)` when `return_pair_count=True`.
     """
-    from paperstudio.editorial.pdf_metrics import REF_SECTION_RE, is_top_level_heading
-
-    top_lvl = detect_min_body_heading_level(nodes) if stop_at_refs else 2
     # Inverted index: 4-gram -> list of prior paragraph indices; plus content-token buckets for >=30w Jaccard
     gram_postings: dict[tuple[str, str, str, str], list[int]] = {}
     token_postings: dict[str, list[int]] = {}
@@ -418,7 +546,7 @@ def find_cross_paragraph_repetitions(
     total_pairs = 0
 
     for node in nodes:
-        if stop_at_refs and is_top_level_heading(node, top_lvl) and REF_SECTION_RE.match(_heading(node)):
+        if stop_at_refs and _ends_body(node):
             break
         if node.type not in ("paragraph", "abstract", "list"):
             continue
@@ -852,9 +980,10 @@ def _unqualified_superlatives(text: str):
             yield match
 
 
-def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
-    nodes = editorial_nodes(nodes)
-    return {**_prose_metrics(nodes), **_additional_checks(nodes, lambda *a, **kw: None)}
+def compute_document_metrics(nodes: list[StructuralNode], *, tex_metrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    tex_metrics = _tex_measurement(nodes, tex_metrics)
+    nodes = _main_body_nodes(nodes)
+    return {**_prose_metrics(nodes, tex_metrics=tex_metrics), **_additional_checks(nodes, lambda *a, **kw: None)}
 
 
 def _prose_metrics(
@@ -862,6 +991,7 @@ def _prose_metrics(
     *,
     intro_pair: tuple[StructuralNode | None, list[StructuralNode]] | None = None,
     refs: set[str] | None = None,
+    tex_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute transparent, reproducible structural and prose metrics."""
     first_body = _first_body_index(nodes)
@@ -877,19 +1007,26 @@ def _prose_metrics(
     nominal_hits = 0
     mechanical_hits = 0
     total_words = 0
+    abstract_words = 0
+    word_counter = _word_counter(tex_metrics)
 
     leads = _formula_leads(nodes)
     by_node = _reading_spans(prose_nodes)
     for n in prose_nodes:
         spans = by_node[n.id]
-        w = sum(count_prose_words(span["text"]) for span in spans)
-        total_words += w
+        if n.type == "abstract":
+            text = re.sub(r"\\(?:begin|end)\s*\{abstract\}|^\s*(?:Abstract|摘要)\s*[:.：–—-]?", "", n.text, flags=re.I)
+            w = count_prose_words(text)
+            abstract_words += w
+        else:
+            w = sum(word_counter(span["text"]) for span in spans)
+            total_words += w
         if n.type in ("paragraph", "abstract"):
             paragraph_lengths.append(w)
         for i, span in enumerate(spans):
             s = span["text"]
-            if not _fragment_reason(s) and not (n.id in leads and i == len(spans) - 1):
-                sentence_lengths.append(count_prose_words(s))
+            if n.type != "abstract" and not _fragment_reason(s) and not (n.id in leads and i == len(spans) - 1):
+                sentence_lengths.append(word_counter(s))
         hedge_hits += len(HEDGE_RE.findall(n.text))
         vague_hits += sum(1 for _ in _unqualified_superlatives(n.text))
         passive_hits += len(PASSIVE_RE.findall(n.text))
@@ -906,21 +1043,23 @@ def _prose_metrics(
 
     long_sentences = sum(1 for x in sentence_lengths if x >= 30)
     very_long_paragraphs = sum(1 for x in paragraph_lengths if x >= 180)
-    equation_nodes = [n for n in nodes if n.type == "equation"]
     figure_nodes = [n for n in nodes if n.type == "figure"]
     table_nodes = [n for n in nodes if n.type == "table"]
-    _, intro = intro_pair if intro_pair is not None else _introduction(nodes)
-    intro_rows = _intro_evidence(intro)
-    intro_words = sum(r["word_count"] for r in intro_rows)
+    heading, intro = intro_pair if intro_pair is not None else _introduction(nodes)
+    intro_rows = _intro_evidence(intro, word_counter=word_counter)
+    measured = _body_measurement(nodes, tex_metrics, total_words, heading, intro_rows)
+    total_words = measured["main_body_words"]
     ref_set = refs if refs is not None else _references(nodes)
     theorem_nodes = [n for n in nodes if n.type in ("theorem", "lemma", "proposition", "corollary")]
 
     return {
         "evidence_source": "computed",
-        "word_count": total_words,
-        "intro_word_count": intro_words,
+        **measured,
+        "word_count": total_words + abstract_words,
+        "word_count_scope": "Abstract and main prose. Introduction share uses main_body_words only.",
+        "abstract_words": abstract_words,
+        "intro_word_count": measured["intro_total_words"],
         **_marker_offsets(intro_rows),
-        "intro_share_pct": round(100 * intro_words / max(1, total_words), 2),
         "intro_paragraph_count": _intro_paragraph_count(intro, intro_rows),
         "intro_hedge_or_filler_count": sum(len(HEDGE_RE.findall(n.text)) for n in intro),
         "figures_without_caption": sum(not live_caption(n) for n in figure_nodes),
@@ -931,7 +1070,7 @@ def _prose_metrics(
         "sentence_rhythm_cv": rhythm_burstiness,
         "long_sentences_30plus": long_sentences,
         "dense_paragraphs_180plus": very_long_paragraphs,
-        "equation_count": len(equation_nodes),
+        "equation_count": measured["equation_count_main"],
         "theorem_count": len(theorem_nodes),
         "figure_count": len(figure_nodes),
         "table_count": len(table_nodes),
@@ -939,7 +1078,7 @@ def _prose_metrics(
         "over_defense_count": hedge_hits + vague_hits,
         "vague_superlative_count": vague_hits,
         "passive_voice_count": passive_hits,
-        "nominalization_density_per_100w": round(100.0 * nominal_hits / max(1, total_words), 2),
+        "nominalization_density_per_100w": round(100.0 * nominal_hits / max(1, total_words + abstract_words), 2),
         "mechanical_transition_count": mechanical_hits,
         "note_en": "All metrics are deterministically computed to highlight potential reading friction; they are not acceptance predictors.",
         "note": "所有指标均为确定性程序直接计算，仅用于定位潜在阅读摩擦，不代表科学质量或录用概率。",
@@ -1010,7 +1149,7 @@ def _structural_findings(
 
     if heading and intro:
         words, share = metrics["intro_word_count"], metrics["intro_share_pct"]
-        if words >= 1200 or (metrics["word_count"] >= 2500 and 100 * words >= 26 * metrics["word_count"]):
+        if words >= 1200 or (metrics["main_body_words"] >= 2500 and 100 * words >= 26 * metrics["main_body_words"]):
             flag(
                 heading, "curiosity_tension", "missing_expectation_gap", "引言篇幅偏长",
                 f"引言共 {words} 词，占全文 {share}%，核心贡献可能出现过晚。",
@@ -1022,7 +1161,7 @@ def _structural_findings(
                 hint_en="Check for redundant setup and keep necessary qualifications close to each claim.",
             )
         first = next((n for n in intro if n.type == "paragraph"), None)
-        marker = _marker_offsets(_intro_evidence(intro))["profile_marker_offset"]
+        marker = metrics["profile_marker_offset"]
         if first is not None and (marker is None or marker >= 250):
             flag(
                 first, "curiosity_tension", "flat_opening", "引言开篇问题感偏弱",
@@ -1036,7 +1175,7 @@ def _structural_findings(
                 hint_en="Juxtapose the reasonable prior expectation against the verified obstruction early without spamming '?'.",
             )
 
-    if metrics["word_count"] >= 2500 and not metrics["figure_count"]:
+    if metrics["main_body_words"] >= 2500 and not metrics["figure_count"]:
         target = heading or next(
             (n for n in nodes if n.type in ("section", "heading") and _METHOD.match(_heading(n))),
             None,
@@ -1084,12 +1223,13 @@ def _structural_findings(
     return findings
 
 
-def analyze_document(nodes: list[StructuralNode]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def analyze_document(nodes: list[StructuralNode], *, tex_metrics: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Produce metrics and annotations in one shared pass over references & intro."""
-    nodes = editorial_nodes(nodes)
+    tex_metrics = _tex_measurement(nodes, tex_metrics)
+    nodes = _main_body_nodes(nodes)
     intro_pair = _introduction(nodes)
     refs = _references(nodes)
-    metrics = _prose_metrics(nodes, intro_pair=intro_pair, refs=refs)
+    metrics = _prose_metrics(nodes, intro_pair=intro_pair, refs=refs, tex_metrics=tex_metrics)
     findings = detect_computed_findings(nodes, metrics=metrics, intro_pair=intro_pair, refs=refs)
     return metrics, findings
 
@@ -1102,7 +1242,8 @@ def detect_computed_findings(
     refs: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Produce deterministic, span-anchored reading-friction and internal-contradiction candidates."""
-    nodes = editorial_nodes(nodes)
+    tex_metrics = _tex_measurement(nodes, None) if metrics is None else None
+    nodes = _main_body_nodes(nodes)
     findings: list[dict[str, Any]] = []
     # Stage 1.5 Pre-Edit Internal Contradictions first (highest scientific leverage!)
     findings.extend(detect_internal_contradictions(nodes))
@@ -1307,7 +1448,7 @@ def detect_computed_findings(
     findings.extend(
         _structural_findings(
             nodes,
-            metrics if metrics is not None else _prose_metrics(nodes, intro_pair=intro_pair, refs=refs),
+            metrics if metrics is not None else _prose_metrics(nodes, intro_pair=intro_pair, refs=refs, tex_metrics=tex_metrics),
             intro_pair=intro_pair,
             refs=refs,
         )

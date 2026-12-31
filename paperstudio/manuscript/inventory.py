@@ -10,13 +10,14 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+from paperstudio.docgraph.boundaries import inspect_boundaries, margin_folio
 from paperstudio.ingest.pdf import (
     _lettered_appendix,
     _margin_key,
     _math_fragment,
     _page_lines,
     _reading_order,
-    _repeated_margins,
     _submission_numbers,
 )
 
@@ -67,6 +68,7 @@ class RegionHint:
     kind: RegionKind
     bbox: Box
     text: str
+    inference_frozen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,8 @@ class PageRecord:
     text: str
     mixed_boundary: bool = False
     region_hints: tuple[RegionHint, ...] = ()
+    folio_recoveries: tuple[dict, ...] = ()
+    pending_review: tuple[dict, ...] = ()
 
     @property
     def preservation_key(self) -> tuple:
@@ -201,7 +205,7 @@ _HEADING = {
     "discussion": RegionKind.MAIN_PROSE,
 }
 _STATEMENT = re.compile(
-    r"^(theorem|lemma|proposition|corollary|proof|assumption|limitations?|equation|fig(?:ure)?|table)"
+    r"^(theorem|théorème|satz|lemma|lemme|proposition|corollary|proof|assumption|limitations?|equation|fig(?:ure)?|table)"
     r"(?=\s|[.:()]|$)",
     re.I,
 )
@@ -212,6 +216,7 @@ _MAIN_KIND = {
     "equation": RegionKind.MAIN_EQUATION,
 }
 _ALIASES = {
+    "théorème": "theorem", "satz": "theorem", "lemme": "lemma",
     "fig": "figure",
     "limitations": "limitation",
     "corollary": "theorem",
@@ -271,7 +276,7 @@ def _line_kind(
     return None
 
 
-def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset()):
+def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset(), boundaries=None):
     number = page.number + 1
     # Skip image bytes in the text dictionary. The rendered digest covers graphics.
     info = page.get_text("dict", flags=pdf.TEXTFLAGS_DICT & ~pdf.TEXT_PRESERVE_IMAGES)
@@ -283,6 +288,7 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset())
     ordered.extend(line for line in raw if id(line) in labels)
     lines = [(tuple(line.box), line.text) for line in ordered]
     hints: list[RegionHint] = []
+    recovered, pending = [], []
     after_backmatter = context in {
         RegionKind.REFERENCES,
         RegionKind.MANDATORY_STATEMENT,
@@ -295,9 +301,17 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset())
     math_count = 0
     for line in ordered:
         box, text = tuple(line.box), line.text
+        if decision := (boundaries or {}).get((number, line.stream_index)):
+            if decision["status"] != "MEASURED":
+                pending.append(decision)
+                hints.append(RegionHint(RegionKind.UNKNOWN, box, text, inference_frozen=True))
+                continue
+            recovered.append(decision)
+            text = decision["normalized_text"]
         in_margin = box[1] < page.cropbox.height * 0.085 or box[3] > page.cropbox.height * 0.915
-        is_header_footer = (
+        is_header_footer = not decision and (
             id(line) in labels
+            or margin_folio(line, info["width"], info["height"])
             or _margin_key(line, info["height"]) in repeated_margins
             or in_margin and (
                 re.fullmatch(r"(?:page\s*)?(?:\d+|[ivxlcdm]+)", text, re.I)
@@ -354,21 +368,20 @@ def _read_page(page, digest, titles, context, pdf, repeated_margins=frozenset())
         visual_block_count=visual,
         bookmark_titles=titles,
         extraction_status=status,
-        output_disposition="PRESERVED",
+        output_disposition="UNRESOLVED" if pending else "PRESERVED",
         content_digest=sha256(repr(lines).encode()).hexdigest(),
         text=text,
         mixed_boundary=mixed,
         region_hints=tuple(hints),
+        folio_recoveries=tuple(recovered),
+        pending_review=tuple(pending),
     )
     return record, context
 
 
 def build_pdf_page_inventory(pdf_path: str | Path | bytes) -> PageInventory:
     """Inventory a single immutable byte snapshot, including scans and blank pages."""
-    try:
-        import pymupdf as pdf
-    except ImportError:  # PyMuPDF 1.22-1.23
-        import fitz as pdf
+    pdf = require_pymupdf()
     data = pdf_path if isinstance(pdf_path, bytes) else Path(pdf_path).read_bytes()
     digest = sha256(data).hexdigest()
     pages = []
@@ -378,11 +391,11 @@ def build_pdf_page_inventory(pdf_path: str | Path | bytes) -> PageInventory:
             raise ValueError("Cannot inventory an encrypted or empty manuscript")
         for _, title, page in doc.get_toc():
             bookmarks[page].append(title)
-        repeated_margins = _repeated_margins(doc, pdf)
+        boundaries, repeated_margins = inspect_boundaries(doc, pdf, data)
         context = RegionKind.MAIN_PROSE
         for page in doc:
             record, context = _read_page(
-                page, digest, tuple(bookmarks[page.number + 1]), context, pdf, repeated_margins
+                page, digest, tuple(bookmarks[page.number + 1]), context, pdf, repeated_margins, boundaries
             )
             pages.append(record)
         return PageInventory(digest, doc.page_count, tuple(pages), _pdf_atoms(pages))
@@ -430,7 +443,7 @@ def _pdf_atoms(pages: Iterable[PageRecord]) -> tuple[ScientificAtom, ...]:
     for page in pages:
         hints = [h for h in page.region_hints if h.kind != RegionKind.HEADER_FOOTER]
         kinds = [
-            _line_kind(h.text, already_in_appendix=h.kind == RegionKind.APPENDIX)
+            None if h.inference_frozen else _line_kind(h.text, already_in_appendix=h.kind == RegionKind.APPENDIX)
             for h in hints
         ]
         for i, hint in enumerate(hints):
@@ -530,7 +543,8 @@ def enumerate_source_atoms(nodes_or_pdf: Any) -> tuple[ScientificAtom, ...]:
     appendix = False
     for i, (node, zone) in enumerate(iter_node_regions(nodes)):
         name = node_kind(node)
-        if name in {"comment", "code"} or node_field(node, "macro"):
+        if (name in {"comment", "code"} or node_field(node, "macro")
+                or node_field(node, "inference_frozen") or node_field(node, "data_only")):
             continue
         text = _SKIP.sub(lambda m: " " * len(m[0]), node_text(node))
         switch = _SWITCH.search(text)
@@ -769,6 +783,8 @@ def verify_source_to_delivery_conservation(
         return ConservationReport(
             source_coverage, 0, 0, 0, tuple(issues), source.source_pdf_sha256, ""
         )
+    if any(page.pending_review for page in result.pages):
+        issues.append("unresolved folio boundary in delivered PDF")
     editorial, scientific = _check_atoms(
         tuple(source_atoms),
         tuple(delivery_atoms),

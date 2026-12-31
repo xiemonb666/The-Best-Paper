@@ -16,18 +16,18 @@ import re
 import shutil
 import subprocess
 
+from paperstudio.ingest.optional_pdf import (
+    OptionalPDFError, require_cv2, require_numpy, require_pymupdf,
+)
+
 
 def _pdf():
-    try:
-        import pymupdf
-    except ImportError:
-        import fitz as pymupdf
-    return pymupdf
+    return require_pymupdf()
 
 
 def _engine():
-    if os.name == "nt":
-        command = Path(os.environ.get("SystemRoot", r"C:\Windows")) / (
+    if os.name == "nt" and (system_root := os.environ.get("SystemRoot")):
+        command = Path(system_root) / (
             "System32/WindowsPowerShell/v1.0/powershell.exe"
         )
         if command.is_file() and Path(__file__).with_name("winrt_ocr.ps1").is_file():
@@ -54,7 +54,7 @@ def _run(args, data):
 
 
 def _ocr(images, engine, language):
-    import cv2
+    cv2 = require_cv2()
 
     name, command = engine
     if not name:
@@ -89,7 +89,7 @@ def _ocr(images, engine, language):
 
 
 def _box(matrix, bbox):
-    import numpy as np
+    np = require_numpy()
 
     x0, y0, x1, y1 = bbox
     points = matrix @ np.array([[x0, x0, x1, x1], [y0, y1, y0, y1], [1, 1, 1, 1]])
@@ -102,7 +102,7 @@ def _box(matrix, bbox):
 
 
 def _lines(rows, to_pdf, bounds):
-    import numpy as np
+    np = require_numpy()
 
     for row in rows:
         words = []
@@ -130,7 +130,7 @@ def _lines(rows, to_pdf, bounds):
 
 def recognize_images(images, language="en-US"):
     """Read upright image crops in one batch, returning lines in pixel units."""
-    import numpy as np
+    np = require_numpy()
 
     rows = _ocr(images, _engine(), language)
     return [
@@ -141,8 +141,8 @@ def recognize_images(images, language="en-US"):
 
 def _orientation(image):
     """Estimate baseline axis and skew from elongated runs of connected glyphs."""
-    import cv2
-    import numpy as np
+    cv2 = require_cv2()
+    np = require_numpy()
 
     binary = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
     angles = []
@@ -177,8 +177,8 @@ def _orientation(image):
 
 def _rotated(image, degrees):
     """Expand the rotated canvas to avoid clipping the original document."""
-    import cv2
-    import numpy as np
+    cv2 = require_cv2()
+    np = require_numpy()
 
     h, w = image.shape
     m = cv2.getRotationMatrix2D((w / 2, h / 2), degrees, 1)
@@ -208,7 +208,7 @@ def _quality(lines):
 
 def _retry_damaged_headings(image, rows, region, engine, language):
     """Re-read punctuation-damaged numbered lines without silently correcting text."""
-    import numpy as np
+    np = require_numpy()
 
     for row in rows:
         words = row["words"]
@@ -240,7 +240,7 @@ def _retry_damaged_headings(image, rows, region, engine, language):
 
 
 def _read_region(image, matrix, region, engine, language):
-    import numpy as np
+    np = require_numpy()
 
     axis, skew, detected = _orientation(image)
     # Baselines are undirected. Compare both reading directions, or all four
@@ -288,7 +288,7 @@ def _image_boxes(page, images):
 
 def _clean_edges(image):
     """Suppress dark scanner bands contiguous with an edge, never interior ink."""
-    import numpy as np
+    np = require_numpy()
 
     removed = []
     for view in (image, image[::-1], image.T, image.T[::-1]):
@@ -302,7 +302,7 @@ def _clean_edges(image):
 
 def _spread(image, matrix, region):
     """Split a wide scan only across a blank central gutter with ink on both sides."""
-    import numpy as np
+    np = require_numpy()
 
     h, w = image.shape
     mid, pad = w // 2, w // 80
@@ -323,7 +323,7 @@ def _spread(image, matrix, region):
 
 def _prepare(page, box, words, region):
     """Mask native text before OCR, including searchable text over scans."""
-    import numpy as np
+    np = require_numpy()
 
     pdf = _pdf()
 
@@ -401,7 +401,7 @@ def scan_page(page, language="en-US"):
                     report["lines"].extend(lines)
                     count += len(lines)
             region.update(status="measured" if count else "no_text", line_count=count)
-        except (ImportError, FileNotFoundError) as exc:
+        except (OptionalPDFError, ImportError, FileNotFoundError) as exc:
             region.update(status="unavailable", reason=str(exc))
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             region.update(status="failed", reason=str(exc))

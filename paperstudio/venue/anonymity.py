@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
 from paperstudio.ingest.latex import _argument
 from paperstudio.models import Schema
 
@@ -74,10 +75,7 @@ def pdf_ghost_text_leaks(pdf_path: str | Path) -> list[dict[str, int]]:
     """
     from pypdf import PdfReader
 
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz
+    fitz = require_pymupdf()
 
     findings = []
     with Path(pdf_path).open("rb") as stream, fitz.open(str(pdf_path)) as doc:
@@ -240,10 +238,7 @@ def audit_double_blind_anonymity(
         pdf_targets.append(Path(sp))
 
     if pdf_targets:
-        try:
-            import pymupdf as fitz  # type: ignore
-        except ImportError:
-            import fitz  # type: ignore
+        fitz = require_pymupdf()
 
         for target in pdf_targets:
             if not target.is_file():

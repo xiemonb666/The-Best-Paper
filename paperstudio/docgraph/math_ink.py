@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from paperstudio.ingest.optional_pdf import require_pymupdf
+
 
 _Box = tuple[float, float, float, float]
 
@@ -141,7 +143,7 @@ def _decode(family: str, raw: str, name: str, code: int | None) -> str:
 
 def _font_names(page):
     """Resolve subset GIDs using their own embedded program, scoped to this page."""
-    import pymupdf as pdf
+    pdf = require_pymupdf()
 
     result = {}
     for xref, _, kind, base, *_ in page.get_fonts():
@@ -170,7 +172,7 @@ def _font_names(page):
 
 def _unknown_codes(page):
     """Locate unsigned character codes *only* where the trace lacked Unicode."""
-    import pymupdf as pdf
+    pdf = require_pymupdf()
 
     flags = getattr(pdf, "TEXT_USE_CID_FOR_UNKNOWN_UNICODE", 128) | pdf.TEXT_INHIBIT_SPACES
     result = {}

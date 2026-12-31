@@ -58,7 +58,12 @@ _MEDIA = {
     ".svg": "image/svg+xml", ".pdf": "application/pdf", ".eps": "application/postscript",
     ".gif": "image/gif", ".webp": "image/webp", ".csv": "text/csv",
 }
-_ASSETS = {".bib", ".bst", ".sty", ".cls", ".clo", ".bbx", ".cbx", ".bbl",
+_TEX_SUPPORT = {".bst", ".sty", ".cls", ".bbl", ".py", ".r", ".jl", ".m", ".gp", ".gnuplot"}
+_SUPPORT_DIR = re.compile(
+    r"(?:fig(?:ure)?s?|charts?|plots?|scripts?|graphics|assets|styles?|packages?|code)"
+    r"(?:[_ .-]?v?\d+)?", re.I,
+)
+_ASSETS = _TEX_SUPPORT | {".bib", ".clo", ".bbx", ".cbx",
            ".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif", ".webp",
            ".tikz", ".pgf", ".csv", ".dat", ".tsv", ".tex", ".ltx", ".md", ".markdown"}
 
@@ -160,15 +165,28 @@ class Manuscript:
             self.headings[level] = node.id
         return node
 
-    def collect_assets(self):
-        """Only an explicit directory import collects unreferenced manuscript files."""
+    def collect_assets(self, *, tex_support_only=False):
+        """A single TeX entry collects support files, never adjacent manuscript drafts."""
+        extensions = _TEX_SUPPORT if tex_support_only else _ASSETS
+
+        def include_folder(path):
+            name = path.name.casefold()
+            if (name.startswith(".") or name.endswith(".paperproject")
+                    or name in {"node_modules", "venv", "__pycache__"}):
+                return False
+            if tex_support_only and path.parent == self.root and not _SUPPORT_DIR.fullmatch(name):
+                return False
+            if path.is_symlink() or not path.resolve().is_relative_to(self.root):
+                return False
+            return not tex_support_only or not any(
+                (path / marker).exists() for marker in ("main.tex", ".git", "project.sqlite3")
+            )
+
         for folder, dirs, names in os.walk(self.root):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".")
-                             and not d.endswith(".paperproject") and d != "node_modules"
-                             and (Path(folder) / d).resolve().is_relative_to(self.root))
+            dirs[:] = sorted(d for d in dirs if include_folder(Path(folder) / d))
             for name in sorted(names):
                 path = Path(folder) / name
-                if path.suffix.lower() in _ASSETS and path not in self.files:
+                if path.suffix.lower() in extensions and path not in self.files:
                     safe = self.resolve(self.root, path.relative_to(self.root).as_posix())
                     if safe:
                         self.add_file(safe)

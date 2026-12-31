@@ -213,6 +213,8 @@ def read_objective(body: str, *, document: bool = False, columns=("input", "labe
 def detached_instruction(objects, *, objective=False):
     """Find qualifiers separated from the body by layout, e.g. a figure caption."""
     for obj in objects:
+        if obj.metadata.get("data_only") or obj.metadata.get("inference_frozen"):
+            continue
         if obj.role == "body" and not obj.metadata.get("in_references"):
             continue
         if obj.role in {"page_number", "line_number", "duplicate_layer"}:

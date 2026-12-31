@@ -36,12 +36,12 @@ from paperstudio.narrative import (
 
 def test_continuity_graph_catches_cross_zone_symbol_breaks_and_dangling_promises() -> None:
     tex = r"""
-\title{Exact Coupling from Shared Samples}
+\title{A Slot Bound for Greedy Graph Scheduling}
 \begin{abstract}
-We prove minimax excess rates for shared adaptive budgets.
+We bound the number of slots needed for unit jobs with pairwise conflicts.
 \end{abstract}
 \begin{theorem}\label{thm:sites}
-For contract $\mathcal{C}$, minimax risk satisfies $R^\star_{\mathcal{C}}(r)$.
+For a finite simple conflict graph $\mathcal{C}$, the greedy scheduler uses at most $\Delta(\mathcal{C})+1$ slots.
 \end{theorem}
 """
     g = build_continuity_graph_from_tex(tex, appendix_symbols=[r"\mathcal{C}", r"\mathcal{I}_w"])
@@ -63,13 +63,13 @@ def test_prose_deletion_test_and_rhythm_audit_without_banned_word_lists() -> Non
 
     # 2. Defensive wrapper carrying real scope -> RELOCATE_SCOPE_TO_NOUN_OR_CONDITION
     t2 = run_defensive_deletion_test(
-        "We emphasize that we do not claim optimality outside fixed budget B and almost everywhere time points."
+        "We emphasize that we do not claim an upper bound for jobs of arbitrary duration."
     )
     assert t2.verdict == "RELOCATE_SCOPE_TO_NOUN_OR_CONDITION"
 
     # 3. Genuine impossibility/counterexample negation -> KEEP_SUBSTANTIVE (no banned-word list!)
     t3 = run_defensive_deletion_test(
-        "No reordering repairs the inspected prefix when demand is 1 against supply 2/3."
+        "No reordering can schedule three pairwise conflicting jobs in two slots."
     )
     assert t3.verdict == "KEEP_SUBSTANTIVE"
 
@@ -96,48 +96,48 @@ def test_multi_plan_packet_rejects_score_chasing_and_requires_two_distinct_plans
     good_edit = EditJustification(
         edit_id="e-good",
         location="p8",
-        reader_or_source_reason="Eq. (J.4) vanishes at t=1/2, so 'fixed-time gradients remain nonzero' requires 'almost everywhere'.",
+        reader_or_source_reason="A star can use two slots. Replace the equality with an upper bound.",
         independent_of_internal_score=True,
-        evidence_pointer="Appendix J Cor. J.3 Eq. (J.4)",
+        evidence_pointer="Lemma 2 and the star in Figure 2",
     )
     kept, rejected = reject_score_chasing_edits([bad_edit, good_edit])
     assert [e.edit_id for e in kept] == ["e-good"]
     assert [e.edit_id for e in rejected] == ["e-bad"]
 
     anchor = DiscoveryAnchor(
-        reader_default_choice="Buy one large batch up front.",
-        why_default_is_reasonable="Avoids reuse bias on inspected samples.",
-        stopping_observation="At q=0.46 vs 0.54, 0.14 never flips while 0.49 flips.",
-        reader_concrete_guess="Only uncertain ranks near the cutoff need a second batch.",
-        key_distinction_resolving_it="Reordering the inspected prefix preserves i.i.d. marks iff quota condition (4.1) holds.",
-        pre_reveal_clues_given=["0.14 vs 0.49 flip", "finite-sample cutoff uncertainty 1/sqrt(b)"],
-        unseen_problem_reader_can_now_judge="Whether a simulator with redrawn noise actually needs two batches.",
-        next_day_code_check="Run the rank-redraw negative control before crediting adaptive batches.",
+        reader_default_choice="Treat the degree bound as a prediction of the schedule length.",
+        why_default_is_reasonable="A clique uses all of the slots allowed by the bound.",
+        stopping_observation="A star and a clique can have equal maximum degree and different schedules.",
+        reader_concrete_guess="The neighbors of the late job might share their slot.",
+        key_distinction_resolving_it="Only distinct slots on earlier neighbors are forbidden.",
+        pre_reveal_clues_given=["Draw a five-leaf star", "Schedule all leaves first"],
+        unseen_problem_reader_can_now_judge="Does a high degree alone force many slots?",
+        next_day_code_check="Count distinct forbidden slots instead of all earlier neighbors.",
     )
     pkt = MultiPlanComparisonPacket(
-        paper_id="R3",
+        paper_id="synthetic-schedule",
         plans=[
             FullPaperPlan(
                 plan_id="plan_a",
                 role="structural_plan",
-                central_question="Which assigned input deserves a second batch?",
-                narrative_order=["0.14 vs 0.49 flip", "Shared law", "Prefix reuse", "Slope vs replay"],
-                key_visual_argument="Fig. 1 flip -> Fig. 6 crossing bridge with unified 0/1 colors",
-                core_formula_anchor="Eq. (3.2) boxed shared law",
-                closing_action="Run rank-redraw control",
+                central_question="Which slots can the last job use?",
+                narrative_order=["Star", "Clique", "Blocked slots", "Upper bound"],
+                key_visual_argument="Color equally scheduled leaves with the same shade.",
+                core_formula_anchor="Distinct occupied slots are bounded by degree.",
+                closing_action="Compute the set of forbidden slots.",
                 discovery_anchor=anchor,
-                structural_differences_from_original=["Isolate one central question on p.1", "Bridge Fig. 1 and Fig. 6"],
+                structural_differences_from_original=["Lead with a star", "Juxtapose the clique"],
                 edit_justifications=[good_edit],
             ),
             FullPaperPlan(
                 plan_id="plan_b",
                 role="structural_plan",
-                central_question="Why is labeling assigned inputs strictly harder than replaying an experiment?",
-                narrative_order=["4-input two-jobs puzzle", "5134/7 vs 5902/7 vs >873.96", "General minimax law", "Pipeline check"],
-                key_visual_argument="Three distinct replay/labeling tasks separated clearly",
-                core_formula_anchor="Thm 6.2 & Prop G.6 separation",
-                closing_action="Audit whether pipeline retains original scenario IDs",
-                structural_differences_from_original=["Lead with replay vs assigned-input separation"],
+                central_question="Can reversing the job order change the schedule length?",
+                narrative_order=["Path graph", "Two orders", "Three slots versus two", "Greedy proof"],
+                key_visual_argument="Show the same four vertices under two different schedules.",
+                core_formula_anchor="A proper two-coloring of a path is optimal when it has an edge.",
+                closing_action="Test a new ordering on a longer path.",
+                structural_differences_from_original=["Start with the order dependence of the greedy rule"],
                 edit_justifications=[good_edit],
             ),
             FullPaperPlan(
@@ -146,7 +146,7 @@ def test_multi_plan_packet_rejects_score_chasing_and_requires_two_distinct_plans
                 central_question="Original structure preserved intact",
                 narrative_order=["Original §1–§6"],
                 key_visual_argument="Original Figs 1–6",
-                core_formula_anchor="Original boxed (3.2) & (5.4)",
+                core_formula_anchor="Original degree bound",
                 closing_action="Original closing check",
             ),
         ],
@@ -254,7 +254,7 @@ def test_six_family_redteam_attack_suite_defends_all_cases() -> None:
 
 def test_offline_human_blind_read_kit_generation_and_aggregation(tmp_path: Path) -> None:
     paths = build_human_blind_read_kit(
-        paper_id="R3_Coupling",
+        paper_id="schedule-study",
         arms=[
             BlindReadArm(arm_label="original", artifact_path="orig.pdf", artifact_sha256="aaa"),
             BlindReadArm(arm_label="plan_a", artifact_path="plan_a.pdf", artifact_sha256="bbb"),
@@ -263,20 +263,20 @@ def test_offline_human_blind_read_kit_generation_and_aggregation(tmp_path: Path)
             TransferScenarioPair(
                 scenario_id="T1_pos",
                 expected_direction="action_positive",
-                prompt="You have 4 fixed scenario inputs and a shared cap K >> B. Should you use two batches?",
-                grading_rubric_for_host_only="Yes, provided inspected prefix satisfies quota condition (4.1).",
+                prompt="Can all leaves of a star share a slot when no two leaves conflict?",
+                grading_rubric_for_host_only="Yes, the leaves form an independent set.",
             ),
             TransferScenarioPair(
                 scenario_id="T2_neg",
                 expected_direction="action_negative",
-                prompt="Your pipeline discards input ranks and only needs one global slope estimate. Should you use two batches?",
-                grading_rubric_for_host_only="No; count fresh i.i.d. marks directly or redraw in one batch.",
+                prompt="Can the three jobs in a triangle be scheduled in two slots?",
+                grading_rubric_for_host_only="No, every pair of jobs conflicts.",
             ),
             TransferScenarioPair(
                 scenario_id="T3_abstain",
                 expected_direction="abstain_insufficient_evidence",
-                prompt="Will two-batch coupling improve downstream FID on 50-step image diffusion?",
-                grading_rubric_for_host_only="Insufficient evidence; §6.4 shows multi-step W2 generation can reverse.",
+                prompt="Will the greedy order also reduce the energy used by the processors?",
+                grading_rubric_for_host_only="Insufficient evidence. The objective counts time slots.",
             ),
         ],
         out_dir=tmp_path / "human_kit",
