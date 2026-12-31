@@ -70,14 +70,51 @@ _MISSING_EVIDENCE_PHRASE_RE = re.compile(
 _TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _TEX_MACRO_DEF_RE = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\[A-Za-z@]+\}?[^\n]*")
 _CLAIM_STRONG_RE = re.compile(
-    r"\b(?:we\s+(?:prove|establish|show|demonstrate|guarantee)|theorem\s+\d|proposition\s+\d|"
+    r"\b(?:we\s+(?:prove|establish|show|demonstrate|guarantee)|"
     r"achieves?\s+state-of-the-art|strictly\s+outperforms?|always\s+beats?)\b",
     re.I,
 )
 _EVIDENCE_SUPPORT_RE = re.compile(
-    r"\b(?:proof|table\s+\d|fig(?:ure)?\.?\s*\d|appendix|section\s+\d|§\s*\d|\\ref\{|theorem|lemma|experiment|benchmark|dataset)\b",
+    r"(?:\\begin\{proof\}|\bproof\s+of\s+(?:theorem|lemma|proposition|corollary)|"
+    r"\btable\s+\d|\bfig(?:ure)?\.?\s*\d|\\begin\{(?:table|figure|tabular)\*?\}|"
+    r"\bappendix(?:\s+[A-Z0-9])?|\bsection\s+\d|§\s*\d|\\ref\{|"
+    r"\b(?:ablation|empirical\s+results?|experimental\s+results?|evaluated\s+on|measured\s+on)\b)",
     re.I,
 )
+_PREAMBLE_OR_CONTROL_RE = re.compile(
+    r"^\s*(?:\\documentclass\b|\\usepackage\b|\\newtheorem\b|\\(?:re)?newcommand\b|"
+    r"\\DeclareMathOperator\b|\\begin\{document\}|\\end\{document\}|\\bibliographystyle\b|\\bibliography\b)",
+    re.M,
+)
+
+
+def _is_non_body_node(node: StructuralNode) -> bool:
+    """Exclude preamble, comments, bibliography commands, and \\end{document} control blocks."""
+    if node.type in ("preamble", "comment", "bibliography"):
+        return True
+    txt = (node.text or "").strip()
+    if not txt:
+        return True
+    if node.type == "other":
+        if txt in (r"\begin{document}", r"\end{document}", r"\appendix"):
+            return True
+        if _PREAMBLE_OR_CONTROL_RE.search(txt) and len(txt.splitlines()) >= 1:
+            non_ctrl = [
+                ln.strip()
+                for ln in txt.splitlines()
+                if ln.strip() and not ln.strip().startswith("%") and not _PREAMBLE_OR_CONTROL_RE.match(ln.strip())
+            ]
+            if not non_ctrl:
+                return True
+    return False
+
+
+def _strip_tex_noise(text: str, is_latex: bool) -> str:
+    if not is_latex:
+        return text
+    no_comments = _TEX_COMMENT_RE.sub("", text)
+    no_macros = _TEX_MACRO_DEF_RE.sub("", no_comments)
+    return re.sub(r"\\newtheorem\*?\s*\{[^}]*\}(?:\[[^\]]*\])?\{[^}]*\}(?:\[[^\]]*\])?", "", no_macros)
 
 
 def _root_nodes(state: ProjectState) -> list[StructuralNode]:
@@ -103,7 +140,7 @@ def _detect_symbol_conflicts(nodes: list[StructuralNode]) -> list[SymbolConflict
     definitions: dict[str, list[tuple[str, int | None, str]]] = defaultdict(list)
 
     for idx, node in enumerate(nodes):
-        if node.type in ("preamble", "comment", "bibliography"):
+        if _is_non_body_node(node):
             continue
         txt = node.text or ""
         page = node.anchor.pdf_page if node.anchor else None
@@ -183,7 +220,7 @@ def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceR
     full_lower = "\n".join((n.text or "").lower() for n in nodes)
     orphans: list[OrphanedAdviceRecord] = []
     for idx, node in enumerate(nodes):
-        if node.type in ("preamble", "comment", "bibliography"):
+        if _is_non_body_node(node):
             continue
         txt = node.text or ""
         if node.type != "table" and idx > max(12, len(nodes) // 3):
@@ -211,30 +248,32 @@ def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceR
 def check_scientific_sufficiency(state: ProjectState, root_nodes: list[StructuralNode] | None = None) -> ScientificSufficiencyGate:
     """Stop-gate (§7.2): detects papers with genuine missing proofs/baselines/placeholders so the system halts polishing."""
     nodes = root_nodes if root_nodes is not None else _root_nodes(state)
-    full_text = "\n\n".join(n.text or "" for n in nodes if n.type not in ("preamble", "comment"))
+    body_nodes = [n for n in nodes if not _is_non_body_node(n)]
+    full_text = "\n\n".join(n.text or "" for n in body_nodes)
     blocking_gaps: list[str] = []
     missing_controls: list[str] = []
 
     is_latex = state.project.format == "latex"
-    clean_text = _TEX_MACRO_DEF_RE.sub("", _TEX_COMMENT_RE.sub("", full_text)) if is_latex else full_text
+    clean_text = _strip_tex_noise(full_text, is_latex)
     placeholder_hits = _MISSING_EVIDENCE_STRICT_CASE_RE.findall(clean_text) + _MISSING_EVIDENCE_PHRASE_RE.findall(clean_text)
     if placeholder_hits:
         uniq = sorted({h.strip() for h in placeholder_hits})[:6]
         blocking_gaps.append(f"Unfinished or missing scientific evidence markers detected: {', '.join(uniq)}")
 
-    strong_claims = _CLAIM_STRONG_RE.findall(full_text)
-    evidence_markers = _EVIDENCE_SUPPORT_RE.findall(full_text)
-    if strong_claims and len(evidence_markers) == 0:
+    strong_claims = _CLAIM_STRONG_RE.findall(clean_text)
+    structural_evidence_nodes = [n for n in body_nodes if n.type in ("proof", "table", "figure", "algorithm")]
+    evidence_markers = _EVIDENCE_SUPPORT_RE.findall(clean_text)
+    if strong_claims and not structural_evidence_nodes and len(evidence_markers) == 0:
         blocking_gaps.append(
-            f"Strong scientific claims ({len(strong_claims)} hit(s)) present with zero proof, theorem, table, figure, or experiment evidence."
+            f"Strong scientific claims ({len(strong_claims)} hit(s)) present with zero proof, table, figure, or experiment evidence."
         )
 
-    has_baseline = bool(_BASELINE_RE.search(full_text))
-    if not has_baseline and len(full_text.split()) >= 120:
+    has_baseline = bool(_BASELINE_RE.search(clean_text))
+    if not has_baseline and len(clean_text.split()) >= 120:
         missing_controls.append("No explicit baseline or competing reference method identified in manuscript prose.")
 
     # Detect explicit internal contradiction flagged by scientific claims or unresolved self-contradiction markers
-    if re.search(r"\b(?:contradicts?\s+our\s+(?:main\s+)?theorem|numbers?\s+do\s+not\s+match|table\s+\d+\s+is\s+empty)\b", full_text, re.I):
+    if re.search(r"\b(?:contradicts?\s+our\s+(?:main\s+)?theorem|numbers?\s+do\s+not\s+match|table\s+\d+\s+is\s+empty)\b", clean_text, re.I):
         blocking_gaps.append("Explicit unresolved internal scientific inconsistency flagged in manuscript text.")
 
     if blocking_gaps:
@@ -272,7 +311,8 @@ def reconstruct_scientific_decision(
 ) -> DecisionReconstruction:
     """Reconstruct the practitioner decision, baselines, cost axes, assumptions, symbol conflicts & stop-gate."""
     nodes = _root_nodes(state)
-    full_text = "\n\n".join(n.text or "" for n in nodes if n.type not in ("preamble", "comment"))
+    body_nodes = [n for n in nodes if not _is_non_body_node(n)]
+    full_text = "\n\n".join(n.text or "" for n in body_nodes)
 
     # 1. Problem decision & strongest baseline (grounded verbatim in manuscript prose)
     early_nodes = [n for n in nodes if n.type in ("abstract", "paragraph", "section", "heading")][:18]
@@ -291,9 +331,7 @@ def reconstruct_scientific_decision(
 
     # 3. Grounded assumptions / scope conditions
     assumptions: list[AssumptionCheck] = []
-    for node in nodes:
-        if node.type in ("preamble", "comment", "bibliography"):
-            continue
+    for node in body_nodes:
         for s in _split_sents(node.text or ""):
             if _ASSUMPTION_RE.search(s):
                 scope: Any = "general"

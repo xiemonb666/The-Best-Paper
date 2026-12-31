@@ -1,6 +1,6 @@
-# The Best Paper — Scientific Writing & Structural Standard (v8.0 · Schema 2.2 · N=134 Verified Classics)
+# The Best Paper — Scientific Writing & Structural Standard (v15.0 · Schema 2.2 · N=134 Verified Classics)
 
-Distilled from **134 SHA-256 verified primary-source papers** across five research tracks and benchmarked against **43 cleaned ordinary arXiv control papers** using the **exact same unified measurement engine** (`paperstudio.editorial.pdf_metrics`) so all summary tables and control comparisons agree 100%.
+Distilled from **134 SHA-256 verified primary-source papers** across five research tracks and benchmarked against **43 frozen legacy controls + 50 unconfounded cross-month arXiv controls** (227 PDFs total) with single-source-of-truth live geometry+TOC reconciliation (`corpus_version=v14.0-live-13.0`, `corpus_sha256=d9ba80ec3662`, cohort `classics_134`, reconciled `intro_total_words` `n=117`).
 
 > **Methodological principle**: Quantitative distributions below are *descriptive structural priors*, never rigid acceptance quotas or acceptance predictors. High-leverage paper elevation comes from the **7 Deep Epistemic Construction Laws**, not lexical gaming.
 
@@ -45,12 +45,12 @@ Prefer surgical subtraction over additive padding: cut posture disclaimers ('it 
 
 | Track | N | Body Pages (Med) | Intro Words (IQR) | Fig 1 in Pages 1–2 | Explicit Questions (Med) |
 |---|---:|---:|---:|---:|---:|
-| Natural Science & AI4Science (`nature_science_ai4s`) | 20 | 14.5 | 470.75–1007.5 | 50.0% | 0 |
-| Theory & Foundations (`theory`) | 30 | 11.5 | 507.25–910 | 20.0% | 1 |
-| Architecture & Mechanism (`architecture_mechanism`) | 30 | 10 | 463.5–874.25 | 50.0% | 0 |
-| Generative & Vision (`generative_vision`) | 24 | 10 | 436.5–786.5 | 75.0% | 0 |
-| LLM, RL & Empirical (`llm_rl_empirical`) | 30 | 11 | 561.25–784.75 | 56.7% | 1 |
-| All Verified Classics (`overall`) | 134 | 11 | 481.5–852.75 | 49.3% | 0 |
+| Natural Science & AI4Science (`nature_science_ai4s`) | 20 | 14.5 | 611.5–1034 | 50.0% | 0 |
+| Theory & Foundations (`theory`) | 30 | 11.5 | 687.25–1541 | 20.0% | 1 |
+| Architecture & Mechanism (`architecture_mechanism`) | 30 | 10 | 429.75–750.25 | 50.0% | 0 |
+| Generative & Vision (`generative_vision`) | 24 | 10 | 457–771 | 75.0% | 0 |
+| LLM, RL & Empirical (`llm_rl_empirical`) | 30 | 11 | 532.5–816.5 | 56.7% | 1 |
+| All Verified Classics (`overall`) | 134 | 11 | 519–953 | 49.3% | 0 |
 
 ## 3. Classics vs. Ordinary Control Group (Discriminative Power)
 
@@ -94,6 +94,6 @@ Use ONLY the operations justified by the manuscript's verified evidence. `OP10_d
 
 ## 5. Reproducibility & Provenance
 
-- Schema version: `2.2` · Measured at: `2026-12-30T07:08:28.230378+00:00` · PyMuPDF `2.0`
-- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py`
-- Rebuild cleanly from any checkout: `python scripts/build_empirical_standard_v8.py`
+- Schema version: `2.2` · Corpus binding: `v14.0-live-13.0` (`d9ba80ec3662`, cohort `classics_134`) · PyMuPDF `2.0`
+- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py` + `paperstudio/corpus/data/descriptive_style_stats.json` (single source of truth across CLI, Web API, handbooks, and wheel)
+- Rebuild cleanly from any checkout: `python scripts/rebuild_corpus_v14.py`

@@ -34,7 +34,7 @@ from .models import (
     ResearchAnalysisBundle,
     WholePaperCoherenceLink,
 )
-from .science_track import reconstruct_scientific_decision
+from .science_track import _is_non_body_node, reconstruct_scientific_decision
 
 _DEFENSIVE_DISCLAIMER_RE = re.compile(
     r"\b(?:we\s+do\s+not\s+claim|does\s+not\s+prove\s+equivalence|is\s+not\s+intended\s+to|"
@@ -128,27 +128,44 @@ def analyze_expression_and_coherence(
     decision: DecisionReconstruction | None = None,
 ) -> ExpressionTrace:
     """Execute Pass 1 (Forward Lock) + Pass 2 (Backward Payoff) + Whole-Paper Coherence & Interventions."""
-    nodes = _root_nodes(state)
+    nodes = [n for n in _root_nodes(state) if not _is_non_body_node(n)]
     dec = decision or reconstruct_scientific_decision(state)
     mode, mode_rationale = _choose_narrative_mode(nodes, dec)
 
+    # Identify main-body boundary BEFORE References / Appendix / \end{document}
+    backmatter_re = re.compile(r"^\s*(?:references|bibliography|appendix|appendices|supplementary\s+material)\b", re.I)
+    main_cutoff = len(nodes)
+    for idx_n, n in enumerate(nodes):
+        if idx_n >= 4 and (
+            n.type in ("bibliography",)
+            or (n.type in ("section", "heading") and backmatter_re.search(n.text or n.title or ""))
+            or backmatter_re.match((n.text or "").strip())
+        ):
+            main_cutoff = idx_n
+            break
+    main_nodes = nodes[:main_cutoff]
+
     # Pass 1 — Forward Reader-Order Checkpoints
-    title_node = next((n for n in nodes if n.type in ("title", "heading", "section")), nodes[0] if nodes else None)
-    abs_node = next((n for n in nodes if n.type == "abstract"), None)
-    fig_node = next((n for n in nodes if n.type == "figure"), None)
-    sec_nodes = [n for n in nodes if n.type in ("section", "heading")]
-    intro_end_node = nodes[min(len(nodes) - 1, 6)] if nodes else None
+    title_node = next((n for n in main_nodes if n.type in ("title", "heading", "section")), main_nodes[0] if main_nodes else None)
+    abs_node = next((n for n in main_nodes if n.type == "abstract"), None)
+    fig_node = next((n for n in main_nodes if n.type == "figure"), None)
+    sec_nodes = [n for n in main_nodes if n.type in ("section", "heading")]
+    intro_end_node = main_nodes[min(len(main_nodes) - 1, 6)] if main_nodes else None
     if len(sec_nodes) >= 2:
-        sec2_idx = next((i for i, n in enumerate(nodes) if n.id == sec_nodes[1].id), None)
+        sec2_idx = next((i for i, n in enumerate(main_nodes) if n.id == sec_nodes[1].id), None)
         if sec2_idx and sec2_idx > 1:
-            intro_end_node = nodes[sec2_idx - 1]
+            intro_end_node = main_nodes[sec2_idx - 1]
     core_idx = next(
-        (i for i, n in enumerate(nodes) if n.type in ("theorem", "proposition", "algorithm", "table")),
-        len(nodes) // 2 if nodes else None,
+        (i for i, n in enumerate(main_nodes) if n.type in ("theorem", "proposition", "algorithm", "table")),
+        len(main_nodes) // 2 if main_nodes else None,
     )
     # Strictly BEFORE the core result node itself (Pass 1 must NEVER peek at core result content or its own symbols!)
-    pre_core_node = nodes[core_idx - 1] if (core_idx is not None and core_idx > 0 and nodes) else None
-    end_node = nodes[-1] if nodes else None
+    pre_core_node = main_nodes[core_idx - 1] if (core_idx is not None and core_idx > 0 and main_nodes) else None
+    # Select last substantive main-body prose/section node (never \end{document} or preamble!)
+    end_node = next(
+        (n for n in reversed(main_nodes) if n.type in ("paragraph", "section", "heading", "theorem", "proposition") and not n.read_only),
+        main_nodes[-1] if main_nodes else None,
+    )
 
     def _prefix_defined_and_undefined(prefix_nodes: list[StructuralNode], target_node: StructuralNode) -> tuple[list[str], list[str]]:
         """Strictly causal prefix-only symbol audit (zero peeking past target_node)."""
@@ -251,22 +268,12 @@ def analyze_expression_and_coherence(
 
     redundancies = _find_redundant_passages(nodes)
     # Inspect ending relative to main body (stopping before References / Bibliography / Appendix)
-    backmatter_re = re.compile(r"^\s*(?:references|bibliography|appendix|appendices|supplementary\s+material)\b", re.I)
-    main_cutoff = len(nodes)
-    for idx_n, n in enumerate(nodes):
-        if idx_n >= 4 and (
-            n.type in ("bibliography",)
-            or (n.type in ("section", "heading") and backmatter_re.search(n.text or n.title or ""))
-            or backmatter_re.match((n.text or "").strip())
-        ):
-            main_cutoff = idx_n
-            break
-    main_tail = nodes[max(0, main_cutoff - max(6, main_cutoff // 4)):main_cutoff]
+    main_tail = main_nodes[max(0, len(main_nodes) - max(6, len(main_nodes) // 4)):]
     has_conclusion = any(
         _CONCLUSION_HEAD_RE.search(n.text or "") or _CONCLUSION_HEAD_RE.search(n.title or "")
         for n in main_tail
     )
-    abrupt_ending = (main_cutoff >= 6) and (not has_conclusion)
+    abrupt_ending = (len(main_nodes) >= 6) and (not has_conclusion)
 
     # Whole-Paper Coherence Links & Falsifiable Interventions
     coherence_links: list[WholePaperCoherenceLink] = []
@@ -473,6 +480,16 @@ def save_persisted_evidence_freeze(
         })
     fpath.write_text(json.dumps({"schema_version": "14.0", "freezes": freezes}, indent=2) + "\n", encoding="utf-8")
     return freezes
+
+
+def clear_persisted_evidence_freezes(project_dir: str | None) -> list[dict[str, Any]]:
+    """Remove all persisted upstream evidence freezes cleanly (unblocks dead-ended projects)."""
+    return save_persisted_evidence_freeze(
+        project_dir,
+        trigger_table="manual_clear",
+        changed_evidence_ids=[],
+        clear=True,
+    )
 
 
 def get_frozen_anchor_node_ids(state: ProjectState) -> tuple[set[str], list[str]]:

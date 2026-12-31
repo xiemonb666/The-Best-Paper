@@ -1,0 +1,508 @@
+{
+  "schema_version": "15.0",
+  "methodology_note": "Paper Studio v15 §4 primary-source 4-test (A/B/C/D) deep reading registry verified directly on rendered page_image + page_text layers. Strictly separated from collected corpus stats; every landmark is paired with a length/domain-matched ordinary peer control to guard against prestige and format confounding.",
+  "records": [
+    {
+      "paper_id": "M03_GAN",
+      "role": "landmark_classic",
+      "matched_peer_id": "V13CTRL_GENE_202406_2406.00432v2",
+      "citation": "Goodfellow et al. (2014), Generative Adversarial Nets, NeurIPS 2014",
+      "edition_verified": "NIPS 2014 Camera-Ready Proceedings PDF (9pp; differs from arXiv:1406.2661 pagination where 4Theorem 1 occurs vs 4Proof. here)",
+      "pdf_pages": 9,
+      "printed_page_map": "pdf_p1..p9 == printed 1..9 (offset 0)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1 Abstract & Sec.1 paras 1-2 (counterfeiters/police analogy)",
+        "p.3 Eq.(1) minimax value function",
+        "p.4 Fig.1(a-d), Algorithm 1, Sec.4.1 Proposition 1 & Eq.(2)",
+        "p.5 Proof of Prop.1 Eq.(3), Eq.(4), Theorem 1 Eqs.(5)-(6), Prop.2",
+        "p.6 Table 1 (Parzen window) & Sec.6 Helvetica scenario",
+        "p.7 Fig.2 (nearest-neighbor rightmost column) & Fig.3",
+        "p.8 Table 2 (2-page float drift from Sec.6 p.6)"
+      ],
+      "verified_extraction_traps": [
+        "p.2 unnumbered limit drops \\epsilon in raw text",
+        "p.5 Eq.(5)-(6) || divergence extracts as \\r\\r\\r\\r or letter k",
+        "p.7 item 3 \\not S extracts as digit 6 (x6S)",
+        "arXiv 1406.2661 fuses printed folio 4 with Theorem 1 (4Theorem 1); NIPS 2014 fuses 4 with Proof. (4Proof.)"
+      ],
+      "verified_original_defects": [
+        "Algorithm 1 p.4 lines 3 & 7 misprint noise prior as p_g(z) instead of p_z(z)",
+        "Algorithm 1 p.4 still prints saturating log(1-D(G(z))) despite Sec.3 p.3 prescribing max log D(G(z))",
+        "Prop.1 proof p.5 states (a,b) in R^2\\{0,0} instead of R>=0^2\\{(0,0)}",
+        "Value function argument order flips V(G,D) vs V(D,G)"
+      ],
+      "prior_reader_judgment": "Deep generative modeling requires intractable partition functions/variational approximations (DBMs), Markov chains (GSNs), or explicit density evaluation (NCE), preventing plain backprop+dropout training.",
+      "pivotal_evidence": "Eq.(1) p.3 + Prop.1/Eq.(2) p.4 + Thm.1/Eqs.(5)-(6) p.5 (previewed in Fig.1 p.4): optimal binary classifier D_G^*(x)=p_data/(p_data+p_g) turns the minimax game into minimizing 2*JSD(p_data||p_g)-log 4 without evaluating either density.",
+      "decisive_operation": "Alternating minimax SGD (Alg.1 p.4) mapping noise z through differentiable G(z) against classifier D(x) with k ascent steps on D per update of G.",
+      "condition_flips": [
+        "Discrete visible units break backprop through G(z) (Sec.2 p.2)",
+        "Explicit density p(x) evaluation required -> GAN lacks it (Table 2 p.8)",
+        "D not kept synchronized with G -> mode collapse ('Helvetica scenario', Sec.6 p.6)"
+      ],
+      "takeaway_48h": "You can match an unknown continuous data distribution using only samples and backprop by pitting a binary classifier against a generator: the optimal classifier implicitly estimates the density ratio, reducing the game to Jensen-Shannon divergence provided D stays near optimal.",
+      "explicitly_stated_limits": [
+        "Parametric MLP optimization invalidates Prop.2 density-space proof ('so the proofs do not apply', p.5)",
+        "Parzen-window log-likelihood has high variance and fails in high dimensions (Sec.5 p.6)",
+        "log(1-D(G(z))) saturates early, forcing heuristic switch to max log D(G(z)) (Sec.3 p.3)"
+      ],
+      "derived_by_us_critiques": [
+        "Disjoint low-dimensional manifolds pin JSD=log 2 with zero gradient",
+        "Alg.1 still prints saturating gradient while prose prescribes non-saturating heuristic",
+        "Cryptic pop-culture term 'Helvetica.' in Table 2 p.8 harms cross-cultural clarity"
+      ],
+      "editorial_transplant_hazards": [
+        "Opening with an anthropomorphic analogy followed by a non-parametric proof that does not apply to experiments fails on incremental papers unless the analogy maps 1-to-1 onto a closed-form operational game.",
+        "Never use undefined pop-culture jargon ('Helvetica scenario') without an inline technical gloss."
+      ],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Replace infinite-capacity non-parametric discriminator D (Prop.1/Thm.1 p.4-5) with restricted linear logistic discriminators D_{w,b}(x)=sigma(wx+b).",
+        "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+        "construction_or_derivation": "Take p_data=N(0,1) and p_g=0.5*delta_{-1}+0.5*delta_{+1} (same mean 0 and variance 1, mutually singular). Concavity in (w,b) makes (0,0) (D=1/2) the unique global maximizer achieving C_D(G)=-log 4 even though p_g != p_data.",
+        "affected_locations": ["p.4 Prop.1", "p.5 Thm.1", "p.5 Prop.2", "p.1 Abstract"]
+      },
+      "binding_swap_cascade": [
+        "Swapping G objective from min log(1-D) to min -log D breaks zero-sum minimax framing (Abstract p.1, Sec.2 p.3, Eq.1 p.3)",
+        "Breaks Thm.1 (-log 4 + 2 JSD): fixed-D* gradient descends KL(p_g||p_data) - 2*JSD (mode-seeking, non-convex)",
+        "Invalidates Prop.2 convex-supremum subgradient convergence proof (p.5)"
+      ],
+      "artifact_ablation": {
+        "removed_artifact": "Counterfeiters vs police analogy (Sec.1 para 2, p.1, 56 words)",
+        "equal_length_plain_alternative": "The generative model transforms random noise vectors into synthetic samples intended to match the empirical distribution of the training set, while the discriminative model is a binary classifier trained to separate synthetic samples from real training examples. Alternating updates push the classifier toward higher accuracy and the generator toward reducing the classifier's separability until both distributions coincide.",
+        "degrades_prediction": "48-hour recall for non-specialists and intuitive grasp of coupled adaptation (why D cannot stay frozen once G updates).",
+        "intact_prediction": "Formal derivation of Eq.(1)/Prop.1 and resistance to conflating GANs with adversarial examples.",
+        "plain_candidate_condition": "Retain plain operational framing in statistical/optimization venues where anthropomorphic metaphors risk masking non-parametric capacity assumptions."
+      },
+      "confounder_control_notes": "Compared against LucidDrag (NeurIPS 2024, same single-column venue family and generative domain using a fidelity discriminator): GAN pairs 1-to-1 equation/algorithm/figure alignment, whereas LucidDrag wraps broken additive score guidance log(g_edit+g_quality) in decorative equations.",
+      "transferable_without_novelty": [
+        "Keep nearest-neighbor memorization control directly beside generated samples (Fig.2 p.7)",
+        "Synchronize operational roles across text, figure, algorithm, and proposition on one spread (p.4)",
+        "Pair qualitative comparison table (Table 2 p.8) with explicit trade-off axes"
+      ]
+    },
+    {
+      "paper_id": "M01_ResNet",
+      "role": "landmark_classic",
+      "matched_peer_id": "V13CTRL_ARCH_202503_2503.00329v2",
+      "citation": "He et al. (2016), Deep Residual Learning for Image Recognition, CVPR 2016 (arXiv:1512.03385v1)",
+      "edition_verified": "arXiv:1512.03385v1 (12pp, CVPR 2-column format; tracked separately from 9pp CVF proceedings)",
+      "pdf_pages": 12,
+      "printed_page_map": "pdf_p1..p12 == printed 1..12 (offset 0)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1 Fig.1 (CIFAR-10 20 vs 56 plain train+test error) & identity-extension construction",
+        "p.2 Fig.2 (Residual block F(x)+x)",
+        "p.3 Eq.(1) identity shortcut, Eq.(2) projection W_s, Sec.3.2 single-layer caveat",
+        "p.5 Table 1, Fig.4 (ImageNet 18/34 plain vs ResNet), Table 2, Footnote 3 (3x longer training)",
+        "p.6 Table 3 (Option A/B/C ablation) & Fig.5 (bottleneck)",
+        "p.7-8 Table 6 & Fig.6 (CIFAR-10 incl. ResNet-1202 overfitting), Fig.7 (layer response stds)"
+      ],
+      "verified_extraction_traps": [
+        "p.1-p.2 Fig.2 raw vector graphic injects ASCII SOH control byte \\x01 in F(x)\\x01+\\x01x",
+        "p.1 col 1->2 interrupted by Footnote 1 + Fig.1 raw axis tick dump",
+        "p.4 Fig.3 dumps 95+ disconnected 3x3 conv labels; Table 1 shatters bracketed blocks"
+      ],
+      "verified_original_defects": [
+        "No Conclusion section (main body terminates abruptly on p.8 'The details are in the appendix.')",
+        "Post-addition ReLU in Fig.2 obstructs pure identity propagation for negative activations",
+        "Minor typos: 'expect that a shortcut' p.5, 'areo' Tables 10-11, 'dominate' p.12"
+      ],
+      "prior_reader_judgment": "With normalized initialization and Batch Normalization fixing vanishing gradients, stacking more layers should at least reduce training error; worse deep-network performance must reflect overfitting or vanishing gradients.",
+      "pivotal_evidence": "Fig.1 p.1 + Fig.4/Table 2 p.5 show higher TRAINING error for deeper plain networks across all iterations, paired with the identity-extension construction (pp.1-2, 3) proving a shallower-or-better deeper solution exists.",
+      "decisive_operation": "Parameter-free identity skip addition y = F(x,{W_i}) + x (Fig.2 p.2, Eq.1 p.3) so identity corresponds to zero residual weights, plus 1x1-3x3-1x1 bottlenecks for 50-152 layers.",
+      "condition_flips": [
+        "Shallow 18-layer ImageNet (Table 2 p.5): plain (27.94%) ~= ResNet (27.88%)",
+        "Single-layer F (y=W_1 x + x, Sec.3.2 p.3): no observed advantage (exact weight-space shift)",
+        "Extreme over-parameterization on small data (ResNet-1202 CIFAR-10, Table 6 p.7): optimizes (<0.1% train) but overfits test (6.43% -> 7.93%)",
+        "All-projection shortcuts Option C in bottlenecks (p.6): doubles FLOPs/params, negating efficiency"
+      ],
+      "takeaway_48h": "Deeper plain nets have higher training error despite trivially containing shallower solutions via identity layers; parameter-free identity shortcuts F(x)+x make identity a zero-weight baseline so depth scales into accuracy.",
+      "explicitly_stated_limits": [
+        "Underlying plain-net optimization mechanism remains conjectured, not proven (Sec.4.1 p.5)",
+        "ResNet-1202 overfits CIFAR-10 without stronger regularization (Sec.4.2 p.8)",
+        "ResNet-110 requires 0.01 learning-rate warmup (p.7 + Footnote 5)"
+      ],
+      "derived_by_us_critiques": [
+        "Headline ImageNet 50/101/152 models use Option B (1x1 projection at dimension jumps), not 100% parameter-free Option A",
+        "Abrupt ending without Conclusion/Limitations would fail on non-landmark papers"
+      ],
+      "editorial_transplant_hazards": [
+        "Never fabricate a training-error paradox when no constructive baseline-containment argument exists.",
+        "Do NOT imitate ResNet's missing Conclusion section or competition-trophy closing."
+      ],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Flip F spanning >=2 nonlinear layers (Sec.3.2 p.3) to a single linear layer F(x)=W_1 x (y=sigma(W_1 x + x)).",
+        "verdict": "PROOF_BREAKS_CONCLUSION_OPEN",
+        "construction_or_derivation": "Setting W_tilde = W_1 + I makes y=sigma(W_tilde x) an exact weight-space translation of a plain layer with bit-identical SGD gradients (when weight decay=0); with L2 decay it shifts shrinkage target from 0 to I rather than creating a nonlinear skip highway.",
+        "affected_locations": ["p.2 Fig.2", "p.3 Sec.3.2 Eq.(1)"]
+      },
+      "binding_swap_cascade": [
+        "Replacing Option A (parameter-free Eq.1) with Option C (all-projection Eq.2) breaks Abstract '<VGG complexity' (doubles bottleneck FLOPs to ~22.6B > VGG-19 19.6B)",
+        "Invalidates Highway-Network contrast (p.2), Fig.2 identity arrow, Fig.3 3.6B FLOPs caption, and parameter-matched Table 2/Table 6 controls"
+      ],
+      "artifact_ablation": {
+        "removed_artifact": "Fig.1 p.1 (CIFAR-10 20 vs 56-layer plain train & test error trajectories)",
+        "equal_length_plain_alternative": "On CIFAR-10, a 56-layer plain convolutional network exhibits consistently higher error than a 20-layer plain network throughout 60,000 SGD iterations, both on the training set (ending near 7% vs. near 1% error) and on the test set (ending near 13% vs. near 9% error), showing that degradation begins during training rather than only at evaluation.",
+        "degrades_prediction": "Instant refutation of transient/unconverged schedule objections across LR-decay steps, 48-hour visual memory anchor, and cross-figure rhyme with Figs. 4 and 6.",
+        "intact_prediction": "The deductive identity-extension paradox remains logically complete from endpoint prose alone.",
+        "plain_candidate_condition": "Viable in a tight 4-page short paper if Fig.4 (ImageNet curves) is promoted onto p.2 to avoid dataset redundancy."
+      },
+      "confounder_control_notes": "Compared against ABC (TMLR 2025, matched ~6,610 main-body words): ResNet isolates capacity vs optimization via parameter-matched Option A controls, whereas ABC has a direct Table 6 vs text contradiction (claiming VLM2Vec >20% when Table 6 prints 2.95%).",
+      "transferable_without_novelty": [
+        "Pair training and validation curves side by side whenever separating optimization from generalization",
+        "Eliminate top 3 reflex objections explicitly (vanishing gradients, overfitting, insufficient iterations, extra parameters)",
+        "Report honest scaling failure (ResNet-1202 overfitting) alongside wins"
+      ]
+    },
+    {
+      "paper_id": "M02_Transformer",
+      "role": "landmark_classic",
+      "matched_peer_id": "V13CTRL_LLM__202406_2406.00247v2",
+      "citation": "Vaswani et al. (2017), Attention Is All You Need, NeurIPS 2017",
+      "edition_verified": "NIPS 2017 Proceedings PDF (11pp, 41.0 EN-FR BLEU — distinct from 15pp arXiv v7 41.8 BLEU)",
+      "pdf_pages": 11,
+      "printed_page_map": "pdf_p1 unnumbered; pdf_p2..p11 == printed 2..11",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1 Abstract (28.4 EN-DE, 41.0 EN-FR, 3.5d on 8 GPUs)",
+        "p.3 Fig.1 (Encoder-Decoder macro architecture)",
+        "p.4 Fig.2, Eq.(1) scaled dot-product attention, Footnote 4 (variance d_k)",
+        "p.5 MultiHead & Eq.(2) FFN",
+        "p.6 Table 1 (Complexity / Sequential Ops / Max Path Length) & Sec.4 Why Self-Attention",
+        "p.8 Table 2 (WMT14 BLEU & FLOPs) & Footnote 5",
+        "p.9 Table 3 (newstest2013 single-variable ablations A-E)"
+      ],
+      "verified_extraction_traps": [
+        "Table 2 p.8 multi-column FLOPs span collapses superscripts (3.3*10^18 -> 3.3 · 1018)",
+        "Table 3 p.9 visually blank inherited cells collapse, scrambling column mapping",
+        "p.7-9 \\epsilon glyph drops cleanly to blank space; O(n^2 · d) splits across 3 lines"
+      ],
+      "verified_original_defects": [
+        "p.7 Sec.4 promises attention visualizations 'in the appendix', but NIPS 2017 11p PDF has no appendix",
+        "p.7 Sec.5.4 announces 'three types of regularization' but lists only two (Residual Dropout, Label Smoothing)",
+        "Footnote counter jumps directly to Footnote 4 on p.4 due to author footnotes"
+      ],
+      "prior_reader_judgment": "High-accuracy sequence transduction requires recurrence (LSTM/GRU) or stacked convolutions as the backbone; attention is only an auxiliary alignment bridge.",
+      "pivotal_evidence": "Table 1 + Sec.4 (pp.6-7) showing O(1) sequential ops AND O(1) max path length simultaneously (cheaper than RNNs whenever n < d), paired with Table 2 (p.8) beating ensembles at 1/3-1/4 FLOPs.",
+      "decisive_operation": "Multi-Head Scaled Dot-Product Self-Attention (Eq.1 p.4, 1/sqrt(d_k) scaling, h=8 heads) + position-wise FFN + residual/LayerNorm + sinusoidal positional encodings.",
+      "condition_flips": [
+        "Long sequences n >> d flip per-layer complexity against self-attention (O(n^2 d) >> O(n d^2)), favoring restricted/local or linear layers (Sec.4 p.6)",
+        "Autoregressive inference removes decoder O(1) parallelism (Sec.3 p.2, Sec.7 p.9)"
+      ],
+      "takeaway_48h": "Recurrence pays O(n) serial steps and O(n) path length; multi-head scaled dot-product self-attention collapses both to O(1) while staying cheaper than RNNs precisely when n < d, trading off quadratic cost when n >> d.",
+      "explicitly_stated_limits": [
+        "Decoder remains autoregressive at inference (p.2, p.9)",
+        "Self-attention beats RNN complexity only when n < d (p.6)",
+        "Table 2 FLOPs are estimates from wall-time x GPUs x sustained TFLOPS (Footnote 5 p.8)"
+      ],
+      "derived_by_us_critiques": [
+        "Table 1 isolates sequence-mixing sublayer only; full Transformer block still pays Theta(n d^2) in projections + 4x FFN",
+        "Proceedings truncation left a dangling appendix pointer (p.7) and 3-vs-2 regularization count bug (pp.7-8)"
+      ],
+      "editorial_transplant_hazards": [
+        "Copying sweeping 'X Is All You Need' titles or ultra-terse 2-page Related Work onto incremental papers without an actual architectural subtraction and clean Pareto table triggers reviewer backlash."
+      ],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Flip Footnote 4 (p.4) independent mean-0 unit-variance components of q, k to positively correlated aligned components q_i = k_i in {+1,-1}.",
+        "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+        "construction_or_derivation": "(q·k)/sqrt(d_k) = +sqrt(d_k) and (q·(-k))/sqrt(d_k) = -sqrt(d_k), so logit gap grows as 2*sqrt(d_k) -> infinity despite 1/sqrt(d_k) scaling, pushing softmax into vanishing-gradient saturation (requiring 1/d_k scaling under alignment). Meanwhile flipping n < d to n >> d refutes complexity superiority while O(1) sequential ops and path length HOLD.",
+        "affected_locations": ["p.4 Sec.3.2.1 Eq.(1)", "p.4 Footnote 4", "p.6 Table 1"]
+      },
+      "binding_swap_cascade": [
+        "Attributing Table 1's O(n^2 d) to full Transformer block FLOPs fails because Q/K/V/O projections (4 n d^2) + FFN (8 n d^2) cost Theta(n d^2)",
+        "Swapping Table 3 dev/unaveraged binding with Table 2 test/averaged binding creates an unexplained 1.5-2.0 BLEU discrepancy across adjacent pages"
+      ],
+      "artifact_ablation": {
+        "removed_artifact": "Table 1 (p.6, ~120 words / ~22% page height)",
+        "equal_length_plain_alternative": "A 120-word prose summary stating self-attention executes in constant sequential operations and constant path length unlike recurrent and convolutional layers, is cheaper than recurrence for typical translation sentences, and can be restricted locally for long inputs.",
+        "degrades_prediction": "Exact n < d crossover calculation, separation of CNN O(1) parallelism from O(log_k n) path length, and exact restricted-attention O(rnd) vs O(n/r) trade-off.",
+        "intact_prediction": "Qualitative parallelism intuition and WMT14 empirical BLEU lead (Table 2).",
+        "plain_candidate_condition": "Not preferred whenever a paper's design choice hinges on a multi-axis asymptotic crossover."
+      },
+      "confounder_control_notes": "Compared against Mehrdad et al. (SIGIR 2024 LLM4Eval, matched 10pp empirical LLM paper): single-variable controlled ablation grids (Transformer Table 3) and explicit crossover regimes transfer cleanly without paradigm-shift rhetoric.",
+      "transferable_without_novelty": [
+        "Single-variable controlled ablation grid holding all other factors fixed (Table 3 p.9)",
+        "Explicit regime-crossover table stating BOTH where proposed method wins and where baseline wins (Table 1 p.6)",
+        "Concise 2-line footnote justification for key scaling constants (Footnote 4 p.4)"
+      ]
+    },
+    {
+      "paper_id": "SS2010_JMLR",
+      "role": "landmark_classic",
+      "matched_peer_id": "V13CTRL_THEO_202409_2409.00901v3",
+      "citation": "Shalev-Shwartz, Shamir, Srebro, Sridharan (2010), Learnability, Stability and Uniform Convergence, JMLR 11:2635-2670",
+      "edition_verified": "JMLR Vol.11 (2010) 2635-2670 published PDF (36pp, zero empirical plots)",
+      "pdf_pages": 36,
+      "printed_page_map": "pdf_p1 unnumbered (header 2635-2670); pdf_p2..p36 == printed 2636..2670 (offset +2634)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1/2635 Eq.(1) Vapnik General Learning Setting",
+        "p.5/2639 Table 1 Table of Notation",
+        "p.8-10/2642-2644 Sec.4.1 Eq.(3) & strictly convex unique-ERM counterexample Eq.(4)",
+        "p.10-12/2644-2646 Sec.4.2 Theorems 2-3 (Tikhonov stability) & Eq.(9) ERM without local UC",
+        "p.14-15/2648-2649 Main Theorem 7 (Learnable <=> exists uniform-RO stable universal AERM)",
+        "p.18-21/2652-2655 Example 1, Lemma 16, Corollary 19, Lemma 20 (sqrt(m)-subsampling), Example 2",
+        "p.28/2662 Figure 2 master 7-property implication hierarchy"
+      ],
+      "verified_extraction_traps": [
+        "Dangerous radical inversion across pp.14,15,17,18,20,25: 8B/sqrt(m) extracts as sqrt / 8B / m",
+        "All directional arrows (-> vs <->) vanish in page_text for Fig.2 (p.28) and Intro diagrams (pp.2-3)",
+        "Indicator 1_{.} extracts as 11{...}; norm ||.|| extracts as k.k"
+      ],
+      "verified_original_defects": [
+        "Intro roadmap p.2 promises online-to-batch proof in Sec.4.1, whereas Sec.4.2 proves learnability via Tikhonov stability",
+        "Silent overloading of symbol B between loss bound (Table 1 p.5) and domain norm bound (Thm.3 p.10-11)",
+        "Minor slips: p.9 Lipschitz constant, p.10 Eq.(5) min vs argmin, p.24 missing /2, p.34 dropped +2B/m"
+      ],
+      "prior_reader_judgment": "In statistical learning, learnability is equivalent to uniform convergence (up to trivial dominating hypotheses), ERM learns any learnable problem, and regularization merely shrinks hypothesis-class norm.",
+      "pivotal_evidence": "Pure mathematical counterexample + exact equivalence (zero artificial drama): Eq.(4) (pp.9-10) gives strictly convex SCO with unique ERM failing a.s. while Thm.3 (p.10) learns it via Tikhonov stability; Eq.(9) (p.12) is ERM-learnable without local UC; Theorem 7 (pp.14-15) proves Learnable <=> exists uniform-RO stable universal AERM.",
+      "decisive_operation": "Tikhonov strong-convexity stabilization (Thms.2-3) + Lemma 16 empirical-distribution bootstrap (m'=m^{1/4}) + Lemma 20 sqrt(m)-subsampling converting any consistent rule into a uniform-RO stable AERM.",
+      "condition_flips": [
+        "Restricting back to supervised binary classification/bounded regression collapses Fig.2 back to UC <=> Learnability (VC/fat-shattering)",
+        "Fixed finite dimension d restores uniform convergence via covering numbers (p.8)",
+        "High-confidence log(1/delta) rates break consistent average-RO stable ERM (Example 3 pp.27-28)"
+      ],
+      "takeaway_48h": "Beyond supervised classification/regression, uniform convergence is unnecessary for learnability or even ERM consistency; learnability is universally characterized by the EXISTENCE of a replace-one stable asymptotic ERM, and regularization stabilizes the algorithm rather than merely shrinking the hypothesis class.",
+      "explicitly_stated_limits": [
+        "Existential condition in Thm.7 is less combinatorial than VC dimension (Sec.8 p.29)",
+        "Generic min-max learner Eq.(18) is computationally infeasible (p.25, p.29)",
+        "Whether deterministic LOO stability (Def.29) characterizes learnability remains open (Appendix A.2 p.33)"
+      ],
+      "derived_by_us_critiques": [
+        "Lemma 20 achieves uniform-RO stability by discarding m - sqrt(m) samples (slows rate m -> m^{1/4}), proving statistical existence rather than practical efficiency",
+        "Silent overloading of B and Intro roadmap drift create verification friction"
+      ],
+      "editorial_transplant_hazards": [
+        "Transplanting a 10-page orthodoxy-dismantling counterexample ramp onto a sharp rate-improvement proof (like Yang 2025) feels bloated; rate papers want the sharp theorem early."
+      ],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Replace uniform-RO stability in Theorem 7 (p.14) with deterministic LOO stability (Def.29, Appendix A.2 p.33) — and separately flip existential 'exists stable AERM' to universal 'all AERMs stable'.",
+        "verdict": "PROOF_BREAKS_CONCLUSION_OPEN",
+        "construction_or_derivation": "For deterministic LOO stability (Def.29), Lemma 20 / Theorem 7 breaks because deleting a sample changes sample size m -> m-1 and Appendix A.2 p.33 notes no proof or counterexample is known (whereas uniform-LOO Def.27 is REFUTED_BY_COUNTEREXAMPLE via Example 4 pp.31-32, and universal 'all AERMs' is REFUTED_BY_COUNTEREXAMPLE via Eq.4 & Example 2).",
+        "affected_locations": ["p.14 Thm.7", "p.20 Lemma 20", "p.28 Fig.2", "pp.31-33 Appendix A"]
+      },
+      "binding_swap_cascade": [
+        "Swapping 'exists stable AERM' -> 'all AERMs stable' breaks p.3 Intro diagram, pp.14-15 Thm.7 warning, p.19 Cor.19, p.20 Lemma 20, pp.24-25 Eq.18 generic learner, p.28 Fig.2 strict arrow, and p.29 Sec.8 bullet 2"
+      ],
+      "artifact_ablation": {
+        "removed_artifact": "Eq.(4) strict-convexity uniqueness perturbation (Sec.4.1 pp.9-10, ~180 words)",
+        "equal_length_plain_alternative": "Keep Eq.(3) f^{(3)} and explain verbally that ERM can pick bad basis vectors e_j achieving zero empirical loss with 1/2 population risk.",
+        "degrades_prediction": "Refutation of the cheapest objection ('just break ERM ties by smallest norm, since 0 also minimizes f^{(3)}!'); without unique ERM, readers mistake fundamental ERM failure for bad tie-breaking.",
+        "intact_prediction": "Failure of uniform convergence on f^{(3)}, Tikhonov stability Thms.2-3, and formal proof of Thm.7.",
+        "plain_candidate_condition": "Never drop an objection-killing uniqueness perturbation in a negative-result theory paper."
+      },
+      "confounder_control_notes": "Compared against Yang 2025 (arXiv:2409.00901v3, matched 35pp vs 36pp pure stat.ML theory): Shalev-Shwartz's Table of Notation (p.5), objection-killing counterexamples (Eq.4, Examples 1-3), and closing Figure 2 synthesis (pp.28-30) generalize cleanly to long theory papers regardless of novelty.",
+      "transferable_without_novelty": [
+        "Include a compact Table of Notation for long multi-symbol theory papers (Table 1 p.5)",
+        "Kill the cheapest tie-breaking/edge-case objection with a 1-line perturbation (Eq.4 pp.9-10)",
+        "Close long proof papers with a 0.5-page synthesis of exact boundary conditions and open problems (Sec.8 pp.28-30)"
+      ]
+    },
+    {
+      "paper_id": "V13CTRL_GENE_202406_2406.00432v2",
+      "role": "confounder_matched_control",
+      "matched_peer_id": "M03_GAN",
+      "citation": "Cui et al. (2024), LucidDrag: Localize, Understand, Collaborate: Semantic-Aware Dragging via Intention Reasoner, NeurIPS 2024",
+      "edition_verified": "NeurIPS 2024 Camera-Ready arXiv:2406.00432v2 (19pp)",
+      "pdf_pages": 19,
+      "printed_page_map": "pdf_p1 unnumbered; pdf_p2..p19 == printed 2..19",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1 Fig.1 (above Abstract) & Abstract",
+        "p.3 Eqs.(4)-(5) classifier guidance",
+        "p.6 Eqs.(7)-(12) discriminator & g_edit + g_guality",
+        "p.7-9 unnumbered Fig.('4.2'), Table 1, Fig.4, Table 3 & Fig.5"
+      ],
+      "verified_extraction_traps": [
+        "Unnumbered p.7 figure breaks LaTeX \\ref -> prints as 'Fig. 4.2' on pp.8 & 17",
+        "Fig.2 p.4 and Fig.9 p.18 vertical labels shatter into U+FFFD / single letters"
+      ],
+      "verified_original_defects": [
+        "Eq.(12) typo g_guality & omits weight w_quality; Eq.(5) log g vs Eq.(16) drops log",
+        "Sec.4.3 p.9 reports raw diffs (3.20 px, 0.61 pts) with false '%' unit",
+        "Stale Fig.4 spatial text, swapped Fig.9 row prose, Table 1 (6.42) vs Table 5 (6.62) DiffEditor GScore mismatch, 'without training' vs 100-epoch discriminator contradiction"
+      ],
+      "prior_reader_judgment": "Drag-based editing is a geometric point-correspondence problem with a single canonical deterministic solution.",
+      "pivotal_evidence": "Fig.1 p.1 + Fig.3 p.7 show 1-to-many semantic ambiguity of one drag arrow; Table 3 p.9 ablates Intention Reasoner and Quality Guidance separately.",
+      "decisive_operation": "LVLM+LLM ranked asymmetric (source, target) prompt generation + guided DDIM denoising with feature-matching and fidelity discriminator.",
+      "condition_flips": [
+        "Large w_quality >= 5e-3 suppresses dragging (Fig.10 p.18)",
+        "Strict latency budget favors faster DragonDiffusion (30s vs 48s, Table 7 p.19)"
+      ],
+      "takeaway_48h": "Point dragging is semantically underdetermined, so proposing asymmetric source/target prompts before guided denoising improves edit diversity and fidelity — though exact score composition requires multiplicative, not additive, energy inside log.",
+      "explicitly_stated_limits": ["Long-distance drags fail (Fig.11 p.19)", "Hyperparameter sensitive (Fig.10)", "Slower runtime (48s vs 30s)"],
+      "derived_by_us_critiques": ["Additive log(g_edit + g_quality) in Eqs.(5,12) mathematically suppresses 99.2% of editing at d*=0.99 and 99.99% of quality guidance at d*=1e-4", "Zero human evaluation (LMM-only GScore)"],
+      "editorial_transplant_hazards": ["Decorative notation wrappers mask real score-composition bugs and unit errors."],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Test Eq.(5)+(8)+(12) log(g_edit + g_quality) achieving balanced additive Bayes score guidance.",
+        "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+        "construction_or_derivation": "grad log(g_e + g_q) weights grad log g_e by g_e/(g_e+g_q). At d*=0.99 (w_q g_q = 0.099) vs g_e ~= 8e-4, editing weight collapses to 0.008 (99.2% suppressed); at d*=1e-4, quality weight collapses to 1.2e-4 (99.99% suppressed). Additive score composition requires multiplication g_e * g_q inside log.",
+        "affected_locations": ["p.3 Eq.(5)", "p.6 Eqs.(8),(12)", "p.13 Eq.(16)", "p.14 Alg.1"]
+      },
+      "binding_swap_cascade": ["Swapping asymmetric prompts (p_*^s invert / p_*^t sample) to symmetric (p_*^t both) empties DDIM semantic steering across Abstract, Sec.1, Figs.1-8, Sec.3.1-3.2, and Alg.1."],
+      "artifact_ablation": {
+        "removed_artifact": "'what-then-how' slogan + Fig.1 top-row 3-horse strip (p.1)",
+        "equal_length_plain_alternative": "60-word dependency-explicit prose naming Osprey LVLM, GPT-3.5 prompt pairs, DDIM energy guidance, and fidelity discriminator.",
+        "degrades_prediction": "2-second visual proof of 1-to-many ill-posedness.",
+        "intact_prediction": "Transparency of off-the-shelf model dependencies and comprehension of Table 3 ablations.",
+        "plain_candidate_condition": "Prefer explicit dependency disclosure in systems venues."
+      },
+      "confounder_control_notes": "NeurIPS 2024 single-column generative control for GAN (NeurIPS 2014).",
+      "transferable_without_novelty": ["Visual failure gallery (Fig.11) and latency/memory budget table (Table 7)"]
+    },
+    {
+      "paper_id": "V13CTRL_ARCH_202503_2503.00329v2",
+      "role": "confounder_matched_control",
+      "matched_peer_id": "M01_ResNet",
+      "citation": "Schneider, Kerschbaum, & Chen (2025), ABC: Achieving Better Control of Visual Embeddings using VLLMs, TMLR 08/2025",
+      "edition_verified": "TMLR 08/2025 arXiv:2503.00329v2 (24pp, ~6,610 main-body words matching ResNet's 6,248)",
+      "pdf_pages": 24,
+      "printed_page_map": "pdf_p1..p24 == printed 1..24 (offset 0)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.1 wrapfigure Fig.1 & Abstract",
+        "p.4 Eqs.(1)-(3) pooling, SELU MLP, instruction template",
+        "p.5 Eq.(4) InfoNCE & Fig.3 mined negatives",
+        "p.8 Fig.5 temperature/negatives dynamics & Table 3",
+        "p.10 Table 6 CtrlBench Recall@K (contradicted by body prose!)"
+      ],
+      "verified_extraction_traps": [
+        "wrapfigure on pp.1,5,10 hijacks reading order ahead of body text",
+        "p.8 Fig.5 drops Greek \\tau and shatters vertical y-axis text",
+        "pp.16-19 single Gemini Team BibTeX entry consumes 3.5 pages (~21% total word count)"
+      ],
+      "verified_original_defects": [
+        "p.10 prose claims VLM2Vec R@1 > 20% while Table 6 directly above prints VLM2Vec = 2.95%",
+        "p.9 Table 4 prints MMLU_val instead of MMMU_val",
+        "p.5 Eq.(4) omits 1/N factor stated in prose; p.3 confuses MTEB with MMEB"
+      ],
+      "prior_reader_judgment": "Adapting a VLLM into an instruction-controllable embedder requires massive human-annotated instruction pretraining and architecture tweaks.",
+      "pivotal_evidence": "Two-stage decoupling (Stage 1 contrastive pretraining with mined negatives + Stage 2 compact grouped instruction fine-tuning) beats heavy multi-task baselines on MSCOCO/MMEB/CtrlBench.",
+      "decisive_operation": "Same-image grouped batches (128x4) during Stage 2 instruction fine-tuning forcing contrastive separation across distinct instructions on the exact same image.",
+      "condition_flips": ["Unstable low temperature tau=0.01 diverges (Fig.5 p.8)", "Entity-leaking CtrlBench prompts allow text-only shortcuts"],
+      "takeaway_48h": "Decoupling contrastive alignment from grouped same-image instruction fine-tuning achieves instruction-sensitive visual embeddings without huge human instruction datasets.",
+      "explicitly_stated_limits": ["Sensitivity to initial temperature tau", "Flawed Visual7W benchmark items (Fig.6 p.10)"],
+      "derived_by_us_critiques": ["Direct Table 6 vs text numerical inversion (2.95% vs >20%)", "wrapfigure layout degrades machine and human reading flow"],
+      "editorial_transplant_hazards": ["Unchecked prose-vs-table edits cause catastrophic factual inversions right below a printed table."],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Test whether CtrlBench >20% R@1 proves joint image+instruction interleaving (p.10).",
+        "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+        "construction_or_derivation": "Appendix H p.24 entity-leaking questions allow an image-blind text-only shortcut on 8/10 items, whereas the >20% gap HOLDS against instruction-blind vision baselines.",
+        "affected_locations": ["p.10 Sec.4.7 & Table 6", "p.24 Appendix H"]
+      },
+      "binding_swap_cascade": ["Swapping Stage 2 same-image grouped batches (128x4) to distinct-image random batches (512x1) removes the within-image instruction-contrastive signal driving CtrlBench gains."],
+      "artifact_ablation": {
+        "removed_artifact": "p.1 Fig.1 wrapfigure",
+        "equal_length_plain_alternative": "45-word plain prose describing the Apples/Pears/Plums sign retrieval under distinct instructions.",
+        "degrades_prediction": "Immediate visual contrast of two instructions on one image.",
+        "intact_prediction": "Problem definition clarity; removing wrapfigure also eliminates reading-order extraction hijack.",
+        "plain_candidate_condition": "Prefer clean top-of-column float over narrow wrapfigure."
+      },
+      "confounder_control_notes": "TMLR 2025 representation-architecture control length-matched to ResNet (~6.6k vs ~6.2k main-body words).",
+      "transferable_without_novelty": ["Explicitly show flawed benchmark examples (Fig.6) and include Appendix negative/ablation tables"]
+    },
+    {
+      "paper_id": "V13CTRL_THEO_202409_2409.00901v3",
+      "role": "confounder_matched_control",
+      "matched_peer_id": "SS2010_JMLR",
+      "citation": "Yunfei Yang (2025), On the optimal approximation of Sobolev and Besov functions using deep ReLU neural networks, arXiv:2409.00901v3 [stat.ML]",
+      "edition_verified": "arXiv:2409.00901v3 (35pp, zero main-body figures, 1 appendix plot Fig.A.1)",
+      "pdf_pages": 35,
+      "printed_page_map": "pdf_p1..p35 == printed 1..35 (offset 0)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.4 Theorems 2.1-2.2 (Sobolev & Besov (WL)^{-2s/d} under 1/q - 1/p < s/d)",
+        "p.6-7 Theorem 3.1 (fully-connected ERM minimax regression rate)",
+        "p.11-13 Theorem 4.6, Theorem 4.7, Lemma 4.8, Examples 4.9-4.10 (worked sparse & dense bit decoding)",
+        "p.17 Proposition 4.12 + immediate parameter-role intuition paragraph",
+        "p.20-26 Proposition 4.13 (4-way scale decomposition) & prime-base median proof"
+      ],
+      "verified_extraction_traps": [
+        "Large ceiling delimiters extract as & ... ' (pp.11,15,16,18) or l ... m (pp.14,17,21-22)"
+      ],
+      "verified_original_defects": [
+        "No Conclusion section (ends abruptly at Remark 4.14 p.27)",
+        "No Table of Notation; symbols rho, p, s overloaded across sections",
+        "Index typo in Lemma 4.3 (p.10 & p.28): Bin 0.x_m...x_n instead of x_{m+1}...x_n",
+        "Out-of-order Intro roadmap (Sec.2 -> Sec.4 -> Sec.3)"
+      ],
+      "prior_reader_judgment": "Optimal (WL)^{-2s/d} super-convergence with varying width and depth held only in uniform W^{s,infty}, while nonlinear Sobolev/Besov regimes required fixed width or sparse masks.",
+      "pivotal_evidence": "Theorems 2.1-2.2 (p.4) + Theorem 4.6 (p.11) achieve symmetric W^2 L^2 <= C * entropy via tunable (S,T) bit encoding, yielding fully-connected minimax regression rates (Thm.3.1 p.6-7).",
+      "decisive_operation": "Width-depth-tunable bit-extraction (Thm.4.6) + 4-regime alternating sequential/parallel multiresolution summation (Prop.4.13) + coprime-base median network eliminating trifling regions.",
+      "condition_flips": [
+        "1/q - 1/p > s/d breaks L^p embedding -> impossible",
+        "Boundary 1/q - 1/p = s/d sends kappa -> infinity, breaking Prop.4.13",
+        "Fixed shallow depth L < s/d breaks super-convergence (p.5)"
+      ],
+      "takeaway_48h": "Deep ReLU networks attain optimal (WL)^{-2s/d} rates across all strictly embedded Sobolev/Besov spaces because sparse coefficients bit-encode at symmetric W^2 L^2 ~= entropy while scale levels alternate parallel and sequential summation.",
+      "explicitly_stated_limits": ["Boundary 1/q-1/p=s/d excluded (p.4)", "Thresholds W*, L* not explicit (p.5)", "Exact ERM minimizer assumed without optimization guarantee (p.6)"],
+      "derived_by_us_critiques": ["Super-exponential dimension constants from 2^k >= 2d+2 prime bases", "Prop.4.13 4-case split lacks a summary table", "Abrupt ending without Conclusion"],
+      "editorial_transplant_hazards": ["Omitting a Table of Notation, a 4-row case-split table, and a 0.5-page Conclusion degrades navigability in 35-page pure-math papers."],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Flip strict Sobolev embedding 1/q - 1/p < s/d to boundary equality 1/q - 1/p = s/d (Theorem 2.1 p.4, Prop.4.13 p.20).",
+        "verdict": "PROOF_BREAKS_CONCLUSION_OPEN",
+        "construction_or_derivation": "kappa = s/(s+d/p-d/q) divides by zero, Eq.(4.19) interval (0,0) empties, and Eq.(4.16) tail diverges even where critical Sobolev embedding holds (whereas > s/d is REFUTED_BY_COUNTEREXAMPLE via radial ||x||^{-gamma}).",
+        "affected_locations": ["p.4 Thm.2.1", "p.20 Prop.4.13 Eq.(4.16),(4.19)"]
+      },
+      "binding_swap_cascade": ["Swapping Theorem 3.1 scaling from product W_n L_n to parameter count W_n^2 L_n breaks the approximation vs Bartlett pseudo-dimension balance on p.7, losing minimax rate n^{-2s/(d+2s)}."],
+      "artifact_ablation": {
+        "removed_artifact": "Worked Examples 4.9 & 4.10 (p.13) + Prop.4.12 parameter-role paragraph (p.17) (~480 words)",
+        "equal_length_plain_alternative": "480 words of formal algorithmic notation summarizing Siegel (2023) without concrete integer vectors or verbal role decomposition.",
+        "degrades_prediction": "Operational grasp of Eq.(4.8) bit decoding and separation of (S,T) encoding vs (W_0,L_0) multiplication costs.",
+        "intact_prediction": "Black-box usability of Theorems 2.1, 2.2, and 3.1.",
+        "plain_candidate_condition": "Keep worked small-integer examples in dense constructive proofs."
+      },
+      "confounder_control_notes": "Length-matched (35pp vs 36pp) pure stat.ML control for Shalev-Shwartz JMLR 2010.",
+      "transferable_without_novelty": ["Early headline theorems by p.4", "Concrete worked integer examples right after complex decoding formulas (Examples 4.9-4.10)", "Immediate verbal parameter-role gloss after dense propositions (p.17)"]
+    },
+    {
+      "paper_id": "V13CTRL_LLM__202406_2406.00247v2",
+      "role": "confounder_matched_control",
+      "matched_peer_id": "M02_Transformer",
+      "citation": "Mehrdad et al. (2024), Large Language Models for Relevance Judgment in Product Search, LLM4Eval @ SIGIR 2024",
+      "edition_verified": "arXiv:2406.00247v2 (10pp, zero printed page numbers, ACM sigconf)",
+      "pdf_pages": 10,
+      "printed_page_map": "zero printed page numbers (pdf_p1..p10 only)",
+      "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+      "key_object_locators": [
+        "p.3 Fig.1 5-box training pipeline",
+        "p.4 Tables 1-5 (dataset stats, human micro-F1 0.937, item variations)",
+        "p.7 Tables 6-8 (LLM1/LLM2/LLM3/LLM4 ablations)",
+        "p.8-9 Feature evaluation & error analysis Table 9"
+      ],
+      "verified_extraction_traps": [
+        "Zero printed page numbers across all 10 pages",
+        "Table 9 column structure collapses in raw page_text",
+        "Unreplaced ACM placeholder DOI 10.1145/nnnnnnn.nnnnnnn"
+      ],
+      "verified_original_defects": [
+        "Placeholder DOI/ISBN left in camera-ready PDF",
+        "Model names anonymized as LLM1-LLM4 without clear architectural specs"
+      ],
+      "prior_reader_judgment": "Larger fine-tuned LLMs uniformly replace human relevance judges once micro-F1 approaches human agreement.",
+      "pivotal_evidence": "Multi-table deployment ablations (Tables 6-9) reveal class-imbalance false-positive traps despite strong headline micro-F1.",
+      "decisive_operation": "Systematic item-representation and fine-tuning ablations paired with per-class error breakdowns against human agreement (0.937).",
+      "condition_flips": ["Minority irrelevance error sensitivity flips deployment decision even when aggregate micro-F1 looks close to human"],
+      "takeaway_48h": "Aggregate micro-F1 near human agreement can still mask high false-positive rates on minority irrelevant items in product search; per-class error breakdowns and item-attribute ablations decide deployment readiness.",
+      "explicitly_stated_limits": ["Proprietary dataset & anonymized internal LLM backbones limit external replication", "Scaling LoRA vs full fine-tuning beyond tested sizes remains open"],
+      "derived_by_us_critiques": ["Heavy reliance on anonymized LLM1-LLM4 labels reduces scientific generalizability"],
+      "editorial_transplant_hazards": ["Stacking 5 tables onto p.4 and 3 tables onto p.7 breaks reading flow relative to prose."],
+      "assumption_perturbation": {
+        "assumption_or_binding": "Test whether near-human aggregate micro-F1 implies safe automated replacement across all relevance classes.",
+        "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+        "construction_or_derivation": "Table 9 exposes elevated false-positive rate on minority irrelevant items despite high aggregate micro-F1 driven by 64.19% majority class.",
+        "affected_locations": ["p.4 Table 3", "p.7 Tables 6-8", "p.8-9 Table 9"]
+      },
+      "binding_swap_cascade": ["Swapping class-balanced macro-F1 with majority-weighted micro-F1 masks minority-class failure across Abstract, Sec.4, and Conclusion."],
+      "artifact_ablation": {
+        "removed_artifact": "Per-class error analysis table (Table 9)",
+        "equal_length_plain_alternative": "Short prose paragraph reporting only aggregate micro-F1 against human 0.937.",
+        "degrades_prediction": "Reader fails to detect minority-class false-positive risk and over-trusts automated judgment.",
+        "intact_prediction": "Headline model ranking on micro-F1.",
+        "plain_candidate_condition": "Never replace per-class error tables with aggregate-only prose on imbalanced datasets."
+      },
+      "confounder_control_notes": "Length-matched (10pp vs 11pp) empirical LLM engineering control for Transformer (NIPS 2017).",
+      "transferable_without_novelty": ["Always show human agreement ceiling alongside model metrics", "Pair aggregate metrics with minority-class error breakdown"]
+    }
+  ]
+}

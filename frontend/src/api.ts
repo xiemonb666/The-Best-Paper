@@ -10,6 +10,7 @@ import type {
   ProjectSummary,
   ReadingStatus,
   SignoffPreflight,
+  V15ProjectMetricsPayload,
   V9AuditResponse,
   ValidationReport,
 } from './types';
@@ -116,7 +117,11 @@ export const api = {
     id: string,
     payload: { decisions?: Record<string, string>; accept_all_pass?: boolean; expected_version?: number },
   ) =>
-    apiFetch<{ updated_count: number; state: FullProjectPayload['state'] }>(
+    apiFetch<{
+      updated_count: number;
+      skipped?: Array<{ proposal_id?: string; id?: string; reason?: string }>;
+      state: FullProjectPayload['state'];
+    }>(
       `/api/projects/${id}/proposals/batch-decide`,
       {
         method: 'POST',
@@ -124,6 +129,20 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+  acceptGroup: (id: string, proposalIds: string[], expectedVersion?: number | null) =>
+    apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/accept-group`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proposal_ids: proposalIds, expected_version: expectedVersion ?? null }),
+    }),
+  rollbackProject: (id: string, expectedVersion?: number | null) =>
+    apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_version: expectedVersion ?? null }),
+    }),
+  getProjectMetrics: (id: string, mode: 'preview' | 'accepted' = 'preview') =>
+    apiFetch<V15ProjectMetricsPayload>(`/api/projects/${id}/metrics?mode=${encodeURIComponent(mode)}`),
   setReadingStatus: (id: string, pid: string, readingStatus: ReadingStatus) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(
       `/api/projects/${id}/proposals/${pid}/reading-status`,
@@ -182,15 +201,22 @@ export const api = {
   restore: (id: string) => apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/restore`, { method: 'POST' }),
   validate: (id: string, mode: 'accepted' | 'preview') =>
     apiFetch<ValidationReport>(`/api/projects/${id}/validate?mode=${mode}`, { method: 'POST' }),
-  exportPreflight: (id: string) => apiFetch<ExportPreflight>(`/api/projects/${id}/export-preflight`),
+  exportPreflight: (id: string, exportKind: 'auto' | 'draft' | 'verified' = 'auto') =>
+    apiFetch<ExportPreflight>(`/api/projects/${id}/export-preflight?export_kind=${encodeURIComponent(exportKind)}`),
   exportProject: (
     id: string,
-    payload: { output_dir?: string; compile_tex?: boolean; shared_policy?: string; export_kind?: 'draft' | 'verified' },
+    payload: {
+      output_dir?: string;
+      compile_tex?: boolean;
+      shared_policy?: string;
+      export_kind?: 'draft' | 'verified';
+      export_mode?: 'anonymous' | 'private_audit';
+    },
   ) =>
     apiFetch<Record<string, unknown>>(`/api/projects/${id}/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ export_mode: 'anonymous', ...payload }),
     }),
   getAssessment: (id: string, mode: 'preview' | 'accepted' = 'accepted') =>
     apiFetch<Record<string, unknown>>(`/api/projects/${id}/v10/assessment?mode=${mode}`),
@@ -252,7 +278,13 @@ export const api = {
     );
   },
   corpusStats: () => apiFetch<Record<string, unknown>>('/api/corpus/stats'),
-  getV13KnowledgeTables: () => apiFetch<V13KnowledgeTablesPayload>('/api/v13/knowledge-tables'),
+  getV13KnowledgeTables: async () => {
+    try {
+      return await apiFetch<V13KnowledgeTablesPayload>('/api/v14/knowledge-tables');
+    } catch {
+      return apiFetch<V13KnowledgeTablesPayload>('/api/v13/knowledge-tables');
+    }
+  },
   getResearchAnalysis: (id: string) =>
     apiFetch<V14ResearchAnalysisPayload>(`/api/projects/${id}/research-analysis`),
   runResearchPropagation: (
@@ -261,6 +293,8 @@ export const api = {
       trigger_table: string;
       changed_evidence_ids: string[];
       freeze_on_conflict?: boolean;
+      dry_run?: boolean;
+      clear?: boolean;
     },
   ) =>
     apiFetch<{
@@ -276,6 +310,11 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  clearResearchFreezes: (id: string) =>
+    apiFetch<{ bundle?: V14ResearchAnalysisPayload; cleared?: boolean }>(
+      `/api/projects/${id}/research-propagation/clear`,
+      { method: 'POST' },
+    ),
   corpusSynthesis: () => apiFetch<Record<string, unknown>>('/api/corpus/synthesis'),
   corpusStandard: (paperType = 'overall') =>
     apiFetch<{
@@ -311,6 +350,27 @@ export const api = {
         body: JSON.stringify({ target_node_id: targetNodeId || null }),
       },
     ),
+  runV11Audit: (
+    id: string,
+    payload: {
+      venue?: string;
+      year?: number;
+      phase?: string;
+      track?: string;
+      save_snapshot?: boolean;
+    } = {},
+  ) =>
+    apiFetch<Record<string, unknown>>(`/api/projects/${id}/v11-audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        venue: payload.venue ?? 'ICML',
+        year: payload.year ?? 2027,
+        phase: payload.phase ?? 'initial',
+        track: payload.track ?? 'theory',
+        save_snapshot: payload.save_snapshot ?? true,
+      }),
+    }),
   analyzeStream: async (
     id: string,
     config: Record<string, unknown>,

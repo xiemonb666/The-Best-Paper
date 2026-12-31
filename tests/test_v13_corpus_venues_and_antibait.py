@@ -25,8 +25,8 @@ from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.venue.registry import resolve_venue_policy
 
 
-def test_version_is_v14() -> None:
-    assert __version__ == "14.0.0"
+def test_version_is_v15() -> None:
+    assert __version__ == "15.0.0"
 
 
 def test_shipped_v13_four_knowledge_tables_validate_strictly() -> None:

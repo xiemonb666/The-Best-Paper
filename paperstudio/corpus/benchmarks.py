@@ -637,8 +637,54 @@ def map_paper_type_to_group(paper_type: str, domain: str = "", *, thm_ratio: flo
     return "overall"
 
 
+def get_corpus_version_binding(group: str = "overall", domain: str = "") -> dict[str, Any]:
+    """Return single-source-of-truth corpus version, SHA-256, cohort, and denominator metadata."""
+    key = map_paper_type_to_group(group, domain)
+    live_map, src_tag, src_sha = _live_style_lookup(key)
+    cohort = "classics_134" if key == "overall" else f"classics_track:{key}"
+    intro_row = live_map.get("intro_total_words") or {}
+    return {
+        "corpus_version": src_tag,
+        "corpus_sha256": src_sha,
+        "cohort": cohort,
+        "group": key,
+        "intro_words_median_live": intro_row.get("value"),
+        "intro_words_measurable_n": intro_row.get("measurable_n"),
+        "intro_words_applicable_n": intro_row.get("applicable_n"),
+        "intro_words_total_n": intro_row.get("total_n"),
+        "denominator_definition": (
+            f"measurable_n / applicable_n in descriptive_style_stats.json ({cohort}); "
+            "live geometry+TOC quantiles supersede archived v12 JSON values on overlapping metrics."
+        ),
+    }
+
+
+def _apply_live_metric_overlay(metrics_dict: Record, group_key: str) -> Record:
+    """Overlay live descriptive_style_stats.json onto overlapping archived metric keys so 657.5 vs 680 never drifts."""
+    merged = deepcopy(metrics_dict)
+    live_blocks = _live_v14_metric_blocks_for_group(group_key)
+    overlay_map = {
+        "abstract_words": "abstract_words",
+        "intro_total_words": "intro_total_words",
+        "intro_paragraph_count": "intro_paragraph_count",
+        "intro_avg_para_words": "intro_avg_para_words",
+        "first_visual_ref_word_offset": "first_visual_ref_word_offset",
+        "caption_words_median": "caption_alpha_words_median",
+        "equation_count_main": "equation_count_main",
+    }
+    for dst_key, live_key in overlay_map.items():
+        if dst_key in merged and isinstance(merged[dst_key], dict) and live_key in live_blocks:
+            merged[dst_key] = _overlay_live_v14_metric(merged[dst_key], live_blocks[live_key])
+    return merged
+
+
 def get_benchmark_group(paper_type: str = "overall", domain: str = "") -> Record:
-    return deepcopy(_data()["groups"][map_paper_type_to_group(paper_type, domain)])
+    key = map_paper_type_to_group(paper_type, domain)
+    grp = deepcopy(_data()["groups"][key])
+    if isinstance(grp.get("metrics"), dict):
+        grp["metrics"] = _apply_live_metric_overlay(grp["metrics"], key)
+    grp["corpus_binding"] = get_corpus_version_binding(key)
+    return grp
 
 
 get_benchmark_for_paper_type = get_benchmark_group
@@ -657,21 +703,25 @@ def get_structural_blueprint(group: str = "overall", domain: str = "") -> Record
     return deepcopy(_data()["structural_laws"][map_paper_type_to_group(group, domain)])
 
 
-def _live_v14_metric_blocks() -> dict[str, dict[str, Any]]:
-    """Pull full live classics_134 quantile dicts from descriptive_style_stats.json (single source of truth)."""
+def _live_v14_metric_blocks_for_group(group_key: str = "overall") -> dict[str, dict[str, Any]]:
+    """Pull live quantile dicts for a specific cohort from descriptive_style_stats.json (single source of truth)."""
     try:
         from paperstudio.corpus.knowledge import load_knowledge_tables
 
         tables = load_knowledge_tables()
+        target_cohort = "classics_134" if group_key == "overall" else f"classics_track:{group_key}"
         out: dict[str, dict[str, Any]] = {}
         for row in tables.descriptive_style_stats.rows:
-            if row.cohort != "classics_134" or row.value is None:
+            if row.cohort != target_cohort or row.value is None:
                 continue
             det = row.details or {}
             block: dict[str, Any] = {
                 "n": int(row.measurable_n),
+                "applicable_n": int(row.applicable_n),
+                "total_n": int(row.total_n),
+                "cohort": target_cohort,
                 "median": float(det.get("median", row.value)),
-                "source": "v14_live_descriptive_style_stats",
+                "source": "v15_live_descriptive_style_stats",
             }
             for src_k, dst_k in (("p10", "q10"), ("p25", "q25"), ("p75", "q75"), ("p90", "q90"), ("iqr", "iqr"), ("mean", "mean")):
                 if det.get(src_k) is not None:
@@ -682,9 +732,14 @@ def _live_v14_metric_blocks() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _live_v14_metric_blocks() -> dict[str, dict[str, Any]]:
+    """Pull full live classics_134 quantile dicts from descriptive_style_stats.json (single source of truth)."""
+    return _live_v14_metric_blocks_for_group("overall")
+
+
 def _overlay_live_v14_metric(existing: Record, live_block: dict[str, Any]) -> Record:
     merged = deepcopy(existing)
-    for k in ("n", "q10", "q25", "median", "q75", "q90", "iqr", "mean", "source"):
+    for k in ("n", "applicable_n", "total_n", "cohort", "q10", "q25", "median", "q75", "q90", "iqr", "mean", "source"):
         if k in live_block:
             merged[k] = live_block[k]
     return merged
@@ -693,18 +748,18 @@ def _overlay_live_v14_metric(existing: Record, live_block: dict[str, Any]) -> Re
 def get_360_craft_laws(group: str = "overall", domain: str = "") -> Record:
     key = map_paper_type_to_group(group, domain)
     craft = deepcopy(_data()["craft_laws"][key])
-    if key == "overall":
-        live = _live_v14_metric_blocks()
-        mapping = {
-            "abstract_words": "abstract_words",
-            "intro_total_words": "intro_total_words",
-            "intro_paragraph_count": "intro_paragraph_count",
-            "intro_avg_para_words": "intro_avg_para_words",
-            "caption_words_median": "caption_alpha_words_median",
-        }
-        for dst_key, live_key in mapping.items():
-            if dst_key in craft and isinstance(craft[dst_key], dict) and live_key in live:
-                craft[dst_key] = _overlay_live_v14_metric(craft[dst_key], live[live_key])
+    live = _live_v14_metric_blocks_for_group(key)
+    mapping = {
+        "abstract_words": "abstract_words",
+        "intro_total_words": "intro_total_words",
+        "intro_paragraph_count": "intro_paragraph_count",
+        "intro_avg_para_words": "intro_avg_para_words",
+        "caption_words_median": "caption_alpha_words_median",
+    }
+    for dst_key, live_key in mapping.items():
+        if dst_key in craft and isinstance(craft[dst_key], dict) and live_key in live:
+            craft[dst_key] = _overlay_live_v14_metric(craft[dst_key], live[live_key])
+    craft["corpus_binding"] = get_corpus_version_binding(key)
     return craft
 
 
@@ -1014,24 +1069,10 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
     key = map_paper_type_to_group(paper_type, domain)
     groups = data["groups"]
     g = groups[key]
-    m = g["metrics"]
-
-    live_blocks = _live_v14_metric_blocks() if key == "overall" else {}
+    m = _apply_live_metric_overlay(g["metrics"], key)
 
     def subset(keys: tuple[str, ...]) -> Record:
-        out = {k: deepcopy(m[k]) for k in keys if k in m}
-        if live_blocks:
-            overlay_map = {
-                "abstract_words": "abstract_words",
-                "intro_total_words": "intro_total_words",
-                "intro_paragraph_count": "intro_paragraph_count",
-                "intro_avg_para_words": "intro_avg_para_words",
-                "caption_words_median": "caption_alpha_words_median",
-            }
-            for k, lk in overlay_map.items():
-                if k in out and lk in live_blocks:
-                    out[k] = _overlay_live_v14_metric(out[k], live_blocks[lk])
-        return out
+        return {k: deepcopy(m[k]) for k in keys if k in m}
 
     return {
         "sample_summary": {
@@ -1154,13 +1195,14 @@ def render_handbook_en(data: Record) -> str:
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
-    ver_label = "v8.0" if schema_v >= "2.2" else "v7.1"
-    rebuild_cmd = "python scripts/build_empirical_standard_v8.py" if schema_v >= "2.2" else "python scripts/build_empirical_standard_v7.py"
+    ver_label = "v15.0" if schema_v >= "2.2" else "v7.1"
+    binding = get_corpus_version_binding()
+    rebuild_cmd = "python scripts/rebuild_corpus_v14.py" if schema_v >= "2.2" else "python scripts/build_empirical_standard_v7.py"
     lines = [
         f"# The Best Paper — Scientific Writing & Structural Standard ({ver_label} · Schema {schema_v} · N={g['n']} Verified Classics)",
         "",
         f"Distilled from **{g['n']} SHA-256 verified primary-source papers** across five research tracks"
-        + (f" and benchmarked against **{ctrl['n']} cleaned ordinary arXiv control papers** using the **exact same unified measurement engine** (`paperstudio.editorial.pdf_metrics`) so all summary tables and control comparisons agree 100%." if ctrl.get("n") else "."),
+        + (f" and benchmarked against **{ctrl['n']} frozen legacy controls + 50 unconfounded cross-month arXiv controls** (227 PDFs total) with single-source-of-truth live geometry+TOC reconciliation (`corpus_version={binding['corpus_version']}`, `corpus_sha256={binding['corpus_sha256'][:12]}`, cohort `{binding['cohort']}`, reconciled `intro_total_words` `n={binding.get('intro_words_measurable_n', 'n/a')}`)." if ctrl.get("n") else "."),
         "",
         "> **Methodological principle**: Quantitative distributions below are *descriptive structural priors*, never rigid acceptance quotas or acceptance predictors. High-leverage paper elevation comes from the **7 Deep Epistemic Construction Laws**, not lexical gaming.",
         "",
@@ -1186,7 +1228,7 @@ def render_handbook_en(data: Record) -> str:
     for key in [*ALIASES, "overall"]:
         if key not in groups:
             continue
-        row = groups[key]
+        row = get_benchmark_group(key)
         lbl = row.get("label_en") or key.replace("_", " ").title()
         lines.append(
             f"| {lbl} (`{key}`) | {row['n']} | {_number(row['metrics']['main_body_pages']['median'], 'en')} | "
@@ -1247,8 +1289,8 @@ def render_handbook_en(data: Record) -> str:
         "",
         f"## {'5' if schema_v >= '2.2' else '4'}. Reproducibility & Provenance",
         "",
-        f"- Schema version: `{schema_v}` · Measured at: `{prov.get('rebuilt_v80_at') or prov.get('rebuilt_v71_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
-        "- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py`",
+        f"- Schema version: `{schema_v}` · Corpus binding: `{binding['corpus_version']}` (`{binding['corpus_sha256'][:12]}`, cohort `{binding['cohort']}`) · PyMuPDF `{prov.get('pymupdf_version', '')}`",
+        "- Unified runtime & corpus parser: `paperstudio/editorial/pdf_metrics.py` + `paperstudio/corpus/data/descriptive_style_stats.json` (single source of truth across CLI, Web API, handbooks, and wheel)",
         f"- Rebuild cleanly from any checkout: `{rebuild_cmd}`",
         "",
     ])
@@ -1262,13 +1304,14 @@ def render_handbook(data: Record) -> str:
     prov = data["provenance"]
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
-    ver_label = "v8.0" if schema_v >= "2.2" else "v7.1"
-    rebuild_cmd = "python scripts/build_empirical_standard_v8.py" if schema_v >= "2.2" else "python scripts/measure_best_paper_laws.py"
+    ver_label = "v15.0" if schema_v >= "2.2" else "v7.1"
+    binding = get_corpus_version_binding()
+    rebuild_cmd = "python scripts/rebuild_corpus_v14.py" if schema_v >= "2.2" else "python scripts/measure_best_paper_laws.py"
     lines = [
         f"# The Best Paper · 顶级科研论文写作与结构标准手册（{ver_label} · Schema {schema_v} · N={g['n']} 精选经典）",
         "",
         f"本手册基于 **{g['n']} 篇经 SHA-256 与原文核验的跨领域经典/顶会佳作**"
-        + (f"，并与 **{ctrl['n']} 篇清洗后的同领域普通公开论文对照组** 使用完全同一套统一解析器（`paperstudio.editorial.pdf_metrics`）单引擎重算，确保所有主表、分层表与对照检验 100% 口径一致。" if ctrl.get("n") else "提炼而成。"),
+        + (f"，并与 **{ctrl['n']} 篇冻结旧对照 + 50 篇跨月跨赛道无污染 arXiv 对照组**（共 227 篇 PDF）按同一几何+目录单一真相源统一口径重算（`corpus_version={binding['corpus_version']}`，`corpus_sha256={binding['corpus_sha256'][:12]}`，队列 `{binding['cohort']}`，可测引言分母 `n={binding.get('intro_words_measurable_n', 'n/a')}`），确保 CLI、Web、手册与安装包 100% 一致。" if ctrl.get("n") else "提炼而成。"),
         "",
         "> **方法论底线**：所有统计区间仅为*结构先验与复读线索*，绝非硬性达标线、因果律或录用预测器。真正把论文“拉高一个维度”的核心是下面七条深层认识论构建法则，而非堆砌问号或转折词。",
         "",
@@ -1294,7 +1337,7 @@ def render_handbook(data: Record) -> str:
     for key in [*ALIASES, "overall"]:
         if key not in groups:
             continue
-        row = groups[key]
+        row = get_benchmark_group(key)
         lines.append(
             f"| {row['label_zh']} (`{key}`) | {row['n']} | {_number(row['metrics']['main_body_pages']['median'], 'zh')} | "
             f"{_band(row, 'intro_total_words', 'zh')} | {row['rates']['pct_fig1_page1_or_2']:.1f}% | "
@@ -1365,8 +1408,8 @@ def render_handbook(data: Record) -> str:
         "",
         f"## {'六' if schema_v >= '2.2' else '五'}、测量口径与复现",
         "",
-        f"- 测量时间：`{prov.get('rebuilt_v80_at') or prov.get('measured_at', '')}` · PyMuPDF `{prov.get('pymupdf_version', '')}`",
-        "- 统一测量引擎：`paperstudio/editorial/pdf_metrics.py`（建库与运行时审计共用同一套代码，零口径分裂）",
+        f"- 语料版本绑定：`{binding['corpus_version']}`（`{binding['corpus_sha256'][:12]}`，队列 `{binding['cohort']}`）· PyMuPDF `{prov.get('pymupdf_version', '')}`",
+        "- 统一测量引擎：`paperstudio/editorial/pdf_metrics.py` + `paperstudio/corpus/data/descriptive_style_stats.json`（CLI、Web API、手册与 wheel 共用同一套真相源，零口径分裂）",
         f"- 任意干净仓库运行 `{rebuild_cmd}` 即可复现完整数据与手册。",
         "",
     ])

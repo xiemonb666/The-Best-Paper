@@ -354,3 +354,82 @@ def aggregate_human_responses(
         "by_role": {role: dict(cnt) for role, cnt in by_role.items()},
         "preference_votes": dict(pref_votes),
     }
+
+
+def build_balanced_block_schedule(
+    *,
+    blocks: int = 1,
+    out_dir: str | Path | None = None,
+) -> dict:
+    """Create a cryptographically randomized 3-arm balanced blind-read schedule (9 docs x 3 versions per block).
+
+    Never saves a seed; the sealed `KEEP_PRIVATE.csv` (with its SHA-256) is the sole reproducibility record.
+    Reports `observations=0` and `status='DESIGN_ONLY'` / `HUMAN_UNVERIFIED` until real human data is collected.
+    """
+    import csv
+
+    if not (1 <= blocks <= 500):
+        raise ValueError("blocks must be between 1 and 500")
+    rng = secrets.SystemRandom()
+
+    def _perm(xs):
+        ys = list(xs)
+        rng.shuffle(ys)
+        return ys
+
+    rows: list[tuple[int, str, int, str, str, str]] = []
+    used: set[str] = set()
+    for b in range(blocks):
+        papers = _perm(range(1, 10))
+        arms = _perm("ABC")
+        readers = _perm(range(1, 10))
+        k = (1, 2, 4, 5)[b % 4]
+        for i in range(9):
+            for j in range(3):
+                pid = papers[(i + k * j) % 9]
+                arm = arms[(i - k * j) % 3]
+                code = secrets.token_hex(8)
+                while code in used:
+                    code = secrets.token_hex(8)
+                used.add(code)
+                rows.append((b + 1, f"r{b * 9 + readers[i]:04d}", j + 1, code, f"p{pid:02d}", arm))
+
+    for cols, expected_n, freq in [
+        ((1, 4), 27 * blocks, 1),
+        ((1, 5), 27 * blocks, 1),
+        ((0, 4, 5), 27 * blocks, 1),
+        ((0, 2, 4), 27 * blocks, 1),
+        ((0, 2, 5), 9 * blocks, 3),
+    ]:
+        counts = Counter(tuple(row[c] for c in cols) for row in rows)
+        if len(counts) != expected_n or set(counts.values()) != {freq}:
+            raise RuntimeError("Balanced block schedule invariant failed.")
+
+    rows.sort()
+    meta: dict = {
+        "blocks": blocks,
+        "readers": 9 * blocks,
+        "documents": 9,
+        "versions": 3,
+        "assignments": len(rows),
+        "observations": 0,
+        "status": "DESIGN_ONLY",
+        "human_status": "HUMAN_UNVERIFIED",
+        "per_document_arm": blocks,
+    }
+    if out_dir is not None:
+        dest = Path(out_dir)
+        dest.mkdir(parents=True, exist_ok=False)
+        key_path = dest / "KEEP_PRIVATE.csv"
+        with key_path.open("x", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["block", "reader", "order", "token", "paper", "arm"])
+            w.writerows(rows)
+        meta["key_sha256"] = sha256(key_path.read_bytes()).hexdigest()
+        for reader_id in sorted({r[1] for r in rows}):
+            with (dest / f"{reader_id}.csv").open("x", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["order", "token"])
+                w.writerows([(r[2], r[3]) for r in rows if r[1] == reader_id])
+        (dest / "design.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta

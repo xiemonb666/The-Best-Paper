@@ -24,11 +24,21 @@ from pydantic import BaseModel, Field
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
 
+DeepReadStatus = Literal[
+    "PRIMARY_PAGE_VERIFIED_4TESTS",
+    "PRIMARY_EXCERPT_VERIFIED",
+    "SHA_IDENTITY_ONLY",
+    "COLLECTED_STATS_ONLY",
+    "LEGACY_UNREVIEWED",
+]
+
+
 class ExemplarRecord(BaseModel):
     id: str
     code: str = ""
     tier: Literal["curated_v4", "curated_v7_batch", "legacy_v3_reading", "legacy_v3_award"]
     status: Literal["dual_verified", "candidate_primary_verified", "sha_identity_verified", "legacy_v3_unreviewed"]
+    deep_read_status: DeepReadStatus = "LEGACY_UNREVIEWED"
     title: str
     authors: str = ""
     venue: str
@@ -308,11 +318,24 @@ class ExemplarCorpus:
                 if not v_tags and isinstance(d_first_op, dict):
                     v_tags = list(d_first_op.get("bottleneck_tags") or [])[:5]
 
+                deep_status: DeepReadStatus = (
+                    "PRIMARY_PAGE_VERIFIED_4TESTS"
+                    if (eid in v8_dual_ids and bool(v_quote and v_open and v_turn and v_fail))
+                    else "PRIMARY_EXCERPT_VERIFIED"
+                    if (status in ("dual_verified", "candidate_primary_verified") and bool(v_quote))
+                    else "SHA_IDENTITY_ONLY"
+                    if status == "sha_identity_verified"
+                    else "COLLECTED_STATS_ONLY"
+                    if status in ("dual_verified", "candidate_primary_verified")
+                    else "LEGACY_UNREVIEWED"
+                )
+
                 rec = ExemplarRecord(
                     id=eid,
                     code=item.get("code", eid),
                     tier=tier,
                     status=status,
+                    deep_read_status=deep_status,
                     title=item["title"],
                     authors=item.get("authors", ""),
                     venue=item.get("venue") or item.get("group", "verified_corpus"),
@@ -463,11 +486,13 @@ class ExemplarCorpus:
     def stats(self) -> dict[str, Any]:
         by_tier: dict[str, int] = {}
         by_status: dict[str, int] = {}
+        by_deep_read_status: dict[str, int] = {}
         by_domain: dict[str, int] = {}
         by_type: dict[str, int] = {}
         for r in self._records.values():
             by_tier[r.tier] = by_tier.get(r.tier, 0) + 1
             by_status[r.status] = by_status.get(r.status, 0) + 1
+            by_deep_read_status[r.deep_read_status] = by_deep_read_status.get(r.deep_read_status, 0) + 1
             for d in r.domains:
                 by_domain[d] = by_domain.get(d, 0) + 1
             for t in r.paper_types:
@@ -476,6 +501,8 @@ class ExemplarCorpus:
             "total": len(self._records),
             "by_tier": by_tier,
             "by_status": by_status,
+            "by_deep_read_status": by_deep_read_status,
+            "primary_4test_deep_read_count": by_deep_read_status.get("PRIMARY_PAGE_VERIFIED_4TESTS", 0),
             "by_domain": by_domain,
             "by_paper_type": by_type,
         }
