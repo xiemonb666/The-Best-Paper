@@ -7,11 +7,11 @@
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-English-18181b?style=flat-square" alt="English"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v13.0.0-0f172a?style=flat-square" alt="Version v13.0.0">
+  <img src="https://img.shields.io/badge/Version-v14.0.0-0f172a?style=flat-square" alt="Version v14.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/实证重审库-134%20经典%20%2B%2050%20无污染对照-7c3aed?style=flat-square" alt="227篇全量几何重审库：134经典 + 43冻结旧对照 + 50跨月跨赛道无污染对照">
-  <img src="https://img.shields.io/badge/Tests-1720%2B%20Passing-16a34a?style=flat-square" alt="1692+ 后端 + 28 前端测试全通过">
-  <img src="https://img.shields.io/badge/盲测文档图-32%2F32%20x%202%20种子-0f172a?style=flat-square" alt="双种子 32/32 黑盒文档图全通过">
+  <img src="https://img.shields.io/badge/实证重审库-227篇PDF(134经典%2B50无污染对照)-7c3aed?style=flat-square" alt="227篇全量几何+目录重审库：134经典 + 43冻结旧对照 + 50跨月跨赛道无污染对照">
+  <img src="https://img.shields.io/badge/Tests-2115%2B%20Passing-16a34a?style=flat-square" alt="2084+ 后端 + 31 前端测试全通过">
+  <img src="https://img.shields.io/badge/DocGraph%20AST-组合语义与空间公式恢复-0f172a?style=flat-square" alt="可执行组合语义引擎与空间数学墨迹审计">
 </p>
 
 [English](./README.md) · **简体中文** · [v13.0 工程与文档图验证指南 (中文)](./docs/WP_A_V13.zh-CN.md) · [v10.0 第一性原理标准 (中文)](./docs/V10_FIRST_PRINCIPLES_STANDARD.zh-CN.md) · [架构设计](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
@@ -24,11 +24,21 @@
 > **四次测试中等待并不提升任一目标的单独最优值，为什么两批仍能把联合保证的最低样本数从 5 压到 4？**
 > 真正令人难忘的顶级论文绝不靠华丽辞藻、压行距作弊或夸大标题，而是在会议规定的刚性页数上限内，通过精确标题、出版级配图、无损附录与清晰心智模型让读者自己推演出预期、在看到公式时恍然大悟。
 >
-> **The Best Paper**（*Paper Studio v13.0*）是一套本地优先、坐标锚定、覆盖整篇论文全生命周期（**标题 + 页眉 + 正文 + 强制声明 + 参考文献 + 完整附录**）的科研论文抽取、科学主张守卫与阅读体验重构工作台，原生支持 **Mode A**（多文件 `.tex` 工程树）与 **Mode B**（原生及扫描混合 PDF）。
+> **The Best Paper**（*Paper Studio v14.0*）是一套本地优先、证据保真、覆盖整篇论文全生命周期（**标题 + 页眉 + 正文 + 强制声明 + 参考文献 + 完整附录**）的科研论文抽取、科学决策重构与表达优化工作台，原生支持 **Mode A**（多文件 `.tex` 工程树）与 **Mode B**（原生及扫描混合 PDF）。
 
 ---
 
-## v13.0 核心重构：坐标锚定文档图、四张分离知识表与反刷分硬治理
+## v14.0 核心升级：可执行组合语义引擎、空间公式/墨迹审计、227 篇几何+目录语料重审与双轨科研引擎
+
+由 **Antigravity** 主导并联合 **Codex（`max` 推理档位，通过 Counterpoint MCP 协作）** 全面升级底层执行、验证与研究链路：
+
+- **可执行组合语义与空间 PDF 数学恢复（`paperstudio/docgraph/`）**：内置完整布尔/目标表达式 AST 与精确有理数求值器（`boolean.py`、`objectives.py`、`semantics.py`），追踪执行轨迹与残余词元并对超范围条款严格拒答；空间二维数学树与上划线/CMSY/CMEX 墨迹恢复（`spatial_math.py`、`math_ink.py`）；分层 TeX↔PDF 静态对齐引擎（`source.py`、`tex_projection.py`）显著消除 `EVIDENCE_CONFLICT` 误报同时保留诚实 `UNCONFIRMED` 拒判；逐页对象级墨迹覆盖率审计（`audit.py`）与不可变证据依赖传播回执（`evidence_graph.py`）。
+- **227 篇经典与无污染对照语料几何+目录重审与单一真相源（`scripts/rebuild_corpus_v14.py`、`paperstudio/corpus/`）**：修复跨基线拆分标题与目录页误判（修复 ResNet v1 `M01` p.1–2、WGAN v3 `C18` p.1–3、Switch Transformers `C08` 跳过目录页），精准分离 Nature 无引言结构 `STRUCTURALLY_NA`，消除全部 440 个分位数的零权重冗余源，补全四格 2×2 提取器×分类器矩阵与最坏情形缺失敏感性边界（明确标注非置信区间），扩充一手原页机制种子库至 8 条（删除测试统一标为 `[HYPOTHESIS_AWAITING_READER_TEST]`），并将实时 SHA-256 单一真相源直通 CLI、Web API（`/api/v14/knowledge-tables`）、Web Studio 界面与提示词生成器。
+- **通用双轨科研与表达重构引擎（`paperstudio/research/`、`paperstudio research`、`/api/projects/{id}/research-analysis`）**：
+  - **科学轨（Science Track）**：还原论文真实决策、最强基线、成本轴、可溯源假设、符号冲突与孤立建议，内置经真实未见论文精度加固的 `STOP_EVIDENCE_GAP` 证据不足停工门禁与 `unverified_conjecture` 隔离区。
+  - **表达轨与全文一致性（Expression Track）**：双遍阅读（前向读者顺序锁 + 后向兑现/删除追踪），自适应叙事模式（允许 `keep_original` / `direct_clear_exposition` / `no_story_needed`），为每条干预绑定波及节点与可证伪测试，并支持确定性上游变更传播与自动冻结（`propagate_evidence_change`）。
+
+## 上一里程碑（v13.0）：坐标锚定文档图、四张分离知识表与反刷分硬治理
 
 由 **Antigravity** 主导并联合 **Codex（`max` 推理档位，通过 Counterpoint MCP 协作）** 从底层彻底重构提取引擎、语料计量、补丁安全与评估体系：
 

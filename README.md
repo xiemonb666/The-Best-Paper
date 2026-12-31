@@ -7,11 +7,11 @@
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v13.0.0-0f172a?style=flat-square" alt="Version v13.0.0">
+  <img src="https://img.shields.io/badge/Version-v14.0.0-0f172a?style=flat-square" alt="Version v14.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/Audited%20Corpus-134%20Classics%20%2B%2050%20Unconfounded%20Controls-7c3aed?style=flat-square" alt="227-PDF Audited Corpus: 134 Classics + 43 Frozen Legacy + 50 Unconfounded Controls">
-  <img src="https://img.shields.io/badge/Tests-1720%2B%20Passing-16a34a?style=flat-square" alt="1692+ Backend + 28 Frontend Tests Passing">
-  <img src="https://img.shields.io/badge/Blind%20DocGraph-32%2F32%20x%202%20Seeds-0f172a?style=flat-square" alt="32/32 Black-Box Lab & Unseen-Seed DocGraph Pass">
+  <img src="https://img.shields.io/badge/Audited%20Corpus-227%20PDFs%20(134%20Classics%20%2B%2050%20Unconfounded)-7c3aed?style=flat-square" alt="227-PDF Audited Corpus: 134 Classics + 43 Frozen Legacy + 50 Unconfounded Controls">
+  <img src="https://img.shields.io/badge/Tests-2115%2B%20Passing-16a34a?style=flat-square" alt="2084+ Backend + 31 Frontend Tests Passing">
+  <img src="https://img.shields.io/badge/DocGraph%20AST-Compositional%20%26%20Spatial%20Math-0f172a?style=flat-square" alt="Executable Compositional Semantics & Spatial PDF Math Recovery">
 </p>
 
 **English** · [简体中文](./README.zh-CN.md) · [v13.0 Engineering & DocGraph Guide (中文)](./docs/WP_A_V13.zh-CN.md) · [v10.0 First-Principles Constitution (EN)](./docs/V10_FIRST_PRINCIPLES_STANDARD.md) · [Architecture](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
@@ -24,11 +24,21 @@
 > **Why do two batches cut a four-test bandit guarantee from 5 tests to 4 when waiting improves neither individual optimum?**
 > Great papers do not rely on decorative metaphors, spacing hacks, or rhetorical hype. They deliver a compact **executable mental model** inside the venue's exact page limit—with a faithful title, publication-grade visuals, lossless appendices, and zero dropped caveats.
 >
-> **The Best Paper** (*Paper Studio v13.0*) is a local-first, coordinate-anchored scientific paper extraction, claim verification, and reading-experience workbench covering **Title + Running Header + Main Body + Mandatory Statements + References + Full Appendix** across both **Mode A** (multi-file `.tex` trees) and **Mode B** (native & scanned PDF inputs).
+> **The Best Paper** (*Paper Studio v14.0*) is a local-first, evidence-preserving scientific paper extraction, claim verification, and two-track Science + Expression workbench covering **Title + Running Header + Main Body + Mandatory Statements + References + Full Appendix** across both **Mode A** (multi-file `.tex` trees) and **Mode B** (native & scanned PDF inputs).
 
 ---
 
-## What Is New in v13.0: Coordinate-Anchored Document Graph, Four Separated Knowledge Tables & Anti-Goodhart Governance
+## What Is New in v14.0: Executable DocGraph Semantics, Spatial Math/Ink Audit, Geometry+TOC Corpus Standard & Two-Track Research Engine
+
+Built jointly by **Antigravity** and **Codex (`max` reasoning via Counterpoint MCP)**, **Paper Studio v14.0** upgrades every layer from surface heuristics to verifiable, single-source-of-truth execution:
+
+- **Executable Compositional Semantics & Spatial PDF Math (`paperstudio/docgraph/`)**: Full AST-based compositional boolean & objective evaluation (`boolean.py`, `objectives.py`, `semantics.py`) with exact rational arithmetic, execution traces, residual-token tracking, and strict unsupported-scope abstention; spatial 2D math tree & overline/CMSY/CMEX ink recovery (`spatial_math.py`, `math_ink.py`); stratified TeX↔PDF alignment (`source.py`, `tex_projection.py`) dramatically eliminating false-positive `EVIDENCE_CONFLICT` alarms while preserving explicit `UNCONFIRMED` abstention; object-level ink coverage audit (`audit.py`) and immutable evidence dependency propagation (`evidence_graph.py`).
+- **227-PDF Geometry+TOC Corpus Re-Audit & Single Source of Truth (`scripts/rebuild_corpus_v14.py`, `paperstudio/corpus/`)**: Split-heading merging, Table-of-Contents skipping, strict heading typography, and Nature results-first `STRUCTURALLY_NA` classification resolve intro extraction across all 227 PDFs (`M01` ResNet v1 p.1–2, `C18` WGAN v3 p.1–3, `C08` Switch Transformers TOC skipped). Complete 4-cell 2×2 extractor × classifier sensitivity matrix, exact rational quantile drilldowns (`0` zero-weight extra sources across all 440 quantiles), worst-case missing-case sensitivity bounds (explicitly NOT CIs), primary-source mechanism seed bank (`8` mechanisms with `[HYPOTHESIS_AWAITING_READER_TEST]` deletion tests), and live SHA-256 single-source-of-truth streaming across CLI, Web API (`/api/v14/knowledge-tables`), Web Studio UI, and prompt generators.
+- **Two-Track Scientific & Expression Research Engine (`paperstudio/research/`, `paperstudio research`, `/api/projects/{id}/research-analysis`)**:
+  - **Science Track**: Reconstructs the concrete scientific decision, strongest baseline, cost axes, grounded assumptions, symbol conflicts, orphaned advice, and runs a precision-hardened `STOP_EVIDENCE_GAP` sufficiency stop-gate plus `unverified_conjecture` quarantine.
+  - **Expression Track & Whole-Paper Coherence**: Pass-1 forward reader-order checkpoints, Pass-2 backward payoff trace, adaptive narrative mode selection (`keep_original` / `direct_clear_exposition` / `no_story_needed` permitted), falsifiable interventions with ripple links, and deterministic upstream-to-downstream `propagate_evidence_change` surfaced in the interactive Web Studio v14 UI.
+
+## Previous Milestone (v13.0): Coordinate-Anchored Document Graph, Four Separated Knowledge Tables & Anti-Goodhart Governance
 
 Built jointly by **Antigravity** and **Codex (`max` reasoning via Counterpoint MCP)**, **Paper Studio v13.0** rebuilds extraction, corpus measurement, patch safety, and evaluation from first principles:
 
