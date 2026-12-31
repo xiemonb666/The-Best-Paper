@@ -1,20 +1,8 @@
-"""Canonical unified PDF visual layout & lexical measurement engine (v7.1).
+"""PDF measurements shared by manuscript audits and offline corpus builders.
 
-Used identically by BOTH:
-1. Offline empirical corpus builders (`scripts/build_empirical_standard_v7.py`)
-2. Runtime manuscript auditing (`paperstudio/editorial/best_paper_audit.py` & `coherence.py`)
-
-v7.1 upgrades:
-- Standard `statistics.median` for caption word counts (fixes upper-median bias across 69/155 PDFs).
-- Separates genuine posture filler (`DEFENSIVE_PHRASE_RE`) from protected epistemic priority
-  qualifiers (`EPISTEMIC_PRIORITY_RE`: "to the best of our knowledge", "does not necessarily imply").
-- Abbreviation-safe `split_sentences_safe()` shared across PDF build and AST runtime.
-- Case-sensitive figure/table caption guards (no lowercase body-prose matches) + Roman numeral support.
-- Single-pass `page.get_text("dict")` + `cluster_drawings()` + explicit `main_body_text_cropped` so
-  word-count denominator and lexical numerators use the EXACT same cropped main-body text.
-- Explicit abstract status (`exact` | `inferred` | `missing`) — never silently falling back to page 1.
-- Exact AST LaTeX section-number computation (`compute_latex_section_numbers`) so Gate 1/2/3 packets
-  never miscount `Section 3` vs `Section 4`.
+Captions, sections and equations come from the same coordinate-anchored blocks
+as editable PDF reconstructions. The legacy caption_words field counts lexical
+tokens in the whole labelled block. New dual counts exclude the figure label.
 """
 
 from __future__ import annotations
@@ -22,8 +10,9 @@ from __future__ import annotations
 import re
 import statistics
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
+from paperstudio.docgraph import DocumentObject
 from paperstudio.models import StructuralNode
 
 # ---------------------------------------------------------------------------
@@ -144,14 +133,6 @@ TAB_CAPTION_RE = re.compile(
     r"^\s*(?i:Table|TABLE)\s+(\d+|[IVX]{1,4})\s*(?:[:.|—–\-]|\s+(?=[A-Z(]))",
     re.M,
 )
-_BODY_MENTION_RE = re.compile(
-    r"^(?:shows?|illustrates?|demonstrates?|compares?|presents?|depicts?|plots?|summarizes?|"
-    r"reports?|lists?|gives?|contains?|provides?|displays?|indicates?|reveals?|highlights?|"
-    r"confirms?|and\s+(?:Fig|Tab))\b",
-    re.I,
-)
-_CAPTION_DELIM_RE = re.compile(r"^\s*(?:Figure|Fig\.?|Table|TABLE)\s+(?:\d+|[IVX]{1,4})\s*[.:|—–\-]", re.I)
-
 PDF_REF_HEAD_RE = re.compile(
     r"^\s*(?:\d+\.?\s*)?(?:References|Bibliography|R\s*EFERENCES|Acknowledgements?\s*&\s*References)\s*$",
     re.I | re.M,
@@ -172,9 +153,6 @@ _PDF_MARGIN_NUMBER_RE = re.compile(r"\d{1,4}")
 _PDF_BIB_LINE_RE = re.compile(r"^(?:\[\d+\]|\d+\.\s+[A-Z]|[A-Z][a-z]+,\s+[A-Z]\.|[A-Z]\.\s+[A-Z][a-z]+(?:,|\s+and\s+))")
 PDF_TOC_LINE_RE = re.compile(r"\.{4,}\s*\d+\s*$")
 _PDF_TOC_HEAD_RE = re.compile(r"^\s*(?:Table\s+of\s+)?Contents\s*$", re.I | re.M)
-PDF_EQ_NUM_LINE_RE = re.compile(r"^\s*\((\d{1,3}(?:\.\d+)?[a-z]?)\)\.?\s*$")
-PDF_EQ_NUM_TAIL_RE = re.compile(r"\s+\((\d{1,3}(?:\.\d+)?[a-z]?)\)\.?\s*$")
-_EQ_MATH_TOKEN_RE = re.compile(r"[=<>≤≥∑∫∈∀∃+*/^_]|\\|\b(?:min|max|arg|log|exp|lim)\b")
 _FIRST_SECTION = r"(?:1\.?\s+(?=\S)|I\.?\s+Introduction\b)"
 _ABSTRACT_EXACT_RE = re.compile(
     rf"(?:^|\n)\s*Abstract\s*[:.\n]\s*(.+?)(?=\n\s*(?:{_FIRST_SECTION}|Introduction\b|Keywords\b|Index\s+Terms\b))",
@@ -381,99 +359,34 @@ def _is_toc_page(text: str) -> bool:
     return toc_lines >= 4 or (bool(_PDF_TOC_HEAD_RE.search(text)) and toc_lines >= 2)
 
 
-def _is_body_mention_caption(btxt: str, m: re.Match[str]) -> bool:
-    after_num = btxt[m.end() - 1 :].lstrip()
-    return bool(
-        _BODY_MENTION_RE.match(after_num)
-        and ":" not in btxt[:28]
-        and "|" not in btxt[:28]
-        and not _CAPTION_DELIM_RE.match(btxt)
-    )
+def _caption_details(obj: DocumentObject) -> dict[str, Any]:
+    """Keep the full unlabelled caption and its evidence alongside the short preview."""
+    meta = obj.metadata
+    return {
+        "caption": meta["caption"],
+        "caption_bbox_pt": list(obj.bbox),
+        "caption_href": obj.anchor().href,
+        "caption_object_id": obj.object_id,
+        "pdf_tokens": meta["pdf_tokens"],
+        "literal_alpha_words": meta["literal_alpha_words"],
+        "math_conflicts": meta.get("math_conflicts", []),
+    }
 
 
-class _TextBlock(NamedTuple):
-    bbox: tuple[float, float, float, float]
-    text: str
-    lines: list[dict[str, Any]]
-
-
-def _text_from_page_dict(pdict: dict[str, Any]) -> tuple[str, list[_TextBlock]]:
-    """Keep line geometry for caption joins without re-extracting or duplicating page text."""
-    page_lines: list[str] = []
-    blocks_out: list[_TextBlock] = []
-    for blk in pdict.get("blocks", []):
-        if blk.get("type") != 0:
-            continue
-        bbox = blk.get("bbox")
-        lines_txt: list[str] = []
-        for ln in blk.get("lines", []):
-            ltxt = "".join(sp.get("text", "") for sp in ln.get("spans", []))
-            if ltxt:
-                lines_txt.append(ltxt)
-        if lines_txt:
-            btxt = "\n".join(lines_txt)
-            page_lines.append(btxt)
-            if bbox:
-                blocks_out.append(_TextBlock(tuple(bbox), btxt, blk["lines"]))
-    return "\n".join(page_lines), blocks_out
-
-
-def _caption_with_continuations(
-    blocks: list[_TextBlock], index: int, cut_y: float | None,
-) -> tuple[tuple[float, float, float, float], str]:
-    """Join fragments by geometry, even if other columns were painted in between."""
-    block = blocks[index]
-    x0, y0, x1, y1 = block.bbox
-    parts = [block.text.strip()]
-    size = max((sp["size"] for sp in block.lines[0]["spans"]), default=0)
-    if not size:
-        return block.bbox, parts[0]
-    used = {index}
-    while True:
-        # Compare the *last line* with the next fragment. A radical or raised
-        # exponent may be inside the preceding multiline block's bounding box.
-        _, top, right, bottom = block.lines[-1]["bbox"]
-        candidates: list[tuple[bool, float, int]] = []
-        for j, candidate in enumerate(blocks):
-            if j in used or (cut_y is not None and candidate.bbox[1] >= cut_y):
-                continue
-            left, ntop, _, nbottom = candidate.lines[0]["bbox"]
-            # Finish the current line before wrapping to the nearest row.
-            if (
-                -0.2 * size <= left - right <= 0.8 * size
-                and max(top, ntop) <= min(bottom, nbottom) + 0.2 * size
-            ):
-                candidates.append((False, abs(left - right), j))
-            elif abs(left - x0) <= size and -0.4 * size <= ntop - y1 <= 0.45 * size:
-                candidates.append((True, ntop - y1, j))
-        if not candidates:
-            break
-        wrapped, _, j = min(candidates)
-        used.add(j)
-        nxt = blocks[j]
-        text = nxt.text.strip()
-        if not text:
-            continue
-        if FIG_CAPTION_RE.match(text) or TAB_CAPTION_RE.match(text) or EXTENDED_FIG_RE.match(text):
-            break
-        next_size = max((sp["size"] for sp in nxt.lines[0]["spans"]), default=0)
-        if next_size > 1.07 * size or (wrapped and next_size < 0.93 * size):
-            break
-        x0, y0 = min(x0, nxt.bbox[0]), min(y0, nxt.bbox[1])
-        x1, y1 = max(x1, nxt.bbox[2]), max(y1, nxt.bbox[3])
-        parts.append(text)
-        block = nxt
-    return (x0, y0, x1, y1), " ".join(parts)
+def _reading_text(blocks: list[DocumentObject], joins: list[dict]) -> dict[str, str]:
+    """Attribute a wrapped word to the page it begins on, keeping the original graph intact."""
+    text = {obj.object_id: obj.raw_text for obj in blocks}
+    for join in joins:
+        left, right = join["from_id"], join["to_id"]
+        suffix = re.match(r"[^\W\d_]+", text[right])
+        if suffix and text[left].endswith(("-", "\u2010", "\u00ad")):
+            text[left] = text[left][:-1] + suffix[0]
+            text[right] = text[right][suffix.end():].lstrip()
+    return text
 
 
 def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = False) -> dict[str, Any]:
-    """Unified PyMuPDF visual, boundary, layout-column, and equation measurement (v7.1).
-
-    Single-pass `get_text("dict")` per page + `cluster_drawings()`, standard `statistics.median`
-    for captions, case-sensitive figure/table caption guards, Nature Methods-after-References
-    detection, and optional cropped main-body text so corpus builders & runtime audits share
-    100% identical numerators and denominators.
-    """
+    """Measure the main body in geometric reading order, including mixed/OCR pages."""
     if not pdf_path or not pdf_path.is_file():
         return {"pdf_measured": False}
     try:
@@ -484,7 +397,12 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
         except Exception:
             return {"pdf_measured": False}
 
-    doc = fitz.open(str(pdf_path))
+    from paperstudio.docgraph.extractor import extract_document
+    from paperstudio.docgraph.math_check import EQUATION_DEFINITIONS, equation_counts
+
+    data = pdf_path.read_bytes()
+    graph = extract_document(data)
+    doc = fitz.open(stream=data, filetype="pdf")
     try:
         total_pages = len(doc)
         main_end_page = total_pages
@@ -492,18 +410,9 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
         has_appendix = False
         appendix_start_page: int | None = None
         found_refs = False
-        page_dicts: dict[int, dict[str, Any]] = {}
-        page_texts: dict[int, str] = {}
-        page_blocks: dict[int, list[_TextBlock]] = {}
-
-        def _get_page(pno: int) -> tuple[dict[str, Any], str, list[_TextBlock]]:
-            if pno not in page_dicts:
-                d = doc[pno].get_text("dict")
-                t, blks = _text_from_page_dict(d)
-                page_dicts[pno] = d
-                page_texts[pno] = t
-                page_blocks[pno] = blks
-            return page_dicts[pno], page_texts[pno], page_blocks[pno]
+        page_blocks = [[] for _ in range(total_pages)]
+        for obj in graph.objects:
+            page_blocks[obj.page - 1].append(obj)
 
         toc = doc.get_toc() or []
         toc_app_pages = {
@@ -519,7 +428,7 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
 
         seen_page_tops: set[str] = set()
         for pno in range(total_pages):
-            _, txt, _ = _get_page(pno)
+            txt = "\n".join(obj.raw_text for obj in page_blocks[pno])
             if pno <= 2 and _is_toc_page(txt):
                 continue
             # Submission gutters can precede the running title in extraction
@@ -532,7 +441,7 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 if top in seen_page_tops and len(page_lines_clean) > 1:
                     page_lines_clean.pop(0)
                 seen_page_tops.add(top)
-            if pno >= 1:
+            if pno >= 1 or PDF_REF_HEAD_RE.search(txt):
                 # Only a statement starting the page removes it from the main
                 # body. Keep the page if it also contains preceding main prose.
                 if not found_refs and page_lines_clean and _PDF_STATEMENT_HEAD_RE.match(page_lines_clean[0]):
@@ -540,7 +449,8 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 if NATURE_METHODS_RE.search(txt) and pno >= 3:
                     methods_at_end = True
                 if not found_refs and PDF_REF_HEAD_RE.search(txt):
-                    main_end_page = min(main_end_page, pno + 1)
+                    shared_page = not page_lines_clean or not PDF_REF_HEAD_RE.fullmatch(page_lines_clean[0])
+                    main_end_page = min(main_end_page, pno + int(shared_page))
                     found_refs = True
                     # Do NOT `continue` blindly: check remainder of same page for shared Refs+Appendix boundary!
                     rm_same = PDF_REF_HEAD_RE.search(txt)
@@ -591,91 +501,66 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             if (has_appendix and appendix_start_page is not None)
             else []
         )
-        layout_columns = detect_pdf_column_layout(doc, main_end_page, page_dicts=page_dicts)
+        # Reuse column assignments for OCR pages and short papers where
+        # native line-width sampling alone cannot establish a second column.
+        body_columns = [o.column for o in graph.objects if o.page <= main_end_page and o.role == "body"]
+        if 2 in body_columns and sum(c > 0 for c in body_columns) > len(body_columns) / 2:
+            layout_columns = "double"
+        else:
+            layout_columns = detect_pdf_column_layout(doc, main_end_page)
 
         fig_pages: dict[int, int] = {}
         fig_captions: dict[int, str] = {}
+        fig_details: dict[int, dict[str, Any]] = {}
+        tab_details: dict[int, dict[str, Any]] = {}
         fig_areas: dict[int, float] = {}
         fig_widths: dict[int, float] = {}
         fig_bboxes: dict[int, list[float]] = {}
         tab_pages: dict[int, int] = {}
         extended_figs = 0
-        visual_pages: set[int] = set()
-        numbered_equations_seen: set[str] = set()
-        main_body_pdf_words = 0
-        cropped_pages: list[str] = []
-
-        for pno in range(main_end_page):
+        # A right-column heading must not truncate the lower left column.
+        main_pages = page_blocks[:main_end_page]
+        for index, obj in enumerate(main_pages[-1]):
+            if (obj.metadata.get("boundary") == "references"
+                    or PDF_REF_HEAD_RE.fullmatch(obj.raw_text.strip())):
+                main_pages[-1] = main_pages[-1][:index]
+                break
+        main_objects = [obj for blocks in main_pages for obj in blocks]
+        main_ids = {obj.object_id for obj in main_objects}
+        joins = [j for j in graph.joined_words if j["from_id"] in main_ids and j["to_id"] in main_ids]
+        readings = _reading_text(main_objects, joins)
+        cropped_pages = [
+            "\n\n".join(readings[obj.object_id] for obj in blocks
+                        if obj.role not in {"author", "affiliation", "figure_label", "table_cell"})
+            for blocks in main_pages
+        ]
+        main_body_pdf_words = sum(map(count_natural_words, cropped_pages))
+        for pno, blocks in enumerate(main_pages):
             page = doc[pno]
             pw = float(page.rect.width) or 612.0
             ph = float(page.rect.height) or 792.0
             parea = pw * ph
-            pdict, page_text, blocks = _get_page(pno)
-            # Crop text strictly before References header on the boundary page
-            ref_cut_y: float | None = None
-            if pno == main_end_page - 1:
-                rm = PDF_REF_HEAD_RE.search(page_text)
-                if rm:
-                    page_text = page_text[: rm.start()]
-                    for block in blocks:
-                        if PDF_REF_HEAD_RE.search(block.text):
-                            ref_cut_y = block.bbox[1]
-                            break
-            main_body_pdf_words += count_natural_words(page_text)
-            if return_cropped_text:
-                cropped_pages.append(page_text)
-
             page_fig_nums: list[tuple[int, Any, str]] = []
-            for block_index, (bbox, btxt_raw, _) in enumerate(blocks):
-                if ref_cut_y is not None and bbox[1] >= ref_cut_y:
-                    continue
-                btxt = btxt_raw.strip()
-                if not btxt:
-                    continue
+            for obj in blocks:
+                btxt = obj.raw_text.strip()
                 if EXTENDED_FIG_RE.match(btxt):
                     extended_figs += 1
                     continue
-                fm = FIG_CAPTION_RE.match(btxt)
-                if fm:
-                    fnum = _parse_fig_or_tab_num(fm.group(1))
-                    if fnum is not None and not _is_body_mention_caption(btxt, fm):
-                        bbox, btxt = _caption_with_continuations(blocks, block_index, ref_cut_y)
-                        if fnum not in fig_pages:
-                            fig_pages[fnum] = pno + 1
-                            fig_captions[fnum] = re.sub(r"\s+", " ", btxt)
-                        page_fig_nums.append((fnum, fitz.Rect(bbox), btxt))
-                        visual_pages.add(pno + 1)
-                tm = TAB_CAPTION_RE.match(btxt)
-                if tm:
-                    tnum = _parse_fig_or_tab_num(tm.group(1))
-                    if tnum is not None and not _is_body_mention_caption(btxt, tm):
-                        if tnum not in tab_pages:
-                            tab_pages[tnum] = pno + 1
-                        visual_pages.add(pno + 1)
-
-            # Count right-margin numbered equations using the already-parsed pdict
-            for blk in pdict.get("blocks", []):
-                if blk.get("type") != 0:
+                kind = obj.metadata.get("kind")
+                if kind not in {"figure", "table"}:
                     continue
-                bb = blk.get("bbox")
-                if ref_cut_y is not None and bb and bb[1] >= ref_cut_y:
+                num = _parse_fig_or_tab_num(str(obj.metadata.get("number", "")))
+                if num is None:
                     continue
-                for ln in blk.get("lines", []):
-                    lb = ln.get("bbox")
-                    if not lb:
-                        continue
-                    ltxt = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
-                    if not ltxt:
-                        continue
-                    m_full = PDF_EQ_NUM_LINE_RE.match(ltxt)
-                    if m_full and (lb[2] >= pw * 0.42):
-                        numbered_equations_seen.add(m_full.group(1))
-                        continue
-                    m_tail = PDF_EQ_NUM_TAIL_RE.search(ltxt)
-                    if m_tail and lb[2] >= (pw * 0.44 if layout_columns == "double" else pw * 0.72):
-                        prefix = ltxt[: m_tail.start()].strip()
-                        if len(prefix) >= 3 and _EQ_MATH_TOKEN_RE.search(prefix):
-                            numbered_equations_seen.add(m_tail.group(1))
+                if kind == "figure":
+                    if num not in fig_pages:
+                        fig_pages[num] = pno + 1
+                        fig_captions[num] = " ".join(btxt.split())
+                        fig_details[num] = _caption_details(obj)
+                    page_fig_nums.append((num, fitz.Rect(obj.bbox), btxt))
+                elif num not in tab_pages:
+                    tab_pages[num] = pno + 1
+                    tab_details[num] = _caption_details(obj)
 
             if page_fig_nums:
                 graphic_rects: list[Any] = []
@@ -815,10 +700,20 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
                 "width_pct": fig_widths.get(fn),
                 "caption_words": count_natural_words(fig_captions.get(fn, "")),
                 "caption_preview": fig_captions.get(fn, "")[:140],
+                **fig_details[fn],
             }
             for fn in sorted(fig_pages.keys())
         ]
 
+        equations = equation_counts(main_objects)
+        caption_counts = {}
+        for key in ("pdf_tokens", "literal_alpha_words"):
+            values = [row[key] for row in per_fig]
+            caption_counts[key] = {
+                "total": sum(values),
+                "median": statistics.median(values) if values else None,
+                "n": len(values),
+            }
         out: dict[str, Any] = {
             "pdf_measured": True,
             "layout_columns": layout_columns,
@@ -832,7 +727,22 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             "extended_data_figures_pdf": extended_figs,
             "main_body_tables_pdf": len(tab_pages),
             "table_pages": {str(k): v for k, v in sorted(tab_pages.items())},
-            "numbered_equations_pdf": len(numbered_equations_seen),
+            "main_body_headings_pdf": [
+                obj.metadata.get("title") or obj.normalized_text for obj in main_objects
+                if obj.role == "heading"
+            ],
+            "numbered_equations_pdf": equations["numbered_display"],
+            "equation_counts": equations,
+            "equation_definitions": EQUATION_DEFINITIONS.copy(),
+            "display_candidates": [
+                {
+                    "anchor": obj.anchor(graph.identity.artifact_sha256).model_dump(mode="json"),
+                    "number": obj.metadata.get("number"),
+                    "derivation_lines": obj.metadata.get("derivation_lines"),
+                    "math_conflicts": obj.conflict_evidence,
+                }
+                for obj in main_objects if obj.role == "equation"
+            ],
             "fig1_page": fig_pages.get(fig1_num) if fig1_num is not None else None,
             "fig1_area_pct": fig_areas.get(fig1_num) if fig1_num is not None else None,
             "fig1_width_pct": fig_widths.get(fig1_num) if fig1_num is not None else None,
@@ -842,6 +752,14 @@ def measure_pdf_visuals(pdf_path: Path | None, *, return_cropped_text: bool = Fa
             "max_visual_drought_pages": max_drought,
             "visual_drought_spans": drought_spans,
             "per_figure_details": per_fig,
+            "per_table_details": [
+                {"table_num": num, "page": tab_pages[num], **tab_details[num]}
+                for num in sorted(tab_pages)
+            ],
+            "caption_counts": caption_counts,
+            "joined_words": joins,
+            "page_line_coverage": graph.measurements["page_lines"].model_dump(mode="json"),
+            "extraction_diagnostics": list(graph.diagnostics),
         }
         if return_cropped_text:
             out["cropped_pages_text"] = cropped_pages

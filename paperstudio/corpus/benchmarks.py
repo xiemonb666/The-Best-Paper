@@ -672,20 +672,6 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
     budgets = " / ".join(
         f"{_number(m['median'], 'en')}%" for m in s["section_budget_pct"].values()
     )
-    disc_note = ""
-    dp = data.get("discriminative_power") or {}
-    exploratory_signals = [
-        f"{k} (Cliff's d={v['cliffs_delta']:+.2f})"
-        for k, v in dp.items()
-        if isinstance(v, dict) and abs(float(v.get("cliffs_delta") or 0.0)) >= 0.147
-    ][:5]
-    if exploratory_signals:
-        disc_note = (
-            "\nExploratory small-effect differences vs ordinary arXiv controls (descriptive only, not Bonferroni-significant): "
-            + ", ".join(exploratory_signals)
-            + "."
-        )
-
     return (
         f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; descriptive priors ONLY, NEVER mechanical quotas):\n"
         f"- Typical main body: {med('main_body_pages')} pages, {med('section_count_main')} top-level sections, "
@@ -695,7 +681,8 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
         f"- Abstract median: {med('abstract_words')} words ({med('abstract_sentences')} sentences); quantitative signal {c['abstract_has_quant_result_pct']:.1f}%.\n"
         f"- Explicit questions median: {med('explicit_questions_main')} (use real obstructions, NOT question spam). "
         f"Teaser Fig 1 in pages 1-2: {c['intro_has_teaser_fig_pct']:.1f}%; caption-body 5-gram overlap median: {med('caption_body_overlap_pct')}%.\n"
-        f"- Discipline calibration: {CALIBRATION_EN[key]}{disc_note}"
+        f"- Discipline calibration: {CALIBRATION_EN[key]}\n"
+        "Legacy control comparisons are withheld because the sampled months differ across groups."
     )
 
 
@@ -1122,7 +1109,8 @@ def format_v9_three_layer_prompt_en(paper_type: str = "overall") -> str:
     trk = std["track"]
     lines = [
         f"=== PAPER STUDIO · 179-PAPER THREE-LAYER SCIENTIFIC WRITING REFERENCE (track={trk}) ===",
-        "Empirical basis: 134 primary-source classics vs 45 ordinary arXiv controls (0 missing).",
+        f"Archived v9 sample of {std['counts']['classics']} classics and {std['counts']['controls']} arXiv controls. "
+        "Field-level coverage is unverified. Sampling confounds limit interpretation of group differences.",
         "EPISTEMIC RULE: Treat all corpus distributions as EXPLORATORY DIAGNOSTICS, never hard quotas or templates.",
         "Corpus Diversity Fact: 134 classics span 98 distinct exact intro move sequences (max frequency 9/134) and",
         "60 distinct hook x topology x figure-role combinations; only 5/134 combine PARADOX_CONTRADICTION + PARADOX_PROOF Fig 1.",
@@ -1143,7 +1131,7 @@ def format_v9_three_layer_prompt_en(paper_type: str = "overall") -> str:
         "",
         "LAYER 3 — MICRO-SYMBOL DIAGNOSTICS (13 features at q<0.01; 18 features at q<0.05 across tracks):",
         "  - Literal Page-1 question marks have ZERO separation (median 0 vs 0, delta=0.013, q=0.9259): measure reader-generated questions instead.",
-        "  - Keep evaluative adverbs ('Surprisingly,', 'Crucially,') near 0; obey Parenthesis Deletion Safety (never hide theorem conditions inside parentheses).",
+        "  - Check whether evaluative adverbs have evidence and whether parentheses obscure theorem conditions.",
     ]
     prof = std.get("track_profile")
     macro = std.get("track_macro_quantiles")

@@ -1,35 +1,37 @@
-"""Deterministic Best-Paper Benchmark Audit, Visual Layout Profiler & Sentence Pull-Through X-Ray (v7.1).
-
-v7.1 upgrades:
-- Zero EN-mode Chinese leakage: emits complete English (`*_en`) AND Chinese (`*_zh`) labels,
-  units, diagnoses, actions, drop-off rescue hints, layout moves, and sentence X-ray fields.
-- Re-extracts figure captions from live `n.text` (`_extract_caption_from_tex`) before falling back
-  to `n.metadata["caption"]` so revised caption upgrades register cleanly in Before-vs-After profiles.
-- Uses standard `statistics.median` for AST captions and wires `pdf_vis["numbered_equations_pdf"]`.
-- Uses read-only cached benchmark reference (`get_empirical_benchmarks_readonly`) to avoid per-call 1.36MB `deepcopy`.
-- Guards 0-word missing Introduction from scoring `"strong"`, fixes `build_sentence_pull_xray`
-  outer loop break & `count_question_sentences`, and removes arbitrary `max(10.0, q25)` floor.
-"""
+"""Descriptive manuscript profiles and sentence-level editorial evidence."""
 
 from __future__ import annotations
 
 import math
 import re
 import statistics
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from paperstudio.citation import measure_citation_layers
+from paperstudio.docgraph.math_check import (
+    EQUATION_DEFINITIONS,
+    caption_metrics,
+    check_math_integrity,
+    equation_counts,
+)
 from paperstudio.editorial.diagnostics import (
     EMPTY_SUPERLATIVE_RE,
     HEDGE_RE,
     MECHANICAL_TRANSITION_RE,
     _first_body_index,
+    _formula_leads,
+    _fragment_reason,
     _heading,
+    _intro_evidence,
+    _intro_paragraph_count,
     _introduction,
     _is_preamble_node,
     _is_run_in_heading,
-    _sentence_spans,
-    count_words,
+    _marker_offsets,
+    _reading_spans,
+    count_prose_words,
     split_sentences,
 )
 from paperstudio.editorial.pdf_metrics import (
@@ -42,23 +44,35 @@ from paperstudio.editorial.pdf_metrics import (
     is_top_level_heading,
     measure_pdf_visuals,
 )
+from paperstudio.editorial.reading_units import editorial_nodes, live_caption
 from paperstudio.models import StructuralNode
 
 _REF_SECTION_RE = REF_SECTION_RE
-_INTRO_RE = re.compile(r"^(?:introduction\b|intro\b|引言|绪论|前言)", re.I)
 
 _TENSION_RE = EPISTEMIC_TENSION_RE
 _CORE_IDEA_RE = re.compile(
     r"\b(?:we (?:propose|present|introduce|use|develop|design|consider|construct|study|derive|formulate|explore|investigate)|"
     r"key (?:idea|insight)|our (?:approach|method|model|framework|algorithm)|this (?:paper|work)|instead of|in this (?:paper|work)|we call)\b"
+    r"|\b(?:sampler|algorithm|procedure|policy|estimator|classifier|predictor|model|method|rule|batch)"
+    r"\b(?:\s+(?:in|from|with|using)\s+[^.!?]{1,48}?)?(?:\s+(?:can|then|also|first))?\s+"
+    r"(?:uses?|draws?|buys?|allocates?|selects?|reuses?|locates?|replays?|maps?|"
+    r"computes?|estimates?|updates?|assigns?|returns?|chooses?|samples?|predicts?|triggers?|controls?)\b"
     r"|本文提出|我们提出|核心思路|关键洞察|直觉上",
     re.I,
 )
 _CONTRIB_RE = re.compile(
     r"\b(?:contributions?|outperform\w*|achiev\w*|our results|we (?:also )?(?:show|prove|find|establish|demonstrate|evaluate|obtain|report)|"
     r"state.of.the.art|experiments? (?:show|demonstrate)|improv(?:es|ements?))\b"
+    r"|\b(?:gain|benefit|reduction|error|risk|cost|accuracy|performance|rate|loss|bound|minimum|maximum)s?\b"
+    r"[^.!?]{0,35}\b(?:exceeds?|falls?|rises?|drops?|decreases?|increases?|scales?|reaches?|improves?)\b"
+    r"|\b(?:averages?|peaks? at|achieves?|saves?|reduces?|cuts?|outperforms?)\s+(?:by\s+)?(?:over\s+)?\d"
     r"|主要贡献|核心结果|主定理|实验表明",
     re.I,
+)
+_CONDITION_RE = re.compile(
+    r"\b(?:if|when|whenever|under|assuming|provided that|subject to|conditional on|at (?:most|least|every)|"
+    r"for (?:all|each|every|any|fixed)|with(?:out)? (?:a |the )?(?:fixed|known|no|bounded))\b|"
+    r"若|当.+时|条件下|假设|至多|至少", re.I,
 )
 _ROADMAP_RE = re.compile(
     r"\b(?:organization of|organized as|rest of (?:the|this)|remainder of|in section \d|"
@@ -73,7 +87,8 @@ _VISUAL_REF_RE = re.compile(
 _BRIDGE_CUE_RE = SUBSTANTIVE_BRIDGE_RE
 _EQ_MOTIVATION_RE = EQ_PRE_MOTIVATION_RE
 _INLINE_RELATED_RE = re.compile(
-    r"\\[a-zA-Z]*cite\w*\*?(?:\[[^\]]*\])*\{[^{}]+\}|\[\d+|(?:19|20)\d\d[a-z]?\b|\bet al\.|"
+    r"\\[a-zA-Z]*cite\w*\*?(?:\[[^\]]*\])*\{[^{}]+\}|\[[1-9]\d*(?:[,\s–-]+\d+)*\]|"
+    r"\b[A-Za-z]+(?:,\s*|\s+\()(?:19|20)\d\d[a-z]?\b|\bet al\.|"
     r"\b(?:prior|previous|recent|existing|earlier) (?:work|studies|methods|approaches)",
     re.I,
 )
@@ -82,8 +97,6 @@ _CAPTION_TAKEAWAY_RE = re.compile(
     re.I,
 )
 _VAGUE_QUANT_GUARD_RE = re.compile(r"\d|%|O\(|\\Omega|\\Theta")
-_CAPTION_CMD_RE = re.compile(r"\\caption(?:\[[^\]]*\])?\s*\{")
-_TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 
 _PROSE_TYPES = {
     "paragraph", "abstract", "list", "theorem", "lemma", "proposition",
@@ -150,32 +163,26 @@ ACT_LABELS_EN = [
 ]
 
 
-def _extract_caption_from_tex(node: StructuralNode) -> str:
-    """Always read live caption from `node.text` first so revised figure captions aren't hidden by stale metadata."""
-    cleaned = _TEX_COMMENT_RE.sub("", node.text)
-    m = _CAPTION_CMD_RE.search(cleaned)
-    if m:
-        idx = m.end()
-        depth = 1
-        out: list[str] = []
-        while idx < len(cleaned) and depth > 0:
-            ch = cleaned[idx]
-            if ch == "\\" and idx + 1 < len(cleaned):
-                out.append(cleaned[idx : idx + 2])
-                idx += 2
-                continue
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            out.append(ch)
-            idx += 1
-        parsed = "".join(out).strip()
-        if parsed:
-            return parsed
-    return (node.metadata.get("caption") or "").strip()
+def _caption_details(node: StructuralNode) -> dict[str, Any]:
+    caption = live_caption(node)
+    counts = caption_metrics(caption)
+    meta = node.metadata
+    # Preserve font-run evidence only if the live caption still matches the same glyphs.
+    previous = str(meta.get("caption") or "")
+    same = "".join(caption.split()) == "".join(previous.split())
+    if same and meta.get("literal_alpha_words") is not None:
+        counts["literal_alpha_words"] = meta["literal_alpha_words"]
+    conflicts = list(meta.get("math_conflicts") or []) if same else []
+    # Check a changed reconstruction for a displaced radical or script without
+    # confusing ordinary wording edits with an extraction mismatch.
+    permuted = not same and Counter("".join(previous.split())) == Counter("".join(caption.split()))
+    conflicts.extend(check_math_integrity(previous, caption)["conflicts"] if permuted
+                     else check_math_integrity(caption)["conflicts"])
+    return {
+        "node_id": node.id, "page": node.anchor.pdf_page, "caption": caption,
+        "caption_words": counts["literal_alpha_words"], "caption_preview": caption[:140],
+        "math_conflicts": list(dict.fromkeys(conflicts)), **counts,
+    }
 
 
 def _load_benchmarks_safe() -> dict[str, Any] | None:
@@ -205,6 +212,7 @@ def map_paper_type_to_group(paper_type: str, domain: str = "", *, thm_ratio: flo
 
 def _main_body_nodes(nodes: list[StructuralNode]) -> list[StructuralNode]:
     """Extract main-body nodes before References / Appendix."""
+    nodes = editorial_nodes(nodes)
     first = _first_body_index(nodes)
     out: list[StructuralNode] = []
     for i, n in enumerate(nodes):
@@ -238,19 +246,20 @@ def _section_openers(body: list[StructuralNode]) -> list[StructuralNode]:
     return openers
 
 
-def _classify_intro_sentence_slot(sent: str) -> str:
-    """Classify one Introduction sentence into 1 of 6 mutually exclusive functional slots."""
-    if _ROADMAP_RE.search(sent):
-        return "roadmap_org"
-    if _TENSION_RE.search(sent):
-        return "curiosity_tension"
-    if _CONTRIB_RE.search(sent):
-        return "contributions_results"
-    if _CORE_IDEA_RE.search(sent):
-        return "core_idea_mechanism"
-    if _INLINE_RELATED_RE.search(sent):
-        return "inline_related_work"
-    return "context_setup"
+def _intro_roles(sent: str, *, marker: bool) -> list[str]:
+    """Retain overlapping functions, with conditions separate from the six budget slots."""
+    roles = [
+        key for key, hit in (
+            ("curiosity_tension", marker),
+            ("core_idea_mechanism", _CORE_IDEA_RE.search(sent)),
+            ("contributions_results", _CONTRIB_RE.search(sent)),
+            ("roadmap_org", _ROADMAP_RE.search(sent)),
+            ("inline_related_work", _INLINE_RELATED_RE.search(sent)),
+        ) if hit
+    ] or ["context_setup"]
+    if _CONDITION_RE.search(sent):
+        roles.append("conditions")
+    return roles
 
 
 def _measure_pdf_visuals(pdf_path: Path | None) -> dict[str, Any]:
@@ -265,35 +274,30 @@ def measure_manuscript_full_profile(
     """Measure the manuscript's full structural, Intro-slot, visual-layout, curiosity, and sentence-rhythm profile."""
     body = _main_body_nodes(nodes)
     prose_nodes = [n for n in body if n.type in _PROSE_TYPES]
-    main_body_words = sum(count_words(n.text) for n in prose_nodes)
+    by_node = _reading_spans(prose_nodes)
+    main_body_words = sum(count_prose_words(s["text"]) for spans in by_node.values() for s in spans)
 
     intro_heading, intro_nodes = _introduction(body)
-    intro_words = sum(count_words(n.text) for n in intro_nodes)
-    intro_para_count = sum(1 for n in intro_nodes if n.type == "paragraph")
-    intro_avg_para = round(intro_words / max(1, intro_para_count), 1) if intro_para_count else 0.0
+    intro_rows = _intro_evidence(intro_nodes)
+    offsets = _marker_offsets(intro_rows)
+    intro_words = sum(row["word_count"] for row in intro_rows)
+    intro_para_count = _intro_paragraph_count(intro_nodes, intro_rows)
+    intro_avg_para = round(intro_words / intro_para_count, 1) if intro_para_count else 0.0
     intro_share_pct = round(100.0 * intro_words / max(1, main_body_words), 2)
-
-    slot_words: dict[str, int] = {k: 0 for k in SLOT_LABELS_ZH}
-    first_tension_word_offset: int | None = None
-    first_visual_ref_word_offset: int | None = None
-    running_intro_words = 0
-
-    for n in intro_nodes:
-        for _, _, sent in _sentence_spans(n.text):
-            sw = count_words(sent)
-            if sw <= 0:
-                continue
-            if first_tension_word_offset is None and _TENSION_RE.search(sent):
-                first_tension_word_offset = running_intro_words
-            if first_visual_ref_word_offset is None and _VISUAL_REF_RE.search(sent):
-                first_visual_ref_word_offset = running_intro_words
-            slot = _classify_intro_sentence_slot(sent)
-            slot_words[slot] += sw
-            running_intro_words += sw
-
-    slot_total = max(1, sum(slot_words.values()))
+    first_tension_word_offset = offsets["profile_marker_offset"]
+    first_visual_ref_word_offset = None
+    slot_words = dict.fromkeys(SLOT_LABELS_ZH, 0)
+    for row in intro_rows:
+        if first_visual_ref_word_offset is None and _VISUAL_REF_RE.search(row["text"]):
+            first_visual_ref_word_offset = row["word_offset"]
+        row["roles"] = _intro_roles(row["text"], marker=row["question"] or row["contrast"])
+        slots = [role for role in row["roles"] if role in slot_words]
+        # Divide a sentence's word budget over its labels without double counting.
+        share, remainder = divmod(row["word_count"], len(slots))
+        for i, role in enumerate(slots):
+            slot_words[role] += share + int(i < remainder)
     intro_slots_pct = {
-        k: round(100.0 * v / slot_total, 1) if intro_words > 0 else 0.0
+        k: round(100.0 * v / intro_words, 1) if intro_words else 0.0
         for k, v in slot_words.items()
     }
     first_tension_intro_pct = (
@@ -305,9 +309,6 @@ def measure_manuscript_full_profile(
     ast_figs = [n for n in body if n.type == "figure"]
     ast_tabs = [n for n in body if n.type == "table"]
     ast_eqs = [n for n in body if n.type == "equation"]
-    ast_caps = [_extract_caption_from_tex(n) for n in ast_figs]
-    ast_cap_wcs = [count_words(c) for c in ast_caps if c]
-    ast_cap_median = float(statistics.median(ast_cap_wcs)) if ast_cap_wcs else None
 
     eq_motivated = 0
     for idx, n in enumerate(body):
@@ -343,31 +344,35 @@ def measure_manuscript_full_profile(
     act_tensions = [0, 0, 0, 0, 0]
     act_questions = [0, 0, 0, 0, 0]
     act_sections: list[list[str]] = [[], [], [], [], []]
-    current_sec = "Abstract / Opening"
+    leads = _formula_leads(body)
 
     for n in body:
         if n.type in ("section", "heading"):
             if not _is_run_in_heading(n):
-                current_sec = _heading(n) or current_sec
+                current_sec = _heading(n)
+                # A parent section can lead directly into its first subsection.
+                group = act_sections[min(4, int(5 * word_cursor / max(1, main_body_words)))]
+                if current_sec:
+                    group.append(current_sec)
             continue
         if n.type not in _PROSE_TYPES:
             continue
-        for _, _, sent in _sentence_spans(n.text):
-            sw = count_words(sent)
-            if sw <= 0:
-                continue
-            sentence_lens.append(sw)
+        spans = by_node[n.id]
+        for i, span in enumerate(spans):
+            sent = span["text"]
+            sw = count_prose_words(sent)
             act_idx = min(4, int(5 * word_cursor / max(1, main_body_words)))
             act_words[act_idx] += sw
-            if current_sec not in act_sections[act_idx]:
-                act_sections[act_idx].append(current_sec)
+            word_cursor += sw
+            if _fragment_reason(sent) or (n.id in leads and i == len(spans) - 1):
+                continue
+            sentence_lens.append(sw)
             t_hits = len(_TENSION_RE.findall(sent))
             q_hits = count_question_sentences(sent)
             tension_total += t_hits
             explicit_questions += q_hits
             act_tensions[act_idx] += t_hits
             act_questions[act_idx] += q_hits
-            word_cursor += sw
 
     n_sents = max(1, len(sentence_lens))
     short_punch_pct = round(100.0 * sum(1 for x in sentence_lens if x <= 12) / n_sents, 1)
@@ -387,7 +392,7 @@ def measure_manuscript_full_profile(
             "words": act_words[i],
             "tension_per_1k": round(1000.0 * act_tensions[i] / aw, 2),
             "question_count": act_questions[i],
-            "sections": act_sections[i][:3],
+            "sections": act_sections[i],
         })
 
     pdf_vis = _measure_pdf_visuals(pdf_path)
@@ -395,41 +400,43 @@ def measure_manuscript_full_profile(
         main_pages = int(pdf_vis["main_body_pages"])
         fig_count = max(len(ast_figs), int(pdf_vis["main_body_figures_pdf"]))
         tab_count = max(len(ast_tabs), int(pdf_vis["main_body_tables_pdf"]))
-        eq_count = max(len(ast_eqs), int(pdf_vis.get("numbered_equations_pdf") or 0))
+
         fig1_page = pdf_vis["fig1_page"]
         fig1_area_pct = pdf_vis["fig1_area_pct"]
         fig1_width_pct = pdf_vis["fig1_width_pct"]
         avg_fig_area_pct = pdf_vis["avg_fig_area_pct"]
-        cap_median = pdf_vis["caption_words_median_pdf"] if pdf_vis["caption_words_median_pdf"] is not None else ast_cap_median
         max_drought = pdf_vis["max_visual_drought_pages"]
         drought_spans = pdf_vis["visual_drought_spans"]
         per_fig_details = pdf_vis["per_figure_details"]
+        per_table_details = pdf_vis.get("per_table_details", [])
         page_source = "pdf"
     else:
         main_pages = max(1, round(main_body_words / 540))
         fig_count = len(ast_figs)
         tab_count = len(ast_tabs)
-        eq_count = len(ast_eqs)
         fig1_page = None
         fig1_area_pct = None
         fig1_width_pct = None
         avg_fig_area_pct = None
-        cap_median = ast_cap_median
         max_drought = None
         drought_spans = []
         per_fig_details = [
-            {
-                "figure_num": idx + 1,
-                "page": None,
-                "area_pct": None,
-                "width_pct": None,
-                "caption_words": count_words(cap),
-                "caption_preview": cap[:140],
-            }
-            for idx, cap in enumerate(ast_caps)
+            {"figure_num": idx + 1, "area_pct": None, "width_pct": None, **_caption_details(n)}
+            for idx, n in enumerate(ast_figs)
         ]
+        per_table_details = [{"table_num": i, **_caption_details(n)} for i, n in enumerate(ast_tabs, 1)]
         page_source = "ast_estimated"
 
+    literal_counts = [c["literal_alpha_words"] for c in per_fig_details if c.get("caption")]
+    token_counts = [c["pdf_tokens"] for c in per_fig_details if c.get("caption")]
+    cap_median = statistics.median(literal_counts) if literal_counts else None
+    ast_counts = equation_counts(body)
+    pdf_counts = pdf_vis.get("equation_counts")
+    source_displays = any(n.type == "equation" and not n.metadata.get("lossy") for n in body)
+    counts = ast_counts if source_displays or not pdf_counts else pdf_counts
+    if counts["display_env"] != len(ast_eqs):
+        # A display-line count cannot supply a display-environment denominator.
+        eq_pre_mot_pct = None
     fig1_in_intro = bool(
         first_visual_ref_word_offset is not None
         or (fig1_page is not None and fig1_page <= 2)
@@ -447,7 +454,7 @@ def measure_manuscript_full_profile(
             "intro_share_pct": intro_share_pct,
             "intro_paragraph_count": intro_para_count,
             "intro_avg_para_words": intro_avg_para,
-            "first_tension_word_offset": first_tension_word_offset,
+            **offsets,
             "first_tension_intro_pct": first_tension_intro_pct,
             "first_visual_ref_word_offset": first_visual_ref_word_offset,
             "main_body_figures": fig_count,
@@ -460,22 +467,42 @@ def measure_manuscript_full_profile(
             "fig1_width_pct": fig1_width_pct,
             "avg_fig_area_pct": avg_fig_area_pct,
             "caption_words_median": cap_median,
+            "caption_literal_alpha_words_median": cap_median,
+            "caption_pdf_tokens_median": statistics.median(token_counts) if token_counts else None,
             "max_visual_drought_pages": max_drought,
             "tension_per_1k_words": tension_per_1k,
             "explicit_questions_main": explicit_questions,
             "section_bridge_rate_pct": section_bridge_rate_pct,
-            "equation_count_main": eq_count,
+            "equation_count_main": counts["display_env"],
+            "sentence_count": len(sentence_lens),
             "equation_pre_motivation_pct": eq_pre_mot_pct,
             "short_punch_sentence_pct": short_punch_pct,
             "long_sentence_pct": long_sent_pct,
             "sentence_length_cv": sent_cv,
         },
+        "citation_layers": measure_citation_layers(nodes=nodes, pdf_path=pdf_path),
+        "equation_counts": counts,
+        "equation_definitions": dict(EQUATION_DEFINITIONS),
+        "equation_count_source": "pdf" if counts is pdf_counts else "structural_nodes",
+        "display_candidates": pdf_vis.get("display_candidates", []) if counts is pdf_counts else [
+            {"node_id": n.id, "anchor": n.anchor.model_dump(mode="json"),
+             "math_conflicts": n.metadata.get("math_conflicts", [])}
+            for n in ast_eqs
+        ],
+        "caption_count_definitions": {
+            "pdf_tokens": "Whitespace-separated caption tokens, excluding the figure label.",
+            "literal_alpha_words": "Natural words after removing math and cross-references.",
+        },
+        "intro_sentence_roles": intro_rows,
+        "intro_marker_definition": "Zero-based sentence start, counting words, Han characters and numeric literals. Earliest question or contrast cue.",
+        "intro_slot_allocation": "Split word counts evenly across matching slots, assigning any remainder in listed order.",
         "intro_slots_pct": intro_slots_pct,
         "intro_slots_words": slot_words,
         "intro_found": intro_heading is not None,
         "act_tension_curve": act_curve,
         "visual_drought_spans": drought_spans,
         "per_figure_details": per_fig_details,
+        "per_table_details": per_table_details,
     }
 
 
@@ -484,6 +511,12 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
     body = _main_body_nodes(nodes)
     _, intro_nodes = _introduction(body)
     intro_ids = {n.id for n in intro_nodes}
+    intro_rows = _intro_evidence(intro_nodes)
+    intro_by_span = {(row["node_id"], row["char_start"]): row for row in intro_rows}
+    leads = _formula_leads(body)
+    by_node = _reading_spans(body)
+    excluded: Counter[str] = Counter()
+    exclusions = []
 
     bridge_node_ids = {n.id for n in _section_openers(body)}
 
@@ -491,7 +524,7 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
     cur_section = "Abstract"
     sent_counter = 0
 
-    for idx, n in enumerate(body):
+    for n in body:
         if len(entries) >= max_sentences:
             break
         if n.type in ("section", "heading"):
@@ -500,50 +533,28 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
             continue
 
         if n.type == "figure":
-            cap = _extract_caption_from_tex(n)
+            evidence = _caption_details(n)
+            cap = evidence["caption"]
             if cap:
-                wc = count_words(cap)
-                has_takeaway = bool(_TENSION_RE.search(cap) or _CAPTION_TAKEAWAY_RE.search(cap))
-                pull = 1 if (wc >= 22 and has_takeaway) else (-1 if wc < 14 else 0)
+                start = n.text.find(cap)
                 sent_counter += 1
                 entries.append({
-                    "id": f"S{sent_counter:03d}",
-                    "node_id": n.id,
-                    "section_title": cur_section,
-                    "section_bucket": "figure_caption",
-                    "char_start": 0,
-                    "char_end": len(cap),
-                    "text": cap,
-                    "word_count": wc,
-                    "role": "visual_anchor",
-                    "role_label_en": "Self-Contained Caption Anchor",
-                    "role_label_zh": "图注自包含锚点",
-                    "pull_score": pull,
-                    "reader_effect_en": (
-                        "Self-contained caption names the visual takeaway cleanly."
-                        if pull > 0
-                        else ("Caption is skeletal (<14 words); skimming readers cannot tell what it proves." if pull < 0 else "Describes the graphic but could sharpen the visible conditional takeaway.")
-                    ),
-                    "reader_effect_zh": (
-                        "图注完整且点出观察结论，读者只看图和图注即可抓住核心机制。"
-                        if pull > 0
-                        else ("图注偏短（<14 词），读者脱离正文无法理解该图证明了什么。" if pull < 0 else "图注说明了画面内容，但可进一步点出读者最应注意的对比或反直觉点。")
-                    ),
-                    "rewrite_direction_en": (
-                        ""
-                        if pull > 0
-                        else "Specify visual encodings, fixed comparison conditions, and the visible conditional takeaway (35-75 words, matching sibling figures)."
-                    ),
-                    "rewrite_direction_zh": (
-                        ""
-                        if pull > 0
-                        else "按“视觉元素含义 → 读者第一眼应看哪组对比 → 这一对比揭示什么机制”补充至 35–75 词自包含图注。"
-                    ),
+                    "id": f"S{sent_counter:03d}", **evidence,
+                    "section_title": cur_section, "section_bucket": "figure_caption",
+                    "unit": "caption", "char_start": start if start >= 0 else None,
+                    "char_end": start + len(cap) if start >= 0 else None,
+                    "text": cap, "word_count": evidence["literal_alpha_words"],
+                    "role": "visual_anchor", "roles": ["visual_anchor"],
+                    "role_label_en": "Figure Caption", "role_label_zh": "图注",
+                    "pull_score": 0, "takeaway_cue": bool(_CAPTION_TAKEAWAY_RE.search(cap)),
+                    "reader_effect_en": "Check the visible comparison against the caption and its conditions.",
+                    "reader_effect_zh": "请对照原图核查图注所述比较与适用条件。",
+                    "rewrite_direction_en": "", "rewrite_direction_zh": "",
                     "evidence_source": "computed",
                 })
             continue
 
-        if n.type not in ("abstract", "paragraph", "theorem", "lemma", "proposition", "definition"):
+        if n.type not in _PROSE_TYPES:
             continue
 
         is_abs = n.type == "abstract"
@@ -551,25 +562,25 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
         is_bridge = n.id in bridge_node_ids and not is_intro
         bucket = "abstract" if is_abs else ("introduction" if is_intro else ("body_bridge" if is_bridge else "body_friction"))
 
-        spans = _sentence_spans(n.text)
-        # Skip intervening non-prose control/comment nodes when checking whether an equation follows
-        next_is_eq = False
-        for j in range(idx + 1, min(len(body), idx + 4)):
-            if body[j].type == "equation":
-                next_is_eq = True
-                break
-            if body[j].type in _PROSE_TYPES or body[j].type in ("section", "heading"):
-                break
+        spans = by_node[n.id]
+        next_is_eq = n.id in leads
 
-        for si, (cs, ce, sent) in enumerate(spans):
+        for si, span in enumerate(spans):
+            cs, ce, sent = span["char_start"], span["char_end"], span["text"]
             if len(entries) >= max_sentences:
                 break
-            wc = count_words(sent)
-            if wc <= 0:
-                continue
-
+            is_formula_lead = next_is_eq and si == len(spans) - 1
+            reason = _fragment_reason(sent)
+            if reason or is_formula_lead:
+                reason = reason or "formula_lead"
+                excluded[reason] += 1
+                exclusions.append({"node_id": n.id, "char_start": cs, "char_end": ce, "reason": reason})
+                if reason != "formula_lead":
+                    continue
+            wc = count_prose_words(sent)
+            intro_row = intro_by_span.get((n.id, cs))
             has_tension = bool(_TENSION_RE.search(sent))
-            has_q = count_question_sentences(sent) > 0
+            has_q = sent.endswith(("?", "？"))
             has_hedge = bool(HEDGE_RE.search(sent))
             has_vague = bool(EMPTY_SUPERLATIVE_RE.search(sent)) and not _VAGUE_QUANT_GUARD_RE.search(sent)
             has_mech = bool(MECHANICAL_TRANSITION_RE.search(sent))
@@ -577,7 +588,6 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
             has_idea = bool(_CORE_IDEA_RE.search(sent))
             has_contrib = bool(_CONTRIB_RE.search(sent))
             has_roadmap = bool(_ROADMAP_RE.search(sent))
-            is_formula_lead = next_is_eq and si == len(spans) - 1
 
             role = "context_setup"
             pull = 0
@@ -586,7 +596,13 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
             action_en = ""
             action_zh = ""
 
-            if has_hedge or has_vague:
+            if is_formula_lead:
+                # Preserve auditable formula contexts without treating them as prose.
+                role = "formula_lead"
+                pull = int(bool(_EQ_MOTIVATION_RE.search(sent)))
+                effect_en = "Context for the following display, excluded from prose totals."
+                effect_zh = "后续陈列式的引导语，单独记录，不计入正文句统计。"
+            elif has_hedge or has_vague:
                 role = "over_defense"
                 pull = -1
                 effect_en = "Contains posture disclaimers or ungrounded superlatives, diluting credibility and momentum."
@@ -620,18 +636,6 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
                     if has_q
                     else "建立预期与现实之间的张力/转折，激发读者追问“为什么会这样？”。"
                 )
-            elif is_formula_lead:
-                role = "formula_lead"
-                if _EQ_MOTIVATION_RE.search(sent):
-                    pull = 1
-                    effect_en = "Motivates the controlled quantity before displaying the equation."
-                    effect_zh = "在紧随其后的公式前交代了比较目标或直觉问题，让读者带着问题读公式。"
-                else:
-                    pull = -1
-                    effect_en = "Introduces the equation with generic boilerplate without clarifying what tradeoff it resolves."
-                    effect_zh = "仅以惯例语引出下方公式，未说明该公式究竟回答了什么具体问题。"
-                    action_en = "Add a brief lead-in stating which two quantities or tradeoff the equation quantifies."
-                    action_zh = "补一句式前发问：明确下一条公式要量化哪两个量的权衡或回答哪个关键疑问。"
             elif has_visual:
                 role = "visual_anchor"
                 pull = 1
@@ -671,11 +675,6 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
             else:
                 role = "context_setup"
                 pull = 0
-                if is_intro and si == 0 and len(entries) < 4 and not has_tension:
-                    effect_en = "Flat background opening; if tension arrives past 250 words, readers lose momentum."
-                    effect_zh = "引言开篇平铺背景；若连续超过 2–3 句仍未引出反直觉冲突或具体难题，读者注意力会迅速下降。"
-                    action_en = "Trim broad throat-clearing and surface the concrete obstruction within the first 150-250 words."
-                    action_zh = "压缩泛泛背景铺垫，尽早在前 150–250 词内抛出真正改变直觉的冲突或悬念。"
 
             should_include = (
                 is_abs
@@ -683,16 +682,32 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
                 or (is_bridge and si < 2)
                 or pull == -1
                 or (pull == 1 and has_q)
+                or is_formula_lead
             )
             if not should_include:
                 continue
 
+            roles = [role]
+            for name, matches in (
+                ("curiosity_hook", has_tension or has_q),
+                ("core_idea", has_idea), ("claim_result", has_contrib),
+                ("conditions", _CONDITION_RE.search(sent)), ("roadmap", has_roadmap),
+                ("visual_anchor", has_visual), ("inline_related_work", _INLINE_RELATED_RE.search(sent)),
+            ):
+                if matches and name not in roles:
+                    roles.append(name)
             sent_counter += 1
             entries.append({
                 "id": f"S{sent_counter:03d}",
                 "node_id": n.id,
                 "section_title": cur_section,
                 "section_bucket": bucket,
+                "unit": "formula_lead" if is_formula_lead else "prose",
+                "roles": roles,
+                "intro_word_offset": intro_row["word_offset"] if intro_row else None,
+                "question": has_q, "contrast": has_tension,
+                **({"source_spans": span["source_spans"], "join_basis": span["join_basis"]}
+                   if "source_spans" in span else {}),
                 "char_start": cs,
                 "char_end": ce,
                 "text": sent,
@@ -708,27 +723,34 @@ def build_sentence_pull_xray(nodes: list[StructuralNode], max_sentences: int = 2
                 "evidence_source": "computed",
             })
 
-    pos = sum(1 for e in entries if e["pull_score"] > 0)
-    neu = sum(1 for e in entries if e["pull_score"] == 0)
-    neg = sum(1 for e in entries if e["pull_score"] < 0)
-    intro_entries = [e for e in entries if e["section_bucket"] == "introduction"]
+    prose = [e for e in entries if e["unit"] == "prose"]
+    pos = sum(1 for e in prose if e["pull_score"] > 0)
+    neu = sum(1 for e in prose if e["pull_score"] == 0)
+    neg = sum(1 for e in prose if e["pull_score"] < 0)
+    intro_entries = [e for e in prose if e["section_bucket"] == "introduction"]
     intro_drag = sum(1 for e in intro_entries if e["pull_score"] < 0)
     intro_pull = sum(1 for e in intro_entries if e["pull_score"] > 0)
 
     return {
         "evidence_source": "computed",
         "summary": {
-            "total_sentences_audited": len(entries),
+            "total_sentences_audited": len(prose),
+            "excluded": dict(excluded),
+            "captions_audited": sum(e["unit"] == "caption" for e in entries),
+            "scope": "Selected prose spans only. No measured reader outcomes.",
+            "selection_limit": max_sentences, "limit_reached": len(entries) >= max_sentences,
+            **_marker_offsets(intro_rows),
             "pull_positive": pos,
             "pull_neutral": neu,
             "pull_drag": neg,
-            "pull_ratio_pct": round(100.0 * pos / max(1, len(entries)), 1),
-            "drag_ratio_pct": round(100.0 * neg / max(1, len(entries)), 1),
+            "pull_ratio_pct": round(100.0 * pos / max(1, len(prose)), 1),
+            "drag_ratio_pct": round(100.0 * neg / max(1, len(prose)), 1),
             "intro_sentences_audited": len(intro_entries),
             "intro_pull_count": intro_pull,
             "intro_drag_count": intro_drag,
         },
         "sentences": entries,
+        "exclusions": exclusions,
     }
 
 
@@ -787,6 +809,39 @@ def _eval_band(
     return "in_band"
 
 
+def _check_opening_consistency(
+    profile: dict[str, Any], xray: dict[str, Any], version: str,
+) -> list[dict[str, Any]]:
+    """Reconcile only evidence for the version shown in the X-ray."""
+    metrics = profile["metrics"]
+    offsets = _marker_offsets(profile["intro_sentence_roles"])
+    observed = offsets["profile_marker_offset"]
+    reported = metrics.get("first_tension_word_offset")
+    xray_offset = xray["summary"].get("profile_marker_offset")
+    conflict = (
+        reported != observed or metrics.get("profile_marker_offset") != observed
+        or xray_offset != observed
+    )
+    if conflict:
+        # Keep the prior readings in the diagnostic; an omitted aggregate must
+        # never erase an observed sentence. Do not borrow another version's cue.
+        if observed is not None:
+            metrics.update(offsets)
+            xray["summary"].update(offsets)
+            metrics["first_tension_intro_pct"] = round(100 * observed / max(1, metrics["intro_total_words"]), 1)
+    if conflict or observed is not None:
+        return [{
+            "code": "INTRO_MARKER_CONFLICT" if conflict else "INTRO_MARKER_PRESENT",
+            "status": "EVIDENCE_CONFLICT" if conflict else "MEASURED",
+            "version": version, "sentence_marker_offset": observed,
+            "profile_marker_offset": metrics.get("profile_marker_offset"),
+            "prior_profile_offset": reported, "prior_xray_offset": xray_offset,
+            "suppressed_recommendation": "pull_hook_forward",
+            "reason": "Marker readings disagree." if conflict else "An opening cue was already recorded.",
+        }]
+    return []
+
+
 def audit_against_best_paper_standard(
     nodes: list[StructuralNode],
     paper_type: str = "overall",
@@ -804,6 +859,10 @@ def audit_against_best_paper_standard(
         else None
     )
     xray = build_sentence_pull_xray(revised_nodes if revised_nodes is not None else nodes)
+    active_profile = revised_profile if revised_profile is not None else profile
+    version = "revised" if revised_profile is not None else "original"
+    xray["version"] = version
+    consistency_diagnostics = _check_opening_consistency(active_profile, xray, version)
     bm = benchmarks_data or _load_benchmarks_safe()
 
     group_key = map_paper_type_to_group(paper_type, domain=domain)
@@ -832,7 +891,7 @@ def audit_against_best_paper_standard(
         ("fig1_area_pct", "Figure 1 Area Share", "图 1 占页面面积比例", "visual", "%", "%", "balanced"),
         ("fig1_width_pct", "Figure 1 Width Share", "图 1 占页宽比例", "visual", "%", "%", "balanced"),
         ("words_per_figure", "Body Words per Figure", "平均每幅图对应正文字数", "visual", " w/fig", "词/图", "lower_is_visual"),
-        ("caption_words_median", "Median Caption Length", "图注中位字数（自包含度）", "visual", " words", "词", "balanced"),
+        ("caption_words_median", "Median Caption Length", "图注中位词数", "visual", " words", "词", "balanced"),
         ("max_visual_drought_pages", "Max Consecutive Text-Only Pages", "最长连续无图表页数", "visual", " pp", "页", "lower_is_sharper"),
         ("short_punch_sentence_pct", "Short Punchy Sentences (<=12w)", "短句爆发占比（≤12 词）", "rhythm", "%", "%", "balanced"),
         ("long_sentence_pct", "Very Long Sentences (>=35w)", "超长句占比（≥35 词）", "rhythm", "%", "%", "lower_is_sharper"),
@@ -864,9 +923,8 @@ def audit_against_best_paper_standard(
             if key in ("intro_total_words", "intro_share_pct"):
                 action_en = f"Trim redundant setup and inline related work toward {_fmt(q25, 1)}-{_fmt(q75, 1)}{unit_en} so the main idea arrives earlier."
                 action_zh = f"建议精简引言冗余与内嵌相关工作，向 {_fmt(q25, 1)}–{_fmt(q75, 1)}{unit_zh} 区间收敛，避免正文核心推迟。"
-            elif key in ("first_tension_word_offset", "first_tension_intro_pct"):
-                action_en = f"Surface the core obstruction or anomaly earlier (within {_fmt(q75, 1)}{unit_en})."
-                action_zh = f"核心悬念出现偏晚；建议将反直觉冲突或核心难题前移至前 {_fmt(q75, 1)}{unit_zh} 内，让读者开篇即被钩住。"
+            elif key in ("first_tension_word_offset", "first_tension_intro_pct", "caption_words_median"):
+                pass  # Position and length are descriptive observations.
             elif key == "fig1_page":
                 action_en = f"Figure 1 lands late (track median p.{_fmt(med, 1)}); consider pulling a teaser schematic or paradox plot onto pp. 1-2."
                 action_zh = f"图 1 落点偏晚；同类型佳作中位数在第 {_fmt(med, 1)} 页，建议将核心直觉图/反例图前置到第 1–2 页。"
@@ -875,7 +933,7 @@ def audit_against_best_paper_standard(
                 action_zh = "图文比偏高（文字偏密）；建议在关键机制或长证明处增补直觉示意图或结构对照表。"
             elif key == "max_visual_drought_pages":
                 action_en = f"{_fmt(uval, 0)} consecutive pages without visuals; insert a summary table, roadmap, or intuition figure."
-                action_zh = f"连续 {_fmt(uval, 0)} 页无图表视觉锚点，阅读易疲劳；建议在长文字区间补充概念框图、实例图或总结表。"
+                action_zh = f"连续 {_fmt(uval, 0)} 页没有图表，可核查是否需要实例图或总结表。"
             elif key == "long_sentence_pct":
                 action_en = "Many >=35-word sentences; split key turning points into crisp short sentences while keeping scope intact."
                 action_zh = "超长句偏多；建议在转折与结论处拆分出 ≤12 词短句，恢复长短交替呼吸感。"
@@ -885,15 +943,11 @@ def audit_against_best_paper_standard(
         elif status == "below_band" and uval is not None and med is not None:
             diag_en = f"Measured {_fmt(uval, 2)}{unit_en}, below track Q25 {_fmt(q25, 2)}{unit_en} (median {_fmt(med, 2)}{unit_en})."
             diag_zh = f"当前 {_fmt(uval, 2)}{unit_zh}，低于同类型佳作下四分位 {_fmt(q25, 2)}{unit_zh}（中位数 {_fmt(med, 2)}{unit_zh}）。"
-            if key in ("tension_per_1k_words", "section_bridge_rate_pct", "equation_pre_motivation_pct"):
-                action_en = "Reader pull is low; state the open obstruction at section openings and key formulas before deriving."
-                action_zh = "全文好奇心牵引力偏弱；建议在各节开头与关键公式前先抛出具体问题/预期冲突，再揭晓推导或结论。"
+            if key in ("tension_per_1k_words", "section_bridge_rate_pct", "equation_pre_motivation_pct", "caption_words_median"):
+                pass  # No inference about a reader or a need for additional text.
             elif key in ("main_body_figures", "fig1_area_pct", "fig1_width_pct"):
                 action_en = f"Visual anchors are sparse/compact vs track IQR [{_fmt(q25, 1)}, {_fmt(q75, 1)}]{unit_en}; check if key mechanisms benefit from clearer visuals."
                 action_zh = f"视觉锚点偏少或篇幅偏小（对标区间 [{_fmt(q25, 1)}, {_fmt(q75, 1)}]{unit_zh}）；建议扩充关键机制图的信息密度与版面权重。"
-            elif key == "caption_words_median":
-                action_en = f"Captions are terse (median {_fmt(uval, 1)} vs {_fmt(med, 1)} words); add encodings and conditional takeaways."
-                action_zh = f"图注偏简略（中位 {_fmt(uval, 1)} 词 vs 佳作 {_fmt(med, 1)} 词）；建议改为自包含图注，点出读者第一眼应看的关键对比。"
             elif key in ("short_punch_sentence_pct", "sentence_length_cv"):
                 action_en = "Sentence rhythm is uniform; land key turns with concise short sentences."
                 action_zh = "句长过于均匀平直；建议在核心反差与“恍然大悟”时刻插入短促有力的主句。"
@@ -966,30 +1020,8 @@ def audit_against_best_paper_standard(
         u_val = round(float(u_act["tension_per_1k"]), 2)
         r_val = round(float(rev_acts[i]["tension_per_1k"]), 2) if i < len(rev_acts) else None
         eval_val = r_val if r_val is not None else u_val
-        if t_q25 is not None:
-            is_dropoff = (eval_val < float(t_q25) * 0.85) or (eval_val <= 0.1 and u_act["words"] > 200)
-        else:
-            is_dropoff = eval_val < 1.2 and u_act["words"] > 200
-        if is_dropoff:
-            secs_str = " / ".join(u_act["sections"]) or "body prose"
-            dropoff_acts.append({
-                "act": u_act["act"],
-                "label_en": u_act["label_en"],
-                "label_zh": u_act["label_zh"],
-                "sections": u_act["sections"],
-                "user_tension_per_1k": eval_val,
-                "target_median": t_med,
-                "rescue_hint_en": (
-                    f"{u_act['label_en']} ({secs_str}) has low epistemic tension ({_fmt(eval_val, 2)}/1k words"
-                    + (f" vs track median {_fmt(t_med, 2)}" if t_med is not None else "")
-                    + "). Open the section by naming the remaining obstruction or competing hypothesis before diving into formal details."
-                ),
-                "rescue_hint_zh": (
-                    f"{u_act['label_zh']}（涉及 {' / '.join(u_act['sections']) or '正文段'}）悬念与认知张力偏低（{_fmt(eval_val, 2)} 次/千词"
-                    + (f" vs 同类佳作中位 {_fmt(t_med, 2)}" if t_med is not None else "")
-                    + "），读者极易在此段产生阅读疲劳。建议在节首植入一个未解疑问或反例检验，再展开正式推导。"
-                ),
-            })
+        observed = rev_acts[i] if i < len(rev_acts) else u_act
+        below_reference = bool(observed["words"] and t_q25 is not None and eval_val < t_q25)
         act_comparison.append({
             **u_act,
             "tension_per_1k": u_val,
@@ -997,7 +1029,8 @@ def audit_against_best_paper_standard(
             "target_median_tension_per_1k": t_med,
             "target_q25": t_q25,
             "target_q75": t_q75,
-            "is_dropoff_risk": is_dropoff,
+            "below_reference_band": below_reference,
+            "is_dropoff_risk": None, "reader_outcome_status": "HUMAN_UNVERIFIED",
         })
 
     layout_blueprint: list[dict[str, Any]] = []
@@ -1017,9 +1050,9 @@ def audit_against_best_paper_standard(
             "current_en": f"Intro takes {_fmt(um['intro_share_pct'], 1)}% of body ({um['intro_paragraph_count']} paras, avg {_fmt(um['intro_avg_para_words'], 1)}w); inline related work {_fmt(rel_pct, 1)}%, results {_fmt(res_pct, 1)}%.",
             "current_zh": f"引言占正文 {_fmt(um['intro_share_pct'], 1)}%（共 {um['intro_paragraph_count']} 段，均段 {_fmt(um['intro_avg_para_words'], 1)} 词）；内嵌相关工作占比 {_fmt(rel_pct, 1)}%、结果摘要占比 {_fmt(res_pct, 1)}%。",
             "target_en": f"Against {matched_lbl_en} (median {med_i}w), trim ~{cut_words} words by moving inline related work and repeated results into dedicated sections.",
-            "target_zh": f"对标 {matched_lbl_zh}（中位 {med_i} 词、占正文 {_fmt((target_metrics.get('intro_share_pct') or {}).get('median'), 1)}%），建议精简约 {cut_words} 词：将重复的结果展开与文献罗列移至独立 Related Work / Results 节，把核心悬念锁定在引言前 25%。",
-            "agent_action_en": f"Tighten Introduction toward {q25_i}-{q75_i} words: surface the real obstruction within the first 200 words and move redundant background without dropping any validity assumptions.",
-            "agent_action_zh": f"请按 Best Paper 引言六槽位标准重排引言：将总字数控制在 {q25_i}–{q75_i} 词，把最尖锐的反直觉问题前移至前 200 词内，移出冗余相关工作与重复结果段，严禁删掉任何假设条件或定量边界。",
+            "target_zh": f"对标 {matched_lbl_zh}（中位 {med_i} 词、占正文 {_fmt((target_metrics.get('intro_share_pct') or {}).get('median'), 1)}%），建议精简约 {cut_words} 词：将重复的结果展开与文献罗列移至独立 Related Work / Results 节。",
+            "agent_action_en": f"Tighten Introduction toward {q25_i}-{q75_i} words: check for redundant background without dropping any validity assumptions.",
+            "agent_action_zh": f"请按 Best Paper 引言六槽位标准重排引言：将总字数控制在 {q25_i}–{q75_i} 词，移出冗余相关工作与重复结果段，严禁删掉任何假设条件或定量边界。",
         })
 
     f1_page = um.get("fig1_page")
@@ -1043,7 +1076,7 @@ def audit_against_best_paper_standard(
                 + "。纯理论论文不必强凑装饰图，但若存在几何直觉、关键反例或构造路径，一幅清晰示意图能大幅提升跨领域记忆点。"
             ),
             "agent_action_en": "Evaluate adding a crisp minimal counterexample or mechanism diff diagram on pp. 1-2 with a self-contained caption (never fabricate data).",
-            "agent_action_zh": "评估是否能在引言或第 2 页增补一幅直觉对比图/最小反例构造图（占页宽 55–80%、配 35–65 词自包含图注），直观对比“直觉预期 vs 真实机制”，禁止编造未测量数据。",
+            "agent_action_zh": "评估是否能在引言或第 2 页增补一幅直觉对比图/最小反例构造图，并核查图与图注能否支撑预期判断，直观对比“直觉预期 vs 真实机制”，禁止编造未测量数据。",
         })
     elif (f1_page is not None and f1_page >= 3) or (f1_area is not None and f1_area_stat.get("q25") and f1_area < float(f1_area_stat["q25"])):
         layout_blueprint.append({
@@ -1078,24 +1111,8 @@ def audit_against_best_paper_standard(
             "agent_action_zh": f"在 {span_zh} 的纯推导区增补一张紧凑的“证明路线/符号对照/机制对比”表格或结构示意图，帮助读者俯瞰推理主干。",
         })
 
-    if um.get("first_tension_word_offset") is None or (
-        (target_metrics.get("first_tension_word_offset") or {}).get("q75")
-        and um["first_tension_word_offset"] > float(target_metrics["first_tension_word_offset"]["q75"])
-    ):
-        t_med = (target_metrics.get("first_tension_word_offset") or {}).get("median", 93)
-        layout_blueprint.append({
-            "kind": "pull_hook_forward",
-            "priority": "high",
-            "title_en": f"Pull opening epistemic tension forward (word {um.get('first_tension_word_offset') or 'none'} -> track median ~{int(round(float(t_med)))}w)",
-            "title_zh": f"核心好奇心钩子前移（当前第 {um.get('first_tension_word_offset') or '未检出'} 词 → 建议前 {int(round(float(t_med)))} 词内）",
-            "current_en": f"First tension marker appears at intro word {um.get('first_tension_word_offset') or '—'} ({_fmt(um.get('first_tension_intro_pct'), 1)}% into intro).",
-            "current_zh": f"引言中首个明确的反直觉转折/悬念出现在约第 {um.get('first_tension_word_offset') or '—'} 词（引言进度 {_fmt(um.get('first_tension_intro_pct'), 1)}%）。",
-            "target_en": f"Matched classics surface the first concrete obstruction around word {int(round(float(t_med)))}. Juxtapose prior expectation against the verified anomaly in paragraphs 1-2.",
-            "target_zh": f"同类型 Best Paper 中位数在第 {int(round(float(t_med)))} 词即点燃第一个认知冲突。把“直觉为何以为应该成立 → 现实/定理为何打破它”提前到开篇第一、二段。",
-            "agent_action_en": "Tighten the opening 2 paragraphs to place the justified expectation beside the concrete anomaly/bottleneck within the first ~150 words.",
-            "agent_action_zh": "重写引言前两段：砍掉泛泛宏观铺垫，在第 1–2 段（前 150 词内）直接并置“合乎直觉的旧预期”与“本文揭示的反常现象/核心难题”，并用一个可检验的问题牵引全文。",
-        })
-
+    # Question placement alone cannot establish that a passage needs a rewrite.
+    # Any disagreement is exposed in consistency_diagnostics, never sent as an edit.
     eq_stat = target_metrics.get("equation_pre_motivation_pct") or {}
     eq_floor = float(eq_stat.get("q25")) if eq_stat.get("q25") is not None else 0.0
     if (
@@ -1179,6 +1196,7 @@ def audit_against_best_paper_standard(
         "dropoff_acts": dropoff_acts,
         "layout_visual_blueprint": layout_blueprint,
         "sentence_xray": xray,
+        "consistency_diagnostics": consistency_diagnostics,
         "core_laws": (bm or {}).get("core_laws", []),
         "benchmark_rates": target_rates,
         "structural_laws": structural_laws_group,

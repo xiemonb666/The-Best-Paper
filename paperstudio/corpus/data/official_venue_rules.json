@@ -1,0 +1,121 @@
+{
+  "table": "official_venue_rules",
+  "schema_version": "13.0",
+  "verified_date_utc": "2026-12-31",
+  "policy_separation_note": "Strictly official venue rules verified from venue author instructions / CFP pages. Project-specific author preferences (e.g., optional total-page or appendix-page targets) are NEVER stored as official venue rules.",
+  "rows": [
+    {
+      "id": "OVR-ICML-2027-MAIN",
+      "venue": "ICML",
+      "year": 2027,
+      "rule": "Initial submission main body is strictly limited to 8 pages (including figures and tables); exceeding 8 pages results in desk rejection. Camera-ready accepted papers receive 1 extra page (9 pages main body).",
+      "locator": "ICML 2027 Author Instructions (https://icml.cc/Conferences/2027/AuthorInstructions)",
+      "source": "https://icml.cc/Conferences/2027/AuthorInstructions",
+      "details": {
+        "track": "main_conference",
+        "stage": "initial_submission",
+        "main_page_hard_limit": 8,
+        "camera_ready_main_page_limit": 9,
+        "exclusions": ["Impact Statement", "AI Disclosure Statement", "Acknowledgements (camera-ready)", "References", "Appendices"],
+        "template_style": "icml2027.sty",
+        "verification_status": "VERIFIED_OFFICIAL_INSTRUCTIONS"
+      }
+    },
+    {
+      "id": "OVR-ICML-2027-STATEMENTS",
+      "venue": "ICML",
+      "year": 2027,
+      "rule": "Impact Statement and required AI Disclosure Statement must appear as unnumbered sections after the main body and before References; neither counts toward the 8-page main limit. References and Appendices have no page limit.",
+      "locator": "ICML 2027 Author Instructions (https://icml.cc/Conferences/2027/AuthorInstructions)",
+      "source": "https://icml.cc/Conferences/2027/AuthorInstructions",
+      "details": {
+        "track": "main_conference",
+        "stage": "initial_submission",
+        "required_order": ["Main Body (<=8p)", "Impact Statement", "AI Disclosure Statement", "References", "Appendices"],
+        "appendix_official_hard_limit": null,
+        "total_pdf_official_hard_limit": null,
+        "verification_status": "VERIFIED_OFFICIAL_INSTRUCTIONS"
+      }
+    },
+    {
+      "id": "OVR-ICML-2027-FORMATTING",
+      "venue": "ICML",
+      "year": 2027,
+      "rule": "Double-blind anonymous submission using unmodified official icml2027.sty; modifying margins, font sizes, line spacing, or style parameters to compress text is prohibited.",
+      "locator": "ICML 2027 Author Instructions (https://icml.cc/Conferences/2027/AuthorInstructions)",
+      "source": "https://icml.cc/Conferences/2027/AuthorInstructions",
+      "details": {
+        "double_blind": true,
+        "style_modification_allowed": false,
+        "verification_status": "VERIFIED_OFFICIAL_INSTRUCTIONS"
+      }
+    },
+    {
+      "id": "OVR-COLT-2027-MAIN",
+      "venue": "COLT",
+      "year": 2027,
+      "rule": "Main body is limited to 12 pages in official PMLR formatting style (single PDF submission; official 2027 style package pending publication). References, Ethics/AI usage disclosures (required for ANY LLM usage including writing support, specifying models and prompting approach; recommended \\section*{AI usage}), and Appendices do not count toward the 12-page limit and have no hard page limit.",
+      "locator": "COLT 2027 Call for Papers (https://learningtheory.org/colt2027/cfp.html)",
+      "source": "https://learningtheory.org/colt2027/cfp.html",
+      "details": {
+        "track": "main_conference",
+        "stage": "initial_submission",
+        "main_page_hard_limit": 12,
+        "exclusions": ["References", "Ethics/AI usage disclosures", "Appendices"],
+        "template_style": "PMLR (official 2027 style package pending publication)",
+        "submission_deadline": "2027-01-29 AoE",
+        "conference_dates": "2027-06-28 to 2027-07-02 (Tokyo, Japan)",
+        "verification_status": "VERIFIED_OFFICIAL_CFP"
+      }
+    },
+    {
+      "id": "OVR-COLT-2027-PROOFS",
+      "venue": "COLT",
+      "year": 2027,
+      "rule": "All details, proofs, and derivations needed to substantiate claims must appear within the single submitted PDF (main body or appendices), while reviewers judge contribution and significance primarily from the 12-page main body.",
+      "locator": "COLT 2027 Call for Papers (https://learningtheory.org/colt2027/cfp.html)",
+      "source": "https://learningtheory.org/colt2027/cfp.html",
+      "details": {
+        "single_pdf_required": true,
+        "external_proof_deferral_allowed": false,
+        "verification_status": "VERIFIED_OFFICIAL_CFP"
+      }
+    },
+    {
+      "id": "OVR-NEURIPS-2026-MAIN",
+      "venue": "NeurIPS",
+      "year": 2026,
+      "rule": "Main content is strictly limited to 9 pages (including figures and tables) using unmodified neurips_2026.sty; exceeding 9 pages or tweaking margins/fonts/spacing causes desk rejection. References, optional appendices, and mandatory NeurIPS Paper Checklist do not count toward the 9-page limit.",
+      "locator": "NeurIPS 2026 Call for Papers (https://neurips.cc/Conferences/2026/CallForPapers)",
+      "source": "https://neurips.cc/Conferences/2026/CallForPapers",
+      "details": {
+        "track": "main_conference",
+        "stage": "initial_submission",
+        "main_page_hard_limit": 9,
+        "exclusions": ["References", "Optional Technical Appendices", "NeurIPS Paper Checklist", "Acknowledgements (hidden in review)"],
+        "template_style": "neurips_2026.sty",
+        "mandatory_checklist_placement": "end_of_single_pdf_after_references_and_appendices",
+        "verification_status": "VERIFIED_OFFICIAL_CFP"
+      }
+    },
+    {
+      "id": "OVR-JMLR-2026-FORMAT",
+      "venue": "JMLR",
+      "year": 2026,
+      "rule": "No hard page limit, but page counts include appendices: submissions over 35 pages carry increased risk of reviewer assignment difficulty, and submissions exceeding 50 pages require explicit cover-letter justification (and risk desk rejection if Action Editors/reviewers cannot be secured). Must use unmodified official jmlr2e.sty (11pt twoside article) with natbib author-year citations and a mandatory disclosure cover letter.",
+      "locator": "JMLR Author Info & Formatting Instructions (https://jmlr.org/author-info.html)",
+      "source": "https://jmlr.org/author-info.html",
+      "details": {
+        "track": "journal_main",
+        "stage": "submission",
+        "main_page_hard_limit": null,
+        "reviewer_assignment_risk_pages": 35,
+        "cover_letter_justification_pages": 50,
+        "template_style": "jmlr2e.sty",
+        "citation_style": "natbib author-year",
+        "cover_letter_required": true,
+        "verification_status": "VERIFIED_OFFICIAL_AUTHOR_INFO"
+      }
+    }
+  ]
+}

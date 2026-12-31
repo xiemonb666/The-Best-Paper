@@ -41,6 +41,13 @@ _PLACEHOLDER_PRODUCER = re.compile(
 
 
 class ReleaseEvaluation(BaseModel):
+    """Submission identity depends only on G0–G11.
+
+    optimization_verified is a v11 compatibility flag for an independently
+    supplied positive delta on a ready artifact. It confers no G12 pass and
+    establishes neither human preference nor overall writing quality.
+    """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     delivery_identity: DeliveryIdentity
@@ -307,10 +314,22 @@ def _checked_status(
         ):
             return "UNKNOWN"
         return "PASS" if expected == observed else "FAIL"
-    if item.gate_id == "G12":
-        delta = data.get("calibrated_improvement")
-        return "PASS" if type(delta) in (int, float) and delta > 0 else "UNKNOWN"
+    # G12 is retained for certificate replay. No scalar or caller-supplied
+    # preference can authorize a quality pass.
     return "UNKNOWN"
+
+
+def _legacy_delta_recorded(manifest: EvidenceManifest, digest: str) -> bool:
+    """Read only the exact legacy single-measurement format on the current PDF."""
+    item = manifest.gates.get("G12")
+    if (
+        not item or item.status != "PASS" or item.failure_reasons
+        or not digest or item.artifact_sha256 != digest or not _producer_name(item)
+        or set(item.measurements) != {"calibrated_improvement"}
+    ):
+        return False
+    delta = item.measurements["calibrated_improvement"]
+    return type(delta) in (int, float) and delta > 0
 
 
 class ReleaseEvaluator:
@@ -410,5 +429,5 @@ class ReleaseEvaluator:
             gate_statuses=statuses,
             blocking_gates=blocking,
             stale_gates=tuple(stale),
-            optimization_verified=statuses["G12"] == "PASS",
+            optimization_verified=not blocking and _legacy_delta_recorded(manifest, final_pdf_sha256),
         )

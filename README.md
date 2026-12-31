@@ -7,14 +7,14 @@
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v11.0.0-0f172a?style=flat-square" alt="Version v11.0.0">
+  <img src="https://img.shields.io/badge/Version-v13.0.0-0f172a?style=flat-square" alt="Version v13.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/Clean%20Corpus-134%20Classics%20%2B%2043%20Controls%20%2B%2017%20Paired-7c3aed?style=flat-square" alt="179-Paper Clean Corpus + 17 Conference-vs-arXiv Pairs">
-  <img src="https://img.shields.io/badge/Tests-1412%20Passing-16a34a?style=flat-square" alt="1388 Backend + 24 Frontend Tests Passing">
-  <img src="https://img.shields.io/badge/Release%20Gates-G0--G12%20Cryptographic-0f172a?style=flat-square" alt="G0-G12 Cryptographic Release Gates">
+  <img src="https://img.shields.io/badge/Audited%20Corpus-134%20Classics%20%2B%2050%20Unconfounded%20Controls-7c3aed?style=flat-square" alt="227-PDF Audited Corpus: 134 Classics + 43 Frozen Legacy + 50 Unconfounded Controls">
+  <img src="https://img.shields.io/badge/Tests-1720%2B%20Passing-16a34a?style=flat-square" alt="1692+ Backend + 28 Frontend Tests Passing">
+  <img src="https://img.shields.io/badge/Blind%20DocGraph-32%2F32%20x%202%20Seeds-0f172a?style=flat-square" alt="32/32 Black-Box Lab & Unseen-Seed DocGraph Pass">
 </p>
 
-**English** · [简体中文](./README.zh-CN.md) · [v10.0 First-Principles Constitution (EN)](./docs/V10_FIRST_PRINCIPLES_STANDARD.md) · [v10.0 第一性原理标准 (中文)](./docs/V10_FIRST_PRINCIPLES_STANDARD.zh-CN.md) · [Data-Synchronized 179-Paper Study (EN)](./docs/V9_THREE_LAYER_STANDARD.md) · [Architecture](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
+**English** · [简体中文](./README.zh-CN.md) · [v13.0 Engineering & DocGraph Guide (中文)](./docs/WP_A_V13.zh-CN.md) · [v10.0 First-Principles Constitution (EN)](./docs/V10_FIRST_PRINCIPLES_STANDARD.md) · [Architecture](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
 
 </div>
 
@@ -24,17 +24,23 @@
 > **Why do two batches cut a four-test bandit guarantee from 5 tests to 4 when waiting improves neither individual optimum?**
 > Great papers do not rely on decorative metaphors, spacing hacks, or rhetorical hype. They deliver a compact **executable mental model** inside the venue's exact page limit—with a faithful title, publication-grade visuals, lossless appendices, and zero dropped caveats.
 >
-> **The Best Paper** (*Paper Studio v11.0*) is a local-first, full-manuscript scientific exposition, space-constrained reconstruction, and cryptographic release-certification workbench covering **Title + Running Header + Main Body + Mandatory Statements + References + Full Appendix** across both **Mode A** (multi-file `.tex` trees) and **Mode B** (PDF-only inputs via lossless `Mode B-Preserve` or full `Mode B-FullRebuild`).
-
-<p align="center">
-  <img src="./docs/assets/studio-v8-dual-pdf-u4.png" alt="Paper Studio 1:1 Bilateral Original-vs-Revised PDF Review Workbench" width="96%" />
-  <br />
-  <sub><b>1:1 Bilateral Full-Manuscript PDF Workbench (45p ↔ 45p):</b> bit-for-bit reproducible Tectonic-compiled PDFs side by side with unrestricted full-document navigation, the new <b>v11.0 Workbench</b> (Page Budget Thermometer, Title Candidate Lab, Appendix Explorer, 6-Axis Visual Lab, and G0–G12 Release Gate Inspector), and one-click Agent refinement prompts.</sub>
-</p>
+> **The Best Paper** (*Paper Studio v13.0*) is a local-first, coordinate-anchored scientific paper extraction, claim verification, and reading-experience workbench covering **Title + Running Header + Main Body + Mandatory Statements + References + Full Appendix** across both **Mode A** (multi-file `.tex` trees) and **Mode B** (native & scanned PDF inputs).
 
 ---
 
-## What Is New in v11.0: Full-Manuscript Space, Appendix, Visual & Cryptographic Release Architecture
+## What Is New in v13.0: Coordinate-Anchored Document Graph, Four Separated Knowledge Tables & Anti-Goodhart Governance
+
+Built jointly by **Antigravity** and **Codex (`max` reasoning via Counterpoint MCP)**, **Paper Studio v13.0** rebuilds extraction, corpus measurement, patch safety, and evaluation from first principles:
+
+- **Coordinate-Anchored Document Object Graph (`paperstudio/docgraph/`)**: Unified 3-route ingestion (`LaTeX+PDF` cross-check, native multi-engine PDF + vector panel parsing, and scanned/mixed-page WinRT/Tesseract OCR with rotation/deskew) with SHA-256 identity, PDF-point bounding boxes, cross-page hyphenation recovery, radical/exponent order drift alarms, 4-layer citation status (`in_text_links`, `bibliography`, `external_metadata`, `text_support`), and 5-state measurement honesty (`MEASURED`, `VERIFIED_ABSENT`, `STRUCTURALLY_NA`, `EXTRACTION_FAILED`, `EVIDENCE_CONFLICT`). Passes **32/32 `exit 0` (0 errors, 0 abstentions)** on both the black-box benchmark (`lab/blind`) and unseen-seed verification (`fresh_lab_4107`).
+- **Four Strictly Separated Knowledge Tables (`paperstudio/corpus/knowledge.py`, `/api/v13/knowledge-tables`)**:
+  1. `official_venue_rules.json` — Verified official policies (ICML 2027 8p, COLT 2027 12p PMLR, NeurIPS 2026 9p, JMLR) isolated from author preferences.
+  2. `descriptive_style_stats.json` — Full 227-PDF geometry re-audit (134 classics + 43 frozen legacy controls + 50 newly sampled cross-month × cross-track unconfounded arXiv controls) with 2×2 extractor × classifier grid, Holm-Bonferroni tests, and explicit 5-state denominator reconciliation (fixing legacy paragraph-collapse from `P10–P90=1.0` to `P10=2, P25=5, P50=7, P75=11, P90=23`).
+  3. `mechanism_hypotheses.json` — Primary-source page-anchored studies of GAN (NeurIPS 2014), ResNet (CVPR 2016), Attention (NeurIPS 2017 + arXiv v1↔v7 diff), Larsen (COLT 2023), and Høgsgaard et al. (ICML 2023) with counterexamples, failure modes, and minimal deletion tests.
+  4. `reader_tested_interventions.json` — Strictly `0` rows (`HUMAN_UNVERIFIED`) until real human reader trials are enrolled; simulated LLM reviews are strictly isolated as `INTERNAL_SIMULATION_ONLY`.
+- **Hard Patch Safety & Anti-Goodhart Web Studio v13**: Strict separation of `rationale`, `edit_instruction`, and `actual_replacement_text`; `BLOCK` proposals cannot enter executable patches; comparison PDFs stay strictly isolated from target edits with explicit file role & SHA-256 badges; single composite reward scores and classic-similarity auto-pass badges are permanently banned across backend and UI; per-item rollback is one click away.
+
+## Previous Milestone (v11.0): Full-Manuscript Space, Appendix, Visual & Cryptographic Release Architecture
 
 Built jointly by **Codex (`Astra 6.3 Ultra`)** and **Antigravity (`Neon`)** after a full 4,602-page teardown of our 179-paper corpus and 16 adversarial sabotage tests, **Paper Studio v11.0** closes every gap between "main-body prose polishing" and genuine **venue-ready submission**:
 

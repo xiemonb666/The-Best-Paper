@@ -24,10 +24,12 @@ from paperstudio.citation.verifier import citation_spans
 from paperstudio.editorial.pdf_metrics import (
     DEFENSIVE_PHRASE_RE,
     EMPTY_SUPERLATIVE_RE as _UNIFIED_EMPTY_SUPERLATIVE_RE,
+    EPISTEMIC_TENSION_RE,
     REF_SECTION_RE,
     detect_min_body_heading_level,
     is_top_level_heading,
 )
+from paperstudio.editorial.reading_units import caption_needs_review, editorial_nodes, live_caption
 from paperstudio.models import StructuralNode
 
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
@@ -38,11 +40,10 @@ _COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _HEADING_PREFIX_RE = re.compile(
     r"^(?:#+\s*|\\(?:sub)*section\*?\s*\{|(?:\d+(?:\.\d+)*|[IVX]+)[.)、]?\s+)"
 )
-SENTENCE_SPLIT_RE = re.compile(
-    r"(?<![A-Z]\.)(?<![A-Z][a-z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<!et al\.)(?<!w\.r\.t\.)"
-    r"(?<!i\.i\.d\.)(?<!s\.t\.)(?<!vs\.)(?<!Fig\.)(?<!Figs\.)(?<!Eq\.)(?<!Eqs\.)"
-    r"(?<!Sec\.)(?<!Secs\.)(?<!Thm\.)(?<!Prop\.)(?<!Def\.)(?<!No\.)"
-    r"[.!?。！？]+(?:\s+|$)"
+SENTENCE_SPLIT_RE = re.compile(r"[.!?。！？]+(?:\s+|$)|[。！？]+(?=\S)")
+_ABBREVIATION = re.compile(
+    r"\b(?:(?:[a-z]\.){2,}|(?:et al|vs|figs?|eqs?|secs?|thm|prop|def|no|refs?|dr|prof|cf)\.)$",
+    re.I,
 )
 
 HEDGE_RE = DEFENSIVE_PHRASE_RE
@@ -79,11 +80,7 @@ _FIRST_SECTION = re.compile(r"^(?:#+\s*)?(?:1|I)[.)、]?\s+")
 _TEX_SECTION = re.compile(r"^\\section\s*[\[{]")
 _RUN_IN = re.compile(r"^\\(?:sub)?paragraph\b")
 _METHOD = re.compile(r"^(?:(?:our |proposed )?methods?\b|methodology\b|approach\b|方法)", re.I)
-_TENSION = re.compile(
-    r"[?？]|\b(?:however|yet|surprisingly|paradox\w*|why|despite|contrary|challenge\w*|gaps?|fail\w*|degrad\w*)\b"
-    r"|然而|为何|为什么|尽管|反而|矛盾|悖论|挑战|失效|退化",
-    re.I,
-)
+_PROSE_TOKEN = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*|[\u4e00-\u9fff]|\d+(?:[.,/]\d+)*")
 _MATH = re.compile(r"(?<!\\)\$\$(.+?)\$\$|(?<!\\)\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
 _SYMBOL = re.compile(
     r"(?:\\(?:mathcal|mathbf|mathbb|mathsf|mathrm|mathfrak|boldsymbol|tilde|hat|bar|vec)\s*\{\s*"
@@ -187,6 +184,8 @@ def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
     spans: list[tuple[int, int, str]] = []
     start = 0
     for m in SENTENCE_SPLIT_RE.finditer(text):
+        if m[0].rstrip() == "." and _ABBREVIATION.search(text[max(start, m.start() - 16):m.start() + 1]):
+            continue
         end = m.end()
         raw = text[start:end]
         stripped = raw.strip()
@@ -237,6 +236,110 @@ def split_sentences(text: str) -> list[str]:
 def count_words(text: str) -> int:
     stripped = _LATEX_CMD_RE.sub(" ", text)
     return len(EN_WORD_RE.findall(stripped)) + len(CJK_CHAR_RE.findall(stripped))
+
+
+def count_prose_words(text: str) -> int:
+    """Count hyphenated words, Han characters and numeric literals once each."""
+    text = re.sub(r"(?<=[^\W\d_])[-\u2010\u00ad]\s*\n\s*(?=[a-z])", "", text)
+    return len(_PROSE_TOKEN.findall(_LATEX_CMD_RE.sub(" ", text)))
+
+
+def _reading_spans(nodes: list[StructuralNode]) -> dict[str, list[dict[str, Any]]]:
+    """Join documented column/page continuations while preserving local coordinates."""
+    spans = {
+        n.id: [
+            {"node_id": n.id, "char_start": start, "char_end": end, "text": text}
+            for start, end, text in _sentence_spans(n.text)
+        ] for n in nodes if n.type in _PROSE
+    }
+    by_object = {n.metadata["docgraph_object_id"]: n for n in nodes
+                 if n.id in spans and n.metadata.get("docgraph_object_id")}
+    for source_id, n in by_object.items():
+        joins = [*n.metadata.get("joined_words", ()), *n.metadata.get("column_joins", ())]
+        if continuation := n.metadata.get("prose_continuation"):
+            joins.append(continuation)
+        for join in joins:
+            if join["from_id"] != source_id or (right := by_object.get(join["to_id"])) is None:
+                continue
+            if not spans[n.id] or not spans[right.id]:
+                continue
+            a, b = spans[n.id][-1], spans[right.id][0]
+            tail = re.search(r"([^\W\d_]+)[-\u2010\u00ad]$", a["text"])
+            head = re.match(r"[^\W\d_]+", b["text"])
+            if join.get("word"):
+                if not tail or not head or tail[1] + head[0] != join["word"]:
+                    continue  # A later edit can invalidate the original joining evidence.
+                a["text"] = a["text"][:-1] + b["text"]
+                a["join_basis"] = "hyphenated_word"
+            else:
+                a["text"] += " " + b["text"]
+                a["join_basis"] = "column_continuation"
+            a["source_spans"] = [
+                {"node_id": span["node_id"], "char_start": span["char_start"], "char_end": span["char_end"],
+                 "page": join[side + "_page"], "bbox": join[side + "_bbox"]}
+                for span, side in ((a, "from"), (b, "to"))
+            ]
+            spans[right.id].pop(0)
+    return spans
+
+
+def _intro_evidence(intro: list[StructuralNode]) -> list[dict[str, Any]]:
+    """Use the same zero-based sentence starts in diagnostics, X-ray and the profile."""
+    rows = []
+    offset = 0
+    for spans in _reading_spans(intro).values():
+        for span in spans:
+            sentence = span["text"]
+            words = count_prose_words(sentence)
+            if words:
+                rows.append({
+                    **span, "word_offset": offset, "word_count": words,
+                    "question": sentence.endswith(("?", "？")),
+                    "contrast": bool(EPISTEMIC_TENSION_RE.search(sentence)),
+                })
+                offset += words
+    return rows
+
+
+def _marker_offsets(rows: list[dict[str, Any]]) -> dict[str, int | None]:
+    question = next((r["word_offset"] for r in rows if r["question"]), None)
+    contrast = next((r["word_offset"] for r in rows if r["contrast"]), None)
+    first = min((i for i in (question, contrast) if i is not None), default=None)
+    return {
+        "first_question_word_offset": question, "first_contrast_word_offset": contrast,
+        "first_tension_word_offset": first, "profile_marker_offset": first,
+    }
+
+
+def _intro_paragraph_count(intro: list[StructuralNode], rows: list[dict[str, Any]]) -> int:
+    continued = {part["node_id"] for row in rows for part in row.get("source_spans", [])[1:]}
+    return sum(n.type == "paragraph" and n.id not in continued for n in intro)
+
+
+def _formula_leads(nodes: list[StructuralNode]) -> set[str]:
+    """Only the final span of a directly preceding prose node can introduce a display."""
+    leads = set()
+    prev = None
+    for node in nodes:
+        if node.type in ("comment", "other"):
+            continue
+        if node.type == "equation" and prev is not None and prev.type in _PROSE:
+            leads.add(prev.id)
+        prev = node
+    return leads
+
+
+def _fragment_reason(sentence: str) -> str | None:
+    if count_words(sentence) <= 2:
+        return "short_fragment"
+    if (re.match(r"^(?:[+=≤≥≈×−→∑√∫]|\\(?:begin|end)\{(?:align|equation))", sentence)
+            or _MATH.fullmatch(sentence.rstrip(".,;"))):
+        return "formula_fragment"
+    if (re.match(r"^(?:\([a-z]\)|(?:figure|fig\.?|table)\s+\d+[.:])\s+", sentence, re.I)
+            or (count_words(sentence) <= 6 and not re.search(r"[.!?。！？:]$", sentence)
+                and not re.search(r"\b(?:we|is|are|has|have|can|will|was|were)\b", sentence, re.I))):
+        return "label_or_fragment"
+    return None
 
 
 def _heading(node: StructuralNode) -> str:
@@ -750,6 +853,7 @@ def _unqualified_superlatives(text: str):
 
 
 def compute_document_metrics(nodes: list[StructuralNode]) -> dict[str, Any]:
+    nodes = editorial_nodes(nodes)
     return {**_prose_metrics(nodes), **_additional_checks(nodes, lambda *a, **kw: None)}
 
 
@@ -774,15 +878,18 @@ def _prose_metrics(
     mechanical_hits = 0
     total_words = 0
 
+    leads = _formula_leads(nodes)
+    by_node = _reading_spans(prose_nodes)
     for n in prose_nodes:
-        w = count_words(n.text)
+        spans = by_node[n.id]
+        w = sum(count_prose_words(span["text"]) for span in spans)
         total_words += w
         if n.type in ("paragraph", "abstract"):
             paragraph_lengths.append(w)
-        for _, _, s in _sentence_spans(n.text):
-            sw = count_words(s)
-            if sw > 0:
-                sentence_lengths.append(sw)
+        for i, span in enumerate(spans):
+            s = span["text"]
+            if not _fragment_reason(s) and not (n.id in leads and i == len(spans) - 1):
+                sentence_lengths.append(count_prose_words(s))
         hedge_hits += len(HEDGE_RE.findall(n.text))
         vague_hits += sum(1 for _ in _unqualified_superlatives(n.text))
         passive_hits += len(PASSIVE_RE.findall(n.text))
@@ -803,7 +910,8 @@ def _prose_metrics(
     figure_nodes = [n for n in nodes if n.type == "figure"]
     table_nodes = [n for n in nodes if n.type == "table"]
     _, intro = intro_pair if intro_pair is not None else _introduction(nodes)
-    intro_words = sum(count_words(n.text) for n in intro)
+    intro_rows = _intro_evidence(intro)
+    intro_words = sum(r["word_count"] for r in intro_rows)
     ref_set = refs if refs is not None else _references(nodes)
     theorem_nodes = [n for n in nodes if n.type in ("theorem", "lemma", "proposition", "corollary")]
 
@@ -811,10 +919,11 @@ def _prose_metrics(
         "evidence_source": "computed",
         "word_count": total_words,
         "intro_word_count": intro_words,
+        **_marker_offsets(intro_rows),
         "intro_share_pct": round(100 * intro_words / max(1, total_words), 2),
-        "intro_paragraph_count": sum(n.type == "paragraph" for n in intro),
+        "intro_paragraph_count": _intro_paragraph_count(intro, intro_rows),
         "intro_hedge_or_filler_count": sum(len(HEDGE_RE.findall(n.text)) for n in intro),
-        "figures_without_caption": sum(not (n.metadata.get("caption") or "").strip() for n in figure_nodes),
+        "figures_without_caption": sum(not live_caption(n) for n in figure_nodes),
         "unreferenced_figures_or_tables": sum(_orphan(n, ref_set) for n in figure_nodes + table_nodes),
         "sentence_count": len(sentence_lengths),
         "paragraph_count": len(paragraph_lengths),
@@ -906,18 +1015,15 @@ def _structural_findings(
                 heading, "curiosity_tension", "missing_expectation_gap", "引言篇幅偏长",
                 f"引言共 {words} 词，占全文 {share}%，核心贡献可能出现过晚。",
                 "读者可能在背景和防御性限定中错过研究问题。",
-                "把问题和关键发现前移，合并重复铺垫，把必要限定贴近对应主张。",
+                "核查是否有重复铺垫，把必要限定贴近对应主张。",
                 category_en="Long Introduction Budget",
                 why_en=f"Introduction spans {words} words ({share}% of body), delaying the main technical contribution.",
                 misconception_en="Readers may lose focus before reaching the core discovery.",
-                hint_en="Pull the core question and discovery forward, trim redundant setup, and move inline related work to its own section.",
+                hint_en="Check for redundant setup and keep necessary qualifications close to each claim.",
             )
-        opening = " ".join(n.text for n in intro if n.type == "paragraph")
-        opening = _LATEX_CMD_RE.sub(" ", opening)
-        tokens = _WORD_OR_CJK_RE.finditer(opening)
-        stop = next((m.start() for i, m in enumerate(tokens) if i == 250), len(opening))
-        if opening.strip() and not _TENSION.search(opening[:stop]):
-            first = next(n for n in intro if n.type == "paragraph")
+        first = next((n for n in intro if n.type == "paragraph"), None)
+        marker = _marker_offsets(_intro_evidence(intro))["profile_marker_offset"]
+        if first is not None and (marker is None or marker >= 250):
             flag(
                 first, "curiosity_tension", "flat_opening", "引言开篇问题感偏弱",
                 "引言开头约 250 词内未检出问号或常见转折信号。",
@@ -950,18 +1056,17 @@ def _structural_findings(
     for node in nodes:
         if node.type not in ("figure", "table"):
             continue
-        caption = (node.metadata.get("caption") or "").strip()
-        caption_words = count_words(caption)
-        if caption_words < 14:
+        caption = live_caption(node)
+        if caption_needs_review(caption):
             flag(
                 node, "figure_visual", "figure_caption_self_contained",
-                "图表说明过短" if caption else "缺少图表说明",
-                f"图表说明仅 {caption_words} 词。只读图表和说明的同行可能看不出要比较什么、得到什么结论。",
+                "图表说明可能是占位文本" if caption else "缺少图表说明",
+                "未识别到具体图表说明。请结合原页核对图示与正文的对应关系。",
                 "读者可能把示意关系当成实测结果，或混淆符号和比较条件。",
                 "点明图表要回答的问题、坐标与符号含义、对照条件和有证据支持的主要观察。",
                 quote=caption,
-                category_en="Brief Figure/Table Caption" if caption else "Missing Figure/Table Caption",
-                why_en=f"Caption is only {caption_words} words; skimming peers cannot read the visual encodings and takeaway standalone.",
+                category_en="Possible Placeholder Caption" if caption else "Missing Figure/Table Caption",
+                why_en="No specific caption was identified. Verify the visual against the original page.",
                 misconception_en="Readers may misread encodings, baselines, or comparison scope.",
                 hint_en="State visual encodings, fixed comparison conditions, and the visible conditional takeaway.",
             )
@@ -981,6 +1086,7 @@ def _structural_findings(
 
 def analyze_document(nodes: list[StructuralNode]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Produce metrics and annotations in one shared pass over references & intro."""
+    nodes = editorial_nodes(nodes)
     intro_pair = _introduction(nodes)
     refs = _references(nodes)
     metrics = _prose_metrics(nodes, intro_pair=intro_pair, refs=refs)
@@ -996,6 +1102,7 @@ def detect_computed_findings(
     refs: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Produce deterministic, span-anchored reading-friction and internal-contradiction candidates."""
+    nodes = editorial_nodes(nodes)
     findings: list[dict[str, Any]] = []
     # Stage 1.5 Pre-Edit Internal Contradictions first (highest scientific leverage!)
     findings.extend(detect_internal_contradictions(nodes))

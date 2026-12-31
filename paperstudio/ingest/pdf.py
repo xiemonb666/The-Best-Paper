@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from hashlib import sha256
 from io import BytesIO
-from itertools import groupby
 from pathlib import Path
 import re
+from typing import get_args
 
-from paperstudio.models import IngestResult, SourceFile, StructuralNode
+from paperstudio.docgraph import DocumentObject
+from paperstudio.docgraph.layout import (
+    _CAPTION, _TAG, _Block, _Line, _classify, _margin_key, _ordered,
+    _lettered_appendix as _lettered_appendix, _math_fragment as _math_fragment,
+    page_lines, repeated_margins,
+)
+from paperstudio.docgraph.math_check import caption_metrics, check_math_integrity, math_run_count
+from paperstudio.models import IngestResult, NodeType, SourceFile, StructuralNode
 
 from .common import SourceMap
+
+# Compatibility exports for the physical page inventory.
+_page_lines = page_lines
+_repeated_margins = repeated_margins
+_NODE_KINDS = frozenset(get_args(NodeType))
 
 
 _LOSS = (
@@ -33,135 +44,8 @@ def _pymupdf():
     return pymupdf
 
 
-@dataclass
-class _Line:
-    block: int
-    text: str
-    box: tuple[float, float, float, float]
-    size: float = 0
-    bold: bool = False
-
-
-@dataclass
-class _Block:
-    text: str
-    kind: str = "paragraph"
-    title: str | None = None
-    metadata: dict = field(default_factory=dict)
-    rects: list[list[float]] = field(default_factory=list)
-
-
-_CAPTION = re.compile(
-    r"^(?P<kind>fig(?:ure)?|tab(?:le)?)\.?\s*(?P<number>[A-Z]?\d+(?:\.\d+)*[a-z]?|[IVXLCDM]+)"
-    r"(?:\s*(?P<separator>[.:|–—-])\s*|\s+(?=(?-i:[A-Z]))|$)", re.I
-)
-_HEADING = re.compile(r"^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z](?:\.\d+)+|[A-Z](?=\.))[.)]?\s+(.+)$")
-_ABSTRACT = re.compile(r"^(?:abstract|摘要)(?:$|\s*[:.：–—-])", re.I)
-_TOP = re.compile(
-    r"(?:introduction|background|related work|prior work|preliminaries|overview|motivation|"
-    r"problem (?:formulation|statement)|(?:materials and )?methods?|methodology|approach|"
-    r"model|analysis|theory|main results?|(?:experimental )?(?:setup|results?|evaluation)|"
-    r"experiments?(?: and results)?|discussion|results and discussion|conclusions?(?: and future work)?|"
-    r"limitations?|future work|broader impact|acknowledg[e]?ments?|data availability|"
-    r"引言|绪论|相关工作|背景|方法|实验|结果|讨论|结论|致谢)", re.I
-)
-_REFERENCES = re.compile(r"references|bibliography|literature cited|参考文献", re.I)
-_APPENDIX = re.compile(
-    r"append(?:ix|ices)(?:\s+[A-Z0-9]+)?(?:\s*[:.–—-]\s*.+|\s+[A-Z].*)?"
-    r"|supplementary (?:material|information)|附录.*"
-    r"|(?-i:[A-Z]\.\s+[A-Z0-9“‘\"'(].{0,119})", re.I
-)
-_BIB_LINE = re.compile(
-    r"^[A-Z]\.\s+(?:[A-Z][\w’-]+,|[A-Z]\.|[A-Z][\w’-]+\s+(?:and|&)\s+[A-Z]\.)"
-    r"|\b(?:pp\.|vol\.|volume\b|proceedings\b|arxiv:|doi:|https?://|in\s+(?-i:[A-Z]{3,})\b)"
-    r"|\b(?:and|or|of|for|with|in|to|on|by|from|the|a|an|as|at)$|[.,:;]$", re.I
-)
-_TAG = re.compile(r"\(([A-Z]?\d+(?:\.\d+)*[a-z]?)\)\s*$")
-
-
-def _lettered_appendix(text: str) -> bool:
-    # A wrapped citation can begin with the last author's initial and a title.
-    if text[1:2] != "." or not _APPENDIX.fullmatch(text) or _BIB_LINE.search(text):
-        return False
-    # A sentence or a formula split after a capital can mimic a heading.
-    return not re.search(r"\.\s+[A-Z]|[=≤≥→].*,\s+[a-z]", text[2:])
-
-
-def _math_fragment(text: str) -> bool:
-    # MuPDF emits large operators and their lower limits on separate baselines.
-    return (
-        len(text) < 2
-        or bool(re.fullmatch(r"[ijklmnrst]\s*=\s*[01]|[^\w]+|[∫∑∏][\ufe00-\ufe0f]?\w{0,2}", text))
-        or bool(re.search(r"^[=≈≠≤≥∝⇒⇔]|[=≈≠≤≥∝⇒⇔]$", text))
-    )
-
-
-def _equation(text: str) -> bool:
-    if text.startswith(("$$", r"\[")):
-        return True
-    if _math_fragment(text):
-        return False
-    # Avoid treating an inline relation embedded in prose as a display.
-    if not (re.search(r"[=≈≠≤≥<>∑∏∫∝±√∞∈→∼≡^]|(?<=\w)\s*[+*/−]\s*(?=\w)", text)
-            or re.fullmatch(r"[\w.]+\([^()]+\)\s*\([A-Z]?\d+(?:\.\d+)*[a-z]?\)", text)):
-        return False
-    prose = re.findall(r"[a-zA-Z]{4,}", text)
-    return len(prose) <= 2 and not re.search(r"\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b", text)
-
-
-def _classify(line: _Line, body_size: float) -> _Block:
-    text = line.text
-    if _ABSTRACT.match(text):
-        return _Block(text, "abstract", "Abstract")
-    if match := _CAPTION.match(text):
-        caption = text[match.end():]
-        if match["separator"] or not re.match(
-            r"(?:shows?|illustrates?|reports?|presents?|depicts?|is|was|provides?)\b", caption, re.I
-        ):
-            kind = "figure" if match["kind"].lower().startswith("fig") else "table"
-            return _Block(text, kind, metadata={"caption": caption, "number": match["number"]})
-    lettered = _lettered_appendix(text)
-    if not lettered and _equation(text):
-        tag = _TAG.search(text)
-        return _Block(text, "equation", metadata={"number": tag[1]} if tag else {})
-
-    numbered = _HEADING.match(text)
-    title = (numbered[2] if numbered else text).strip().rstrip(":：")
-    styled = line.bold or (body_size and line.size > body_size * 1.09)
-    # A bare "I" can be the subject of a sentence. Require typography,
-    # punctuation or a conventional heading before treating it as Roman 1.
-    if (numbered and numbered[1] == "I" and text[1].isspace() and not styled
-            and not (_TOP.fullmatch(title) or _REFERENCES.fullmatch(title))):
-        return _Block(text)
-    if numbered and text[1:2] == "." and numbered[1].isalpha() and not lettered and not styled:
-        return _Block(text)
-    short = (
-        len(title) <= 120 and len(title.split()) <= 16
-        and not text.endswith((".", "!", ";", "。"))
-        and (not text.endswith("?") or numbered is not None)
-    )
-    boundary = None
-    if lettered:
-        boundary = "appendix"
-    elif _REFERENCES.fullmatch(title):
-        boundary = "references"
-    elif short and _APPENDIX.fullmatch(title) and title[1:2] != ".":
-        boundary = "appendix"
-    if boundary or _TOP.fullmatch(title) or (
-        short and (styled or (numbered and title[0:1].isupper()) or
-                   (len(title) > 3 and title.isupper() and " " in title))
-    ):
-        metadata = {"level": 2 + (numbered[1].count(".") if numbered else 0)}
-        if numbered:
-            metadata["section_number"] = numbered[1]
-        if boundary:
-            metadata["boundary"] = boundary
-        return _Block(text, "section", title, metadata)
-    return _Block(text)
-
-
-def _structure(lines: list[_Line], body_size: float, rectangle):
-    """Split structural transitions even inside a single MuPDF text block."""
+def _structure(lines: list[_Line]):
+    """Split structural transitions within a text-only fallback paragraph."""
     blocks = []
     parts = []
 
@@ -175,117 +59,26 @@ def _structure(lines: list[_Line], body_size: float, rectangle):
         parts.clear()
 
     for line in lines:
-        part = _classify(line, body_size)
+        part = _classify(line, 0)
         prev = blocks[-1] if blocks else None
         if prev and prev.kind == "equation" and (tag := _TAG.fullmatch(line.text)):
             prev.metadata["number"] = tag[1]
         elif not (prev and part.kind == "paragraph" and prev.kind in
-                  ("paragraph", "abstract", "figure", "table")):
+                  ("paragraph", "abstract", "figure", "table", "algorithm")):
             finish()
             blocks.append(part)
         parts.append(line.text)
-        if rect := rectangle(line):
-            blocks[-1].rects.append(rect)
     finish()
     return blocks
 
 
 def _reading_order(lines: list[_Line], width: float) -> list[_Line]:
-    """Read each band between spanning lines down the left, then the right."""
-    # MuPDF can put both columns of one row in the *same* text block.
-    # Sort lines before reassembling contiguous runs of a block.
-    lines.sort(key=lambda line: (line.box[1], line.box[0]))
-    band, ordered = [], []
-
-    def flush_band():
-        left = [line for line in band if line.box[0] < width / 2]
-        right = [line for line in band if line.box[0] >= width / 2]
-        # A right-aligned header followed by short single-column lines
-        # is not evidence of two columns. Require vertical overlap.
-        if (
-            left
-            and right
-            and left[0].box[1] < right[-1].box[3]
-            and right[0].box[1] < left[-1].box[3]
-        ):
-            ordered.extend(left + right)
-        else:
-            ordered.extend(band)
-        band.clear()
-
-    for line in lines:
-        x0, _, x1, _ = line.box
-        if x0 < width / 2 < x1:
-            flush_band()
-            ordered.append(line)
-        else:
-            band.append(line)
-    flush_band()
-    return ordered
+    """Shared band ordering for the physical page inventory and PDF ingestion."""
+    return _ordered(lines, width)[0]
 
 
-def _pair_tags(lines: list[_Line], width: float) -> list[_Line]:
-    """Pair detached tags with nearby formulas before sorting the columns."""
-    tags = [line for line in lines if _TAG.fullmatch(line.text)]
-    if not tags:
-        return _reading_order(lines, width)
-    # The largest possible vertical tolerance fits in one neighbouring bucket.
-    step = max(1., max(line.size for line in lines) * .5)
-    rows = defaultdict(list)
-    for line in lines:
-        if _equation(line.text):
-            rows[int(line.box[3] // step)].append(line)
-    paired = {}
-    removed = set()
-    for tag in tags:
-        row = int(tag.box[3] // step)
-        candidates = (
-            line for key in (row - 1, row, row + 1) for line in rows.get(key, ())
-            if id(line) not in paired and line.box[2] <= tag.box[0]
-            and abs(line.box[3] - tag.box[3]) <= max(tag.size, line.size) * .5
-        )
-        if formula := max(candidates, key=lambda line: line.box[2], default=None):
-            paired[id(formula)] = tag
-            removed.add(id(tag))
-    ordered = []
-    for line in _reading_order([item for item in lines if id(item) not in removed], width):
-        ordered.append(line)
-        if id(line) in paired:
-            ordered.append(paired[id(line)])
-    return ordered
-
-
-def _page_lines(info) -> list[_Line]:
-    lines = []
-    for i, block in enumerate(info["blocks"]):
-        for line in block.get("lines", []):
-            text = "".join(span["text"] for span in line["spans"]).strip()
-            if text:
-                span = max(line["spans"], key=lambda s: len(s["text"]))
-                lines.append(_Line(i, text, line["bbox"], round(span["size"], 1),
-                                   bool(span["flags"] & 16)))
-    return lines
-
-
-def _margin_key(line: _Line, height: float) -> tuple[int, str] | None:
-    y = (line.box[1] + line.box[3]) / (2 * height)
-    if y <= .09 or y >= .91:
-        text = " ".join(line.text.casefold().split())
-        if len(text) >= 4 and not text.isdecimal():
-            return round(100 * y), text
-    return None
-
-
-def _repeated_margins(doc, fitz) -> frozenset[tuple[int, str]]:
-    """Count a running line at most once per page and only at the same height."""
-    counts = Counter()
-    if len(doc) >= 2:
-        for page in doc:
-            info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
-            counts.update({
-                key for line in _page_lines(info) if (key := _margin_key(line, info["height"]))
-            })
-    return frozenset(key for key, count in counts.items() if count >= 2)
+# Kept for callers of the pre-graph helper. Ordering now also pairs detached tags.
+_pair_tags = _reading_order
 
 
 def _submission_numbers(lines: list[_Line], width: float) -> set[int]:
@@ -311,35 +104,30 @@ def _submission_numbers(lines: list[_Line], width: float) -> set[int]:
     return labels
 
 
-def _layout(page, fitz, repeated_margins=frozenset()):
-    info = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
-    lines = _page_lines(info)
-    labels = _submission_numbers(lines, info["width"])
-    lines = [
-        line for line in lines if id(line) not in labels
-        and _margin_key(line, info["height"]) not in repeated_margins
-    ]
-
-    # Extracted coordinates are unrotated. Overlays must follow the rendered PNG.
-    bounds, rotation = page.rect, page.rotation_matrix
-    width, height = bounds.width, bounds.height
-    # A separate right-aligned equation number must travel with its formula,
-    # otherwise the layout sorter may send every tag to a fictitious column.
-    ordered = _pair_tags(lines, info["width"])
-    sizes = Counter()
-    for line in ordered:
-        sizes[line.size] += len(line.text)
-    body_size = sizes.most_common(1)[0][0] if sizes else 0
-
-    def rectangle(line):
-        rect = (fitz.Rect(line.box) * rotation) & bounds
-        if not rect.is_empty:
-            return [rect.x0 / width, rect.y0 / height, rect.x1 / width, rect.y1 / height]
-
-    for _, group in groupby(
-        ordered, key=lambda line: (line.block, line.box[0] >= info["width"] / 2)
-    ):
-        yield from _structure(list(group), body_size, rectangle)
+def _graph_block(obj: DocumentObject) -> _Block:
+    """Project a graph block without changing the text its Markdown anchor covers."""
+    metadata = dict(obj.metadata)
+    kind = metadata.pop("kind")
+    title = metadata.pop("title", None)
+    rects = metadata.pop("rects", [])
+    # Keep the measured runs. Copying every font dictionary into every undo
+    # snapshot would dwarf the manuscript and duplicate the immutable PDF.
+    if spans := metadata.pop("spans", None):
+        metadata["math_run_count"] = math_run_count(spans)
+    if kind not in _NODE_KINDS:
+        kind = "other"
+    if obj.first_ref_id:
+        metadata.update(docgraph_first_ref_id=obj.first_ref_id, docgraph_back_ref_ids=obj.back_ref_ids)
+    metadata.update(
+        docgraph_role=obj.role,
+        docgraph_object_id=obj.object_id,
+        bbox_pt=list(obj.bbox),
+        column=obj.column,
+        pipeline_version=obj.pipeline_version,
+        reading_order_rank=obj.reading_order_rank,
+        normalized_text=obj.normalized_text,
+    )
+    return _Block(obj.raw_text, kind, title, metadata, rects)
 
 
 def _plain_blocks(text: str):
@@ -349,13 +137,15 @@ def _plain_blocks(text: str):
         part = raw.strip()
         # pypdf often emits just one newline even between separate blocks.
         # Don't absorb a fresh sentence into the preceding caption.
+        if not part and lines and _CAPTION.match(lines[0].text):
+            continue
         if lines and (not part or not part[0].islower()
                       or lines[-1].text.endswith((".", "!", "?", "。", "！", "？"))):
-            yield from _structure(lines, 0, lambda line: None)
+            yield from _structure(lines)
             lines.clear()
         if part:
             lines.append(_Line(0, part, (0, 0, 0, 0)))
-    yield from _structure(lines, 0, lambda line: None)
+    yield from _structure(lines)
 
 
 def _plain_pages(reader):
@@ -407,16 +197,30 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
         if reader.is_encrypted and not reader.decrypt(""):
             raise ValueError(f"{source.path}: password-protected PDF")
         for blocks in _plain_pages(reader):
-            yield blocks, None
+            yield list(_join_labels(blocks)), None
         return
 
     with fitz.open(stream=data, filetype="pdf") as doc:
         if doc.needs_pass:
             raise ValueError(f"{source.path}: password-protected PDF")
-        repeated_margins = _repeated_margins(doc, fitz)
+        from paperstudio.docgraph.extractor import extract_document
+
+        comparison = source.path.startswith("comparison/")
+        graph = extract_document(data, source_role="comparison" if comparison else "primary")
+        by_page = defaultdict(list)
+        joined = defaultdict(list)
+        for evidence in graph.joined_words:
+            joined[evidence["from_id"]].append(evidence)
+            joined[evidence["to_id"]].append(evidence)
+        for obj in graph.objects:
+            block = _graph_block(obj)
+            if obj.object_id in joined:
+                block.metadata["joined_words"] = joined[obj.object_id]
+            by_page[obj.page].append(block)
+        warnings.extend(f"{source.path}: {message}" for message in graph.diagnostics)
         for number, page in enumerate(doc, 1):
-            blocks = list(_layout(page, fitz, repeated_margins))
-            side = "after" if source.path.startswith("comparison/") else "before"
+            blocks = by_page[number]
+            side = "after" if comparison else "before"
             try:
                 info = _render_page(page, render_dir, side, 2.0, fitz)
                 result.pdf_pages.append(info)
@@ -439,13 +243,13 @@ def _source(path: str, data: bytes, *, pdf=False, read_only=False) -> SourceFile
 
 
 def _join_labels(blocks):
-    """MuPDF often puts a standalone label and its content in separate blocks."""
+    """Join standalone labels and text in the pypdf-only fallback."""
     pending = None
     for block in blocks:
         if pending and block.kind == "paragraph":
             if pending.kind == "equation" and (tag := _TAG.fullmatch(block.text)):
                 pending.metadata["number"] = tag[1]
-            elif pending.kind in ("figure", "table") and not pending.metadata["caption"]:
+            elif pending.kind in ("figure", "table", "algorithm") and not pending.metadata["caption"]:
                 pending.metadata["caption"] = block.text
             elif not (pending.kind == "abstract" and re.fullmatch(r"abstract[:.]?|摘要[:：]?",
                                                                  pending.text, re.I)):
@@ -479,9 +283,13 @@ def _add_document(result: IngestResult, path: Path, role: str, render_dir: Path)
         cursor += len(heading)
         if not blocks:
             result.warnings.append(
-                f"{original.path}, page {number}: no extractable text. No OCR performed."
+                f"{original.path}, page {number}: no extractable text."
             )
-        for block in _join_labels(blocks):
+        for block in blocks:
+            if "caption" in block.metadata and "pdf_tokens" not in block.metadata:
+                caption = block.metadata["caption"]
+                block.metadata.update(caption_metrics(caption))
+                block.metadata["math_conflicts"] = check_math_integrity(caption)["conflicts"]
             text = block.text
             spans.append((cursor, block, number, render_path))
             markdown.append(text + "\n\n")

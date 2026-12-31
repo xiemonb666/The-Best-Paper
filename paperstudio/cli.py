@@ -285,6 +285,16 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
     console.print(table)
 
 
+def _root_nodes_only(st: Any) -> list[Any]:
+    """Return only primary-manuscript nodes, excluding read-only comparison/ files."""
+    from paperstudio.patch.engine import is_comparison
+
+    comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+    if not comp_ids:
+        return list(st.nodes)
+    return [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+
+
 @app.command("open")
 @_cli_errors()
 def open_paper(
@@ -299,7 +309,8 @@ def open_paper(
     svc = PaperStudioService()
     proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name)
     st = svc.get_state(proj.id)
-    metrics = compute_document_metrics(st.nodes)
+    root_nodes = _root_nodes_only(st)
+    metrics = compute_document_metrics(root_nodes)
     res = {
         "project": proj.model_dump(mode="json"),
         "nodes_count": len(st.nodes),
@@ -414,7 +425,7 @@ def score_edits_cmd(
         console.print(
             f"[green]✓ 独立上下文逐条打分完成[/green]：模式 `{report['review_harness_mode']}` "
             f"({report['harness_count']} Harness) | 共评 {report['total_edits_scored']} 处 | "
-            f"均分 {report['overall_mean_score']}/10 | 科学保真失败 {report['factual_fail_count']}"
+            f"科学保真失败 {report['factual_fail_count']} | 无法核查 {report['unverifiable_count']}"
         )
 
 
@@ -616,8 +627,15 @@ def batch_decide(
     svc, pid = _load_service_and_project(project_dir)
     state = svc.get_state(pid)
     gate3 = PaperAnalysisPipeline.load_per_edit_scores(state.project.project_dir)
-    decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3)
-    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version)
+    allowed_hashes = svc.valid_gate3_candidate_hashes(pid, mode="preview")
+    decisions, skipped = select_safe_pass_proposals(
+        state,
+        gate3_report=gate3,
+        allowed_candidate_hashes=allowed_hashes,
+        require_binding=True,
+    )
+    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version,
+                                        actor="auto_pass")
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")
     if decisions:
         typer.echo("发布前请用 packet --stage score --mode accepted 重新评分，并用 ingest-scores --mode accepted 导入。")
@@ -825,10 +843,15 @@ def citations(
         typer.echo(rep.model_dump_json(indent=2))
         return
     console.print(
-        f"参考文献核查完成 ({rep.mode})：共 {rep.total_bib_entries} 条 BibTeX · 正文引用 {rep.total_cited_keys} · "
+        f"参考文献核查完成 ({rep.mode}) · 文献条目 {rep.total_bib_entries if rep.total_bib_entries is not None else '未测得'} · "
+        f"唯一引用键 {rep.total_cited_keys if rep.total_cited_keys is not None else '未恢复'} · "
         f"[green]已核实 {rep.verified_count}[/green] · [yellow]字段偏差 {rep.mismatch_count}[/yellow] · "
         f"[red]疑似幻觉 {rep.suspect_hallucination_count}[/red] · 未定义键 {len(rep.undefined_keys)}"
     )
+    for name, layer in rep.citation_layers.items():
+        console.print(f"  {name}  {layer['status']}  {layer.get('reason') or ''}", markup=False)
+    for warning in rep.warnings:
+        console.print(f"  ⚠ {warning}", markup=False)
     for e in rep.entries:
         if e.verification_status in ("SUSPECT_HALLUCINATION", "METADATA_MISMATCH", "UNDEFINED_KEY") or e.local_issues:
             console.print(f"  [{e.verification_status}] {e.key}: {e.raw_title or '(missing)'} — {'; '.join(e.mismatches or e.local_issues)}")
@@ -1131,9 +1154,10 @@ def blind_probe_cmd(
     """为当前项目生成隔离的 11 项盲读探针材料与主持人私有对照表。"""
     svc, pid = _load_service_and_project(project_dir)
     st = svc.get_state(pid)
+    root_nodes = _root_nodes_only(st)
     bundle = BlindEvaluator.probe(
         st.project.name,
-        [n.model_dump(mode="json") for n in st.nodes],
+        [n.model_dump(mode="json") for n in root_nodes],
         target_node_id=target_node_id,
         out_dir=out_dir,
     )
@@ -1313,12 +1337,18 @@ def v9_audit_cmd(
     st = svc.get_state(pid)
     store = svc._store(pid)
     try:
-        originals = {f.path: store.read_object(f.sha256) for f in st.files}
+        from paperstudio.patch.engine import is_comparison
+
+        originals = {f.path: store.read_object(f.sha256) for f in st.files if not is_comparison(f.path)}
         rev = svc.materialize_and_reingest(pid, mode=mode, compile_pdf=False)  # type: ignore[arg-type]
         if rev.project_revision_id != st.project_revision_id:
             raise ValueError("project_revision_changed")
-        b0, original = audit_snapshot(st, originals, st.nodes)
-        b1, revised = audit_snapshot(st, rev.files_by_path, rev.nodes)
+        comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+        orig_root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+        rev_root_nodes = [n for n in rev.nodes if n.anchor.source_file_id not in comp_ids]
+        rev_root_files = {p: b for p, b in rev.files_by_path.items() if not is_comparison(p)}
+        b0, original = audit_snapshot(st, originals, orig_root_nodes)
+        b1, revised = audit_snapshot(st, rev_root_files, rev_root_nodes)
         chash = rev.fingerprint.candidate_hash
     except Exception as exc:
         if json_out:

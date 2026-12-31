@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Literal, Self, get_args
 
 from pydantic import Field, StringConstraints, model_validator
@@ -46,30 +47,30 @@ class CandidateRankingDecision(Schema):
     recommended_candidate_id: str | None
     ranked_candidate_ids: list[str]
     eliminated_candidates: dict[str, list[str]]
+    # v9 clients display this negative count of editing alerts. It is not a
+    # measure of manuscript quality and never participates in selection.
     scores: dict[str, float]
     score_breakdown: dict[str, dict[str, float]]
+    reader_profiles: dict[str, dict[str, float]] = Field(default_factory=dict)
     baseline_blockers_remaining: dict[str, int]
     require_zero_baseline_blockers: bool
 
 
-def _score(metrics: CandidateMetrics) -> dict[str, float]:
-    """Legacy v9 weighted breakdown (deprecated in favor of select_v10_candidate_four_gate)."""
-    return {
-        "baseline_repairs": min(4, metrics.baseline_defects_fixed) * 0.5,
-        "comprehension": metrics.comprehension * 0.30,
-        "curiosity_pull": metrics.curiosity_pull * 0.18,
-        "author_voice": metrics.author_voice * 0.12,
-        "escalation": min(1.0, metrics.escalation_ratio / 2.0),
-        "primitive_persistence": metrics.q1_to_q4_primitive_persistence_pct / 100,
-        "word_growth_penalty": -max(0.0, metrics.net_word_delta_pct - 8.0) * 0.10,
-        "redundancy_penalty": -max(0.0, metrics.high_redundancy_pairs_pct - 18.0) * 0.05,
-    }
+def _pareto_front(vectors: dict[str, tuple[float, ...]]) -> list[str]:
+    """Return non-dominated IDs. All coordinates are oriented higher-is-better."""
+    return sorted(
+        cid for cid, vector in vectors.items()
+        if not any(
+            other != vector and all(x >= y for x, y in zip(other, vector, strict=True))
+            for other in vectors.values()
+        )
+    )
 
 
 def rank_v9_candidates_constrained(
     candidates: list[StructuralCandidate], *, require_zero_baseline_blockers: bool = False,
 ) -> CandidateRankingDecision:
-    """Legacy v9 ranker preserved for backwards-compatible tests. Use select_v10_candidate_four_gate in v10."""
+    """Keep the original on reader trade-offs. Lexical statistics cannot win a revision."""
     gates = (
         "incremental_fidelity_pass", "epistemic_conservation_pass", "reverse_verified",
         "visual_boundary_pass", "within_page_limit",
@@ -77,6 +78,7 @@ def rank_v9_candidates_constrained(
     eliminated: dict[str, list[str]] = {}
     scores: dict[str, float] = {}
     breakdown: dict[str, dict[str, float]] = {}
+    profiles: dict[str, dict[str, float]] = {}
     remaining: dict[str, int] = {}
     for candidate in candidates:
         cid = candidate.candidate_id
@@ -90,14 +92,42 @@ def rank_v9_candidates_constrained(
             if failures:
                 eliminated[cid] = failures
                 continue
-        breakdown[cid] = _score(candidate.metrics)
-        scores[cid] = round(sum(breakdown[cid].values()), 6)
+        metrics = candidate.metrics
+        profiles[cid] = {
+            "comprehension": metrics.comprehension,
+            "curiosity_pull": metrics.curiosity_pull,
+            "author_voice": metrics.author_voice,
+        }
+        breakdown[cid] = {
+            "word_growth_penalty": -int(metrics.net_word_delta_pct > 8),
+            "redundancy_penalty": -int(metrics.high_redundancy_pairs_pct > 18),
+        }
+        scores[cid] = -sum(bool(flag) for flag in breakdown[cid].values())
 
-    ranking = sorted(scores, key=lambda cid: (-scores[cid], cid != _ORIGINAL, cid))
+    baseline = profiles.get(_ORIGINAL)
+    eligible = {
+        cid: tuple(profile.values())
+        for cid, profile in profiles.items()
+        if not baseline or (
+            remaining[cid] <= remaining[_ORIGINAL]
+            and all(profile[k] >= baseline[k] for k in baseline)
+            and (
+                remaining[cid] < remaining[_ORIGINAL]
+                or profile["comprehension"] > baseline["comprehension"]
+                or profile["curiosity_pull"] > baseline["curiosity_pull"]
+            )
+        )
+    }
+    front = _pareto_front(eligible)
+    choice = _ORIGINAL if baseline else None
+    if front and len({eligible[cid] for cid in front}) == 1:
+        choice = min(front, key=lambda cid: (remaining[cid], cid))
+    # Stable presentation order within unresolved ties is not a recommendation.
+    ranking = sorted(profiles, key=lambda cid: (cid != choice, cid not in front, cid != _ORIGINAL, cid))
     return CandidateRankingDecision(
-        recommended_candidate_id=ranking[0] if ranking else None,
+        recommended_candidate_id=choice,
         ranked_candidate_ids=ranking, eliminated_candidates=eliminated, scores=scores,
-        score_breakdown=breakdown, baseline_blockers_remaining=remaining,
+        score_breakdown=breakdown, reader_profiles=profiles, baseline_blockers_remaining=remaining,
         require_zero_baseline_blockers=require_zero_baseline_blockers,
     )
 
@@ -165,31 +195,8 @@ class V10SelectionDecision(Schema):
 
 
 def _primary_cognitive_vector(p: CognitiveReaderProfile) -> dict[str, float]:
-    """Compute core cognitive summary (strictly reader-reasoning outcomes, 0 lexical gaming)."""
-    core_mean = (
-        p.first_contact_mental_simulation
-        + p.mid_paper_thread_survival
-        + p.formula_inevitability
-        + p.explanation_discrimination
-        + p.compression_reconstruction
-        + p.boundary_retention
-    ) / 6.0
-    aux_mean = (
-        p.spontaneous_question_quality
-        + p.figure_ablation_inference
-        + p.anti_theater_resistance
-    ) / 3.0
-    net_cognitive = round(
-        0.70 * core_mean + 0.30 * aux_mean - 2.0 * p.unsupported_inference_rate,
-        4,
-    )
-    return {
-        "core_reasoning_mean": round(core_mean, 4),
-        "aux_reasoning_mean": round(aux_mean, 4),
-        "boundary_retention": round(p.boundary_retention, 4),
-        "unsupported_inference_rate": round(p.unsupported_inference_rate, 4),
-        "net_cognitive_index": net_cognitive,
-    }
+    """Preserve reported units. Omitted dimensions must not become measured zeros."""
+    return p.model_dump(exclude={"subgroup_disagreements"}, exclude_unset=True)
 
 
 def select_v10_candidate_four_gate(
@@ -204,9 +211,11 @@ def select_v10_candidate_four_gate(
 
     Gate 1: Hard scientific admissibility (R0 original always remains fallback).
     Gate 2: Evaluator decoy-calibration gate (uncalibrated evaluator -> abstain!).
-    Gate 3: Multi-dimensional reader reasoning performance (no boundary regression allowed!).
-    Gate 4: Economy & parsimony tie-break among equivalent cognitive performers.
+    Gate 3: No reader regression and a credible gain on at least one 0–4 dimension.
+    Gate 4: Economy can break ties only among exactly equal reader profiles.
     """
+    if any(not math.isfinite(x) or x < 0 for x in (min_credible_lift, max_boundary_regression)):
+        raise ValueError("Reader comparison tolerances must be finite and non-negative")
     seen: set[str] = set()
     originals = [c for c in candidates if c.is_original or c.candidate_id == _ORIGINAL]
     if not originals:
@@ -287,61 +296,77 @@ def select_v10_candidate_four_gate(
                 continue
         gate3_survivors.append(c)
 
-    # Sort by Gate 3 net cognitive index (rounded to 0.05 equivalence bands for Gate 4 parsimony tie-break)
-    def _sort_key(c: V10CandidateRecord) -> tuple[float, int, float, int, str]:
-        net = profiles[c.candidate_id]["net_cognitive_index"]
-        band = round(net / 0.05) * 0.05
-        return (
-            -band,
-            c.unnecessary_commitments,
-            max(0.0, c.net_word_delta_pct),
-            0 if c.candidate_id == original.candidate_id else 1,
-            c.candidate_id,
-        )
+    # The legacy nine 0–4 ratings are required. The risk rate may be absent
+    # from both legacy profiles, but a missing value on one side cannot win.
+    dimensions = tuple(
+        key for key in CognitiveReaderProfile.model_fields
+        if key not in {"subgroup_disagreements", "unsupported_inference_rate"}
+    )
+    eligible: dict[str, tuple[float, ...]] = {}
+    unresolved = False
+    for c in gate3_survivors:
+        cid = c.candidate_id
+        if cid == original.candidate_id:
+            continue
+        vector = profiles[cid]
+        if (
+            vector.keys() != orig_vec.keys() or not all(k in vector for k in dimensions)
+            or disagreements[cid] or disagreements[original.candidate_id]
+        ):
+            unresolved = True
+            continue
+        gains = [vector[k] - orig_vec[k] for k in dimensions]
+        if not any(delta > 0 for delta in gains):
+            continue
+        risk = vector.get("unsupported_inference_rate")
+        if (
+            any(delta < 0 for delta in gains)
+            or (risk is not None and risk > orig_vec["unsupported_inference_rate"])
+            or not any(delta >= min_credible_lift for delta in gains)
+        ):
+            unresolved = True
+            continue
+        eligible[cid] = tuple(vector[k] for k in dimensions) + (() if risk is None else (-risk,))
 
-    gate3_survivors.sort(key=_sort_key)
-    ranked_ids = [c.candidate_id for c in gate3_survivors]
-    top = gate3_survivors[0]
-    if top.candidate_id == original.candidate_id:
-        return V10SelectionDecision(
-            outcome="retain_original",
-            recommended_candidate_id=original.candidate_id,
-            ranked_admissible_ids=ranked_ids,
-            eliminated_candidates=eliminated,
-            evaluator_calibrated=True,
-            gate3_primary_profile=profiles,
-            subgroup_disagreements=disagreements,
-            rationale="Original manuscript matched or outperformed all admissible revisions.",
+    front = _pareto_front(eligible)
+    choice = original.candidate_id
+    if front and len({eligible[cid] for cid in front}) == 1:
+        # Parsimony only orders genuinely equivalent outcomes. Rounded bands
+        # could conceal small regressions, including unsupported inferences.
+        top = min(
+            (c for c in gate3_survivors if c.candidate_id in front),
+            key=lambda c: (c.unnecessary_commitments, max(0.0, c.net_word_delta_pct), c.candidate_id),
         )
-
-    lift = profiles[top.candidate_id]["net_cognitive_index"] - orig_vec["net_cognitive_index"]
-    if lift < min_credible_lift:
-        return V10SelectionDecision(
-            outcome="inconclusive_retain_original",
-            recommended_candidate_id=original.candidate_id,
-            ranked_admissible_ids=ranked_ids,
-            eliminated_candidates=eliminated,
-            evaluator_calibrated=True,
-            gate3_primary_profile=profiles,
-            subgroup_disagreements=disagreements,
-            rationale=(
-                f"Top candidate {top.candidate_id} cognitive lift (+{lift:.3f}) did not exceed "
-                f"minimum credible threshold (+{min_credible_lift:.3f}); retaining R0_original."
-            ),
+        choice = top.candidate_id
+        outcome = "promote_candidate"
+        improved = [k for k in dimensions if profiles[choice][k] > orig_vec[k]]
+        rationale = (
+            f"Candidate {choice} passed the admissibility and calibration checks. "
+            f"No measured reader outcome declined. Improved dimensions: {', '.join(improved)}."
         )
+    elif front or unresolved:
+        outcome = "inconclusive_retain_original"
+        rationale = (
+            "Reader evidence is incomplete, disputed, below the required lift or involves "
+            "a trade-off across dimensions. Retain the original."
+        )
+    else:
+        outcome = "retain_original"
+        rationale = "No admissible revision improved the original reader profile."
 
+    ranked_ids = sorted(
+        (c.candidate_id for c in gate3_survivors),
+        key=lambda cid: (cid != choice, cid not in front, cid != original.candidate_id, cid),
+    )
     return V10SelectionDecision(
-        outcome="promote_candidate",
-        recommended_candidate_id=top.candidate_id,
+        outcome=outcome,
+        recommended_candidate_id=choice,
         ranked_admissible_ids=ranked_ids,
         eliminated_candidates=eliminated,
         evaluator_calibrated=True,
         gate3_primary_profile=profiles,
         subgroup_disagreements=disagreements,
-        rationale=(
-            f"Candidate {top.candidate_id} cleared Gate 1 admissibility, Gate 2 calibrated evaluation, "
-            f"Gate 3 cognitive lift (+{lift:.3f} without boundary loss), and Gate 4 parsimony."
-        ),
+        rationale=rationale,
     )
 
 

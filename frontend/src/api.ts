@@ -1,3 +1,4 @@
+import type { V13KnowledgeTablesPayload } from './components/V13KnowledgeAndAuditPanel';
 import type {
   CitationAuditReport,
   DiagnosisPlan,
@@ -131,11 +132,21 @@ export const api = {
         body: JSON.stringify({ reading_status: readingStatus }),
       },
     ),
-  editProposal: (id: string, pid: string, newText: string) =>
+  editProposal: (
+    id: string,
+    pid: string,
+    actualReplacementText: string,
+    rationale = '',
+    editInstruction = '',
+  ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/edit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_text: newText }),
+      body: JSON.stringify({
+        actual_replacement_text: actualReplacementText,
+        rationale,
+        edit_instruction: editInstruction,
+      }),
     }),
   resetProposal: (id: string, pid: string) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/reset`, {
@@ -240,6 +251,7 @@ export const api = {
     );
   },
   corpusStats: () => apiFetch<Record<string, unknown>>('/api/corpus/stats'),
+  getV13KnowledgeTables: () => apiFetch<V13KnowledgeTablesPayload>('/api/v13/knowledge-tables'),
   corpusSynthesis: () => apiFetch<Record<string, unknown>>('/api/corpus/synthesis'),
   corpusStandard: (paperType = 'overall') =>
     apiFetch<{

@@ -998,6 +998,11 @@ export interface FullProjectPayload {
     before: PdfPageRender[];
     after: PdfPageRender[];
   };
+  pdf_digests?: {
+    before: string | null;
+    after: string | null;
+    after_role: 'compiled_preview' | 'compiled_accepted' | 'comparison_reference' | null;
+  };
   latex_macros?: Record<string, string>;
   revised_pdf_stale?: boolean;
   rendered_proposal_ids?: string[];

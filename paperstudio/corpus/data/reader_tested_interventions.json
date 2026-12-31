@@ -1,0 +1,7 @@
+{
+  "table": "reader_tested_interventions",
+  "schema_version": "13.0",
+  "status": "HUMAN_UNVERIFIED",
+  "honesty_policy": "Per Paper-Studio-v13 §§3.4 and 6, only interventions tested with genuine human readers (with sample size, reader background, blind protocol, and raw outcomes) may populate rows here. LLM simulated reader runs are strictly stored in separate INTERNAL_SIMULATION_ONLY evaluation logs and NEVER promoted into this table.",
+  "rows": []
+}

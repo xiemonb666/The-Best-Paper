@@ -7,14 +7,14 @@
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-English-18181b?style=flat-square" alt="English"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v11.0.0-0f172a?style=flat-square" alt="Version v11.0.0">
+  <img src="https://img.shields.io/badge/Version-v13.0.0-0f172a?style=flat-square" alt="Version v13.0.0">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/干净实证库-134%20经典%20%2B%2043%20对照%20%2B%2017%20双版配对-7c3aed?style=flat-square" alt="179篇干净实证库与17对会议arXiv对照">
-  <img src="https://img.shields.io/badge/Tests-1412%20Passing-16a34a?style=flat-square" alt="1388 后端 + 24 前端测试全通过">
-  <img src="https://img.shields.io/badge/发布门禁-G0--G12%20密码学认证-0f172a?style=flat-square" alt="G0-G12 密码学认证">
+  <img src="https://img.shields.io/badge/实证重审库-134%20经典%20%2B%2050%20无污染对照-7c3aed?style=flat-square" alt="227篇全量几何重审库：134经典 + 43冻结旧对照 + 50跨月跨赛道无污染对照">
+  <img src="https://img.shields.io/badge/Tests-1720%2B%20Passing-16a34a?style=flat-square" alt="1692+ 后端 + 28 前端测试全通过">
+  <img src="https://img.shields.io/badge/盲测文档图-32%2F32%20x%202%20种子-0f172a?style=flat-square" alt="双种子 32/32 黑盒文档图全通过">
 </p>
 
-[English](./README.md) · **简体中文** · [v10.0 第一性原理标准 (中文)](./docs/V10_FIRST_PRINCIPLES_STANDARD.zh-CN.md) · [v10.0 First-Principles Constitution (EN)](./docs/V10_FIRST_PRINCIPLES_STANDARD.md) · [179 篇数据同步实证报告 (中文)](./docs/V9_THREE_LAYER_STANDARD.zh-CN.md) · [架构设计](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
+[English](./README.md) · **简体中文** · [v13.0 工程与文档图验证指南 (中文)](./docs/WP_A_V13.zh-CN.md) · [v10.0 第一性原理标准 (中文)](./docs/V10_FIRST_PRINCIPLES_STANDARD.zh-CN.md) · [架构设计](./docs/ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skill/paper-studio/SKILL.md)
 
 </div>
 
@@ -24,17 +24,23 @@
 > **四次测试中等待并不提升任一目标的单独最优值，为什么两批仍能把联合保证的最低样本数从 5 压到 4？**
 > 真正令人难忘的顶级论文绝不靠华丽辞藻、压行距作弊或夸大标题，而是在会议规定的刚性页数上限内，通过精确标题、出版级配图、无损附录与清晰心智模型让读者自己推演出预期、在看到公式时恍然大悟。
 >
-> **The Best Paper**（*Paper Studio v11.0*）是一套本地优先、覆盖整篇论文全生命周期（**标题 + 页眉 + 正文 + 强制声明 + 参考文献 + 完整附录**）的科研论文重构与密码学发布认证工作台，原生支持 **Mode A**（多文件 `.tex` 工程树）与 **Mode B**（纯 PDF 输入的 **`Mode B-Preserve`** 无损附录拼接及 **`Mode B-FullRebuild`** 双向原子守恒重构）。
-
-<p align="center">
-  <img src="./docs/assets/studio-v8-dark-1280-zh.png" alt="Paper Studio 双语暗色护眼工作台 (1280x800)" width="96%" />
-  <br />
-  <sub><b>双语全稿可视化工作台（45 页 ↔ 45 页 · EN / 中文 · 纸张 / 暖纸 / 暗色主题）：</b>无页数偏移上限的 1:1 双边 PDF 同步审阅画布 + 全新 <b>v11.0 专项工作台</b>（页数预算温度计、标题与页眉工坊、附录与证明导航、六维配图验图实验室与 G0–G12 密码学发布门禁面板）。</sub>
-</p>
+> **The Best Paper**（*Paper Studio v13.0*）是一套本地优先、坐标锚定、覆盖整篇论文全生命周期（**标题 + 页眉 + 正文 + 强制声明 + 参考文献 + 完整附录**）的科研论文抽取、科学主张守卫与阅读体验重构工作台，原生支持 **Mode A**（多文件 `.tex` 工程树）与 **Mode B**（原生及扫描混合 PDF）。
 
 ---
 
-## v11.0 核心跃升：从局部正文优化到整篇投稿级空间、附录、配图与密码学放行体系
+## v13.0 核心重构：坐标锚定文档图、四张分离知识表与反刷分硬治理
+
+由 **Antigravity** 主导并联合 **Codex（`max` 推理档位，通过 Counterpoint MCP 协作）** 从底层彻底重构提取引擎、语料计量、补丁安全与评估体系：
+
+- **坐标锚定文档对象图（`paperstudio/docgraph/`）**：三通道统一抽取（`LaTeX+PDF` 交叉核验、原生 PDF 多引擎 + 矢量图形面板解析、扫描/混合页 WinRT/Tesseract OCR 及纠偏），附带字节 SHA-256 身份、PDF 点坐标、跨页连字符断词恢复、根号/指数词序漂移告警、四层引文状态（`in_text_links / bibliography / external_metadata / text_support`）与五态诚实计量（`MEASURED / VERIFIED_ABSENT / STRUCTURALLY_NA / EXTRACTION_FAILED / EVIDENCE_CONFLICT`）。在原始黑盒基准与全新未见种子（`fresh_lab_4107`）均取得 **32/32 `exit 0`（0 错误、0 冲突、0 弃答）**。
+- **四张严格分离的知识表（`paperstudio/corpus/knowledge.py`、`/api/v13/knowledge-tables`）**：
+  1. `official_venue_rules.json`：实查官方会刊硬规则（ICML 2027 8p、COLT 2027 12p PMLR、NeurIPS 2026 9p、JMLR），与作者偏好严格隔离。
+  2. `descriptive_style_stats.json`：全量 227 篇 PDF 几何重审（134 篇经典 + 43 篇冻结旧对照 + 50 篇新采跨月跨赛道无关键词污染对照），给出 2×2 提取器×分类器网格、Holm 校正检验与五态分母核对（彻底修复旧版引言段数坍缩：`P10–P90=1.0` → `P10=2, P25=5, P50=7, P75=11, P90=23`）。
+  3. `mechanism_hypotheses.json`：GAN (NeurIPS 2014)、ResNet (CVPR 2016)、Attention (NeurIPS 2017 + arXiv v1↔v7 逐行对照)、Larsen (COLT 2023) 与 Høgsgaard (ICML 2023) 一手原页精读记录，逐条给出反例、失效条件与最小删除测试。
+  4. `reader_tested_interventions.json`：尚未开展真人读者首读实验，严格保持 **0 行（`HUMAN_UNVERIFIED`）**，严禁拿模型盲读冒充真人验证。
+- **补丁安全与反刷分 Web Studio v13**：严格分离 `rationale`、`edit_instruction` 与 `actual_replacement_text`；禁止 `BLOCK` 建议进入可执行补丁；对照 PDF 与根目标编辑严格分离并显式展示文件角色与 SHA-256；前后端永久禁用单一总分自动放行与经典相似度自动通过标签；支持单条一键回滚。
+
+## 上一里程碑（v11.0）：整篇投稿级空间、附录、配图与密码学放行体系
 
 由 **Codex（`Astra 6.3 Ultra`）** 与 **Antigravity（`Neon`）** 在完成 179 篇语料（4,602 页）全量复盘与 16 项对抗破坏回归测试后联合重构，**Paper Studio v11.0** 彻底打通了从“改好正文”到“直接达到顶会/顶刊投稿放行标准”的最后五道关口：
 

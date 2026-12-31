@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
-from math import isfinite
 from pathlib import Path
 import re
 import shutil
@@ -27,7 +26,7 @@ from .models import (
     ReadingStatus, ReleaseCertificate, ValidationCheck, ValidationReport,
 )
 from .patch import PatchError, PatchResult, apply_patches, render_merged_preview
-from .patch.engine import effective_ops, validate_span
+from .patch.engine import _merge_for_review, effective_ops, validate_payload, validate_span
 from .patch.export import _check_links as _check_artifact_path
 from .patch.export import _destination, _pdf_path, _publish, _write
 from .patch.export import compile_latex_to_pdf, export_files, restore_export, validated_source_paths
@@ -104,7 +103,12 @@ def _vote_status(record: dict[str, Any]) -> str | None:
 
 
 def _gate3_statuses(
-    state: ProjectState, report: dict[str, Any] | None, *, candidate_hash: str | None = None,
+    state: ProjectState,
+    report: dict[str, Any] | None,
+    *,
+    candidate_hash: str | None = None,
+    allowed_candidate_hashes: Iterable[str] | None = None,
+    require_binding: bool = False,
 ) -> dict[str, str]:
     """An aggregate cannot overrule an omitted or dissenting judge."""
     if not report:
@@ -119,25 +123,52 @@ def _gate3_statuses(
         rows = report
     files = sorted((f.path, f.sha256) for f in state.files)
     manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
+    has_manuscript_binding = report.get("manuscript_sha256") == manuscript
     stale = (report.get("manuscript_sha256") not in (None, manuscript)
              or report.get("project_revision_id") not in (None, state.project_revision_id)
-             or report.get("gate3_stale_count") or report.get("gate3_stale"))
+             or report.get("gate3_stale_count") or report.get("gate3_stale")
+             or (require_binding and not has_manuscript_binding))
     omitted = set(report.get("omitted_proposal_ids") or ())
     for harness in report.get("harnesses", []):
         omitted.update(harness.get("omitted_proposal_ids") or ())
     expected = max(report.get("harness_count", 0), report.get("required_harness_count", 0),
                    len(report.get("harnesses", [])))
     declared = {h["harness_label"] for h in report.get("harnesses", []) if "harness_label" in h}
-    # Native Gate 3 packets bind original/revised edit pairs. Recompute that
-    # identity for batch decisions, without treating it as a release fingerprint.
-    pair_hashes = {}
-    if "proposal_hashes" in report:
+    # Native Gate 3 packets bind original/revised edit pairs and candidate hashes.
+    # ALWAYS recompute pair_hashes and proposal_set_hash whenever pair hashes or candidate_hash appear!
+    pair_hashes: dict[str, str] = {}
+    has_any_pair_hash = "proposal_hashes" in report or any(
+        isinstance(r, dict) and "proposal_hash" in r for r in rows.values()
+    )
+    has_any_candidate_hash = ("candidate_hash" in report and report["candidate_hash"] is not None) or any(
+        isinstance(r, dict) and (
+            ("candidate_hash" in r and r["candidate_hash"] is not None)
+            or (
+                isinstance(r.get("scores_by_harness"), dict)
+                and any(
+                    isinstance(v, dict) and "candidate_hash" in v and v["candidate_hash"] is not None
+                    for v in r["scores_by_harness"].values()
+                )
+            )
+        )
+        for r in rows.values()
+    )
+    proposal_set_hash = ""
+    if has_any_pair_hash or has_any_candidate_hash or require_binding:
         from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
 
         pair_hashes = {item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
                        for item in _edit_pairs(state, state.proposals)}
-        if report["proposal_hashes"] != pair_hashes:
+        proposal_set_hash = sha256(
+            json.dumps({"manuscript_sha256": manuscript, "proposal_hashes": pair_hashes}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        if "proposal_hashes" in report and report["proposal_hashes"] != pair_hashes:
             stale = True
+    valid_candidate_hashes = (
+        {candidate_hash}
+        if candidate_hash
+        else ({h for h in (allowed_candidate_hashes or ()) if h} | ({proposal_set_hash} if proposal_set_hash else set()))
+    )
     statuses = {}
     for p in state.proposals:
         row = rows.get(p.id)
@@ -153,30 +184,64 @@ def _gate3_statuses(
         hashes = [rec[k] for rec in records[1:] for k in (
             "revised_text_sha256", "after_text_sha256", "after_sha256", "text_sha256"
         ) if k in rec]
-        binding = row.get("candidate_hash") or report.get("candidate_hash")
+        supplied_cand_hashes = [
+            rec["candidate_hash"]
+            for rec in records
+            if isinstance(rec, dict) and "candidate_hash" in rec and rec["candidate_hash"] is not None
+        ]
+        if candidate_hash:
+            candidate_hash_invalid = (not supplied_cand_hashes) or any(h != candidate_hash for h in supplied_cand_hashes)
+        elif supplied_cand_hashes:
+            candidate_hash_invalid = (
+                len(set(supplied_cand_hashes)) != 1
+                or any(not isinstance(h, str) or not h.strip() or h not in valid_candidate_hashes for h in supplied_cand_hashes)
+            )
+        else:
+            candidate_hash_invalid = False
+        # Verified edit binding requires recomputed hash verification; an invalid/unverifiable
+        # candidate_hash ALWAYS rejects even if text or pair hashes match!
+        row_pair_hash = row.get("proposal_hash")
+        pair_hash_mismatch = (
+            (row_pair_hash is not None and (p.id not in pair_hashes or row_pair_hash != pair_hashes[p.id]))
+            or ("proposal_hashes" in report and p.id not in pair_hashes)
+        )
+        verified_pair_binding = (
+            not pair_hash_mismatch
+            and p.id in pair_hashes
+            and (row_pair_hash == pair_hashes[p.id] or (report.get("proposal_hashes") or {}).get(p.id) == pair_hashes[p.id])
+        )
+        verified_text_binding = bool(hashes) and all(h == digest for h in hashes)
+        verified_candidate_binding = bool(supplied_cand_hashes) and not candidate_hash_invalid
+        has_verified_edit_binding = verified_text_binding or verified_pair_binding or verified_candidate_binding
         if (stale or p.id in (report.get("stale_proposal_ids") or ())
-                or ("proposal_hashes" in report and (
-                    p.id not in pair_hashes or row.get("proposal_hash", pair_hashes[p.id]) != pair_hashes[p.id]
-                ))
-                or any(rec.get("project_revision_id") not in (None, state.project_revision_id)
-                       or rec.get("candidate_hash") not in (None, binding) for rec in records)
-                or (candidate_hash and binding != candidate_hash)
-                or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not binding)):
+                or pair_hash_mismatch
+                or candidate_hash_invalid
+                or (require_binding and not has_verified_edit_binding)
+                or any(rec.get("project_revision_id") not in (None, state.project_revision_id) for rec in records)
+                or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not verified_candidate_binding)):
             statuses[p.id] = "stale"
             continue
         results = [_vote_status(rec) for rec in records]
+        needs_per_harness_votes = require_binding or (
+            "scientific_fidelity_pass_all" in row and "scientific_fidelity_pass" not in row
+        )
+        min_votes = max(expected, 1 if needs_per_harness_votes else 0)
         if "stale" in results:
             statuses[p.id] = "stale"
         elif "fail" in results or report.get("gate3_fail_count") or report.get("gate3_fail"):
             statuses[p.id] = "fail"
         elif (p.id not in omitted and not report.get("missing_required_harnesses") and declared <= votes.keys()
-              and len(votes) >= expected and all(v == "pass" for v in results[2:])
-              and "pass" in results[1:]):
+              and len(votes) >= min_votes and all(v == "pass" for v in results[2:])
+              and ("pass" in results[2:] if needs_per_harness_votes else "pass" in results[1:])):
             statuses[p.id] = "pass"
     return statuses
 
 
 def _substantive(p: Proposal) -> bool:
+    try:
+        validate_payload(p, effective_ops(p))
+    except PatchError:
+        return False
     return p.kind not in {"keep", "scientific_gap"} and any(
         (op.op == "insert" and bool(op.new_text))
         or (op.op == "delete" and op.anchor.byte_start < op.anchor.byte_end)
@@ -216,12 +281,23 @@ def select_safe_pass_proposals(
     state: ProjectState, *, gate3_report: dict[str, Any] | None | object = _UNSET,
     scores: dict[str, Any] | None = None, verdicts: dict[str, str] | None = None,
     require_gate3: bool | None = None,
+    require_binding: bool = False,
+    candidate_hash: str | None = None,
+    allowed_candidate_hashes: Iterable[str] | None = None,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Explicit gate3_report=None (including CLI --accept-pass) means no votes."""
-    if require_gate3 is None:
+    """Explicit gate3_report=None (including CLI --accept-pass) or require_binding=True requires valid bound votes."""
+    if require_binding:
+        require_gate3 = True
+    elif require_gate3 is None:
         require_gate3 = gate3_report is not _UNSET or scores is not None or verdicts is not None
     try:
-        statuses = _gate3_statuses(state, None if gate3_report is _UNSET else gate3_report)
+        statuses = _gate3_statuses(
+            state,
+            None if gate3_report is _UNSET else gate3_report,
+            candidate_hash=candidate_hash,
+            allowed_candidate_hashes=allowed_candidate_hashes,
+            require_binding=require_binding,
+        )
     except (ValueError, TypeError, AttributeError, KeyError):
         statuses = {p.id: "fail" for p in state.proposals}
     for pid, score in (scores or {}).items():
@@ -229,15 +305,21 @@ def select_safe_pass_proposals(
             continue
         if isinstance(score, dict):
             try:
-                status = _gate3_statuses(state, {"by_proposal_id": {pid: score}}).get(pid)
+                status = _gate3_statuses(
+                    state,
+                    {"by_proposal_id": {pid: score}},
+                    candidate_hash=candidate_hash,
+                    allowed_candidate_hashes=allowed_candidate_hashes,
+                    require_binding=require_binding,
+                ).get(pid)
             except (ValueError, TypeError, AttributeError, KeyError):
                 status = "fail"
+        elif require_binding:
+            status = "fail"
         elif isinstance(score, str):
             status = score.casefold()
         else:
-            status = "pass" if score is True or (
-                type(score) in (float, int) and isfinite(score) and score > 0
-            ) else "fail"
+            status = "pass" if score is True else "fail"
         statuses[pid] = status if status in {"pass", "stale"} else "fail"
     for pid, verdict in (verdicts or {}).items():
         flag = str(verdict).strip().casefold()
@@ -249,7 +331,9 @@ def select_safe_pass_proposals(
     for p in state.proposals:
         if p.status not in {"pending", "accept", "custom"}:
             continue
-        if p.guard_status != "PASS":
+        if p.is_blocking:
+            reasons[p.id] = "blocked_severity"
+        elif p.guard_status != "PASS":
             reasons[p.id] = "guard_not_pass"
         elif not _substantive(p):
             reasons[p.id] = "no_edit"
@@ -389,6 +473,8 @@ def _guard_proposal(
 ) -> tuple[ValidationReport, str | None]:
     """Review actual edits with local context, even for a one-word deletion."""
     ops = effective_ops(proposal)
+    if proposal.is_blocking:
+        return _blocked(PatchError("blocked_severity", proposal.id), proposal.id), None
     if not ops:
         if proposal.status == "custom":
             return _blocked(PatchError("invalid_patch", "No custom operations"), proposal.id), None
@@ -579,8 +665,8 @@ _INCLUDE = re.compile(r"\\(?:input|include)\b")
 
 def _patch_state(state: ProjectState, mode: Mode) -> ProjectState:
     """Grant write access only to explicitly targeted, complete visual islands."""
-    selected = [p for p in state.proposals if p.status in {"accept", "custom"}
-                or (mode == "preview" and p.status == "pending")]
+    selected = [p for p in state.proposals if not p.is_blocking and (
+        p.status in {"accept", "custom"} or (mode == "preview" and p.status == "pending"))]
     if not any(p.kind == "figure_upgrade" or p.allow_read_only_replace for p in selected):
         return state
     allowed = set()
@@ -616,8 +702,8 @@ def _evaluate(
     maps = {}
     renamings = {}
     try:
-        result = apply_patches(_patch_state(state, mode), originals, mode=mode, shared_policy=shared_policy,
-                               compute_reverse=compute_reverse)
+        result = _merge_for_review(_patch_state(state, mode), originals, mode=mode,
+                                   shared_policy=shared_policy, compute_reverse=compute_reverse)
     except PatchError as exc:
         result, failure = None, _blocked(exc)
     else:
@@ -636,6 +722,28 @@ def _evaluate(
         p.change_class = report.change_class
         reports[p.id] = fresh[p.id] = report
     if result is None:
+        if failure.checks[0].code == "empty_replacement":
+            # A legacy empty replacement may have intended a deletion. Diagnose
+            # interactions on a private copy but never return executable bytes.
+            diagnostic = state.model_copy(deep=True)
+            for item in diagnostic.proposals:
+                for op in (item.custom_ops if item.status == "custom" else item.suggested_ops):
+                    if op.op == "replace" and not op.new_text and not op.target_anchor:
+                        op.op = "delete"
+            try:
+                trial = _merge_for_review(diagnostic, originals, mode=mode, shared_policy=shared_policy,
+                                          compute_reverse=False)
+            except PatchError:
+                pass
+            else:
+                risks = _combine([*(reports[pid] for pid in sorted(trial.selected_ids)),
+                                  *_interactions(state, trial, {})])
+                if risks.status == "BLOCK":
+                    for check in risks.checks:
+                        if check.status == "BLOCK":
+                            check.details["patch_refusal"] = failure.checks[0].code
+                    return risks, None
+                failure = _combine([failure, risks])
         return failure, None
     selected = [r for pid, r in reports.items() if pid in result.selected_ids]
     selected.extend(_interactions(state, result, renamings))
@@ -684,10 +792,11 @@ def _assess_gate3(review: _CandidateReview, supplied: dict[str, Any] | None) -> 
         a.evidence_digests["gate3"] = _hash({
             "required": sorted(selected), "reports": reports[:1] if selected else [],
         })
-        # Legacy counters describe per-edit votes. Clearance also requires
-        # the exact candidate identity, including operation order.
+        # Legacy counters describe per-edit votes while validating any supplied
+        # candidate_hash against the verified candidate identity; clearance
+        # strictly requires exact candidate_hash binding.
         for data in reports:
-            for pid, result in _gate3_statuses(state, data).items():
+            for pid, result in _gate3_statuses(state, data, allowed_candidate_hashes={a.candidate_hash}).items():
                 if review.scores.get(pid) not in {"fail", "stale"}:
                     review.scores[pid] = result
         votes = [_gate3_statuses(state, r, candidate_hash=a.candidate_hash) for r in reports] or [{}]
@@ -713,12 +822,15 @@ def _assess_gate3(review: _CandidateReview, supplied: dict[str, Any] | None) -> 
 
 
 def _assess_manuscript(review: _CandidateReview) -> None:
+    from .patch.engine import is_comparison
     from .v8.fingerprint import _hash, revision_evidence_digests
     from .v8.materialize import expand_materialized_manuscript
     from .v9.baseline_audit import audit_manuscript_baseline
 
     state, revision, a = review.state, review.revision, review.assessment
-    files = revision.files_by_path
+    files = {p: b for p, b in revision.files_by_path.items() if not is_comparison(p)}
+    primary_ids = {f.id for f in state.files if not is_comparison(f.path)}
+    root_rev_nodes = [n for n in revision.nodes if n.anchor.source_file_id in primary_ids]
     entry = state.project.entrypoint
     a.evidence_digests.update(revision_evidence_digests(revision))
     complete = True
@@ -741,13 +853,13 @@ def _assess_manuscript(review: _CandidateReview) -> None:
             ))
         a.visual_status = "COMPLETE" if not book.missing_assets else "FAILED"
     else:
-        text = "\n\n".join(n.text for n in revision.nodes)
+        text = "\n\n".join(n.text for n in root_rev_nodes)
         a.evidence_digests["coverage"] = _hash([entry, text])
         a.visual_status = "COMPLETE" if state.project.format == "markdown" else "UNVERIFIABLE"
         if a.visual_status != "COMPLETE":
             a.missing_evidence.append(EvidenceRequirement(code="visual_verification", status=a.visual_status))
     baseline = audit_manuscript_baseline(
-        text, asset_paths=asset_paths, bib_keys=set(state.bib_keys),
+        text, nodes=root_rev_nodes, asset_paths=asset_paths, bib_keys=set(state.bib_keys),
         verify_assets_and_citations=True,
     )
     a.evidence_digests["baseline"] = _hash(baseline)
@@ -1066,10 +1178,10 @@ class PaperStudioService:
             if proposal.source_anchors:
                 proposal.match_confidence = confidence_tier(proposal.source_anchors[0].pdf_match_confidence)
 
-        # In pdf_compare mode, the caller already provided an external revised PDF
-        # (either state.revised_pdf_sha256 or the comparison/*.pdf file in state.files):
-        # automatically locate each proposal's revised text on the right-hand PDF so
-        # bilateral boxes, underlines, and semantic diffs render cleanly.
+        # Locate revised text on the right-hand PDF when a compiled target PDF or external
+        # comparison PDF is attached, while STRICTLY never reporting read-only comparison
+        # PDF hits as compiled/rendered target edits!
+        has_compiled_revised = bool(state.revised_pdf_sha256)
         right_digest = state.revised_pdf_sha256 or pdfs.get(True)
         if state.project.format == "pdf_compare" and right_digest:
             after_queries: list[tuple[int, Proposal, tuple[str, str]]] = []
@@ -1108,11 +1220,16 @@ class PaperStudioService:
                         prop.after_pdf_rects = prop.after_pdf_page_rects[prop.after_pdf_page]
                         vals = set(after_confs[prop.id])
                         prop.after_pdf_match_confidence = vals.pop() if len(vals) == 1 else "approximate"
-            state.rendered_proposal_ids = sorted(
-                {p.id for p in state.proposals if p.after_pdf_page and p.kind not in {"keep", "scientific_gap"}}
-            )
-            state.rendered_compile_mode = "preview"
-            state.revised_pdf_stale = False
+            if has_compiled_revised:
+                state.rendered_proposal_ids = sorted(
+                    {p.id for p in state.proposals if p.after_pdf_page and p.kind not in {"keep", "scientific_gap"}}
+                )
+                state.rendered_compile_mode = "preview"
+                state.revised_pdf_stale = False
+            else:
+                state.rendered_proposal_ids = []
+                state.rendered_compile_mode = None
+                state.revised_pdf_stale = False
 
     def attach_pdf(
         self, project_id: str, pdf_path: str | Path, *, expected_version: int | None = None,
@@ -1300,6 +1417,11 @@ class PaperStudioService:
                 "accept", "reset", "reject", "deferred", "custom", "acknowledge",
             } else None
             state.validation, accepted = _evaluate(state, originals, review_ids=refresh)
+            if accepted is None:
+                refusal = state.validation.checks[0]
+                if refusal.code in {"explanation_as_text", "editorial_instruction",
+                                    "blocked_severity"}:
+                    raise PatchError(refusal.code, refusal.message)
             self._refresh_staleness(state, action, originals, accepted)
         store = self._store(state.project.id)
         if staged is not None:
@@ -1330,7 +1452,16 @@ class PaperStudioService:
         first_new = len(state.proposals)
         for value in proposals:
             p = Proposal.model_validate(value).model_copy(deep=True)
+            if p.guard_status == "BLOCK" and p.status in ("accept", "custom"):
+                raise PatchError("blocked_guard", p.id)
             p.author_signoff = None  # Only an explicit author decision may grant a waiver.
+            p.approval_status = "proposed"
+            if not p.is_blocking:
+                try:
+                    validate_payload(p, effective_ops(p))
+                except PatchError as exc:
+                    if exc.code != "empty_replacement":
+                        raise
             p.after_pdf_page = p.after_pdf_match_confidence = None
             p.after_pdf_rects = []
             p.after_pdf_page_rects = {}
@@ -1415,6 +1546,10 @@ class PaperStudioService:
         by_id = {item.id: item for item in state.proposals}
         allowed = _closure(_requirements(state), proposal_id)
         accept_dependencies = list(accept_dependencies)
+        if (decision == p.status == "accept" and not accept_dependencies and not revert_to_suggested
+                and not rationale and not candidate_hash
+                and (actor != "author" or p.approval_status == "author_approved")):
+            return self._with_ledger(state)
         for dep_id in accept_dependencies:
             if decision != "accept" or dep_id == proposal_id:
                 raise ValueError("Dependencies can be accepted only with their consumer")
@@ -1422,28 +1557,58 @@ class PaperStudioService:
             if dep_id not in allowed:
                 raise ValueError(f"Unrelated dependency: {dep_id}")
             if dependency.status != "custom":
-                self._set_decision(dependency, "accept")
-        self._set_decision(p, decision, revert_to_suggested=revert_to_suggested)
+                self._set_decision(dependency, "accept", actor=actor)
+        self._set_decision(p, decision, revert_to_suggested=revert_to_suggested, actor=actor)
         return self._commit(state, "reset" if decision == "pending" else decision, proposal_id,
                             proposal_ids=[proposal_id, *accept_dependencies], rationale=rationale,
                             actor=actor, candidate_hash=candidate_hash)
 
     @staticmethod
-    def _set_decision(proposal: Proposal, decision: str, *, revert_to_suggested: bool = False) -> None:
+    def _set_decision(proposal: Proposal, decision: str, *, revert_to_suggested: bool = False,
+                      actor: str = "author") -> None:
         if decision not in get_args(DecisionInput):
             raise ValueError("Use edit_proposal for a custom decision")
         if decision == "accept" and proposal.custom_ops and not revert_to_suggested:
             raise ValueError("Use revert_to_suggested=True to replace a custom edit")
+        if decision == "accept" and proposal.is_blocking:
+            raise PatchError("blocked_severity", proposal.id)
         proposal.status = decision
+        if decision == "accept" and actor == "author":
+            proposal.approval_status = "author_approved"
         if decision == "pending" or (decision == "accept" and revert_to_suggested):
             proposal.custom_ops.clear()
             proposal.author_signoff = None
 
+    def valid_gate3_candidate_hashes(
+        self, project_id: str, *, mode: Literal["preview", "accepted"] = "preview",
+    ) -> set[str]:
+        """Independently compute valid candidate hashes for the current project state and mode."""
+        state = self.get_state(project_id)
+        files = sorted((f.path, f.sha256) for f in state.files)
+        manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
+        from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
+
+        pair_hashes = {
+            item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
+            for item in _edit_pairs(state, state.proposals)
+        }
+        proposal_set_hash = sha256(
+            json.dumps({"manuscript_sha256": manuscript, "proposal_hashes": pair_hashes}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        valid = {proposal_set_hash}
+        try:
+            mat = self.materialize_and_reingest(project_id, mode=mode, compile_pdf=False)
+            if mat.fingerprint.candidate_hash:
+                valid.add(mat.fingerprint.candidate_hash)
+        except Exception:
+            pass
+        return valid
+
     def batch_decide_proposals(
         self, project_id: str, decisions: dict[str, str], *, expected_version: int | None = None,
-        rationale: str = "", actor: str = "author", candidate_hash: str = "",
+        rationale: str = "", actor: str = "batch", candidate_hash: str = "",
     ) -> ProjectState:
-        """Apply and validate a group of decisions as one undoable revision."""
+        """Apply one undoable revision. Only explicit actor='author' grants approvals."""
         state = self._current(project_id, expected_version)
         if not decisions:
             return self._with_ledger(state)
@@ -1451,7 +1616,7 @@ class PaperStudioService:
         for pid, decision in decisions.items():
             if pid not in by_id:
                 raise KeyError(f"Unknown proposal: {pid}")
-            self._set_decision(by_id[pid], decision)
+            self._set_decision(by_id[pid], decision, actor=actor)
         return self._commit(state, "batch_decide_proposals", proposal_ids=list(decisions),
                             rationale=rationale, actor=actor, candidate_hash=candidate_hash)
 
@@ -1528,6 +1693,8 @@ class PaperStudioService:
                 ))
         if review.revision is None:
             a.materialization_status = "FAILED"
+            if any(c.code == "splice_hygiene" for c in a.validation.checks):
+                a.coherence_verdict = "BLOCK"
             return review
         a.materialization_status = "COMPLETE"
         a.candidate_hash = revision.fingerprint.candidate_hash
@@ -1635,6 +1802,7 @@ class PaperStudioService:
         return {
             **a.model_dump(mode="json"),
             "project_version": state.project.version, "accepted_count": len(accepted),
+            "author_signoffs": state.author_signoffs,
             "changed_file_count": files, "effective_edit_count": edits, "has_changes": files > 0,
             "accepted_warn_count": sum(p.guard_status == "WARN" for p in accepted),
             "blocked_accepted_count": sum(p.guard_status == "BLOCK" for p in accepted),
@@ -1740,11 +1908,14 @@ class PaperStudioService:
     def edit_proposal(
         self, project_id: str, proposal_id: str, new_text: str | None = None, *,
         custom_ops: Iterable[PatchOp] | None = None, expected_version: int | None = None,
+        rationale: str = "", edit_instruction: str = "",
     ) -> ProjectState:
         if (new_text is None) == (custom_ops is None):
             raise ValueError("Provide either new_text or custom_ops")
         state = self._current(project_id, expected_version)
         p = _proposal(state, proposal_id)
+        if p.is_blocking:
+            raise PatchError("blocked_severity", p.id)
         if custom_ops is not None:
             ops = [PatchOp.model_validate(op) for op in custom_ops]
             if not ops:
@@ -1771,7 +1942,19 @@ class PaperStudioService:
                 ops = [PatchOp(op="replace", anchor=anchor, new_text=new_text)]
             else:
                 raise ValueError("Ambiguous edit: supply explicit custom_ops for this proposal")
+        if rationale or edit_instruction:
+            ops = [op.model_copy(update={"rationale": rationale, "edit_instruction": edit_instruction})
+                   if op.op != "delete" else op for op in ops]
+        # Check the prior custom operation's metadata before replacing its payload.
+        try:
+            validate_payload(p, ops)
+        except PatchError as exc:
+            # The diagnostic pass reports polarity changes for a legacy empty
+            # replacement. The merge still refuses to produce executable bytes.
+            if exc.code != "empty_replacement":
+                raise
         p.author_signoff = None
+        p.approval_status = "proposed"
         p.custom_ops = ops
         p.status = "custom"
         return self._commit(state, "custom", proposal_id)
@@ -1786,6 +1969,7 @@ class PaperStudioService:
         state = self._current(project_id, expected_version)
         for p in state.proposals:
             p.status = "pending"
+            p.approval_status = "proposed"
             p.custom_ops.clear()
             p.author_signoff = None
         return self._commit(state, "restore")
@@ -1860,6 +2044,26 @@ class PaperStudioService:
                                      shared_policy=shared_policy)
 
     render_merged_preview = get_merged_view
+
+    def review_snapshot(self, project_id: str, mode: Mode) -> tuple[ProjectState, MergedView, MaterializedRevision]:
+        """Project and reparse the same immutable merge for the review ZIP."""
+        from .v8.materialize import _materialize_snapshot
+
+        state = self.get_state(project_id)
+        originals = self._originals(state)
+        report, patch = _evaluate(state, originals, mode=mode, compute_reverse=True)
+        if patch is None:
+            check = report.checks[0]
+            raise PatchError(check.code, check.message)
+        for proposal in state.proposals:
+            if proposal.id in patch.selected_ids and proposal.guard_status == "BLOCK":
+                raise PatchError("blocked_guard", proposal.id)
+        revision = _materialize_snapshot(state, originals, patch, report, mode=mode,
+                                         shared_policy="reject", compile_pdf=False)
+        state.validation = revision.validation
+        if state.revised_pdf_sha256 and state.rendered_input_sha256 != _render_digest(patch):
+            state.revised_pdf_stale = True
+        return state, project_merged_view(state, originals, patch, mode=mode), revision
 
     def validate_project(
         self, project_id: str, *, mode: Mode = "accepted", shared_policy: SharedPolicy = "reject",

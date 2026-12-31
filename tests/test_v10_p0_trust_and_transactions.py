@@ -663,12 +663,27 @@ def test_cli_accept_pass_with_missing_and_vetoed_scores(tmp_path):
     cli = CliRunner()
     assert cli.invoke(app, args).exit_code == 0
     assert all(p.status == "pending" for p in svc.get_state(pid).proposals)
+    from hashlib import sha256 as _sha256
+
     scores = root / "artifacts/analysis/per_edit_scores.json"
     scores.parent.mkdir(exist_ok=True, parents=True)
-    scores.write_text(json.dumps({"by_proposal_id": {
-        "A": {"scientific_fidelity_pass": True},
-        "B": {"scientific_fidelity_pass": True, "verdict": "revert_recommended"},
-    }}), encoding="utf-8")
+    m_sha = _sha256(json.dumps(sorted((f.path, f.sha256) for f in st.files), ensure_ascii=False).encode()).hexdigest()
+    a_sha = _sha256(b"Edited.").hexdigest()
+    scores.write_text(json.dumps({
+        "manuscript_sha256": m_sha,
+        "by_proposal_id": {
+            "A": {
+                "after_sha256": a_sha,
+                "scientific_fidelity_pass_all": True,
+                "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}},
+            },
+            "B": {
+                "after_sha256": a_sha,
+                "scientific_fidelity_pass_all": True,
+                "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True, "verdict": "revert_recommended"}},
+            },
+        },
+    }), encoding="utf-8")
     assert cli.invoke(app, args).exit_code == 0
     assert [p.status for p in svc.get_state(pid).proposals] == ["accept", "pending", "pending"]
 

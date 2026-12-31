@@ -15,6 +15,7 @@ Upgraded from v8.0 with:
 from __future__ import annotations
 
 import hashlib
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -293,26 +294,10 @@ def build_v8_tournament_packet(
 def rank_tournament_routes_constrained(
     routes: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Hardened constrained-optimization ranker for Gate 1 tournament routes (closes Exploit F!).
-
-    Enforces:
-      - Strict boolean check (`feasible is True`) so strings like `"false"` NEVER evaluate truthy!
-      - Non-negative clamped `reading_cost_penalty` (`>= 0.0`) so `-100` cannot fabricate score `+100`!
-      - Bounded `[0.0, 10.0]` numeric scores for all cognitive keys.
-      - Honest `original_eligible_to_win` reflecting whether an original route is actually present.
-    """
+    """Report the Pareto frontier of feasible routes, abstaining on tradeoffs."""
     admissible: list[dict[str, Any]] = []
     eliminated: list[dict[str, Any]] = []
-
-    weights = {
-        "understanding": 0.24,
-        "transfer": 0.22,
-        "boundary_retention": 0.16,
-        "lunch_retelling": 0.16,
-        "curiosity_pull": 0.12,
-        "author_voice": 0.05,
-        "visual_clarity": 0.05,
-    }
+    outcomes = ("understanding", "transfer", "boundary_retention", "lunch_retelling", "curiosity_pull")
 
     original_present = any(
         bool(r.get("is_original") is True)
@@ -346,18 +331,16 @@ def rank_tournament_routes_constrained(
             })
             continue
         bad_vals: list[str] = []
-        composite = 0.0
-        for k, w in weights.items():
-            val = scores.get(k, 0.0)
+        for k in (*outcomes, "author_voice", "visual_clarity"):
+            val = scores.get(k)
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 bad_vals.append(f"invalid_score:{k}")
                 continue
-            if val < 0.0 or val > 10.0:
+            if not 0.0 <= val <= 10.0:
                 bad_vals.append(f"out_of_range_score:{k}={val}")
                 continue
-            composite += float(val) * w
         raw_pen = r.get("reading_cost_penalty", 0.0)
-        if isinstance(raw_pen, bool) or not isinstance(raw_pen, (int, float)) or raw_pen < 0.0:
+        if isinstance(raw_pen, bool) or not isinstance(raw_pen, (int, float)) or not isfinite(raw_pen) or raw_pen < 0.0:
             bad_vals.append(f"invalid_negative_or_non_numeric_penalty:{raw_pen!r}")
         if bad_vals:
             eliminated.append({
@@ -368,24 +351,24 @@ def rank_tournament_routes_constrained(
             })
             continue
 
-        cost_pen = max(0.0, float(raw_pen))
-        net_score = round(composite - cost_pen, 4)
         admissible.append({
-            **r,
+            **{k: v for k, v in r.items() if k != "constrained_score"},
             "status": "admissible",
-            "constrained_score": net_score,
+            "reader_outcomes": {key: scores[key] for key in outcomes},
+            "aesthetic_preference": {key: scores[key] for key in ("author_voice", "visual_clarity")},
         })
 
-    admissible.sort(
-        key=lambda x: (
-            -x["constrained_score"],
-            0 if (x.get("is_original") is True or x.get("route_id") in ("R0_original", "R0_original_unmodified")) else 1,
-            str(x.get("route_id", "")),
-        )
-    )
-    recommended = admissible[0]["route_id"] if admissible else None
+    def dominates(a, b):
+        left, right = a["reader_outcomes"], b["reader_outcomes"]
+        return (all(left[k] >= right[k] for k in outcomes)
+                and any(left[k] > right[k] for k in outcomes)
+                and a.get("reading_cost_penalty", 0) <= b.get("reading_cost_penalty", 0))
+
+    frontier = [a["route_id"] for a in admissible if not any(dominates(b, a) for b in admissible)]
+    recommended = frontier[0] if len(frontier) == 1 else None
     return {
-        "policy": "constrained_optimization_author_decides",
+        "policy": "reader_outcome_dominance_author_decides",
+        "frontier": frontier,
         "recommended_route_id": recommended,
         "original_eligible_to_win": original_present,
         "admissible_routes": admissible,
