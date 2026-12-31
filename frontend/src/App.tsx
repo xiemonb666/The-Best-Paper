@@ -42,6 +42,10 @@ import { V8TournamentPanel } from './components/V8TournamentPanel';
 import { V9SemanticAuditPanel } from './components/V9SemanticAuditPanel';
 import { V10RationaleLedgerPanel } from './components/V10RationaleLedgerPanel';
 import { V11StudioWorkbench } from './components/V11StudioWorkbench';
+import {
+  V13KnowledgeAndAuditPanel,
+  type V13KnowledgeTablesPayload,
+} from './components/V13KnowledgeAndAuditPanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -297,6 +301,9 @@ export default function App() {
   const [corpusHits, setCorpusHits] = useState<Array<{ exemplar: ExemplarRecord; score: number; matched_reasons: string[] }>>([]);
   const [corpusEmpty, setCorpusEmpty] = useState<string | null>(null);
   const [corpusStats, setCorpusStats] = useState<Record<string, unknown> | null>(null);
+  const [v13KnowledgeTables, setV13KnowledgeTables] = useState<V13KnowledgeTablesPayload | null>(null);
+  const [loadingV13Tables, setLoadingV13Tables] = useState<boolean>(false);
+  const [v13TablesError, setV13TablesError] = useState<string | null>(null);
 
   // Blind probe lab
   const [probeNodeId, setProbeNodeId] = useState<string>('');
@@ -466,6 +473,23 @@ export default function App() {
       refreshAbortRef.current?.abort();
     };
   }, [activeId, rightMode, refreshActive, notify]);
+
+  const loadV13KnowledgeTables = useCallback(async () => {
+    setLoadingV13Tables(true);
+    setV13TablesError(null);
+    try {
+      const data = await api.getV13KnowledgeTables();
+      setV13KnowledgeTables(data);
+    } catch (e: unknown) {
+      setV13TablesError((e as Error).message);
+    } finally {
+      setLoadingV13Tables(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadV13KnowledgeTables();
+  }, [loadV13KnowledgeTables]);
 
   const loadCorpus = useCallback(async () => {
     try {
@@ -1761,20 +1785,20 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Independent-Context Per-Edit Score Panel */}
+                {/* Non-Compensable Per-Channel Review Panel (Single Composite Total Score Disabled in v13) */}
                 {(() => {
                   const editScore = payload?.per_edit_scores?.by_proposal_id?.[activeProposal.id];
                   const semAudit = payload?.analysis?.pipeline_trace?.semantic_audit_by_proposal?.[activeProposal.id];
                   if (!editScore && !semAudit) return null;
                   const modeBadge = editScore
                     ? payload?.per_edit_scores?.harness_count === 2
-                      ? L('Dual-Harness Isolated Review', '双 Harness 独立上下文评审')
-                      : L('Single-Harness Isolated Review', '单 Harness 独立上下文评审')
+                      ? L('Dual-Harness Isolated Review (Separate Channels)', '双 Harness 独立上下文评审（分通道）')
+                      : L('Single-Harness Isolated Review (Separate Channels)', '单 Harness 独立上下文评审（分通道）')
                     : L('Stage 6 Isolated Semantic Audit', '阶段 6 独立上下文复核');
-                  const overall =
-                    editScore?.consensus_overall_score ??
-                    (typeof semAudit?.overall_edit_score === 'number' ? semAudit.overall_edit_score : null);
                   const dims = editScore?.consensus_dimensions;
+                  const fidelityPass = editScore
+                    ? editScore.scientific_fidelity_pass_all
+                    : semAudit?.verdict === 'EQUIVALENT';
                   return (
                     <div
                       style={{
@@ -1786,13 +1810,11 @@ export default function App() {
                         fontSize: 12,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5, gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{modeBadge}</span>
-                        {overall !== null && (
-                          <span className={`pill bpl-mono ${overall >= 8.2 ? 'pill-ok' : overall >= 7.0 ? 'pill-warn' : 'pill-red'}`}>
-                            {overall.toFixed(1)} / 10
-                          </span>
-                        )}
+                        <span className={`pill bpl-mono ${fidelityPass ? 'pill-ok' : 'pill-red'}`}>
+                          {fidelityPass ? L('Fidelity PASS', '科学保真 PASS') : L('Fidelity FAIL', '科学保真阻断')}
+                        </span>
                       </div>
                       {dims && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 5, fontSize: 11, color: 'var(--ink-muted)' }}>
@@ -1810,7 +1832,7 @@ export default function App() {
                       {editScore
                         ? Object.entries(editScore.scores_by_harness).map(([hName, hRec]) => (
                             <div key={hName} style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                              <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{hName}</span> ({hRec.overall_edit_score.toFixed(1)} · {hRec.verdict}):{' '}
+                              <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{hName}</span> ({hRec.verdict}):{' '}
                               {hRec.rationale || hRec.rationale_zh}
                             </div>
                           ))
@@ -1822,6 +1844,25 @@ export default function App() {
                     </div>
                   );
                 })()}
+
+                {/* Explicit Explanation When Blocked / Skipped From Auto-Apply */}
+                {(activeProposal.guard_status === 'BLOCK' || activeProposal.severity.toLowerCase() === 'block') && (
+                  <div className="dep-alert" data-testid="proposal-not-auto-applied-note" style={{ marginBottom: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 3 }}>
+                      <ShieldAlert size={14} />{' '}
+                      {L(
+                        'Not Auto-Applied: Blocking Guard or High-Risk Severity',
+                        '未自动应用原因：存在红线阻断或高风险约束',
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12 }}>
+                      {L(
+                        'Paper Studio v13 forbids auto-applying BLOCK proposals into executable patches. Inspect the guard checks below or rollback this item.',
+                        'Paper Studio v13 严禁将 BLOCK 级建议自动写入可执行补丁。请逐项核验下方守卫证据，或使用单条回滚保持原稿。',
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Cross-Proposal Dependency Warning */}
                 {missingPrereqs.length > 0 && (
@@ -2151,7 +2192,12 @@ export default function App() {
 
                 {editingPid === activeProposal.id && (
                   <div style={{ marginTop: 12 }}>
-                    <div className="diag-label">{L('Custom Edit (recomputes Scientific Claim Guard immediately)', '手改文本（保存后立即重算科学守卫）')}</div>
+                    <div className="diag-label">
+                      {L(
+                        'Actual Replacement Text (strictly separated from rationale & edit instruction; recomputes guard)',
+                        '实际替换文本（与修改理由和编辑指令严格隔离；保存后立即重算科学守卫）',
+                      )}
+                    </div>
                     <textarea className="edit-area" value={editDraft} onChange={(e) => setEditDraft(e.target.value)} />
                     <div className="action-row">
                       <button className="btn btn-sm btn-primary" onClick={() => handleSaveCustomEdit(activeProposal)}>
@@ -2239,9 +2285,18 @@ export default function App() {
                       >
                         <Edit3 size={12} /> {L('Custom Edit', '手改')}
                       </button>
-                      {activeProposal.custom_ops.length > 0 && activeProposal.status !== 'custom' && (
-                        <button className="btn btn-sm" onClick={() => handleResetSuggestion(activeProposal)}>
-                          <RotateCcw size={12} /> {L('Reset', '恢复建议')}
+                      {(activeProposal.custom_ops.length > 0 || activeProposal.status !== 'pending') && (
+                        <button
+                          className="btn btn-sm"
+                          onClick={async () => {
+                            await handleResetSuggestion(activeProposal);
+                            if (activeProposal.status !== 'pending') {
+                              await handleDecide(activeProposal, 'pending');
+                            }
+                          }}
+                          title={L('Rollback this single item to its original pending state', '单条回滚至未修改原态')}
+                        >
+                          <RotateCcw size={12} /> {L('Rollback Item', '单条回滚')}
                         </button>
                       )}
                       <button className="btn btn-sm" onClick={() => setRegenOpen((v) => !v)}>
@@ -2345,14 +2400,14 @@ export default function App() {
           const isCopied = copiedItemPid === p.id;
           const editScore = payload?.per_edit_scores?.by_proposal_id?.[p.id];
           const semItem = payload?.analysis?.pipeline_trace?.semantic_audit_by_proposal?.[p.id];
-          const scoreVal =
-            editScore?.consensus_overall_score ??
-            (typeof semItem?.overall_edit_score === 'number' ? semItem.overall_edit_score : null);
-          const scoreModeLbl = editScore
-            ? `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} ${scoreVal?.toFixed(1)}`
-            : scoreVal !== null
-              ? `${scoreVal.toFixed(1)}`
+          const channelTag = editScore
+            ? editScore.scientific_fidelity_pass_all
+              ? `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} PASS`
+              : `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} BLOCK`
+            : semItem?.verdict
+              ? semItem.verdict
               : null;
+          const channelOk = editScore ? editScore.scientific_fidelity_pass_all : semItem?.verdict === 'EQUIVALENT';
           return (
             <div
               key={`rat-${p.id}`}
@@ -2376,9 +2431,9 @@ export default function App() {
                   </span>
                 </label>
                 {pg && <span className="pill bpl-mono">P{pg}</span>}
-                {scoreModeLbl && (
-                  <span className={`pill bpl-mono ${(scoreVal ?? 0) >= 8.2 ? 'pill-ok' : (scoreVal ?? 0) >= 7 ? 'pill-warn' : 'pill-red'}`}>
-                    {scoreModeLbl}
+                {channelTag && (
+                  <span className={`pill bpl-mono ${channelOk ? 'pill-ok' : 'pill-red'}`}>
+                    {channelTag}
                   </span>
                 )}
                 {p.reading_status && p.reading_status !== 'unread' && (
@@ -2963,6 +3018,29 @@ export default function App() {
             <DualPdfCompareStudio
               beforePages={payload.pdf_renders.before}
               afterPages={payload.pdf_renders.after}
+              beforeFileRole={
+                payload.state.project.format === 'pdf_compare'
+                  ? L('Original PDF (Read-Only)', '原稿 PDF（只读基准）')
+                  : L('Original Source PDF', '原稿编译 PDF')
+              }
+              beforeSha256={
+                payload.state.files.find((f) => f.path === payload.state.project.entrypoint)?.sha256 ??
+                payload.state.files[0]?.sha256 ??
+                null
+              }
+              afterFileRole={
+                payload.state.project.format === 'pdf_compare'
+                  ? L('Comparison Reference PDF (Separate From Root Edits)', '对照参考 PDF（与根目标改稿分离）')
+                  : compileMode === 'accepted'
+                    ? L('Compiled Approved PDF', '已采纳编译 PDF')
+                    : L('Compiled Preview PDF', '候选预览编译 PDF')
+              }
+              afterSha256={
+                payload.v11_snapshot?.release?.final_pdf_sha256 ??
+                payload.v10_assessment?.candidate_hash ??
+                payload.state.files.find((f) => f.path.startsWith('comparison/'))?.sha256 ??
+                null
+              }
               proposals={statusFilteredProposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
@@ -2993,6 +3071,14 @@ export default function App() {
               onDecideProposal={(pid, dec) => {
                 const target = proposals.find((x) => x.id === pid);
                 if (target) handleDecide(target, dec);
+              }}
+              onRollbackProposal={async (pid) => {
+                const target = proposals.find((x) => x.id === pid);
+                if (!target) return;
+                await handleResetSuggestion(target);
+                if (target.status !== 'pending') {
+                  await handleDecide(target, 'pending');
+                }
               }}
               onCopyProposalPrompt={handleCopyProposalPrompt}
               onAttachPdfFile={handleAttachPdfFile}
@@ -3480,6 +3566,11 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            <V13KnowledgeAndAuditPanel
+              tables={v13KnowledgeTables}
+              loading={loadingV13Tables}
+              error={v13TablesError}
+            />
             {payload.v11_snapshot && (
               <V11StudioWorkbench
                 data={payload.v11_snapshot}
@@ -3743,6 +3834,11 @@ export default function App() {
         {/* TAB 4: Curated Exemplar Library */}
         {tab === 'corpus' && (
           <main className="page-scroll">
+            <V13KnowledgeAndAuditPanel
+              tables={v13KnowledgeTables}
+              loading={loadingV13Tables}
+              error={v13TablesError}
+            />
             <div className="card" style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <Search size={16} />

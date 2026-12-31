@@ -67,6 +67,11 @@ interface DualPdfCompareStudioProps {
   renderedProposalIds?: string[];
   renderedCompileMode?: 'preview' | 'accepted' | null;
   revisedPdfStale?: boolean;
+  beforeFileRole?: string;
+  beforeSha256?: string | null;
+  afterFileRole?: string;
+  afterSha256?: string | null;
+  onRollbackProposal?: (pid: string) => void;
   activeDimFilter?: CanonicalDimension | 'all';
   onChangeDimFilter?: (dim: CanonicalDimension | 'all') => void;
   jumpTargetPage?: { origPage: number; revPage: number; seq: number } | null;
@@ -115,6 +120,11 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   renderedProposalIds,
   renderedCompileMode,
   revisedPdfStale,
+  beforeFileRole,
+  beforeSha256,
+  afterFileRole,
+  afterSha256,
+  onRollbackProposal,
   activeDimFilter: externalDimFilter,
   onChangeDimFilter,
   jumpTargetPage,
@@ -992,18 +1002,37 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         </div>
       )}
 
-      {/* STICKY DUAL HEADERS WITH INDEPENDENT RIGHT-PAGE SHIFT OFFSET CONTROL */}
+      {/* STICKY DUAL HEADERS WITH EXPLICIT FILE ROLE + SHA-256 & INDEPENDENT RIGHT-PAGE SHIFT OFFSET */}
       <div className="dual-headers-row">
-        <div className="sheet-caption-bar">
-          <span className="sheet-caption-title">{isEn ? 'Original PDF' : '原稿 PDF'}</span>
+        <div className="sheet-caption-bar" data-testid="dual-before-role-sha">
+          <span className="sheet-caption-title">
+            {beforeFileRole || (isEn ? 'Original Source PDF' : '原稿 PDF')}
+          </span>
+          {beforeSha256 && (
+            <span className="pill bpl-mono" style={{ fontSize: 10.5 }} title={`SHA-256: ${beforeSha256}`}>
+              sha256:{beforeSha256.slice(0, 10)}
+            </span>
+          )}
           <span className="sheet-caption-meta num-tabular">
             {beforePages.length} {isEn ? 'pages' : '页'} · p.{clampedPage}
           </span>
         </div>
-        <div className="sheet-caption-bar dual-header-right">
+        <div className="sheet-caption-bar dual-header-right" data-testid="dual-after-role-sha">
           <span className="sheet-caption-title" style={{ color: 'var(--ok)' }}>
-            {isEn ? 'Revised PDF' : '改后对照 PDF'}
+            {afterFileRole ||
+              (compileMode === 'accepted'
+                ? isEn
+                  ? 'Compiled Approved PDF'
+                  : '已采纳编译 PDF'
+                : isEn
+                  ? 'Compiled Preview PDF'
+                  : '候选预览 PDF')}
           </span>
+          {afterSha256 && (
+            <span className="pill bpl-mono" style={{ fontSize: 10.5 }} title={`SHA-256: ${afterSha256}`}>
+              sha256:{afterSha256.slice(0, 10)}
+            </span>
+          )}
           <span className="sheet-caption-meta num-tabular">
             {afterPages.length > 0
               ? `${afterPages.length} ${isEn ? 'pages' : '页'} · p.${rightClampedPage}`
@@ -1119,13 +1148,32 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               {scoreRec && (
                 <span
                   className={`hover-guard-flag ${scoreRec.scientific_fidelity_pass_all ? 'is-pass' : 'is-block'} num-tabular`}
-                  title={isEn ? 'Independent isolated per-edit score' : '独立上下文逐条评审均分'}
+                  title={
+                    isEn
+                      ? 'Separate non-compensable scientific fidelity check (composite total score disabled in v13)'
+                      : '独立非抵消科学保真核查（v13 已禁用单一综合总分）'
+                  }
                 >
-                  {scoreRec.consensus_overall_score.toFixed(1)}/10
+                  {scoreRec.scientific_fidelity_pass_all
+                    ? isEn
+                      ? 'Fidelity PASS'
+                      : '保真通过'
+                    : isEn
+                      ? 'Fidelity FAIL'
+                      : '保真阻断'}
                 </span>
               )}
-              {hoveredProposal.guard_status === 'BLOCK' && (
-                <span className="hover-guard-flag is-block">{isEn ? 'Guard BLOCK' : '红线需核实'}</span>
+              {(hoveredProposal.guard_status === 'BLOCK' || hoveredProposal.severity.toLowerCase() === 'block') && (
+                <span
+                  className="hover-guard-flag is-block"
+                  title={
+                    isEn
+                      ? 'Blocked from auto-apply: requires manual author verification'
+                      : '已禁止自动应用：存在红线阻断，须作者人工核验'
+                  }
+                >
+                  {isEn ? 'Not Auto-Applied · BLOCK' : '未自动应用 · 红线阻断'}
+                </span>
               )}
               <button
                 type="button"
@@ -1289,6 +1337,16 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                   >
                     <Clock size={12} />
                   </button>
+                  {onRollbackProposal && hoveredProposal.status !== 'pending' && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onRollbackProposal(hoveredProposal.id)}
+                      title={isEn ? 'Rollback this single item to original state' : '单条回滚至未修改原态'}
+                    >
+                      {isEn ? 'Rollback' : '单条回滚'}
+                    </button>
+                  )}
                 </>
               )}
               <button
