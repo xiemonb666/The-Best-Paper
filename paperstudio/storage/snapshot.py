@@ -49,28 +49,42 @@ def _parents(names: Iterable[str]) -> list[str]:
     return sorted({str(d) for name in names for d in PurePosixPath(name).parents if d.parts})
 
 
+def _portable_inventory(names: Iterable[str]) -> dict[str, str]:
+    """An exportable tree cannot contain two spellings of a file or directory."""
+    physical = {}
+    for name in names:
+        key = name.casefold()
+        if key in physical and physical[key] != name:
+            raise ValueError(f"BLOCK / AMBIGUOUS_PATH: {physical[key]!r}, {name!r}")
+        physical[key] = name
+    return physical
+
+
 def _inventory(root: Path, *, project: Path | None = None, single: bool = False,
                dependencies: set[str] | None = None) -> tuple[list[str], list[str]]:
     """Get relative names. For verification (project=None) skip nothing."""
     directories, files = [], []
-    dependencies = dependencies or set()
+    # Retain spelling variants for validation below. Path equality and is_file()
+    # alone cannot distinguish a case-only rename on Windows.
+    dependencies = {name.casefold() for name in dependencies or ()}
 
     def visit(folder: Path, *, support: bool = False) -> None:
         for path in sorted(folder.iterdir()):
             name = path.name.casefold()
             relative = path.relative_to(root).as_posix()
+            dependency = relative.casefold() in dependencies
             info = path.lstat()
             if project is not None:
                 if (path == project or name.endswith(".paperproject")
                         or name.startswith(".") and name not in _BUILD_FILES
                         or name in _SKIP_DIRS or name in {"thumbs.db", "desktop.ini"}):
                     continue
-                if single and relative not in dependencies:
+                if single and not dependency:
                     if path.suffix.casefold() in _PRIVATE_EXTENSIONS:
                         continue
                     if folder != root and not support and not _SUPPORT_DIR.fullmatch(name):
                         continue
-                if single and folder == root and relative not in dependencies:
+                if single and folder == root and not dependency:
                     if stat.S_ISDIR(info.st_mode):
                         if not _SUPPORT_DIR.fullmatch(name):
                             continue
@@ -84,7 +98,7 @@ def _inventory(root: Path, *, project: Path | None = None, single: bool = False,
             if stat.S_ISDIR(info.st_mode):
                 if project is not None and (
                     (path / "project.sqlite3").exists() or (path / ".git").exists()
-                    or single and (path / "main.tex").is_file() and relative not in dependencies
+                    or single and (path / "main.tex").is_file() and not dependency
                 ):
                     continue
                 directories.append(relative)
@@ -102,20 +116,32 @@ def complete_bundle(bundle: IngestResult, source: Path, project_dir: Path) -> li
     """Add non-editable TeX support files to an ingest result, preserving raw bytes."""
     if bundle.format != "latex":
         return _parents(f.path for f in bundle.files)
+    for issue in bundle.metadata.get("tex_path_issues", []):
+        message = f"{issue['status']} / {issue['reason']}: {issue['at']!r}"
+        if issue["status"] == "BLOCK":
+            raise ValueError(message)
+        if candidate := issue["facts"].get("unique_candidate"):
+            message += f" (on disk: {candidate!r})"
+        if message not in bundle.warnings:
+            bundle.warnings.append(message)
     source, project = Path(source).absolute(), Path(project_dir).absolute()
     _check_links(source)
     single = source.is_file()
     root = source.parent if single else source
     known = {f.path: f for f in bundle.files}
-    validated_source_paths((f.id, f.path) for f in bundle.files)
     dependencies = set(known) | set(_parents(known))
+    _portable_inventory(sorted(dependencies))
+    validated_source_paths((f.id, f.path) for f in bundle.files)
     directories, names = _inventory(root, project=project, single=single, dependencies=dependencies)
+    physical = _portable_inventory((*directories, *names))
     missing = known.keys() - set(names)
     if missing:
         # Directory ingest can already have swept read-only assets from a
         # neighboring project. Never put those in the permanent source set.
         for name in missing:
             source_file = known[name]
+            if candidate := physical.get(name.casefold()):
+                raise ValueError(f"Source changed during import (CASE_MISMATCH): {name!r}, {candidate!r}")
             _check_links(root / name)
             if not (root / name).is_file():
                 raise ValueError(f"Source changed during import: {name}")

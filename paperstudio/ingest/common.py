@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from array import array
 from bisect import bisect_right
+from collections.abc import Iterable
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 
@@ -76,6 +78,83 @@ def bib_keys(data: bytes) -> list[str]:
     return [key for _, key, _ in _parse_bib(text, "bibliography", [])]
 
 
+def _unsafe_tex_path(name: str) -> bool:
+    # Check the raw reference before joining or normalizing away a traversal.
+    return ("\0" in name or ":" in name or name.startswith(("/", "\\\\"))
+            or ".." in PureWindowsPath(name).parts)
+
+
+class _TexPaths:
+    """Check literal spellings against directory entries, even on Windows."""
+
+    def __init__(self, root: Path, result: IngestResult | None = None):
+        self.root = root
+        self.result = result
+        self._dirs: dict[str, dict[str, list[str]]] = {}
+
+    def _record(self, status: str, reason: str, ref: str, **facts: str) -> None:
+        if self.result is None:
+            return
+        issues = self.result.metadata.setdefault("tex_path_issues", [])
+        issue = dict(status=status, reason=reason, at=ref, facts=facts)
+        if issue not in issues:
+            issues.append(issue)
+
+    def _matches(self, candidate: str) -> list[Path]:
+        parents = [self.root]
+        parts = candidate.split("/")
+        for index, part in enumerate(parts):
+            if (not part or part.startswith(".") or part.casefold().endswith(".paperproject")
+                    or any(c in part for c in "\\:\0")):
+                return []
+            matches = []
+            for parent in parents:
+                # Windows Path hashing folds case, including in case-sensitive directories.
+                key = str(parent)
+                if key not in self._dirs:
+                    children: dict[str, list[str]] = {}
+                    for child in parent.iterdir():
+                        children.setdefault(child.name.casefold(), []).append(child.name)
+                    self._dirs[key] = children
+                for name in self._dirs[key].get(part.casefold(), ()):
+                    path = parent / name
+                    info = path.lstat()
+                    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    wanted = stat.S_ISREG if index == len(parts) - 1 else stat.S_ISDIR
+                    if wanted(info.st_mode):  # lstat also excludes POSIX symlinks.
+                        matches.append(path)
+            if not matches:
+                return []
+            parents = matches
+        return parents
+
+    def find(self, ref: str, candidates: Iterable[str], *, required: bool = False) -> Path | None:
+        if _unsafe_tex_path(ref):
+            self._record("BLOCK", "UNSAFE_PATH", ref)
+            return None
+        near = []
+        probed = False
+        for candidate in candidates:
+            probed = True
+            try:
+                matches = self._matches(candidate)
+            except OSError:
+                continue
+            for path in matches:
+                if path.relative_to(self.root).as_posix() == candidate:
+                    return path
+            near = near or matches
+        if len(near) > 1:
+            self._record("BLOCK", "AMBIGUOUS_PATH", ref)
+        elif near:
+            actual = near[0].relative_to(self.root).as_posix()
+            self._record("HOLD", "CASE_MISMATCH", ref, unique_candidate=actual)
+        elif required and probed:
+            self._record("HOLD", "MISSING_TARGET", ref)
+        return None
+
+
 class Manuscript:
     """Keep physical sources unique while recording each use in reading order."""
 
@@ -83,6 +162,7 @@ class Manuscript:
         self.root = path.parent.resolve()
         self.result = IngestResult(format=format, entrypoint=path.name, files=[], nodes=[],
                                    objects={}, warnings=[], bib_keys=[])
+        self.tex_paths = _TexPaths(self.root, self.result)
         self.files: dict[Path, SourceFile] = {}
         self.maps: dict[str, SourceMap] = {}
         self.headings: dict[int, str] = {}
@@ -90,6 +170,12 @@ class Manuscript:
     def resolve(self, source: Path, name: str, extensions=("",)) -> Path | None:
         # Never dereference absolute, network, device, hidden or out-of-tree paths.
         name = name.strip()
+        if self.result.format == "latex":
+            bases = dict.fromkeys((self.root, source.parent))
+            return self.tex_paths.find(name, (
+                (base.relative_to(self.root) / (name + ext)).as_posix()
+                for base in bases if base.is_relative_to(self.root) for ext in extensions
+            ))
         if not name or PureWindowsPath(name).anchor or ":" in name or "\0" in name:
             return None
         for base in dict.fromkeys((self.root, source.parent)):

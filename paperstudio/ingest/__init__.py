@@ -4,11 +4,12 @@ from pathlib import Path
 
 from paperstudio.models import IngestResult
 
+from .bundle import open_tex_bundle
 from .common import SourceMap
 from .latex import ingest_latex
 from .markdown import ingest_markdown
 
-__all__ = ["SourceMap", "ingest", "ingest_latex", "ingest_markdown"]
+__all__ = ["SourceMap", "ingest", "ingest_latex", "ingest_markdown", "open_tex_bundle"]
 
 
 def ingest(path: str | Path, *, compare_path: str | Path | None = None,

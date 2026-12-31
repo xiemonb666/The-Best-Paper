@@ -35,6 +35,7 @@ from .registry import (
     audit_venue_compliance,
     list_venue_policies,
     resolve_appendix_budget_ceiling,
+    resolve_venue_against_registry,
     resolve_venue_policy,
 )
 from .template_kit import (
@@ -78,6 +79,7 @@ __all__ = [
     "measure_compiled_page_budget",
     "resolve_appendix_budget_ceiling",
     "resolve_v12_venue_adapter",
+    "resolve_venue_against_registry",
     "resolve_venue_policy",
     "resolve_venue_template_kit",
     "stage_venue_template_files",

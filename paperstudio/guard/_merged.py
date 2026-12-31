@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 
 from paperstudio.ingest.common import bib_keys
 from paperstudio.models import PatchOp, ProjectState, Proposal, ValidationCheck, ValidationReport
-from paperstudio.patch.engine import PatchError, apply_patches, effective_ops, is_annotation
+from paperstudio.patch.engine import PatchError, _merge_for_review, effective_ops, is_annotation
 
 from ._checks import attribute, finding, report
 from ._measurements import percentage_basis_checks, plot_changes
-from ._science import _ALPHA_TOKEN, citation_binding_changed, negation_binding_changed
+from ._science import (
+    _ALPHA_TOKEN, _compare_science, _edit_finding, citation_binding_changed, negation_binding_changed,
+)
 from ._semantics import semantic_changes
 from ._syntax import expand_latex_inputs, is_structural_command, scan, visible, without_links
 from ._trust import untrusted_instructions
@@ -474,7 +476,9 @@ def _attribute_merged(state: ProjectState, originals: dict[str, bytes], merged: 
 
     def replay(exclude=None):
         subset = state.model_copy(update={"proposals": [p for p in selected if p.id != exclude]})
-        return apply_patches(subset, originals, shared_policy="all_occurrences", compute_reverse=False).merged
+        # A blocked edit must still be replayable to identify its owner. This
+        # diagnostic copy never becomes an executable patch or export.
+        return _merge_for_review(subset, originals, shared_policy="all_occurrences", compute_reverse=False).merged
 
     owners = [[] for _ in hard]
     try:
@@ -484,7 +488,12 @@ def _attribute_merged(state: ProjectState, originals: dict[str, bytes], merged: 
             other = old if len(active) == 1 else _document(state, replay(proposal.id))
             remaining = {(c.code, c.details["key"]): c.details["count"] for c in _structure(old, other)}
             for check, contributors in zip(hard, owners, strict=True):
-                if check.code in _BINDING_CHECKS:
+                if reason := check.details.get("reason"):
+                    # A standalone polarity reversal need not transfer a
+                    # negation between two clauses. Replay the same detector.
+                    implicated = (_compare_science(old.text, other.text, "")["reason"] != reason
+                                  or _compare_science(other.text, new.text, "")["reason"] == reason)
+                elif check.code in _BINDING_CHECKS:
                     changed, _ = _BINDING_CHECKS[check.code]
                     implicated = not changed(old.text, other.text) or changed(other.text, new.text)
                 else:
@@ -511,6 +520,8 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
             if changed(old.text, new.text):
                 checks.append(finding(code, "BLOCK", message))
     _attribute_merged(state, originals, merged, active, old, new, checks)
+    candidates = [p for p in active if p.guard_exempt_intent == "global_alpha_renaming"]
+    verified = _verified_alpha(candidates, originals, old, new, state.project.format != "latex") if candidates else {}
     # Recheck the assembled prose to catch changes split across transactions.
     # Keep joint findings independent of per-proposal acknowledgements.
     if old.text != new.text:
@@ -518,6 +529,16 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
         basis_checks = percentage_basis_checks(old.text, new.text)
         for check in [*semantic_changes(old.text, new.text), *plot_checks, *basis_checks]:
             attribute(check, active)
+            checks.append(check)
+        # Compare the complete, visible revision. Only substitutions already
+        # verified on this exact source and target may change a variable name.
+        baseline = old.text
+        if verified:
+            mapping = {k: v for changes in verified.values() for k, v in changes.items()}
+            baseline = _ALPHA_TOKEN.sub(lambda m: mapping.get(m[0], m[0]), baseline)
+        verdict = _compare_science(baseline, new.text, state.project.entrypoint)
+        if check := _edit_finding(verdict, baseline, new.text, checks):
+            _attribute_merged(state, originals, merged, active, old, new, [check])
             checks.append(check)
     # Inspect raw source before any comments, verbatim content or secondary
     # files can disappear from the rendered manuscript.
@@ -536,13 +557,11 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
     # Only the service's fresh, digest-checked review can cover a finding,
     # and only when its unique owner accounts for that merged violation.
     if reviewed:
-        covered = {(pid, c.code) for pid, review in reviewed.items() for c in review.checks
-                   if c.proposal_id == pid and c.code in _BINDING_CHECKS and (
+        covered = {(pid, c.code, c.details.get("reason")) for pid, review in reviewed.items() for c in review.checks
+                   if c.proposal_id == pid and (c.code in _BINDING_CHECKS or c.details.get("reason")) and (
                        c.status == "BLOCK" or c.status == "WARN" and c.details.get("author_acknowledged") is True)}
-        checks = [c for c in checks if (c.proposal_id, c.code) not in covered]
-    candidates = [p for p in active if p.guard_exempt_intent == "global_alpha_renaming"]
+        checks = [c for c in checks if (c.proposal_id, c.code, c.details.get("reason")) not in covered]
     if candidates:
-        verified = _verified_alpha(candidates, originals, old, new, state.project.format != "latex")
         for proposal in candidates:
             if proposal.id not in verified:
                 checks.append(finding(

@@ -10,7 +10,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Optional
+from uuid import uuid4
 
 import typer
 import uvicorn
@@ -48,6 +50,19 @@ app.add_typer(corpus_app, name="corpus")
 app.add_typer(blind_app, name="blind")
 
 console = Console()
+
+
+class _CLIAnalysisConfig(AnalysisConfig):
+    # Retain requested width on older pipeline builds, which otherwise
+    # silently discard unknown configuration fields.
+    if "harness_count" not in AnalysisConfig.model_fields:
+        harness_count: int = 1
+
+
+def _check_output_limit(value: int | None) -> int | None:
+    if value is not None and "max_output_tokens" not in AnalysisConfig.model_fields:
+        raise typer.BadParameter("当前分析引擎不支持自定义输出上限，请更新到 v16。")
+    return value
 
 
 def _load_service_and_project(project_dir: Path) -> tuple[PaperStudioService, str]:
@@ -107,28 +122,102 @@ def _run_analysis(
     svc: PaperStudioService, pid: str, config: AnalysisConfig, *, json_out: bool,
 ) -> AnalysisOutcome:
     from paperstudio.manuscript.binding import bind_state
+    from paperstudio.service import analysis_execution_status
+
+    def progress(stage: str, message: str, percent: int) -> None:
+        # Older pipelines also emitted "done" at a stop gate. Only the bound
+        # outcome can tell us whether a run actually finished.
+        if stage not in {"done", "complete"} and percent < 100:
+            console.print(f"[cyan][{percent:3d}%][/cyan] {message}")
 
     source = bind_state(svc.get_state(pid))
     outcome = PaperAnalysisPipeline().run(
         svc, pid, config,
-        on_progress=None if json_out else (lambda stg, msg, pct: console.print(f"[cyan][{pct:3d}%][/cyan] {msg}")),
+        on_progress=None if json_out else progress,
     )
     state = svc.get_state(pid)
     if source != bind_state(state):
         raise ValueError("Analysis inputs changed. Re-run the analysis against the current manuscript.")
     bound = svc.bind_analysis_result(pid, source, outcome)
+    status = analysis_execution_status(outcome)
     if json_out:
-        payload = {**bound, **_revision_info(state)}
+        payload = {**bound, **_revision_info(state), "execution_status": status}
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    if status != "complete":
+        if not json_out:
+            typer.echo(f"分析已停止（execution_status={status}）", err=True)
+            for warning in outcome.warnings:
+                typer.echo(f"警告：{warning}", err=True)
+        raise typer.Exit(1)
     return outcome
 
 
 def _use_peer(provider: str, peer_provider: str, harnesses: int | None = None) -> bool:
     if provider == "offline" and peer_provider != "none":
         raise typer.BadParameter("offline 模式禁止配置外部 --peer-provider")
-    if harnesses == 2 and peer_provider == "none":
-        typer.echo("警告：--harnesses 2 未指定 --peer-provider，将使用单 Harness。", err=True)
+    if harnesses is not None and harnesses > 1 and peer_provider == "none":
+        typer.echo(f"警告：--harnesses {harnesses} 未指定 --peer-provider，仅使用主模型配置。", err=True)
     return peer_provider != "none" and harnesses != 1
+
+
+def _score_edits(
+    svc: PaperStudioService, pid: str, config: _CLIAnalysisConfig, *, dual: bool,
+) -> dict[str, Any]:
+    """Run isolated sessions, publishing one report only after every batch returns."""
+    width = config.harness_count
+    if width == 1 or (width == 2 and dual):
+        return PaperAnalysisPipeline().score_edits_independently(svc, pid, config, dual_harness=dual)
+
+    from paperstudio.patch.export import _check_links
+
+    initial = svc.get_state(pid)
+    collected = []
+
+    def check_revision(state: ProjectState) -> None:
+        if (state.project.id, state.project.version, state.project_revision_id) != (
+            pid, initial.project.version, initial.project_revision_id,
+        ):
+            raise ValueError("Project changed during independent scoring. Re-run against the current edits.")
+
+    class Collector(PaperAnalysisPipeline):
+        @staticmethod
+        def _save_score_report(state, batches, *args, **kwargs):
+            check_revision(state)
+            for label, batch in batches:
+                collected.append((f"h{len(collected) + 1}::{label.partition('::')[-1]}", batch))
+            return {}
+
+    pipeline = Collector()
+    # Reuse the pipeline's closed-book prompts, consent and project-wide
+    # budget. The gateway bypasses its cache for each isolated score task.
+    while len(collected) < width:
+        check_revision(svc.get_state(pid))
+        before = len(collected)
+        paired = dual and width - before >= 2
+        count = 2 if paired else 1
+        current = config.model_copy(update={"harness_count": count})
+        pipeline.score_edits_independently(svc, pid, current, dual_harness=paired)
+        if len(collected) != before + count:
+            raise ValueError("Unexpected number of independent score batches.")
+
+    # The pipeline writer persists its result as a side effect. Stage it off
+    # the live path until the final revision check and atomic publication.
+    destination = Path(initial.project.project_dir) / "artifacts" / "analysis" / "per_edit_scores.json"
+    _check_links(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        staging = initial.model_copy(update={"project": initial.project.model_copy(update={"project_dir": tmp})})
+        report = PaperAnalysisPipeline._save_score_report(
+            staging, collected, config.language_for_explanations,
+            evaluation_run_id=uuid4().hex, required_harness_count=width,
+        )
+        report["review_harness_mode"] = "multi_session_isolated"
+        staged = Path(tmp) / destination.name
+        staged.write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
+        with svc._store(pid).atomic() as head:
+            check_revision(head)
+            staged.replace(destination)
+    return report
 
 
 def _recent_health() -> dict[str, dict[str, Any]]:
@@ -247,7 +336,7 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             "decoy_kinds": len(get_args(DecoyKind)),
             "skill_ready": any(
                 tag in skill
-                for tag in ("Paper Studio v15.0", "Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
+                for tag in ("Paper Studio v16.0", "Paper Studio v15.0", "Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
             ),
             "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
         }
@@ -447,8 +536,8 @@ def diagnose(
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
     model: str = typer.Option("", "--model", help="模型名称，留空时使用后端默认配置"),
     lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
-    harnesses: int = typer.Option(1, "--harnesses", min=1, max=2, help="诊断协作模式：1（单 Harness 两独立会话协作，默认）或 2（双 Harness 双模型协作）"),
-    peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二协作 Harness"),
+    harnesses: int = typer.Option(1, "--harnesses", min=1, help="请求的诊断 Harness 数量（默认 1）"),
+    peer_provider: str = typer.Option("none", "--peer-provider", help="多 Harness 诊断时使用的协作模型后端"),
     peer_model: str = typer.Option("", "--peer-model", help="第二协作 Harness 模型名称"),
     base_url: str = typer.Option("", "--base-url", help="自定义 OpenAI 兼容或 Ollama 地址"),
     paper_type: str = typer.Option("auto", "--type", help="auto | theory | architecture | mechanism | algorithm | empirical | systems | nature_science_ai4s"),
@@ -456,14 +545,17 @@ def diagnose(
     venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
     consent: bool = typer.Option(False, "--consent", help="显式同意发送稿件至所选模型"),
     trust_env: bool = typer.Option(False, "--trust-env", help="允许外部模型传输使用环境变量代理"),
+    max_requests: Optional[int] = typer.Option(None, "--max-requests", min=0, help="可选模型请求次数上限，默认不限"),
+    max_output_tokens: Optional[int] = typer.Option(None, "--max-output-tokens", min=1, callback=_check_output_limit, help="按模型接口要求设置单次输出上限"),
     max_cost_usd: Optional[float] = typer.Option(None, "--max-cost-usd", help="可选外部 API 费用上限（美元）"),
     timeout: float = typer.Option(240.0, "--timeout", help="单阶段超时时间（秒）"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Gate 1 · 仅诊断列全量问题与优化方向（支持单 Harness 双会话 / 双 Harness 协作复核，暂不改正文），待审批后再优化。"""
+    """Gate 1 · 列出诊断问题与优化方向，待审批后再修改正文。"""
     use_dual = _use_peer(provider, peer_provider, harnesses)
     svc, pid = _load_service_and_project(project_dir)
-    cfg = AnalysisConfig(
+    cfg = _CLIAnalysisConfig(
+        harness_count=harnesses,
         language_for_explanations=lang,  # type: ignore[arg-type]
         workflow_stage="diagnose_only",
         provider=provider,  # type: ignore[arg-type]
@@ -477,10 +569,19 @@ def diagnose(
         venue=venue,
         consent_granted=consent,
         trust_env=trust_env,
+        max_requests=max_requests,
+        max_output_tokens=max_output_tokens,
         max_cost_usd=max_cost_usd,
         run_semantic_audit=True,
         timeout_seconds=timeout,
     )
+    if harnesses > 1 and provider == "offline":
+        typer.echo("离线诊断仅运行确定性规则，未调用独立模型。", err=True)
+    elif use_dual and harnesses > 2:
+        typer.echo(
+            f"警告：已请求 {harnesses} 个 Harness。诊断只运行一次，使用主模型和一个协作模型配置，"
+            "请按实际复核记录确认覆盖范围。", err=True,
+        )
     outcome = _run_analysis(svc, pid, cfg, json_out=json_out)
     if not json_out:
         console.print(f"[green]✓ Gate 1 诊断清单已生成（正文未改动）[/green]：共 {outcome.proposals_count} 项待审批问题")
@@ -495,19 +596,22 @@ def score_edits_cmd(
     provider: str = typer.Option("codex_cli", "--provider", help="主独立复核 Harness"),
     model: str = typer.Option("", "--model", help="模型名称，留空时使用后端默认配置"),
     lang: str = typer.Option("zh-CN", "--lang", help="en | zh-CN"),
-    harnesses: int = typer.Option(1, "--harnesses", min=1, max=2, help="独立上下文复核 Harness 数量：1（默认单 Harness 独立会话）或 2（仅用户明确要求双 Harness 时）"),
-    peer_provider: str = typer.Option("none", "--peer-provider", help="当 --harnesses 2 时的第二独立 Harness"),
+    harnesses: int = typer.Option(1, "--harnesses", min=1, help="请求的独立复核 Harness 数量（默认 1）"),
+    peer_provider: str = typer.Option("none", "--peer-provider", help="多 Harness 复核时使用的协作模型后端"),
     peer_model: str = typer.Option("", "--peer-model", help="第二独立 Harness 模型名称"),
     consent: bool = typer.Option(False, "--consent", help="显式同意发送稿件至所选模型"),
     trust_env: bool = typer.Option(False, "--trust-env", help="允许外部模型传输使用环境变量代理"),
+    max_requests: Optional[int] = typer.Option(None, "--max-requests", min=0, help="可选模型请求次数上限，默认不限"),
+    max_output_tokens: Optional[int] = typer.Option(None, "--max-output-tokens", min=1, callback=_check_output_limit, help="按模型接口要求设置单次输出上限"),
     max_cost_usd: Optional[float] = typer.Option(None, "--max-cost-usd", help="可选外部 API 费用上限（美元）"),
     timeout: float = typer.Option(240.0, "--timeout"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """使用全新独立上下文对话，对每一处修改进行独立逐条打分（按配置支持 1-Harness 或 2-Harness）。"""
+    """在独立上下文中逐条复核每一处修改。"""
     dual = _use_peer(provider, peer_provider, harnesses)
     svc, pid = _load_service_and_project(project_dir)
-    cfg = AnalysisConfig(
+    cfg = _CLIAnalysisConfig(
+        harness_count=harnesses,
         language_for_explanations=lang,  # type: ignore[arg-type]
         provider=provider,  # type: ignore[arg-type]
         model=model,
@@ -516,10 +620,12 @@ def score_edits_cmd(
         review_harness_mode="dual_harness" if dual else "single_harness",
         consent_granted=consent,
         trust_env=trust_env,
+        max_requests=max_requests,
+        max_output_tokens=max_output_tokens,
         max_cost_usd=max_cost_usd,
         timeout_seconds=timeout,
     )
-    report = PaperAnalysisPipeline().score_edits_independently(svc, pid, cfg, dual_harness=dual)
+    report = _score_edits(svc, pid, cfg, dual=dual)
     if report.get("omitted_proposal_ids"):
         typer.echo(f"警告：存在未评分的修改 {report['omitted_proposal_ids']}", err=True)
     if json_out:
@@ -551,6 +657,8 @@ def analyze(
     venue: str = typer.Option("GENERAL", "--venue", help="目标会议或期刊"),
     consent: bool = typer.Option(False, "--consent", help="显式同意将该稿件发送至所选本地或外部模型"),
     trust_env: bool = typer.Option(False, "--trust-env", help="允许外部模型传输使用环境变量代理"),
+    max_requests: Optional[int] = typer.Option(None, "--max-requests", min=0, help="可选模型请求次数上限，默认不限"),
+    max_output_tokens: Optional[int] = typer.Option(None, "--max-output-tokens", min=1, callback=_check_output_limit, help="按模型接口要求设置单次输出上限"),
     max_cost_usd: Optional[float] = typer.Option(None, "--max-cost-usd", help="可选外部 API 费用上限（美元）"),
     no_semantic_audit: bool = typer.Option(False, "--no-semantic-audit", help="跳过阶段 6 的模型语义复核（仍运行确定性科学守卫）"),
     timeout: float = typer.Option(240.0, "--timeout", help="单阶段超时时间（秒）"),
@@ -575,6 +683,8 @@ def analyze(
         venue=venue,
         consent_granted=consent,
         trust_env=trust_env,
+        max_requests=max_requests,
+        max_output_tokens=max_output_tokens,
         max_cost_usd=max_cost_usd,
         run_semantic_audit=not no_semantic_audit,
         timeout_seconds=timeout,
@@ -1375,23 +1485,33 @@ def corpus_stats_cmd() -> None:
 @_cli_errors()
 def research_cmd(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    ledger: Optional[Path] = typer.Option(None, "--ledger", exists=True, dir_okay=False, help="待核验的五遍重建账本 JSON"),
     json_out: bool = typer.Option(False, "--json", help="输出结构化 JSON"),
 ) -> None:
-    """v14 通用科学研究与双遍表达分析（科学决策重建、前提/符号审计、止步门禁、前后遍读者轨迹与全篇联动）。"""
-    from paperstudio.research.expression_track import build_research_bundle
-
+    """v16 科学决策重建、前提与符号审计、止步门禁、读者轨迹及五遍重建账本核验。"""
     svc, pid = _load_service_and_project(project_dir)
-    st = svc.get_state(pid)
-    bundle = build_research_bundle(st)
+    bundle = svc.research_analysis(pid, ledger=_read_object(ledger) if ledger is not None else None)
     if json_out:
-        typer.echo(bundle.model_dump_json(indent=2))
+        typer.echo(json.dumps(bundle, ensure_ascii=False, indent=2))
         return
-    sc = bundle.science_track
-    ex = bundle.expression_track
-    console.print(f"[bold cyan]Paper Studio v14 Research Analysis[/bold cyan] · knowledge={bundle.knowledge_source_version} ({bundle.knowledge_source_sha256[:12]})")
-    console.print(f"  Sufficiency Gate: [bold]{sc.sufficiency_gate.status}[/bold] (halt_polishing={sc.sufficiency_gate.should_halt_polishing})")
-    console.print(f"  Narrative Mode: {ex.narrative_mode} — {ex.narrative_mode_rationale}")
-    console.print(f"  Assumptions: {len(sc.assumptions)} | Symbol Conflicts: {len(sc.symbol_conflicts)} | Orphaned Advice: {len(sc.orphaned_advice)} | Interventions: {len(ex.interventions)}")
+    sc = bundle["science_track"]
+    gate = sc["sufficiency_gate"]
+    ex = bundle["expression_track"]
+    audit = bundle["five_pass_audit"]
+    console.print("[bold cyan]Paper Studio v16 Research Analysis[/bold cyan]")
+    typer.echo(f"  execution_source={bundle['execution_source']}")
+    typer.echo(f"  knowledge={bundle['knowledge_source_version']} ({bundle['knowledge_source_sha256'][:12]})")
+    typer.echo(f"  Sufficiency Gate: {gate['status']} (halt_polishing={gate['should_halt_polishing']})")
+    typer.echo(f"  Five-pass audit: {audit['status']} (passed={audit['passed']})")
+    for issue in audit["issues"]:
+        typer.echo(f"    Issue: {issue}")
+    for warning in audit["warnings"]:
+        typer.echo(f"    Warning: {warning}")
+    typer.echo(f"  Narrative Mode: {ex['narrative_mode']} — {ex['narrative_mode_rationale']}")
+    typer.echo(
+        f"  Assumptions: {len(sc['assumptions'])} | Symbol Conflicts: {len(sc['symbol_conflicts'])} | "
+        f"Orphaned Advice: {len(sc['orphaned_advice'])} | Interventions: {len(ex['interventions'])}"
+    )
 
 
 @blind_app.command("probe")
@@ -1695,9 +1815,11 @@ def standard_cmd(
 @_cli_errors()
 def v11_audit(
     project_dir: Path = typer.Argument(..., exists=True),
-    venue: str = typer.Option("ICML", "--venue", help="目标会议/期刊，如 ICML / NeurIPS / ICLR / CVPR / ACL / Nature / IEEE TIT"),
-    year: int = typer.Option(2026, "--year", help="投稿年份（默认 2026）"),
-    phase: str = typer.Option("initial", "--phase", help="initial | rebuttal | camera_ready | preprint"),
+    venue: Optional[str] = typer.Option(None, "--venue", help="目标会议/期刊，如 ICML / NeurIPS / ICLR / CVPR / ACL / Nature / IEEE TIT"),
+    year: Optional[int] = typer.Option(None, "--year", help="投稿年份"),
+    phase: Optional[str] = typer.Option(None, "--phase", help="initial | rebuttal | camera_ready | preprint"),
+    submission_track: Optional[str] = typer.Option(None, "--submission-track", help="会议或期刊的投稿赛道，如 main / data"),
+    article_type: Optional[str] = typer.Option(None, "--article-type", help="投稿文章类型，如 full / short"),
     track: str = typer.Option("theory", "--track", help="论文赛道：theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
     pdf_path: Optional[Path] = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="外部 PDF 路径，默认仅使用当前已采纳稿的编译结果"),
     save_snapshot: bool = typer.Option(True, "--save-snapshot/--no-save-snapshot", help="写入 artifacts/v11/v11_snapshot.json 供 Web Studio 展示"),
@@ -1707,7 +1829,12 @@ def v11_audit(
     from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue
 
     svc, pid = _load_service_and_project(project_dir)
-    options = V11AuditRequest(venue=venue, year=year, phase=phase, track=track, save_snapshot=save_snapshot)
+    constraints = {
+        "venue": venue, "year": year, "phase": phase, "submission_track": submission_track, "article_type": article_type,
+    }
+    options = V11AuditRequest(
+        track=track, save_snapshot=save_snapshot, **{k: v for k, v in constraints.items() if v is not None},
+    )
     snapshot = audit_project_venue(svc, pid, options, pdf_path=pdf_path)
     if json_out:
         typer.echo(json.dumps(snapshot, indent=2, ensure_ascii=False))
@@ -1771,7 +1898,7 @@ def package_skill(
 @_cli_errors()
 def v12_forensics(
     pdf_path: Path = typer.Argument(..., exists=True, help="待审计的 PDF 路径"),
-    max_layout_pages: int = typer.Option(10, "--max-layout-pages", help="几何与阅读顺序检查页数上限"),
+    max_layout_pages: Optional[int] = typer.Option(None, "--max-layout-pages", min=1, help="几何与阅读顺序检查页数上限（默认全部）"),
     json_out: bool = typer.Option(False, "--json", help="输出机器可读 JSON"),
 ) -> None:
     """运行 Paper Studio v12.0 异构 PDF 取证、Type-1 /ToUnicode 数学字体审计、嵌入几何与阅读顺序检查。"""
@@ -1782,7 +1909,7 @@ def v12_forensics(
     from paperstudio.layout import audit_embedded_pdf_layout, audit_pdf_reading_order
 
     forensics = audit_pdf_forensics(pdf_path, run_secondary_engines=True)
-    n_pages = min(forensics.physical_pages, max(1, max_layout_pages))
+    n_pages = forensics.physical_pages if max_layout_pages is None else min(forensics.physical_pages, max_layout_pages)
     layout = audit_embedded_pdf_layout(pdf_path, pages=list(range(1, n_pages + 1)))
     reading = audit_pdf_reading_order(pdf_path, max_pages=n_pages)
     result = {

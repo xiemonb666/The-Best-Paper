@@ -6,6 +6,8 @@ import base64
 import json
 import math
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -70,11 +72,92 @@ def _text(value) -> str:
     return value
 
 
-def _count(data: dict, key: str) -> int | None:
-    value = data.get(key)
-    if value is not None and (type(value) is not int or not 0 <= value < 2**62):
+_LENGTH_STOPS = frozenset({
+    "length", "max_tokens", "max_output_tokens", "max_completion_tokens",
+    "model_context_window_exceeded", "context_length_exceeded",
+})
+
+
+def _check_completion(data: dict) -> None:
+    """Check provider metadata independently of the generated JSON text."""
+    envelopes = [data]
+    for key in ("choices", "candidates", "content"):
+        if isinstance(data.get(key), list):
+            envelopes.extend(item for item in data[key] if isinstance(item, dict))
+    envelopes.extend([item["message"] for item in envelopes if isinstance(item.get("message"), dict)])
+    reasons = []
+    for item in envelopes:
+        details = item.get("incomplete_details")
+        if isinstance(details, dict):
+            reason = details.get("reason")
+            if isinstance(reason, str) and reason.strip().casefold() in _LENGTH_STOPS:
+                raise ProviderError("TRUNCATED_LENGTH")
+        for key in ("finish_reason", "finishReason", "done_reason", "stop_reason"):
+            if key not in item:
+                continue
+            value = item[key]
+            reason = value.strip().casefold() if isinstance(value, str) else ""
+            if reason in _LENGTH_STOPS:
+                raise ProviderError("TRUNCATED_LENGTH")
+            # Compatible chat servers also use stop_reason for a matched
+            # token ID, stop sequence or null alongside the actual finish reason.
+            if (key != "stop_reason" or "finish_reason" not in item
+                    or reason in {"refusal", "content_filter", "error", "failed"}):
+                reasons.append(reason)
+    # Some compatible servers omit the reason. An explicit nonterminal,
+    # refused or unrecognized stop cannot certify a complete structured reply.
+    if any(reason not in {"stop", "end_turn", "stop_sequence", "eos", "eos_token"} for reason in reasons):
         raise ProviderError("invalid_response")
-    return value
+    for item in envelopes:
+        status = item.get("status", "completed")
+        if (not isinstance(status, str)
+                or status.strip().casefold() not in {"completed", "complete", "success", "succeeded", "ok", "done"}
+                or item.get("done", True) is not True or item.get("success", True) is not True
+                or item.get("error") is not None or item.get("incomplete_details") is not None
+                or item.get("refusal") or item.get("type") in ("refusal", "error")):
+            raise ProviderError("invalid_response")
+    feedback = data.get("promptFeedback")
+    if isinstance(feedback, dict) and feedback.get("blockReason"):
+        raise ProviderError("invalid_response")
+
+
+@contextmanager
+def _metered(data: dict, usage, input_key: str, output_key: str, *,
+             total_key: str = "total_tokens",
+             extra_outputs: tuple[str, ...] = ()) -> Iterator[tuple[int | None, int | None, int | None]]:
+    """Keep independently valid meter readings even when output validation fails."""
+    invalid = not isinstance(usage, dict)
+
+    def count(key: str, *extras: str) -> int | None:
+        nonlocal invalid
+        if not isinstance(usage, dict):
+            return None
+        values = [usage.get(key), *(usage.get(k) for k in extras)]
+        if any(v is not None and (type(v) is not int or not 0 <= v < 2**62) for v in values):
+            invalid = True
+            return None
+        if values[0] is None:
+            return None
+        total = sum(v for v in values if v is not None)
+        if total >= 2**62:
+            invalid = True
+            return None
+        return total
+
+    inputs = count(input_key)
+    outputs = count(output_key, *extra_outputs)
+    total = count(total_key)
+    known = (inputs or 0) + (outputs or 0)
+    if total is not None and (total < known or (None not in (inputs, outputs) and total != known)):
+        invalid = True
+        total = None
+    try:
+        _check_completion(data)
+        if invalid:
+            raise ProviderError("invalid_response")
+        yield inputs, outputs, total
+    except ProviderError as exc:
+        raise ProviderError(exc.code, input_tokens=inputs, output_tokens=outputs, total_tokens=total) from None
 
 
 async def _post(client: httpx.AsyncClient, path: str, body: dict, headers=None) -> dict:
@@ -82,12 +165,21 @@ async def _post(client: httpx.AsyncClient, path: str, body: dict, headers=None) 
     if response.status_code in (408, 429, 500, 502, 503, 504):
         raise RetryableError("temporarily_unavailable", retry_after=_retry_after(response.headers.get("Retry-After")))
     if not response.is_success:
+        if path == "/messages" and "max_tokens" not in body and response.status_code in (400, 422):
+            try:
+                error = response.json()
+            except (ValueError, RecursionError):
+                error = None
+            if isinstance(error, dict) and isinstance(error.get("error"), dict):
+                message = str(error["error"].get("message", "")).casefold()
+                if "max_tokens" in message and ("required" in message or "missing" in message):
+                    raise ProviderError("output_limit_required")
         raise ProviderError("request_rejected")
     try:
         payload = response.json()
     except (ValueError, RecursionError):
         raise ProviderError("invalid_response") from None
-    if not isinstance(payload, dict) or "error" in payload:
+    if not isinstance(payload, dict):
         raise ProviderError("invalid_response")
     return payload
 
@@ -128,6 +220,7 @@ class OllamaProvider(ModelProvider):
             raise ProviderError("ollama_cloud_not_disabled", stderr=self.disclosure)
         async with _client(self.base_url, timeout) as client:
             metadata = await _post(client, "/api/show", {"model": self.model})
+            _check_completion(metadata)
             if (not isinstance(metadata.get("model_info"), dict) or not metadata["model_info"]
                     or metadata.get("remote_model")
                     or metadata.get("remote_host") or metadata.get("remote")):
@@ -135,9 +228,10 @@ class OllamaProvider(ModelProvider):
             data = await _post(client, "/api/generate", {
                 "model": self.model, "prompt": prompt, "stream": False, "format": schema,
                 **({"images": [data for _, data in _encoded(images)]} if images else {}),
-                "options": {"num_predict": self.max_output_tokens},
+                **({"options": {"num_predict": self.max_output_tokens}} if self.max_output_tokens is not None else {}),
             })
-            return Reply(_text(data.get("response")), _count(data, "prompt_eval_count"), _count(data, "eval_count"))
+            with _metered(data, data, "prompt_eval_count", "eval_count") as counts:
+                return Reply(_text(data.get("response")), *counts)
 
 
 @dataclass(frozen=True)
@@ -200,16 +294,18 @@ class OpenAICompatProvider(_APIProvider):
         async with _client(self.base_url, timeout, trust_env=self.trust_env) as client:
             data = await _post(client, "/chat/completions", {
                 "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
-                "response_format": fmt, limit: self.max_output_tokens,
+                "response_format": fmt,
+                **({limit: self.max_output_tokens} if self.max_output_tokens is not None else {}),
             }, {"Authorization": "Bearer " + key} if key else {})
-        usage = _object(data.get("usage", {}))
-        message = _object(_objects(data.get("choices"))[0].get("message"))
-        return Reply(_text(message.get("content")),
-                     _count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
+        with _metered(data, data.get("usage", {}), "prompt_tokens", "completion_tokens") as counts:
+            message = _object(_objects(data.get("choices"))[0].get("message"))
+            return Reply(_text(message.get("content")), *counts)
 
 
 @dataclass(frozen=True)
 class AnthropicProvider(_APIProvider):
+    """Set max_output_tokens explicitly for endpoints that require max_tokens."""
+
     base_url: str = "https://api.anthropic.com/v1"
     name = "anthropic"
     default_keys = {"api.anthropic.com": "ANTHROPIC_API_KEY"}
@@ -224,12 +320,12 @@ class AnthropicProvider(_APIProvider):
             data = await _post(client, "/messages", {
                 "model": self.model, "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, *blocks] if blocks else prompt}],
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
-                "max_tokens": self.max_output_tokens,
+                **({"max_tokens": self.max_output_tokens} if self.max_output_tokens is not None else {}),
             }, {"x-api-key": self._key(), "anthropic-version": "2023-06-01"})
-        usage = _object(data.get("usage", {}))
-        text = "".join(_text(item.get("text")) for item in _objects(data.get("content"))
-                       if _text(item.get("type")) == "text")
-        return Reply(_text(text), _count(usage, "input_tokens"), _count(usage, "output_tokens"))
+        with _metered(data, data.get("usage", {}), "input_tokens", "output_tokens") as counts:
+            text = "".join(_text(item.get("text")) for item in _objects(data.get("content"))
+                           if _text(item.get("type")) == "text")
+            return Reply(_text(text), *counts)
 
 
 @dataclass(frozen=True)
@@ -247,13 +343,12 @@ class GeminiProvider(_APIProvider):
                 "contents": [{"parts": [{"text": prompt}, *blocks]}],
                 "generationConfig": {"responseMimeType": "application/json",
                                      "responseJsonSchema": schema,
-                                     "maxOutputTokens": self.max_output_tokens},
+                                     **({"maxOutputTokens": self.max_output_tokens}
+                                        if self.max_output_tokens is not None else {})},
             }, {"x-goog-api-key": self._key()})
-        usage = _object(data.get("usageMetadata", {}))
-        content = _object(_objects(data.get("candidates"))[0].get("content"))
-        parts = _objects(content.get("parts"))
-        text = "".join(_text(p.get("text")) for p in parts if not p.get("thought"))
-        outputs = _count(usage, "candidatesTokenCount")
-        if outputs is not None:
-            outputs += _count(usage, "thoughtsTokenCount") or 0
-        return Reply(_text(text), _count(usage, "promptTokenCount"), outputs)
+        with _metered(data, data.get("usageMetadata", {}), "promptTokenCount", "candidatesTokenCount",
+                      total_key="totalTokenCount", extra_outputs=("thoughtsTokenCount",)) as counts:
+            content = _object(_objects(data.get("candidates"))[0].get("content"))
+            parts = _objects(content.get("parts"))
+            text = "".join(_text(p.get("text")) for p in parts if not p.get("thought"))
+            return Reply(_text(text), *counts)

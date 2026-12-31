@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from . import latex
+from .common import _TexPaths, _unsafe_tex_path
 
 _OPAQUE = re.compile(
     r"\\\\|\\%|\\verb\*?([^a-zA-Z\s]).*?\1|%[^\r\n]*|"
@@ -64,6 +65,7 @@ class SourceWalker:
         self.root = root.resolve() if files is None else root
         self.files = files
         self.manuscript = manuscript
+        self._disk = manuscript.tex_paths if manuscript is not None else _TexPaths(self.root)
         self.issues: list[dict] = []
         self.finished = False
         self.occurrences = Counter()
@@ -113,10 +115,11 @@ class SourceWalker:
             else:
                 self.bindings[name] = value
 
-    def _read(self, name: str, parent: str):
-        if (not name or PureWindowsPath(name).anchor or any(c in name for c in "\\:\0#{}")
+    def _candidates(self, name: str, parent: str):
+        if (not name or _unsafe_tex_path(name) or PureWindowsPath(name).anchor
+                or any(c in name for c in "\\#{}")
                 or posixpath.splitext(name)[1].lower() not in {"", ".tex", ".ltx", ".bbl"}):
-            return None
+            return
         suffixes = ("",) if posixpath.splitext(name)[1] else (".tex", "")
         for base in dict.fromkeys((self.entry_dir if parent else "", posixpath.dirname(parent), "")):
             for suffix in suffixes:
@@ -124,22 +127,24 @@ class SourceWalker:
                 if any(part.startswith(".") or part.endswith(".paperproject")
                        for part in path.split("/")):
                     continue
-                if self.files is not None:
-                    # The snapshot is authoritative, even if a missing file exists locally.
-                    if path in self.files:
-                        return path, self.files[path]
-                    continue
-                source = self.root / path
-                if not source.resolve().is_relative_to(self.root) or not source.is_file():
-                    continue
-                if source.stat().st_size > self.remaining:
-                    raise ValueError("expansion_limit")
-                if self.manuscript is not None:
-                    # Retain inputs reached only through resolved macros in the same bundle.
-                    file = self.manuscript.add_file(source)
-                    return path, self.manuscript.result.objects[file.id]
-                return path, source.read_bytes()
-        return None
+                yield path
+
+    def _read(self, name: str, parent: str):
+        paths = self._candidates(name, parent)
+        if self.files is not None:
+            # The snapshot is authoritative, even if a missing file exists locally.
+            return next(((path, self.files[path]) for path in paths if path in self.files), None)
+        source = self._disk.find(name, paths, required=True)
+        if source is None:
+            return None
+        if source.stat().st_size > self.remaining:
+            raise ValueError("expansion_limit")
+        path = source.relative_to(self.root).as_posix()
+        if self.manuscript is not None:
+            # Retain inputs reached only through resolved macros in the same bundle.
+            file = self.manuscript.add_file(source)
+            return path, self.manuscript.result.objects[file.id]
+        return path, source.read_bytes()
 
     def visit(self, name, chain=(), caller=None):
         if not chain:

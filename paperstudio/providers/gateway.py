@@ -13,6 +13,8 @@ import tempfile
 import threading
 from collections.abc import Sequence
 from contextlib import closing, contextmanager
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import TypeVar
 from uuid import uuid4
@@ -33,8 +35,11 @@ _VALIDATION_OPTIONS = {"extra": "forbid"} if "extra" in inspect.signature(BaseMo
 _PUBLIC_ERRORS = frozenset({
     "invalid_output", "invalid_response", "invalid_configuration", "request_rejected",
     "missing_api_key", "codex_unavailable", "codex_failed", "ollama_cloud_not_disabled",
-    "local_model_unverified",
+    "local_model_unverified", "TRUNCATED_LENGTH", "output_limit_required",
 })
+
+# Provisional estimate for unbounded output, never a generation limit.
+_OUTPUT_RESERVATION = 2048
 
 # The v7 editorial pipeline requests independent reviews without an explicit
 # evaluation ID. Keep the policy narrow so ordinary analysis stays cacheable.
@@ -45,6 +50,42 @@ _INDEPENDENT_REVIEW = re.compile(
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _account(provider: ModelProvider, reservation: UsageEstimate,
+             report: Reply | ProviderError | None = None) -> dict[str, int | float | None]:
+    """Keep reported counts distinct from the estimate charged to the budget."""
+    def count(value: int | None) -> int | None:
+        return value if type(value) is int and 0 <= value < 2**62 else None
+
+    inputs = count(report.input_tokens) if report is not None else None
+    outputs = count(report.output_tokens) if report is not None else None
+    total = count(report.total_tokens) if report is not None else None
+    complete = inputs is not None and outputs is not None
+    if complete:
+        charged = provider.usage(inputs, outputs)
+        total = charged.total_tokens
+    elif total is not None and total >= (inputs or 0) + (outputs or 0):
+        # A valid aggregate is sufficient for a token budget, but cannot
+        # establish the price split. Reserve the higher rate on unknown tokens.
+        other = total - (inputs or 0) - (outputs or 0)
+        bill_input = (provider.input_usd_per_million or 0) > (provider.output_usd_per_million or 0)
+        billed_inputs = (inputs or 0) + (other if bill_input else 0)
+        charged = provider.usage(billed_inputs, total - billed_inputs)
+    else:
+        # A partial report without a total cannot release a reservation. It
+        # may reveal that one component of the original estimate was too small.
+        total = None
+        charged = provider.usage(max(inputs or 0, reservation.input_tokens),
+                                 max(outputs or 0, reservation.output_tokens))
+    return {
+        "input_tokens": inputs, "output_tokens": outputs,
+        "metered_tokens": total, "cost_usd": charged.cost_usd if complete else None,
+        "reserved_tokens": reservation.total_tokens, "reserved_cost_usd": reservation.cost_usd,
+        "max_output_tokens": provider.max_output_tokens,
+        "usage_unknown": int(total is None), "estimated": int(total is None),
+        "total_tokens": charged.total_tokens, "budgeted_cost_usd": charged.cost_usd,
+    }
 
 
 def _scope(provider: ModelProvider) -> str:
@@ -276,8 +317,16 @@ class ProviderGateway:
     def consents(self) -> list[ProviderConsent]:
         return read_snapshot(self.path, self._consents)
 
-    def runs(self) -> list[ModelRun]:
+    def events(self) -> list[ModelRun]:
+        """Return the entire ledger, including pre-dispatch denials, in order."""
         return read_snapshot(self.path, self._runs)
+
+    def runs(self, *, include_rejected: bool = False) -> list[ModelRun]:
+        """Return attempts and cache hits by default, preserving the execution view."""
+        events = self.events()
+        if include_rejected:
+            return events
+        return [run for run in events if run.status != "rejected_before_dispatch"]
 
     @staticmethod
     def estimate(provider: ModelProvider, prompt: str, schema: type[BaseModel] | None = None) -> UsageEstimate:
@@ -287,12 +336,14 @@ class ProviderGateway:
         size = len(prompt.encode("utf-8")) + 64
         if schema:
             size += len(json.dumps(_schema(schema)))
-        return provider.usage(size, provider.max_output_tokens)
+        return provider.usage(size, provider.max_output_tokens or _OUTPUT_RESERVATION)
 
-    def _check_budget(self, db, provider: ModelProvider, estimate: UsageEstimate):
+    def _check_budget(self, db, provider: ModelProvider,
+                      estimate: UsageEstimate) -> tuple[ModelProvider, UsageEstimate]:
+        """Reserve the output the transport may generate, under the ledger lock."""
         limits = self.budget
         if provider.tier == "LOCAL_OFFLINE":
-            return
+            return provider, estimate
         requests, tokens, cost, unknown = db.execute("""
             SELECT requests,tokens,cost,unpriced_api FROM usage_totals WHERE id=1
         """).fetchone()
@@ -301,42 +352,89 @@ class ProviderGateway:
         if provider.tier == "EXTERNAL_CLI" and (limits.max_tokens is not None or limits.max_cost_usd is not None):
             # An agent may make multiple turns. No enforceable completion cap.
             raise BudgetExceeded("cli_usage_unbounded")
-        if limits.max_tokens is not None and tokens + estimate.total_tokens > limits.max_tokens:
-            raise BudgetExceeded("token_limit")
+        cap = provider.max_output_tokens
+        if limits.max_tokens is not None:
+            available = limits.max_tokens - tokens - estimate.input_tokens
+            if available < 1:
+                raise BudgetExceeded("token_limit")
+            cap = available if cap is None else min(cap, available)
         if limits.max_cost_usd is not None:
             if unknown or estimate.cost_usd is None:
                 raise BudgetExceeded("price_unknown")
-            if cost + estimate.cost_usd > limits.max_cost_usd:
+            # With only a dollar ceiling, retain the conservative admission
+            # check for requests with no caller-specified output allowance.
+            if cap is None and cost + estimate.cost_usd > limits.max_cost_usd:
                 raise BudgetExceeded("cost_limit")
+            if provider.tier == "EXTERNAL_API" and provider.output_usd_per_million:
+                # Work in millionths of a dollar to avoid rounding up at the
+                # last affordable token. No token ceiling is needed for free output.
+                remaining = (Decimal(str(limits.max_cost_usd)) - Decimal(str(cost))) * 1_000_000
+                remaining -= estimate.input_tokens * Decimal(str(provider.input_usd_per_million))
+                affordable = int(remaining / Decimal(str(provider.output_usd_per_million)))
+                if affordable < 1:
+                    raise BudgetExceeded("cost_limit")
+                cap = affordable if cap is None else min(cap, affordable)
+        if cap != provider.max_output_tokens:
+            if cap >= 2**62:
+                raise BudgetExceeded("output_limit_unrepresentable")
+            # Keep the consent scope and caller configuration immutable across
+            # concurrent attempts. Only this dispatch gets the derived limit.
+            provider = replace(provider, max_output_tokens=cap)
+            estimate = provider.usage(estimate.input_tokens, cap)
+        if limits.max_cost_usd is not None and cost + estimate.cost_usd > limits.max_cost_usd:
+            raise BudgetExceeded("cost_limit")
+        return provider, estimate
+
+    def _preflight(self, db, provider, run, key):
+        if provider.tier != "LOCAL_OFFLINE":
+            row = db.execute("SELECT data FROM consent WHERE scope=? ORDER BY seq DESC LIMIT 1",
+                             (_scope(provider),)).fetchone()
+            consent = ProviderConsent.model_validate_json(row[0]) if row else None
+            run.consent = consent.id if consent else None
+            if not consent or not consent.granted:
+                raise ConsentRequired(provider.disclosure)
+        if not run.bypass_cache:
+            cached = db.execute("SELECT result FROM cache WHERE key=?", (key,)).fetchone()
+            if cached:
+                return cached[0]
+        return None
+
+    @staticmethod
+    def _record_no_charge(db, run):
+        run.usage = UsageEstimate(0, 0, 0.0).metadata(estimated=False)
+        run.usage.update(metered_tokens=0, reserved_tokens=0, reserved_cost_usd=0.0,
+                         usage_unknown=0, budgeted_cost_usd=0.0)
+        db.execute("INSERT INTO runs VALUES(?,?,0,0,0)", (run.id, run.model_dump_json()))
 
     def _reserve(self, provider, run, estimate, key, schema):
         with self._db(write=True) as db:
-            if provider.tier != "LOCAL_OFFLINE":
-                row = db.execute("SELECT data FROM consent WHERE scope=? ORDER BY seq DESC LIMIT 1",
-                                 (_scope(provider),)).fetchone()
-                consent = ProviderConsent.model_validate_json(row[0]) if row else None
-                if not consent or not consent.granted:
-                    raise ConsentRequired(provider.disclosure)
-                run.consent = consent.id
-            cached = None if run.bypass_cache else db.execute(
-                "SELECT result FROM cache WHERE key=?", (key,)
-            ).fetchone()
-            if cached:
-                result = _parse(schema, cached[0])
+            try:
+                cached = self._preflight(db, provider, run, key)
+                if cached is None:
+                    provider, estimate = self._check_budget(db, provider, estimate)
+            except (ConsentRequired, BudgetExceeded) as exc:
+                run.status = "rejected_before_dispatch"
+                run.error = "consent_required" if isinstance(exc, ConsentRequired) else exc.code
+                self._record_no_charge(db, run)
+                # Commit the denial under the same lock as the decision before
+                # re-raising the original, actionable exception to the caller.
+                db.commit()
+                raise
+            if cached is not None:
+                result = _parse(schema, cached)
                 run.status = "cached"
-                run.usage = UsageEstimate(0, 0, 0.0).metadata(estimated=False)
-                db.execute("INSERT INTO runs VALUES(?,?,0,0,0)", (run.id, run.model_dump_json()))
-                return result
-            self._check_budget(db, provider, estimate)
-            run.usage = estimate.metadata(estimated=True)
+                self._record_no_charge(db, run)
+                return result, provider, estimate
+            run.usage = _account(provider, estimate)
             db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
                        (run.id, run.model_dump_json(), int(provider.tier != "LOCAL_OFFLINE"),
                         estimate.total_tokens, estimate.cost_usd))
+            return None, provider, estimate
 
     def _finish(self, run, key, output=None):
         with self._db(write=True) as db:
             db.execute("UPDATE runs SET data=?, tokens=?, cost=? WHERE id=?",
-                       (run.model_dump_json(), run.usage["total_tokens"], run.usage.get("cost_usd"), run.id))
+                       (run.model_dump_json(), run.usage["total_tokens"], run.usage["budgeted_cost_usd"], run.id))
             if output is not None and not run.bypass_cache:
                 db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, output))
 
@@ -379,7 +477,10 @@ class ProviderGateway:
     async def _run_attempts(self, provider, task, prompt, schema: type[T], prompt_version, timeout,
                             retries, cancel, images, digest, bypass_cache, evaluation_run_id) -> T:
         layout = _schema(schema)
-        key = _sha(json.dumps([_scope(provider), digest, task, provider.model, prompt_version, layout,
+        # Older cache entries could contain valid JSON from truncated replies.
+        # Key on configured settings. Replaying a complete validated result
+        # costs nothing, even if the remaining budget has since changed.
+        key = _sha(json.dumps(["complete-v1", _scope(provider), digest, task, provider.model, prompt_version, layout,
                                provider.max_output_tokens, getattr(provider, "response_format", None)],
                               sort_keys=True))
         estimate = self.estimate(provider, prompt, schema)
@@ -392,16 +493,15 @@ class ProviderGateway:
             run = ModelRun(provider=provider.name, tier=provider.tier, model=provider.model,
                            task=task, input_sha256=digest, prompt_version=prompt_version,
                            bypass_cache=bypass_cache, evaluation_run_id=evaluation_run_id)
-            cached = self._reserve(provider, run, estimate, key, schema)
+            cached, active, reservation = self._reserve(provider, run, estimate, key, schema)
             if cached is not None:
                 return cached
             retry = False
             retry_after = None
             stderr = ""
             try:
-                reply = await _dispatch(provider, prompt, layout, timeout, cancel, images)
-                if all(type(n) is int and 0 <= n < 2**62 for n in (reply.input_tokens, reply.output_tokens)):
-                    run.usage = provider.usage(reply.input_tokens, reply.output_tokens).metadata(estimated=False)
+                reply = await _dispatch(active, prompt, layout, timeout, cancel, images)
+                run.usage = _account(active, reservation, reply)
                 result = _parse(schema, reply.text)
                 output = result.model_dump_json(by_alias=True)
             except (RunCancelled, asyncio.CancelledError):
@@ -414,6 +514,8 @@ class ProviderGateway:
                 error, retry = "temporarily_unavailable", True
                 retry_after = getattr(exc, "retry_after", None)
             except ProviderError as exc:
+                if any(n is not None for n in (exc.input_tokens, exc.output_tokens, exc.total_tokens)):
+                    run.usage = _account(active, reservation, exc)
                 error = exc.code if exc.code in _PUBLIC_ERRORS else "provider_failed"
                 if provider.name == "codex_cli" and error == "codex_failed":
                     stderr = exc.stderr
@@ -428,6 +530,8 @@ class ProviderGateway:
             run.status, run.error = "failed", error
             self._finish(run, key)
             if not retry or attempt == retries:
-                raise ProviderError(error, stderr=stderr) from None
+                raise ProviderError(error, stderr=stderr, input_tokens=run.usage["input_tokens"],
+                                    output_tokens=run.usage["output_tokens"],
+                                    total_tokens=run.usage["metered_tokens"]) from None
             delay = min(0.1 * 2 ** min(attempt, 5), 2)
             await _cancellable(asyncio.sleep(max(delay, retry_after or 0)), cancel)

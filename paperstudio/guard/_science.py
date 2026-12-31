@@ -7,13 +7,15 @@ from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation, localcontext
 from functools import lru_cache
 
-from paperstudio.models import Claim, Proposal, ValidationReport
+from paperstudio.models import Claim, Proposal, ValidationCheck, ValidationReport
 
 from ._checks import finding, report
+from ._math_edit import compare_math
 from ._measurements import percentage_changes, plot_changes
 from ._semantics import semantic_changes
 from ._syntax import citation_spans, latex_comments, scan, visible, without_links
 from ._trust import untrusted_instructions
+from .semantic import compare_edit, strip_wrappers
 
 
 _OP = {
@@ -110,7 +112,7 @@ _GROWTH = re.compile(
 )
 _NEGATION = re.compile(
     r"\b(?:not(?!\s+only)|(?<![-‐‑])(?-i:no|No(?!\.)|(?<!(?i:standard) )NO(?![-‐‑]|\s+\((?i:neural operator)\)))"
-    r"|never|without|neither|cannot|fails? to|failed to|insignificant|"
+    r"|never|without|neither|cannot|fails? to|failed to|insignificant|disjoint|non[- ]?overlapping|"
     r"rules?\s+out|ruled\s+out|refutes?|defeats?|precludes?|impossible|"
     r"non-?significant|unable to)\b|n['’]t\b|没有|并未|未能|不(?!仅|但|止|同)|非(?!常)|无", re.I
 )
@@ -124,8 +126,8 @@ _BARE_FORMULA = re.compile(
 )
 _NUMBER_POWER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*\^\s*(?:\{\s*[+-]?\d+\s*\}|[+-]?\d+)")
 _TEXT_COMMAND = re.compile(r"\\(?:mathrm|text|mathbf|operatorname)\{([^{}]*)\}")
-_AT_MOST = re.compile(r"\b(?:at most|up to|no more than)\s*(?=\d)", re.I)
-_AT_LEAST = re.compile(r"\b(?:at least|no less than)\s*(?=\d)", re.I)
+_AT_MOST = re.compile(r"\b(?:at most|up to|no (?:more|greater|larger) than)\s*(?=\d|\$|\\\()", re.I)
+_AT_LEAST = re.compile(r"\b(?:at least|no (?:less|smaller|fewer) than)\s*(?=\d|\$|\\\()", re.I)
 _TEX_SPACE = re.compile(r"\\(?:[,;:! ]|quad\b|qquad\b)|[~$]")
 _SET_UP = re.compile(r"\bset\s+up\b", re.I)
 _LATEX_MARKER = re.compile(r"\\(?:begin|end|(?:sub)*section|label|[a-z]*ref|cite|text\w*)\b")
@@ -863,7 +865,8 @@ _SUMMARIES = {
     "bound_drift": "有界性条件发生反转，请核对假设。",
     "causality_drift": "因果关系或方向发生变化，请检查因果证据。",
     "causality_narrowed": "因果表述已收窄为相关性，请确认符合研究设计。",
-    "condition_drift": "原有前提条件被删去，请检查结论是否仍成立。",
+    "condition_drift": "原有前提条件被删除或改变，请检查结论是否仍成立。",
+    "disclosure_drift": "改稿删除了有关数据或研究局限的披露，请核对原文。",
     "condition_narrowed": "改稿增加了前提，请确认对适用范围的影响。",
     "quantifier_drift": "量词变化可能扩大结论范围，请核对适用对象。",
     "quantifier_narrowed": "量词变化可能缩小结论范围，请核对适用对象。",
@@ -944,6 +947,65 @@ def _focus(tokens, other):
     return tokens[start:start+8]
 
 
+_EDIT_RISKS = {
+    "DROPPED_CONDITION": ("condition_drift", "A premise of the result was removed."),
+    "CHANGED_CONDITION": ("condition_drift", "An assumption or its scope changed."),
+    "DROPPED_DISCLOSURE": ("disclosure_drift", "A disclosure about the data or limitations was removed."),
+    "POLARITY": ("negation_drift", "The polarity of a claim or constraint changed."),
+    "WRONG_BINDING": ("comparison_binding_drift", "A comparison is now attached to a different case."),
+    "STRICTER_BOUND": ("operator_drift", "The revised bound is stricter than the original."),
+    "LOOSER_BOUND": ("operator_drift", "The revised bound is weaker than the original."),
+    "QUANTIFIER_ORDER": ("quantifier_order", "The order of dependent quantifiers changed."),
+    "CHANGED_QUANTITY": ("math_symbol_drift", "A quantity or its mathematical role changed."),
+}
+_MATH_NOTATION_CHECKS = {
+    "math_symbol_drift", "math_added", "math_removed", "operator_drift",
+    "quantifier_drift", "quantifier_narrowed", "quantifier_binding",
+}
+_SYMBOLIC = re.compile(r"\$|\\(?:[([]|[dt]?frac\b)|[<>≤≥^]|\b[A-Za-z]\s*[-+*/=]\s*\w")
+
+
+def _compare_science(before: str, after: str, at: str) -> dict:
+    verdict = compare_edit(at, before, after)
+    if verdict["reason"] == "POLARITY":
+        # Added scope disclaimers may contain a negation about a different claim.
+        # Compare the retained assertions, keeping the independent narrowing warning.
+        core, added = _scope_change(before, after)
+        if added:
+            return compare_edit(at, before, core)
+    return verdict
+
+
+def _edit_finding(verdict: dict, before: str, after: str, checks: list[ValidationCheck],
+                  *, corrected: bool = False) -> ValidationCheck | None:
+    """Attach the semantic reason to a matching diagnostic, or report a newly detected risk."""
+    if verdict["status"] != "BLOCK":
+        return None
+    reason = verdict["reason"]
+    if reason == "CHANGED_QUANTITY":
+        # Physical measurements, plot coordinates and layout lengths use their
+        # own checks. An unrelated retained equation elsewhere in a manuscript
+        # must not turn a measurement correction into an additional math veto.
+        old, new = Counter(_statements(before)), Counter(_statements(after))
+        if not any(_SYMBOLIC.search(s) for delta in (old - new, new - old) for s in delta):
+            return None
+    code, message = _EDIT_RISKS.get(reason, ("semantic_drift", "The scientific meaning changed."))
+    prior, current = before.split(), after.split()
+    details = {
+        "reason": reason,
+        "before_tokens": [word[:160] for word in _focus(prior, current)],
+        "after_tokens": [word[:160] for word in _focus(current, prior)],
+        "summary_zh": _SUMMARIES.get(code, "论断或适用范围发生变化，请核对原始证据。"),
+    }
+    for check in checks:
+        if check.code == code and (check.status == "BLOCK" or corrected):
+            check.details["reason"] = reason
+            if not check.details.get("before_tokens") and not check.details.get("after_tokens"):
+                check.details.update(details)
+            return None
+    return finding(code, "WARN" if corrected else "BLOCK", message, details=details)
+
+
 def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
                  claims: list[Claim] | None = None,
                  verified_alpha: dict[str, str] | None = None,
@@ -955,7 +1017,7 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
     if before == after:
         return report(directives, proposal=proposal)
     checks = []
-    narrowed = False
+    narrowed = set()
     linked = [c for c in claims or [] if proposal is None or c.id in proposal.claim_ids]
     corrected = _verified(after, linked)
     intent = proposal.guard_exempt_intent if proposal else "none"
@@ -972,8 +1034,7 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         checks.append(finding(code, "WARN" if corrected else "BLOCK", message))
 
     def narrow(code, message):
-        nonlocal narrowed
-        narrowed = True
+        narrowed.add(code)
         checks.append(finding(code, "WARN", message))
 
     # A proposal can be only part of a command. Definitive cross-file link checks
@@ -1205,6 +1266,16 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         )
     existing = {check.code for check in checks}
     checks.extend(c for c in semantic_changes(old_text, new_text) if c.code not in existing)
+    source, revision = normalize(old_text), normalize(new_text)
+    verdict = _compare_science(source, revision, proposal.id if proposal else "")
+    if (verdict["status"] == "PASS" and existing & _MATH_NOTATION_CHECKS
+            and compare_math(strip_wrappers(source), strip_wrappers(revision)) == "PRESERVED"):
+        # Only mathematical notation diagnostics can be discharged by a
+        # recognized equivalence. Keep measurements, links and syntax intact.
+        checks = [c for c in checks if c.code not in _MATH_NOTATION_CHECKS]
+        narrowed.difference_update(_MATH_NOTATION_CHECKS)
+    elif check := _edit_finding(verdict, source, revision, checks, corrected=corrected):
+        checks.append(check)
     checks.extend(plot_checks)
     checks.extend(directives)
     change_class = "EVIDENCE_CORRECTED" if corrected else "NARROWED" if narrowed else "EQUIVALENT"

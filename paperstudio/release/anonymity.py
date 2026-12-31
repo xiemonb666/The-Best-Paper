@@ -30,6 +30,10 @@ ExportMode = Literal["anonymous", "private_audit"]
 class ExportLeak(ValueError):
     """The public error must never quote the matched text or local filename."""
 
+    def __init__(self, message: str, *, reason: str = "UNREADABLE") -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 def validate_export_mode(export_mode: ExportMode) -> None:
     if export_mode not in ("anonymous", "private_audit"):
@@ -37,7 +41,7 @@ def validate_export_mode(export_mode: ExportMode) -> None:
 
 
 _ABSOLUTE = re.compile(
-    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]"
+    r"(?P<drive>(?<![A-Za-z0-9_])[A-Za-z]:[\\/])"
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
@@ -47,6 +51,9 @@ _ABSOLUTE = re.compile(
     r"|\.paperproject\b",
     re.I,
 )
+_MATH_CONTROL = re.compile(r"[A-Za-z]:\\([A-Za-z]+)")
+_MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
+_NEXT_CONTROL = re.compile(r"\\([A-Za-z]+)")
 _IDENTIFIER = re.compile(
     r"\b(?:user(?:[ _-]?name)?|host(?:[ _-]?name)?|computer[ _-]?name|machine(?:[ _-]?name)?|"
     r"project[ _-]?dir(?:ectory)?|userprofile|home_dir|working_directory)\s*['\"]?\s*[:=>]\s*"
@@ -64,6 +71,46 @@ _UNSUPPORTED = {".7z", ".rar", ".bz2", ".tar", ".tgz", ".xz", ".zst"}
 _MAX_EXPANDED = 512 * 1024 * 1024
 _MAX_MEMBERS = 10_000
 _MAX_DEPTH = 6
+
+
+def _math_commands(text: str) -> set[int]:
+    """Find control words after a colon without exempting entire math spans."""
+    from paperstudio.docgraph.tex_projection import _STYLE, _SYMBOL
+    from paperstudio.guard._syntax import scan, visible
+
+    masked, _ = visible(text, markdown=False)
+    positions = set()
+    for start, stop in scan(masked).math_spans:
+        for cmd in _MATH_CONTROL.finditer(masked, start, stop):
+            argument = _MATH_ARGUMENT.match(masked, cmd.end(), stop)
+            if not argument and cmd[1] not in _SYMBOL and cmd[1] not in _STYLE:
+                continue
+            end = argument.end() if argument else cmd.end()
+            # Distinguish a following math operator from another path
+            # component, including directories with spaces or parentheses.
+            if end < stop and masked[end] == "\\":
+                op = _NEXT_CONTROL.match(masked, end, stop)
+                if op and op[1] not in _SYMBOL and op[1] not in _STYLE and not op[1].endswith("arrow"):
+                    continue
+                if op and masked.startswith(".", op.end()):
+                    continue
+            elif end < stop and masked[end] not in " \t\r\n{}()[]<>=^_+-*,;:|&":
+                continue
+            positions.add(cmd.start())
+    return positions
+
+
+def _has_local_path(text: str) -> bool:
+    math_commands = None
+    for match in _ABSOLUTE.finditer(text):
+        if not match["drive"] or not _MATH_CONTROL.match(text, match.start()):
+            return True
+        if math_commands is None:
+            # Inspect unmasked comments, verbatim contents and all other paths.
+            math_commands = _math_commands(text)
+        if match.start() not in math_commands:
+            return True
+    return False
 
 
 def _private_key(key: str) -> bool:
@@ -115,7 +162,7 @@ def _leak(text: str, identities: re.Pattern | None) -> str | None:
     from .public_leaks import private_phrase_hits
 
     normalized = _normalized(text)
-    if _ABSOLUTE.search(normalized) or (text != normalized and _ABSOLUTE.search(text)):
+    if _has_local_path(normalized) or (text != normalized and _has_local_path(text)):
         return "local path"
     if _IDENTIFIER.search(normalized) or (identities and identities.search(normalized)):
         return "local identity"
@@ -148,8 +195,25 @@ def _safe_member(name: str) -> str:
     parts = name.replace("\\", "/").removesuffix("/").split("/")
     if any(part in ("", ".", "..") or part.endswith((" ", "."))
            or ":" in part or any(ord(c) < 32 for c in part) for part in parts):
-        raise ExportLeak("Anonymous export blocked by unsafe archive path")
+        raise ExportLeak("Anonymous export blocked by unsafe archive path", reason="UNSAFE_PATH")
     return unicodedata.normalize("NFC", "/".join(parts)).casefold()
+
+
+def _decode_text(data: bytes) -> str:
+    """Keep non-ASCII path components intact, including BOM-less wide text."""
+    if data.startswith((b"\xff\xfe\0\0", b"\0\0\xfe\xff")):
+        return data.decode("utf-32")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    if b"\0" in data and re.search(rb"(?:[\x20-\x7e]\0){3,}|(?:\0[\x20-\x7e]){3,}", data):
+        endian = "le" if data[1::2].count(0) > data[::2].count(0) else "be"
+        return data.decode("utf-16-" + endian, errors="replace")
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1")
 
 
 class _Scanner:
@@ -157,24 +221,29 @@ class _Scanner:
         self.identities = _identities(project_dir, sensitive_terms)
         self.remaining = _MAX_EXPANDED
         self.members = _MAX_MEMBERS
+        self.at = "[redacted]"
 
     def text(self, text: str) -> None:
         if reason := _leak(text, self.identities):
-            raise ExportLeak(f"Anonymous export blocked by {reason}")
+            raise ExportLeak(f"Anonymous export blocked by {reason}", reason=reason.upper().replace(" ", "_"))
 
     def raw(self, data: bytes, *, binary: bool = False) -> None:
         from .public_leaks import private_phrase_hits
 
         if private_phrase_hits(data):
-            raise ExportLeak("Anonymous export blocked by private phrase")
+            raise ExportLeak("Anonymous export blocked by private phrase", reason="PRIVATE_PHRASE")
         if binary:
             # Inspect printable metadata without interpreting compressed
             # pixels or encoded fonts as paths.
             for run in re.finditer(rb"[\x20-\x7e]{5,}", data):
                 self.text(run[0].decode("ascii"))
         else:
-            self.text(data.decode("utf-8-sig", "replace"))
-        if b"\0" in data:
+            self.text(_decode_text(data))
+            # Mixed binary sidecars can contain narrow strings after a wide
+            # header. Endianness detection must not hide those strings.
+            if b"\0" in data and re.search(rb"[\x20-\x7e]{3,}", data):
+                self.text(data.decode("utf-8-sig", "replace"))
+        if binary and b"\0" in data:
             for run in re.finditer(rb"(?:(?:[\x20-\x7e]\x00){3,}|(?:\x00[\x20-\x7e]){3,})", data):
                 self.text(run[0].replace(b"\0", b"").decode("ascii"))
             if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -185,7 +254,7 @@ class _Scanner:
             for key, field in value.items():
                 self.text(key)
                 if _private_key(key) and field:
-                    raise ExportLeak("Anonymous export blocked by private metadata")
+                    raise ExportLeak("Anonymous export blocked by private metadata", reason="LOCAL_IDENTITY")
                 self.json(field)
         elif isinstance(value, list):
             for field in value:
@@ -193,59 +262,32 @@ class _Scanner:
         elif isinstance(value, str):
             self.text(value)
 
-    def pdf(self, data: bytes) -> None:
-        from pypdf import PdfReader
-        from pypdf.generic import ByteStringObject, TextStringObject
+    def pdf(self, data: bytes, depth: int) -> None:
+        from ._pdf_scan import iter_pdf_parts
 
-        # Include direct literal strings in earlier document revisions.
-        for match in re.finditer(rb"\(([^()\r\n]*)\)|%([^\r\n]*)", data):
-            self.raw(match[1] or match[2] or b"", binary=True)
-        if not re.search(rb"obj|stream|<<|/(?:Author|Creator|Metadata|Info)\b", data):
-            # A short ASCII compiler diagnostic cannot have object metadata.
-            if not data.startswith(b"%PDF-") or not data.isascii() or len(data) > 1024:
-                raise ExportLeak("Anonymous export blocked by unreadable PDF")
-            self.raw(data)
-            return
-        reader = PdfReader(BytesIO(data), strict=True)
-        if reader.is_encrypted:
-            raise ExportLeak("Anonymous export blocked by encrypted PDF")
-        metadata = reader.metadata or {}
-        author = str(metadata.get("/Author") or "").strip()
-        if author and not re.fullmatch(r"anonymous(?: authors?)?", author, re.I):
-            raise ExportLeak("Anonymous export blocked by PDF author metadata")
-        for key, value in metadata.items():
-            if _private_key(str(key).lstrip("/")) and value:
-                raise ExportLeak("Anonymous export blocked by private PDF metadata")
-            self.text(str(key).lstrip("/"))
-            self.text(str(value))
-        root = reader.trailer["/Root"]
-        if "/Metadata" in root:
-            xml = root["/Metadata"].get_data()
-            self.raw(xml)
-            from xml.etree import ElementTree
-
-            creators = ElementTree.fromstring(xml).findall(".//{*}creator")
-            for creator in creators:
-                value = " ".join(" ".join(creator.itertext()).split())
-                if value and not re.fullmatch(r"anonymous(?: authors?)?", value, re.I):
-                    raise ExportLeak("Anonymous export blocked by PDF creator metadata")
-        # Embedded files must not bypass archive inspection.
-        if ("/Names" in root and "/EmbeddedFiles" in root["/Names"]) or "/AF" in root:
-            raise ExportLeak("Anonymous export blocked by embedded PDF attachment")
-        for page in reader.pages:
-            self.text(page.extract_text() or "")
-            for annotation in page.get("/Annots", []):
-                item = annotation.get_object()
-                if "/FS" in item or item.get("/Subtype") == "/FileAttachment":
-                    raise ExportLeak("Anonymous export blocked by PDF attachment")
-                for obj in (item, item["/A"] if "/A" in item else {}):
-                    for value in obj.values():
-                        if isinstance(value, TextStringObject):
-                            self.text(value)
-                        elif isinstance(value, ByteStringObject):
-                            self.raw(value)
+        container = self.at
+        for kind, label, value in iter_pdf_parts(data):
+            if kind == "file":
+                self.inspect(label, value, depth + 1, parent=container)
+            else:
+                self.text(label)
+                self.at = f"{container}#{label}"
+                if isinstance(value, bytes):
+                    self.raw(value)
+                else:
+                    self.text(value)
+                if kind == "metadata" and _private_key(label) and value:
+                    raise ExportLeak("Anonymous export blocked by private PDF metadata",
+                                     reason="LOCAL_IDENTITY")
+                if kind == "creator" or (kind == "metadata" and label.casefold() == "author"):
+                    author = (_decode_text(value) if isinstance(value, bytes) else value).strip()
+                    if author and not re.fullmatch(r"anonymous(?: authors?)?", author, re.I):
+                        raise ExportLeak("Anonymous export blocked by PDF author metadata",
+                                         reason="LOCAL_IDENTITY")
+            self.at = container
 
     def archive(self, data: bytes, depth: int) -> None:
+        container = self.at
         with zipfile.ZipFile(BytesIO(data)) as archive:
             end = len(data) - len(archive.comment) - 22
             if data[end:end + 4] != b"PK\x05\x06" or not data.startswith(b"PK"):
@@ -255,14 +297,16 @@ class _Scanner:
             self.raw(archive.comment)
             seen = set()
             for info in archive.infolist():
+                self.at = container
                 self.text(info.orig_filename)
+                name = _safe_member(info.orig_filename)
+                self.at = f"{container}!{info.orig_filename}"
                 self.raw(info.comment)
                 self.raw(info.extra, binary=True)
                 # Local and central extra fields may have different bytes.
                 name_size, extra_size = struct.unpack_from("<HH", data, info.header_offset + 26)
                 start = info.header_offset + 30 + name_size
                 self.raw(data[start:start + extra_size], binary=True)
-                name = _safe_member(info.orig_filename)
                 mode = stat.S_IFMT(info.external_attr >> 16)
                 if (name in seen or mode not in (0, stat.S_IFDIR, stat.S_IFREG)
                         or info.flag_bits & 1 or info.file_size > self.remaining):
@@ -273,7 +317,7 @@ class _Scanner:
                     if info.file_size:
                         raise ExportLeak("Anonymous export blocked by data in a ZIP directory")
                 else:
-                    self.inspect(info.filename, archive.read(info), depth + 1)
+                    self.inspect(info.filename, archive.read(info), depth + 1, parent=container)
 
     def png(self, data: bytes) -> None:
         """Read text and compressed metadata without decoding the pixel stream."""
@@ -308,52 +352,75 @@ class _Scanner:
                 break
         self.raw(data[cursor:], binary=True)
 
-    def inspect(self, name: str, data: bytes, depth: int = 0) -> None:
+    def inspect(self, name: str, data: bytes, depth: int = 0, *, parent: str = "") -> None:
         self.members -= 1
         self.remaining -= len(data)
-        if self.members < 0 or self.remaining < 0 or depth > _MAX_DEPTH:
-            raise ExportLeak("Anonymous export exceeds recursive inspection limits")
+        self.at = parent or "[redacted]"
         self.text(name)
         _safe_member(name)
+        self.at = f"{parent}!{name}" if parent else name
+        if self.members < 0 or self.remaining < 0 or depth > _MAX_DEPTH:
+            raise ExportLeak("Anonymous export exceeds recursive inspection limits")
         suffix = Path(name).suffix.lower()
         try:
-            if (suffix in _ARCHIVES or data.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+            if suffix == ".pdf" or (data.startswith(b"%PDF-") and suffix not in _ARCHIVES):
+                self.pdf(data, depth)
+            elif (suffix in _ARCHIVES or data.startswith((b"PK\x03\x04", b"PK\x05\x06"))
                     or zipfile.is_zipfile(BytesIO(data))):
                 self.archive(data, depth)
             elif suffix == ".gz" or data.startswith(b"\x1f\x8b"):
                 self.raw(data[:1024], binary=True)
                 with gzip.GzipFile(fileobj=BytesIO(data)) as stream:
-                    self.inspect(name.removesuffix(".gz"), stream.read(self.remaining + 1), depth + 1)
+                    child = name[:-3] if suffix == ".gz" else name
+                    self.inspect(child, stream.read(self.remaining + 1), depth + 1, parent=self.at)
             elif suffix in _UNSUPPORTED:
                 raise ExportLeak("Anonymous export blocked by unsupported archive")
             elif data.startswith(b"\x89PNG\r\n\x1a\n"):
                 self.png(data)
             elif data.startswith((b"\xff\xd8\xff", b"GIF87a", b"GIF89a")):
                 self.raw(data, binary=True)
-            elif suffix == ".pdf" or data.startswith(b"%PDF-"):
-                self.pdf(data)
             elif suffix == ".json":
                 # Decode all strings first. A JSON-escaped TeX command can
                 # otherwise look exactly like the start of a UNC path.
-                self.json(json.loads(data, object_pairs_hook=_distinct_fields))
-            else:
                 try:
-                    data.decode("utf-8")
+                    value = json.loads(data, object_pairs_hook=_distinct_fields)
                 except UnicodeDecodeError:
-                    self.raw(data, binary=True)
-                else:
-                    self.raw(data)
+                    value = json.loads(_decode_text(data), object_pairs_hook=_distinct_fields)
+                self.json(value)
+            else:
+                self.raw(data)
         except ExportLeak:
             raise
         except Exception:
             raise ExportLeak("Anonymous export contains an unreadable artifact") from None
 
 
-def scan_export_bytes(data: bytes, *, name: str = "bundle.zip",
+def scan_export_bytes(artifact: str | bytes | None = None, data: bytes | None = None, *,
+                      name: str | None = None,
                       project_dir: str | Path | None = None,
-                      sensitive_terms: Iterable[str] = ()) -> None:
-    """Inspect a complete artifact, raising ExportLeak without quoting any secret."""
-    _Scanner(project_dir, sensitive_terms).inspect(name, data)
+                      sensitive_terms: Iterable[str] = ()) -> dict[str, Any] | None:
+    """Report on (name, data). Legacy bytes-first publication calls still raise on risk."""
+    scanner = _Scanner(project_dir, sensitive_terms)
+    if isinstance(artifact, bytes):
+        if data is not None:
+            raise TypeError("Multiple byte payloads supplied")
+        scanner.inspect("bundle.zip" if name is None else name, artifact)
+        return None
+    if not isinstance(data, bytes):
+        raise TypeError("Expected artifact bytes")
+    if artifact is not None and name is not None:
+        raise TypeError("Multiple artifact names supplied")
+    if artifact is not None:
+        name = artifact
+    if name is None:
+        scanner.inspect("bundle.zip", data)
+        return None
+    try:
+        scanner.inspect(name, data)
+    except ExportLeak as exc:
+        status = "HOLD" if exc.reason == "UNREADABLE" else "BLOCK"
+        return {"status": status, "reason": exc.reason, "at": scanner.at, "facts": {}}
+    return {"status": "PASS", "reason": "CLEAN", "at": name, "facts": {}}
 
 
 def scan_export_tree(tree: Path, *, project_dir: str | Path | None = None,

@@ -18,10 +18,15 @@ IMAGE_MIME = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", 
 class ProviderError(RuntimeError):
     """A public failure code, optionally accompanied by sanitized CLI diagnostics."""
 
-    def __init__(self, code: str, *, stderr: str = ""):
+    def __init__(self, code: str, *, stderr: str = "", input_tokens: int | None = None,
+                 output_tokens: int | None = None, total_tokens: int | None = None):
         super().__init__(code)
         self.code = code
         self.stderr = stderr
+        # A vendor may bill a malformed or truncated completion.
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+        self.total_tokens = total_tokens
 
     def __str__(self) -> str:
         return f"{self.code}: {self.stderr}" if self.stderr else self.code
@@ -88,6 +93,7 @@ class Reply:
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    total_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +105,7 @@ class ModelProvider(ABC):
     """
 
     model: str
-    max_output_tokens: int = 2048
+    max_output_tokens: int | None = None
     input_usd_per_million: float | None = None
     output_usd_per_million: float | None = None
     name: ClassVar[str]
@@ -109,7 +115,9 @@ class ModelProvider(ABC):
     def __post_init__(self):
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:+@-]*", self.model) or ".." in self.model:
             raise ValueError("invalid model identifier")
-        if type(self.max_output_tokens) is not int or self.max_output_tokens < 1:
+        if self.max_output_tokens is not None and (
+            type(self.max_output_tokens) is not int or self.max_output_tokens < 1
+        ):
             raise ValueError("invalid output limit")
         _nonnegative(self.input_usd_per_million)
         _nonnegative(self.output_usd_per_million)

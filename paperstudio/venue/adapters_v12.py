@@ -19,6 +19,7 @@ from pydantic import Field
 
 from paperstudio.models import Schema
 
+from .resolution import resolve_venue_against_registry
 from .template_kit import TEMPLATES_ROOT, resolve_venue_template_kit
 
 TemplateVerificationStatus = Literal[
@@ -315,21 +316,22 @@ def resolve_v12_venue_adapter(
     venue_or_id: str,
     *,
     year: int | None = None,
-    stage: str = "initial",
+    stage: str | None = None,
+    track: str | None = None,
+    article_type: str | None = None,
     author_choices: AuthorChoiceLayer | None = None,
 ) -> VenueAdapterBundle | None:
     """Resolve a 3-layer v12 venue adapter; returns None (fail closed) for unknown venues."""
-    key = venue_or_id.strip().lower().replace(" ", "_")
-    hit = _ADAPTERS.get(key)
-    if hit is None:
-        for aid, bundle in _ADAPTERS.items():
-            if bundle.official.venue.lower().replace(" ", "_") == key:
-                if year is not None and bundle.official.year != year:
-                    continue
-                if stage and bundle.official.stage == stage:
-                    hit = bundle
-                    break
-                hit = hit or bundle
+    key = venue_or_id.strip().casefold()
+    query = {"year": year, "phase": stage, "track": track, "article_type": article_type}
+    query["key" if key in _ADAPTERS else "name"] = key
+    rows = [
+        dict(key=rule.adapter_id, venue=rule.venue, year=rule.year, track=rule.track,
+             article_type=rule.article_type, phase=rule.stage)
+        for rule in (bundle.official for bundle in _ADAPTERS.values())
+    ]
+    result = resolve_venue_against_registry(query, rows)
+    hit = _ADAPTERS.get(result["key"])
     if hit is None:
         return None
     if author_choices is not None:

@@ -116,7 +116,8 @@ def issue_release_certificate(
         raise ValueError("candidate_hash_mismatch")
     if (not revision.reverse_verified or assessment.materialization_status != "COMPLETE"
             or not assessment.baseline_clean or assessment.guard_status != revision.validation.status
-            or revision.validation.status == "BLOCK" or any(c.status == "BLOCK" for c in revision.validation.checks)
+            or revision.validation.status == "BLOCK"
+            or any(c.status == "BLOCK" or c.details.get("release_blocker") for c in revision.validation.checks)
             or not assessment.claim_audit_certified or not revision.claim_audit.certified
             or revision.claim_audit.unresolved_count or revision.claim_audit.unsupported_addition_count
             or assessment.evaluation_status != "COMPLETE" or assessment.visual_status != "COMPLETE"
