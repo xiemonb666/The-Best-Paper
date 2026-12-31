@@ -25,7 +25,9 @@ dependencies = [
 
 [project.optional-dependencies]
 pdf = [
-  "PyMuPDF>=1.22",
+  "PyMuPDF>=1.24.3",
+  "numpy>=1.24",
+  "opencv-python-headless>=4.8",
 ]
 dev = [
   "pytest>=8.0",
@@ -40,6 +42,7 @@ include = ["paperstudio*"]
 
 [tool.setuptools.package-data]
 paperstudio = [
+  "docgraph/*.ps1",
   "corpus/data/*.json",
   "corpus/data/*.csv",
   "corpus/data/legacy_v3/*.csv",

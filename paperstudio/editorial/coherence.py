@@ -12,12 +12,9 @@ v7.1 upgrades:
 - Replaces O(P^2) repetition scan with shared O(P) 4-gram inverted index.
 - Wires previously dead `vague_superlatives` into `adjacent_register_seam` detection (catches
   de-hyped revised paragraphs sitting next to untouched hype neighbors!).
-- Adds `sibling_figure_caption_asymmetry` detection (catches expanding Fig 4 to 67 words while
-  leaving twin Figs 5-6 as 13-word stubs!).
+- Compares sibling figure captions and reuses profiles across the manuscript.
 - Fixes `dangling_anaphora` same-section guard & safe stemmer (`loss` stays `loss`, not `lo`)
   and separates `edit_introduced` vs `pre_existing` seams cleanly!
-- Strips `%` comments in `_extract_caption_braced` and accepts precomputed profiles to avoid
-  3-5x redundant PyMuPDF/AST work.
 """
 
 from __future__ import annotations
@@ -44,6 +41,7 @@ from paperstudio.editorial.pdf_metrics import (
     detect_min_body_heading_level,
     is_top_level_heading,
 )
+from paperstudio.editorial.reading_units import caption_text, editorial_nodes, live_caption
 from paperstudio.models import Dependency, MergedView, Proposal, StructuralNode
 
 _BACKREF_RE = re.compile(
@@ -55,8 +53,6 @@ _ANAPHORA_RE = re.compile(
     r"\b(?:this|these|such\s+an?|such)\s+([a-z][a-z\-]{3,})\b",
     re.I,
 )
-_CAPTION_CMD_RE = re.compile(r"\\caption(?:\[[^\]]*\])?\s*\{")
-_TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
 _WORD_ALPHA_RE = re.compile(r"[a-zA-Z]+")
 
 _ANAPHORA_GENERIC = {
@@ -101,29 +97,8 @@ def _safe_singular_stem(noun: str) -> str:
 
 
 def _extract_caption_braced(text: str) -> str:
-    """Extract \\caption[short]{long} safely even with nested LaTeX braces, stripping % comments."""
-    cleaned = _TEX_COMMENT_RE.sub("", text)
-    m = _CAPTION_CMD_RE.search(cleaned)
-    if not m:
-        return ""
-    idx = m.end()
-    depth = 1
-    out: list[str] = []
-    while idx < len(cleaned) and depth > 0:
-        ch = cleaned[idx]
-        if ch == "\\" and idx + 1 < len(cleaned):
-            out.append(cleaned[idx : idx + 2])
-            idx += 2
-            continue
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                break
-        out.append(ch)
-        idx += 1
-    return "".join(out).strip()
+    """Compatibility entry point for draft reconstruction in the editorial pipeline."""
+    return caption_text(text)
 
 
 def build_coherence_charter(
@@ -133,6 +108,7 @@ def build_coherence_charter(
     epistemic_model: Any | None = None,
 ) -> dict[str, Any]:
     """Construct a whole-manuscript English-first editorial charter grounded in real PEM fields."""
+    nodes = editorial_nodes(nodes)
     nar = narrative or {}
     raw_em = epistemic_model if epistemic_model is not None else nar.get("epistemic_model")
     if hasattr(raw_em, "model_dump"):
@@ -208,7 +184,7 @@ def build_coherence_charter(
         "voice_and_anti_defense_rules": [
             "Maintain uniform scholarly voice across adjacent paragraphs and sections: never de-hype one paragraph while leaving its immediate neighbor packed with unsubstantiated superlatives.",
             "NEVER strip epistemic priority qualifiers ('to the best of our knowledge', 'does not necessarily imply') without independent verification.",
-            "Keep sibling figures in the same experimental family at symmetric caption depth.",
+            "Check shared encodings and comparison conditions across related figures.",
             "Define each core concept, analogy, and notation once at first need; reuse exact terms downstream without re-explaining.",
             "Whenever earlier prose is trimmed or moved, verify no downstream back-reference ('as discussed above') or anaphora ('this formulation') is orphaned.",
         ],
@@ -306,10 +282,10 @@ def _reconstruct_nodes_from_merged(
     for n in original_nodes:
         new_text = by_id.get(n.id, n.text)
         if new_text != n.text and n.type in ("figure", "table"):
-            new_cap = _extract_caption_braced(new_text)
             meta = dict(n.metadata)
-            if new_cap:
-                meta["caption"] = new_cap
+            meta["caption"] = caption_text(new_text)
+            for field in ("pdf_tokens", "literal_alpha_words", "math_conflicts"):
+                meta.pop(field, None)
             out.append(n.model_copy(update={"text": new_text, "metadata": meta}))
         else:
             out.append(n.model_copy(update={"text": new_text}))
@@ -318,6 +294,7 @@ def _reconstruct_nodes_from_merged(
 
 def _section_stats(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
     """Compute per-section hedge, superlative, and substantive bridge diagnostics using dynamic top heading level."""
+    nodes = editorial_nodes(nodes)
     top_lvl = detect_min_body_heading_level(nodes)
     sections: list[dict[str, Any]] = []
     cur: dict[str, Any] = {
@@ -570,10 +547,10 @@ def audit_merged_manuscript_coherence(
             ),
             "description_zh": (
                 f"改后全稿显式问句从 {q_before} 激增至 {q_after}（{corpus_n} 篇经典中位数仅 {q_med} 句、IQR {q_q25}–{q_q75} 句），"
-                "高频自问自答易引发 AI 助教腔与审美疲劳。"
+                "请核查新增问句是否引出了不同的科学问题。"
             ),
-            "fix_hint_en": "Remove templated rhetorical questions from routine derivations; keep explicit questions only at 1-3 genuine epistemic turning points.",
-            "fix_hint_zh": "砍掉常规推导和摘要中的模板化设问，仅在真正引发认知反转的 1–3 个核心节点保留精准提问。",
+            "fix_hint_en": "Check each new question against its answer and remove redundant restatements.",
+            "fix_hint_zh": "对照每个新增问题及其回答，删除重复设问。",
         })
 
     # 4c. Figure caption duplication + sibling-figure caption symmetry check (v7.1!)
@@ -581,7 +558,7 @@ def audit_merged_manuscript_coherence(
     for idx_n, mn in enumerate(merged_nodes):
         if mn.type != "figure":
             continue
-        cap_txt = _extract_caption_braced(mn.text) or (mn.metadata.get("caption") or "").strip()
+        cap_txt = live_caption(mn)
         cap_words = _WORD_ALPHA_RE.findall(cap_txt.lower())
         cap_wc = len(cap_words)
         was_edited = mn.text != original_nodes[idx_n].text
@@ -626,18 +603,17 @@ def audit_merged_manuscript_coherence(
                     seams.append({
                         "seam_type": "sibling_figure_caption_asymmetry",
                         "origin": "edit_introduced",
-                        "severity": "high",
+                        "severity": "low",
                         "section_title": sec_title or "Figure group",
                         "node_id": stub_node.id,
                         "description_en": (
-                            f"Sibling figure caption in '{sec_title}' remained a {stub_wc}-word stub while a "
-                            f"peer figure in the same section was expanded to {max_wc} words."
+                            f"Captions in '{sec_title}' now have different lengths ({stub_wc} and {max_wc} words)."
                         ),
                         "description_zh": (
-                            f"《{sec_title}》同组配图中已有图注扩写至 {max_wc} 词，但兄弟图注（{stub_node.label or stub_node.id[:8]}）仍停留在 {stub_wc} 词短句，视觉叙事严重不对称。"
+                            f"《{sec_title}》同组配图的两条图注分别为 {stub_wc} 词和 {max_wc} 词。"
                         ),
-                        "fix_hint_en": "Bring all sibling figures in this experimental family to symmetric caption depth (encodings, fixed settings, and conditional takeaway).",
-                        "fix_hint_zh": "将同系列兄弟图注统一补齐至对称深度（视觉编码、固定条件与可见条件结论），或共享主说明精炼长度。",
+                        "fix_hint_en": "Check that shared encodings and conditions are consistent. Lengths may differ.",
+                        "fix_hint_zh": "核查共用符号与比较条件是否一致，图注长度可因内容而异。",
                     })
 
     # 4d. General cross-paragraph anaphora continuity check (same-section only + safe stemmer!)

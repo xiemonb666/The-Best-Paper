@@ -11,7 +11,7 @@ from paperstudio.models import (
     MergedBlock, MergedView, ProjectState, Proposal, StructuralNode, SweepSegment,
 )
 
-from .engine import Mode, PatchResult, SharedPolicy, _Edit, apply_patches, effective_ops, is_annotation
+from .engine import Mode, PatchResult, SharedPolicy, _Edit, _merge_for_review, effective_ops, is_annotation
 
 
 class _Projection:
@@ -136,6 +136,9 @@ def _sweep(text: str, spans: list[tuple[int, int, str, str]],
     def segment(start, end, issues):
         ids = sorted({pid for pid, _ in issues})
         badges = {value for pid in ids for value in (proposals[pid].status, proposals[pid].kind)}
+        badges.update(proposals[pid].approval_status for pid in ids)
+        if any(proposals[pid].is_blocking or proposals[pid].guard_status == "BLOCK" for pid in ids):
+            badges.add("BLOCK")
         badges.update(role for _, role in issues if role)
         return SweepSegment(start=start, end=end, text=text[start:end],
                             proposal_ids=ids, badges=sorted(badges))
@@ -166,8 +169,8 @@ def render_merged_preview(
     Segment coordinates are local Python character offsets into each block.
     Deleted spans are represented by zero-width segments at the cut.
     """
-    result = apply_patches(state, originals, mode=mode, shared_policy=shared_policy,
-                           compute_reverse=False)
+    result = _merge_for_review(state, originals, mode=mode, shared_policy=shared_policy,
+                               compute_reverse=False)
     return project_merged_view(state, originals, result, mode=mode)
 
 

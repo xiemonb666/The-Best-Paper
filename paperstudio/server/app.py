@@ -34,7 +34,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from paperstudio import __version__
 from paperstudio.corpus.benchmarks import load_empirical_benchmarks
@@ -48,6 +48,7 @@ from paperstudio.editorial.pipeline import (
     manuscript_sha256,
 )
 from paperstudio.eval.blind_lab import BlindEvaluator
+from paperstudio.patch.engine import is_comparison
 from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway
 from paperstudio.resources import get_handbook_path
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
@@ -96,7 +97,11 @@ class DecideReq(BaseModel):
 
 
 class EditProposalReq(BaseModel):
-    new_text: str
+    model_config = ConfigDict(extra="forbid")
+    actual_replacement_text: str = Field(validation_alias=AliasChoices("actual_replacement_text", "new_text"),
+                                         pattern=r"\S")
+    rationale: str = ""
+    edit_instruction: str = ""
     expected_version: int | None = None
 
 
@@ -284,6 +289,8 @@ def _find_tex_entrypoint(extract_dir: Path, preferred: str | None = None) -> Pat
 
 def _effective_proposal_ops_dict(p: dict[str, Any]) -> list[dict[str, Any]]:
     """Mirror `paperstudio.patch.engine.effective_ops` exactly on serialized proposal dicts."""
+    if p.get("severity", "").strip().casefold() == "block":
+        return []
     if p.get("status") == "custom" and p.get("custom_ops"):
         return list(p["custom_ops"])
     return list(p.get("suggested_ops") or [])
@@ -341,7 +348,10 @@ def _safe_extract_zip(zip_path: Path, extract_dir: Path) -> None:
 def _read_project_object_strict(pdir: Path, sha256_hex: str, rel_path: str) -> bytes:
     for obj_p in (pdir / "objects" / "sha256" / sha256_hex, pdir / "objects" / sha256_hex):
         if obj_p.is_file():
-            return obj_p.read_bytes()
+            data = obj_p.read_bytes()
+            if hashlib.sha256(data).hexdigest() != sha256_hex:
+                raise ValueError(f"Source object digest mismatch for {rel_path}")
+            return data
     raise FileNotFoundError(f"Missing immutable project source object for '{rel_path}' ({sha256_hex[:12]}).")
 
 
@@ -360,6 +370,18 @@ def _invalidate_stale_sidecars(pdir: Path) -> None:
                 target.unlink()
             except OSError:
                 pass
+
+
+def _citation_summary_lines(audit: dict[str, Any]) -> list[str]:
+    entries, keys = audit.get("total_bib_entries"), audit.get("total_cited_keys")
+    lines = [
+        f"- 核查模式 {audit.get('mode', 'offline')} · 文献条目 {entries if entries is not None else '未测得'}"
+        f" · 唯一引用键 {keys if keys is not None else '未恢复'} · 未定义键 {len(audit.get('undefined_keys', []))}",
+    ]
+    for name, layer in (audit.get("citation_layers") or {}).items():
+        lines.append(f"- {name} · {layer['status']} {layer.get('reason') or ''}".strip())
+    lines.extend(f"- ⚠ {warning}" for warning in audit.get("warnings", []))
+    return lines
 
 
 def render_review_markdown(
@@ -495,12 +517,7 @@ def render_review_markdown(
 
     if citation_audit:
         lines.append("## 二、防幻觉参考文献核查摘要")
-        lines.append(
-            f"- 核查模式：`{citation_audit.get('mode', 'offline')}` · BibTeX 条目 `{citation_audit.get('total_bib_entries', 0)}` · "
-            f"正文引用 `{citation_audit.get('total_cited_keys', 0)}` · 权威已核实 `{citation_audit.get('verified_count', 0)}` · "
-            f"字段偏差 `{citation_audit.get('mismatch_count', 0)}` · 疑似幻觉 `{citation_audit.get('suspect_hallucination_count', 0)}` · "
-            f"未定义引用键 `{len(citation_audit.get('undefined_keys', []))}`"
-        )
+        lines.extend(_citation_summary_lines(citation_audit))
         flagged_cits = [
             e
             for e in citation_audit.get("entries", [])
@@ -543,18 +560,20 @@ def render_review_markdown(
         lines.append(f"### #{idx:02d} [{dim_zh}] {p.get('title') or p.get('category') or 'Proposal'}")
         lines.append(
             f"- **位置**：`{' · '.join(loc_parts) or proj['entrypoint']}` | **动作**：`{p.get('kind')}` | "
-            f"**审阅决定**：`{p.get('status')}` | **科学守卫**：`{p.get('guard_status')}`"
+            f"**审阅决定**：`{p.get('status')}` | **科学守卫**：`{p.get('guard_status')}` | "
+            f"**阅读状态**：`{p.get('reading_status', 'unread')}` | "
+            f"**作者审批**：`{p.get('approval_status', 'proposed')}`"
         )
-        if p.get("why_hard_to_read"):
-            lines.append(f"- **原稿问题所在**：{p['why_hard_to_read']}")
+        if rationale := p.get("rationale") or p.get("why_hard_to_read"):
+            lines.append(f"- **原稿问题所在**：{rationale}")
         if p.get("reader_misconception"):
             lines.append(f"- **审稿人 / 读者痛点与误解**：{p['reader_misconception']}")
         if p.get("what_changed_summary"):
             lines.append(f"- **改后具体变化与增益**：{p['what_changed_summary']}")
         if p.get("scientific_charm_hook"):
             lines.append(f"- **科学趣味与记忆点钩子**：{p['scientific_charm_hook']}")
-        if p.get("how_revised"):
-            lines.append(f"- **完整修改思路**：{p['how_revised']}")
+        if instruction := p.get("edit_instruction") or p.get("how_revised"):
+            lines.append(f"- **完整修改思路**：{instruction}")
         if p.get("tradeoff_cost"):
             lines.append(f"- **修改代价与权衡**：{p['tradeoff_cost']}")
         if p.get("guard_conditions"):
@@ -568,8 +587,6 @@ def render_review_markdown(
         sem = sem_map.get(p.get("id"))
         if sem:
             score_bits = []
-            if sem.get("overall_edit_score") is not None:
-                score_bits.append(f"综合 {sem['overall_edit_score']}/10")
             if sem.get("scientific_fidelity_score") is not None:
                 score_bits.append(f"保真 {sem['scientific_fidelity_score']}")
             if sem.get("curiosity_and_pull_score") is not None:
@@ -656,10 +673,7 @@ def render_diagnosis_plan_markdown(
         lines.append("")
     if citation_audit:
         lines.append("## 三、参考文献初步核查")
-        lines.append(
-            f"- BibTeX `{citation_audit.get('total_bib_entries', 0)}` 条 | 正文引用 `{citation_audit.get('total_cited_keys', 0)}` 条 | "
-            f"未定义键 `{len(citation_audit.get('undefined_keys', []))}` | 疑似问题 `{citation_audit.get('mismatch_count', 0) + citation_audit.get('suspect_hallucination_count', 0)}`"
-        )
+        lines.extend(_citation_summary_lines(citation_audit))
         lines.append("")
 
     lines.append("## 四、逐项问题清单与拟修改方向（请逐条勾选同意 / 跳过）")
@@ -733,9 +747,10 @@ def render_standalone_html_report(
             f"<div class='card'>"
             f"<div class='meta'><strong>#{i:02d} {esc(p.get('title') or p.get('category') or 'Proposal')}</strong>"
             f"<span>{esc(p.get('kind', ''))} · {esc(orig_hint)} · {'Decision' if en else '决定'}: <b>{esc(status_badge)}</b> · {'Guard' if en else '科学守卫'}: <b>{esc(guard_badge)}</b></span></div>"
-            f"<p><b>{'Why hard to read' if en else '哪里难读'}：</b>{esc(p.get('why_hard_to_read', ''))}</p>"
+            f"<p>{esc(p.get('reading_status', 'unread'))} · {esc(p.get('approval_status', 'proposed'))}</p>"
+            f"<p><b>{'Why hard to read' if en else '哪里难读'}：</b>{esc(p.get('rationale') or p.get('why_hard_to_read', ''))}</p>"
             f"<p><b>{'Reader misconception' if en else '读者误解'}：</b>{esc(p.get('reader_misconception', ''))}</p>"
-            f"<p><b>{'How revised' if en else '修改方案'}：</b>{esc(p.get('how_revised', ''))}</p>"
+            f"<p><b>{'How revised' if en else '修改方案'}：</b>{esc(p.get('edit_instruction') or p.get('how_revised', ''))}</p>"
             f"<p><b>{'Must-preserve conditions' if en else '不可丢失条件'}：</b>{esc('; '.join(p.get('guard_conditions') or []))}</p>"
             f"{diff_html}"
             f"</div>"
@@ -800,8 +815,9 @@ def _collect_review_payload_pure(
     lang: Literal["en", "zh-CN"] = "zh-CN",
 ):
     corp = corpus if corpus is not None else get_default_corpus()
-    st = svc.get_state(project_id)
-    mv = svc.get_merged_view(project_id, mode=mode)
+    from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
+
+    st, mv, revision = svc.review_snapshot(project_id, mode)
     analysis = PaperAnalysisPipeline.load_analysis_artifact(st.project.project_dir)
     ex_ids = {eid for p in st.proposals for eid in p.exemplar_ids}
     ex_map = {eid: rec.model_dump(mode="json") for eid, rec in corp.get_many(ex_ids).items()}
@@ -809,27 +825,44 @@ def _collect_review_payload_pure(
     try:
         from paperstudio.citation.verifier import load_citation_audit, verify_project_citations
 
-        cit = load_citation_audit(Path(st.project.project_dir)) or verify_project_citations(st, online=False)
+        cit = load_citation_audit(Path(st.project.project_dir), state=st) or verify_project_citations(st, online=False)
         cit_dict = cit.model_dump(mode="json")
     except Exception:
         cit_dict = None
     st_dict = st.model_dump(mode="json")
     mv_dict = mv.model_dump(mode="json")
-    if analysis is None or not analysis.get("best_paper_audit"):
-        try:
-            from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
-
-            p_type = ((analysis or {}).get("narrative") or {}).get("detected_paper_type") or "overall"
-            p_dom = ((analysis or {}).get("narrative") or {}).get("detected_domain") or ""
-            pdf_dir = Path(st.project.project_dir) / "artifacts" / "pdf"
-            before_pdf = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
-            bp_audit = audit_against_best_paper_standard(st.nodes, paper_type=p_type, domain=p_dom, pdf_path=before_pdf)
-            analysis = {**(analysis or {}), "best_paper_audit": bp_audit}
-        except Exception:
-            pass
+    pdir = Path(st.project.project_dir)
+    primary = {f.id for f in st.files if not is_comparison(f.path)}
+    before_nodes = [n for n in st.nodes if n.anchor.source_file_id in primary]
+    after_nodes = [n for n in revision.nodes if n.anchor.source_file_id in primary]
+    pdfs = {}
+    original = st.companion_pdf_sha256
+    if st.project.format in {"pdf", "pdf_compare"}:
+        original = next(f.sha256 for f in st.files if f.id in primary and f.media_type == "application/pdf")
+    if original:
+        pdfs["original"] = _read_project_object_strict(pdir, original, "original.pdf")
+    if st.revised_pdf_sha256 and st.rendered_compile_mode == mode and not st.revised_pdf_stale:
+        pdfs["revised"] = _read_project_object_strict(pdir, st.revised_pdf_sha256, "revised.pdf")
+    narrative = (analysis or {}).get("narrative") or {}
+    # A cached analysis can refer to a different selection or source version.
+    with tempfile.TemporaryDirectory() as temp:
+        paths = {}
+        for key, raw in pdfs.items():
+            paths[key] = Path(temp) / f"{key}.pdf"
+            paths[key].write_bytes(raw)
+        bp_audit = audit_against_best_paper_standard(
+            before_nodes, paper_type=narrative.get("detected_paper_type") or "overall",
+            domain=narrative.get("detected_domain") or "", pdf_path=paths.get("original"),
+            revised_nodes=after_nodes, revised_pdf_path=paths.get("revised"),
+        )
+    bp_audit["revised_source_sha256"] = {
+        f.path: hashlib.sha256(revision.merged[f.id]).hexdigest() for f in st.files
+        if f.id in primary and f.encoding is not None
+    }
+    analysis = {**(analysis or {}), "best_paper_audit": bp_audit}
     md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict, lang=lang)
     html_doc = render_standalone_html_report(st_dict, mv_dict, analysis, lang=lang)
-    return st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc
+    return st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc, pdfs
 
 
 def build_review_bundle_bytes(
@@ -841,7 +874,7 @@ def build_review_bundle_bytes(
     lang: Literal["en", "zh-CN"] = "zh-CN",
 ) -> tuple[str, bytes]:
     """Pure-Python review ZIP builder shared by FastAPI & CLI `bundle` (strict PDF mode/stale & object checks)."""
-    st, mv, st_dict, _, analysis, cit_dict, md, html_doc = _collect_review_payload_pure(
+    st, mv, st_dict, _, analysis, cit_dict, md, html_doc, pdfs = _collect_review_payload_pure(
         svc, project_id, mode=mode, corpus=corpus, lang=lang,
     )
     safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
@@ -859,6 +892,10 @@ def build_review_bundle_bytes(
         if Path(sf.path).suffix.lower() in _TEXT_EXTS or (sf.media_type or "").startswith("text/"):
             orig_text_by_path[sf.path] = raw_b.decode("utf-8", errors="replace")
     for rel_path, new_text in sorted(mv.files.items()):
+        if is_comparison(rel_path):
+            if orig_bytes_by_path[rel_path] != new_text.encode("utf-8"):
+                raise ValueError("Read-only comparison changed")
+            continue
         old_text = orig_text_by_path.get(rel_path, "")
         if old_text != new_text:
             ud = difflib.unified_diff(
@@ -870,17 +907,9 @@ def build_review_bundle_bytes(
             diff_chunks.append("".join(ud))
 
     # Strict PDF mode + staleness gating: NEVER package a preview or stale revised.pdf as revised_accepted.pdf!
-    revised_pdf_candidate = next(
-        (p for p in (pdir / "artifacts" / "pdf" / "revised.pdf", pdir / "artifacts" / "pdf" / f"after_{mode}.pdf") if p.is_file()),
-        None,
-    )
-    revised_pdf_valid = (
-        revised_pdf_candidate is not None
-        and not st.revised_pdf_stale
-        and st.rendered_compile_mode == mode
-    )
+    revised_pdf_valid = "revised" in pdfs
     revised_pdf_note = None
-    if revised_pdf_candidate is None:
+    if not st.revised_pdf_sha256:
         revised_pdf_note = f"No compiled revised PDF present for mode={mode}."
     elif st.revised_pdf_stale:
         revised_pdf_note = f"Compiled revised PDF is stale relative to current edits; re-run compile-pdf --mode {mode}."
@@ -900,6 +929,8 @@ def build_review_bundle_bytes(
                 {
                     "project": st_dict["project"],
                     "bundle_mode": mode,
+                    "author_signoffs": st.author_signoffs,
+                    "selected_ids": mv.selected_ids,
                     "revised_pdf_included": revised_pdf_valid,
                     "revised_pdf_omitted_reason": None if revised_pdf_valid else revised_pdf_note,
                     "validation": st_dict.get("validation"),
@@ -916,13 +947,20 @@ def build_review_bundle_bytes(
         for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
             clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
             if ".." not in Path(clean_rel).parts:
-                zf.writestr(f"original_manuscript/{clean_rel}", raw_b)
+                target = clean_rel if is_comparison(clean_rel) else f"original_manuscript/{clean_rel}"
+                zf.writestr(target, raw_b)
         for rel_path, raw_b in sorted(orig_bytes_by_path.items()):
+            if is_comparison(rel_path):
+                continue
+            if st.project.format in {"pdf", "pdf_compare"} and rel_path.lower().endswith(".pdf"):
+                continue  # A native input PDF was never recompiled.
             if rel_path not in mv.files:
                 clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
                 if ".." not in Path(clean_rel).parts:
                     zf.writestr(f"revised_manuscript/{clean_rel}", raw_b)
         for rel_path, new_text in sorted(mv.files.items()):
+            if is_comparison(rel_path):
+                continue
             clean_rel = rel_path.lstrip("/\\").replace("\\", "/")
             if ".." not in Path(clean_rel).parts:
                 zf.writestr(f"revised_manuscript/{clean_rel}", new_text.encode("utf-8"))
@@ -936,12 +974,10 @@ def build_review_bundle_bytes(
         blind_p = pdir / "artifacts" / "blind" / "bidirectional_report.json"
         if blind_p.is_file():
             zf.write(blind_p, "bidirectional_blind_review.json")
-        for orig_pdf in (pdir / "artifacts" / "pdf" / "before.pdf", pdir / "artifacts" / "pdf" / "original.pdf"):
-            if orig_pdf.is_file():
-                zf.write(orig_pdf, "pdfs/original.pdf")
-                break
-        if revised_pdf_valid and revised_pdf_candidate is not None:
-            zf.write(revised_pdf_candidate, f"pdfs/revised_{mode}.pdf")
+        if "original" in pdfs:
+            zf.writestr("pdfs/original.pdf", pdfs["original"])
+        if revised_pdf_valid:
+            zf.writestr(f"pdfs/revised_{mode}.pdf", pdfs["revised"])
 
     return zip_name, buf.getvalue()
 
@@ -954,7 +990,7 @@ def build_diagnosis_bundle_bytes(
     lang: Literal["en", "zh-CN"] = "zh-CN",
 ) -> tuple[str, bytes]:
     """Pure-Python Gate-1 diagnosis ZIP builder shared by FastAPI & CLI `bundle`."""
-    st, _, st_dict, _, analysis, cit_dict, _, _ = _collect_review_payload_pure(
+    st, _, st_dict, _, analysis, cit_dict, _, _, _ = _collect_review_payload_pure(
         svc, project_id, mode="preview", corpus=corpus, lang=lang,
     )
     safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
@@ -986,7 +1022,7 @@ def build_diagnosis_bundle_bytes(
                 "why_problem_zh": p.get("why_hard_to_read", ""),
                 "proposed_direction_zh": p.get("how_revised", ""),
                 "guard_conditions": p.get("guard_conditions", []),
-                "approved": True,
+                "approved": p.get("approval_status") == "author_approved",
             })
         plan = {
             "workflow_stage": "synthesized_from_existing_proposals" if has_edits else "diagnose_only",
@@ -1359,7 +1395,7 @@ def create_app(
         try:
             from paperstudio.citation.verifier import load_citation_audit, verify_project_citations
 
-            cached_cit = load_citation_audit(pdir)
+            cached_cit = load_citation_audit(pdir, state=st)
             if cached_cit is None:
                 cached_cit = verify_project_citations(st, online=False)
             citation_audit_dict = cached_cit.model_dump(mode="json")
@@ -1896,11 +1932,12 @@ def create_app(
         if req.accept_all_pass:
             gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
             safe_decisions, skipped = select_safe_pass_proposals(st, gate3_report=gate3)
-            decisions.update(safe_decisions)
+            decisions = {**safe_decisions, **decisions}
         if not decisions:
             return {"state": st.model_dump(mode="json"), "updated_count": 0, "skipped": skipped}
         try:
-            new_st = svc.batch_decide_proposals(project_id, decisions, expected_version=req.expected_version)
+            new_st = svc.batch_decide_proposals(project_id, decisions, expected_version=req.expected_version,
+                                                actor="auto_pass" if req.accept_all_pass else "author")
             return {"state": new_st.model_dump(mode="json"), "updated_count": len(decisions), "skipped": skipped}
         except Exception as exc:
             _handle_service_error(exc)
@@ -1992,7 +2029,8 @@ def create_app(
         _ensure_loaded(project_id)
         try:
             st = svc.edit_proposal(
-                project_id, proposal_id, new_text=req.new_text, expected_version=req.expected_version
+                project_id, proposal_id, new_text=req.actual_replacement_text, expected_version=req.expected_version,
+                rationale=req.rationale, edit_instruction=req.edit_instruction,
             )
             return {"state": st.model_dump(mode="json")}
         except Exception as exc:
@@ -2208,7 +2246,7 @@ def create_app(
         lang: Literal["en", "zh-CN"] = "zh-CN",
     ) -> Response:
         _ensure_loaded(project_id)
-        st, _, _, _, _, _, md, _ = _collect_review_payload_pure(svc, project_id, mode=mode, corpus=corpus, lang=lang)
+        st, _, _, _, _, _, md, _, _ = _collect_review_payload_pure(svc, project_id, mode=mode, corpus=corpus, lang=lang)
         safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", st.project.name).strip("_") or "paper"
         fname = f"{safe_stem}_review_for_chatgpt.md"
         return Response(
@@ -2261,7 +2299,7 @@ def create_app(
         st = svc.get_state(project_id)
         from paperstudio.citation.verifier import load_citation_audit, save_citation_audit, verify_project_citations
 
-        rep = load_citation_audit(Path(st.project.project_dir))
+        rep = load_citation_audit(Path(st.project.project_dir), state=st)
         if rep is None:
             rep = verify_project_citations(st, online=False)
             save_citation_audit(Path(st.project.project_dir), rep)
@@ -2471,6 +2509,7 @@ def create_app(
         )
         base_audit_rev = audit_manuscript_baseline(
             rev_tex,
+            nodes=rev.nodes,
             source_files=rev_files_map,
             entrypoint=entry_file.path,
             project_root=proj_root,

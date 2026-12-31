@@ -414,7 +414,7 @@ def score_edits_cmd(
         console.print(
             f"[green]✓ 独立上下文逐条打分完成[/green]：模式 `{report['review_harness_mode']}` "
             f"({report['harness_count']} Harness) | 共评 {report['total_edits_scored']} 处 | "
-            f"均分 {report['overall_mean_score']}/10 | 科学保真失败 {report['factual_fail_count']}"
+            f"科学保真失败 {report['factual_fail_count']} | 无法核查 {report['unverifiable_count']}"
         )
 
 
@@ -617,7 +617,8 @@ def batch_decide(
     state = svc.get_state(pid)
     gate3 = PaperAnalysisPipeline.load_per_edit_scores(state.project.project_dir)
     decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3)
-    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version)
+    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version,
+                                        actor="auto_pass")
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")
     if decisions:
         typer.echo("发布前请用 packet --stage score --mode accepted 重新评分，并用 ingest-scores --mode accepted 导入。")
@@ -825,10 +826,15 @@ def citations(
         typer.echo(rep.model_dump_json(indent=2))
         return
     console.print(
-        f"参考文献核查完成 ({rep.mode})：共 {rep.total_bib_entries} 条 BibTeX · 正文引用 {rep.total_cited_keys} · "
+        f"参考文献核查完成 ({rep.mode}) · 文献条目 {rep.total_bib_entries if rep.total_bib_entries is not None else '未测得'} · "
+        f"唯一引用键 {rep.total_cited_keys if rep.total_cited_keys is not None else '未恢复'} · "
         f"[green]已核实 {rep.verified_count}[/green] · [yellow]字段偏差 {rep.mismatch_count}[/yellow] · "
         f"[red]疑似幻觉 {rep.suspect_hallucination_count}[/red] · 未定义键 {len(rep.undefined_keys)}"
     )
+    for name, layer in rep.citation_layers.items():
+        console.print(f"  {name}  {layer['status']}  {layer.get('reason') or ''}", markup=False)
+    for warning in rep.warnings:
+        console.print(f"  ⚠ {warning}", markup=False)
     for e in rep.entries:
         if e.verification_status in ("SUSPECT_HALLUCINATION", "METADATA_MISMATCH", "UNDEFINED_KEY") or e.local_issues:
             console.print(f"  [{e.verification_status}] {e.key}: {e.raw_title or '(missing)'} — {'; '.join(e.mismatches or e.local_issues)}")

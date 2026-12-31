@@ -15,6 +15,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
 
+from paperstudio.citation import measure_citation_layers
+from paperstudio.guard._syntax import citation_spans
 from paperstudio.models import Schema, StructuralNode
 
 Severity = Literal["BLOCK", "WARN", "INFO"]
@@ -61,9 +63,6 @@ _TIKZ_PRIMITIVE_RE = re.compile(
 )
 _INCLUDE_TEX_RE = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
 _INCLUDEGRAPHICS_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\s*\{([^}]+)\}")
-_CITE_KEYS_RE = re.compile(
-    r"\\(?:[a-zA-Z]*cite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\s*\{([^}]+)\}"
-)
 _BIBITEM_RE = re.compile(r"\\bibitem(?:\[[^\]]*\])?\s*\{([^}]+)\}")
 _BIB_ENTRY_KEY_RE = re.compile(r"@\w+\s*\{\s*([^,\s]+)\s*,")
 _BIBLIOGRAPHY_CMD_RE = re.compile(r"\\(?:bibliography|addbibresource)\s*\{([^}]+)\}")
@@ -105,6 +104,7 @@ class BaselineAuditReport(Schema):
     hardcoded_missing_tables: list[int] = []
     missing_graphic_assets: list[str] = []
     unresolved_citations: list[str] = []
+    citation_layers: dict[str, dict[str, Any]] = {}
     coverage_status: CoverageStatus = "complete"
     included_files: list[str] = []
     missing_included_files: list[str] = []
@@ -266,6 +266,8 @@ def _collect_known_bib_keys(
                     continue
                 cand = name if name.lower().endswith(".bib") else f"{name}.bib"
                 p = (project_root / cand).resolve()
+                if not p.is_relative_to(project_root.resolve()):
+                    continue
                 if p.is_file():
                     has_bib_source = True
                     txt = p.read_text(encoding="utf-8", errors="replace")
@@ -301,6 +303,7 @@ def audit_manuscript_baseline(
     source_tex: str,
     *,
     nodes: list[StructuralNode] | None = None,
+    pdf_path: Path | None = None,
     source_files: dict[str, str] | None = None,
     entrypoint: str = "",
     project_root: Path | None = None,
@@ -437,20 +440,27 @@ def audit_manuscript_baseline(
             key_material=",".join(missing_graphics),
         )
 
-    cited_keys = sorted(
-        {
-            k.strip()
-            for m in _CITE_KEYS_RE.finditer(cleaned)
-            for k in m.group(1).split(",")
-            if k.strip() and not k.strip().startswith("\\")
-        }
-    )
+    cited_keys = sorted({key for _, _, keys in citation_spans(cleaned)
+                         for key in keys if not key.startswith("\\")})
     known_bib_keys, has_bib_source = _collect_known_bib_keys(
         cleaned,
         source_files=source_files,
         project_root=project_root,
         explicit_bib_keys=bib_keys,
     )
+    citation_layers = measure_citation_layers(
+        nodes=nodes or (), pdf_path=pdf_path, source_text=cleaned or None,
+        bib_keys=known_bib_keys if has_bib_source else None,
+        source_errors=[f"Unresolved input {name}" for name in missing_includes],
+    )
+    for layer in ("in_text_links", "bibliography"):
+        measurement = citation_layers[layer]
+        if measurement["status"] in {"EXTRACTION_FAILED", "EVIDENCE_CONFLICT"}:
+            add_defect(
+                code=f"citation_{layer}_coverage", severity="WARN", category="coverage_incomplete",
+                title=f"Citation coverage requires review ({layer})",
+                detail=measurement["reason"], evidence={"status": measurement["status"]},
+            )
     unresolved_cites: list[str] = []
     if cited_keys and (has_bib_source or verify_assets_and_citations is True):
         unresolved_cites = [k for k in cited_keys if k not in known_bib_keys]
@@ -662,6 +672,7 @@ def audit_manuscript_baseline(
         hardcoded_missing_tables=missing_tabs,
         missing_graphic_assets=missing_graphics,
         unresolved_citations=unresolved_cites,
+        citation_layers=citation_layers,
         coverage_status=coverage_status,
         included_files=included_files,
         missing_included_files=missing_includes,
