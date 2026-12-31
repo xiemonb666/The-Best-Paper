@@ -46,6 +46,10 @@ import {
   V13KnowledgeAndAuditPanel,
   type V13KnowledgeTablesPayload,
 } from './components/V13KnowledgeAndAuditPanel';
+import {
+  V14ResearchAndCoherencePanel,
+  type V14ResearchAnalysisPayload,
+} from './components/V14ResearchAndCoherencePanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -302,6 +306,14 @@ export default function App() {
   const [corpusEmpty, setCorpusEmpty] = useState<string | null>(null);
   const [corpusStats, setCorpusStats] = useState<Record<string, unknown> | null>(null);
   const [v13KnowledgeTables, setV13KnowledgeTables] = useState<V13KnowledgeTablesPayload | null>(null);
+  const [v14ResearchBundle, setV14ResearchBundle] = useState<V14ResearchAnalysisPayload | null>(null);
+  const [loadingV14Research, setLoadingV14Research] = useState(false);
+  const [v14PropagationSummary, setV14PropagationSummary] = useState<{
+    trigger_table: string;
+    changed_evidence_ids: string[];
+    frozen_intervention_ids: string[];
+    affected_prompt_blocks: string[];
+  } | null>(null);
   const [loadingV13Tables, setLoadingV13Tables] = useState<boolean>(false);
   const [v13TablesError, setV13TablesError] = useState<string | null>(null);
 
@@ -490,6 +502,27 @@ export default function App() {
   useEffect(() => {
     loadV13KnowledgeTables();
   }, [loadV13KnowledgeTables]);
+
+  const loadV14Research = useCallback(async (pid: string) => {
+    setLoadingV14Research(true);
+    setV14PropagationSummary(null);
+    try {
+      const res = await api.getResearchAnalysis(pid);
+      setV14ResearchBundle(res);
+    } catch {
+      setV14ResearchBundle(null);
+    } finally {
+      setLoadingV14Research(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeId) {
+      loadV14Research(activeId);
+    } else {
+      setV14ResearchBundle(null);
+    }
+  }, [activeId, loadV14Research]);
 
   const loadCorpus = useCallback(async () => {
     try {
@@ -3561,6 +3594,35 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            <V14ResearchAndCoherencePanel
+              bundle={v14ResearchBundle}
+              loading={loadingV14Research}
+              onRefresh={() => activeId && loadV14Research(activeId)}
+              onJumpNode={(nid) => {
+                setTab('workbench');
+                const nd = payload.state.nodes.find((n) => n.id === nid);
+                const pg = nd?.anchor?.pdf_page;
+                if (pg) {
+                  setLayoutMode('dual_pdf');
+                  setJumpTargetPage({ origPage: pg, revPage: pg, seq: Date.now() });
+                }
+              }}
+              onSimulatePropagation={async (evidenceId) => {
+                if (!activeId) return;
+                try {
+                  const res = await api.runResearchPropagation(activeId, {
+                    trigger_table: evidenceId.startsWith('MH-') ? 'mechanism_hypotheses' : 'descriptive_style_stats',
+                    changed_evidence_ids: [evidenceId],
+                    freeze_on_conflict: true,
+                  });
+                  setV14ResearchBundle(res.bundle);
+                  setV14PropagationSummary(res.impact);
+                } catch (e: unknown) {
+                  notify((e as Error).message, true);
+                }
+              }}
+              propagationSummary={v14PropagationSummary}
+            />
             <V13KnowledgeAndAuditPanel
               tables={v13KnowledgeTables}
               loading={loadingV13Tables}
@@ -3991,7 +4053,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v13.0</span>
+          <span>Paper Studio v14.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

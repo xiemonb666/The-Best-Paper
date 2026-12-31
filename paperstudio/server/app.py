@@ -2603,15 +2603,64 @@ def create_app(
             empirical = None
         return {"index": corpus.stats(), "empirical_pdf_stats": empirical}
 
-    @app.get("/api/v13/knowledge-tables")
-    def v13_knowledge_tables() -> dict[str, Any]:
-        """Return all 4 strictly separated Paper Studio v13 knowledge tables."""
+    def _build_knowledge_tables_payload(schema_version: str) -> dict[str, Any]:
+        """Return all 4 strictly separated knowledge tables with live SHA-256 provenance, 2x2 grid & sensitivity bounds."""
+        from importlib.resources import files as _res_files
         from paperstudio.corpus.knowledge import load_knowledge_tables
 
         tables = load_knowledge_tables()
         payload = tables.model_dump(mode="json")
-        payload["schema_version"] = "13.0"
+        payload["schema_version"] = schema_version
+        payload["table_data_version"] = "14.0"
+        payload["source_sha256"] = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        try:
+            reaudit_raw = _res_files("paperstudio.corpus").joinpath("data", "corpus_v13_full_reaudit.json").read_bytes()
+            reaudit = json.loads(reaudit_raw)
+            payload["reaudit_sha256"] = hashlib.sha256(reaudit_raw).hexdigest()
+            payload["grid_2x2_extractor_x_classifier"] = reaudit.get("grid_2x2_extractor_x_classifier")
+            payload["missing_case_sensitivity_bounds"] = reaudit.get("missing_case_sensitivity_bounds")
+            payload["extended_structural_metrics_v14"] = reaudit.get("extended_structural_metrics_v14")
+            payload["v13_to_v14_correction_diff_count"] = reaudit.get("v13_to_v14_correction_diff_count", 0)
+        except Exception:
+            pass
         return payload
+
+    @app.get("/api/v13/knowledge-tables")
+    def v13_knowledge_tables() -> dict[str, Any]:
+        return _build_knowledge_tables_payload("13.0")
+
+    @app.get("/api/v14/knowledge-tables")
+    def v14_knowledge_tables() -> dict[str, Any]:
+        return _build_knowledge_tables_payload("14.0")
+
+    @app.get("/api/projects/{project_id}/research-analysis")
+    def project_research_analysis(project_id: str) -> dict[str, Any]:
+        """Run v14 Science Track + Expression Track + Whole-Paper Coherence on the primary manuscript."""
+        from paperstudio.research.expression_track import build_research_bundle
+
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        return build_research_bundle(st).model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/research-propagation")
+    def project_research_propagation(project_id: str, req: dict[str, Any]) -> dict[str, Any]:
+        """Simulate or execute upstream evidence change propagation to dependent interventions & prompt blocks."""
+        from paperstudio.research.expression_track import build_research_bundle, propagate_evidence_change
+
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        bundle = build_research_bundle(st)
+        updated, impact = propagate_evidence_change(
+            bundle,
+            trigger_table=str(req.get("trigger_table") or "descriptive_style_stats"),
+            changed_evidence_ids=[str(x) for x in (req.get("changed_evidence_ids") or [])],
+            freeze_on_conflict=bool(req.get("freeze_on_conflict", True)),
+            before_values=req.get("before_values") if isinstance(req.get("before_values"), dict) else None,
+            after_values=req.get("after_values") if isinstance(req.get("after_values"), dict) else None,
+        )
+        return {"bundle": updated.model_dump(mode="json"), "impact": impact.model_dump(mode="json")}
 
     @app.get("/api/corpus/search")
     def corpus_search(

@@ -1,4 +1,5 @@
 import type { V13KnowledgeTablesPayload } from './components/V13KnowledgeAndAuditPanel';
+import type { V14ResearchAnalysisPayload } from './components/V14ResearchAndCoherencePanel';
 import type {
   CitationAuditReport,
   DiagnosisPlan,
@@ -252,6 +253,29 @@ export const api = {
   },
   corpusStats: () => apiFetch<Record<string, unknown>>('/api/corpus/stats'),
   getV13KnowledgeTables: () => apiFetch<V13KnowledgeTablesPayload>('/api/v13/knowledge-tables'),
+  getResearchAnalysis: (id: string) =>
+    apiFetch<V14ResearchAnalysisPayload>(`/api/projects/${id}/research-analysis`),
+  runResearchPropagation: (
+    id: string,
+    payload: {
+      trigger_table: string;
+      changed_evidence_ids: string[];
+      freeze_on_conflict?: boolean;
+    },
+  ) =>
+    apiFetch<{
+      bundle: V14ResearchAnalysisPayload;
+      impact: {
+        trigger_table: string;
+        changed_evidence_ids: string[];
+        frozen_intervention_ids: string[];
+        affected_prompt_blocks: string[];
+      };
+    }>(`/api/projects/${id}/research-propagation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   corpusSynthesis: () => apiFetch<Record<string, unknown>>('/api/corpus/synthesis'),
   corpusStandard: (paperType = 'overall') =>
     apiFetch<{

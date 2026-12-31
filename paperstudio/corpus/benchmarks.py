@@ -9,6 +9,7 @@ for bilingual Web Studio display and never pollute English editorial prompts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from copy import deepcopy
 from functools import lru_cache
@@ -544,9 +545,51 @@ def get_empirical_benchmarks_readonly() -> Record:
     return _data()
 
 
+@lru_cache(maxsize=1)
+def _live_v14_reaudit() -> Record:
+    path = files(__package__).joinpath("data", "corpus_v13_full_reaudit.json")
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    data["_source_sha256"] = hashlib.sha256(raw).hexdigest()
+    return data
+
+
+def _live_style_lookup(group: str = "overall", *, knowledge_tables: Any | None = None) -> tuple[dict[str, dict[str, Any]], str, str]:
+    """Read live descriptive_style_stats.json (single source of truth across CLI, Web, prompts & exports)."""
+    from paperstudio.corpus.knowledge import load_knowledge_tables
+
+    tables = knowledge_tables if knowledge_tables is not None else load_knowledge_tables()
+    raw_bytes = json.dumps(tables.descriptive_style_stats.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    source_sha = hashlib.sha256(raw_bytes).hexdigest()
+    cohort = "classics_134" if group == "overall" else f"classics_track:{group}"
+    by_metric: dict[str, dict[str, Any]] = {}
+    for row in tables.descriptive_style_stats.rows:
+        if row.cohort == cohort:
+            by_metric[row.metric] = {
+                "value": row.value,
+                "measurable_n": row.measurable_n,
+                "total_n": row.total_n,
+                "applicable_n": row.applicable_n,
+                "details": row.details,
+            }
+    if not by_metric and cohort != "classics_134":
+        for row in tables.descriptive_style_stats.rows:
+            if row.cohort == "classics_134":
+                by_metric[row.metric] = {
+                    "value": row.value,
+                    "measurable_n": row.measurable_n,
+                    "total_n": row.total_n,
+                    "applicable_n": row.applicable_n,
+                    "details": row.details,
+                }
+    ver = f"v14.0-live-{tables.descriptive_style_stats.schema_version}"
+    return by_metric, ver, source_sha
+
+
 def clear_benchmark_cache() -> None:
     global CRAFT_CODEX_12D
     _data.cache_clear()
+    _live_v14_reaudit.cache_clear()
     CRAFT_CODEX_12D = _enrich_codex(_data())
 
 
@@ -646,8 +689,15 @@ def _slots(g: Record, lang: str = "zh") -> str:
     )
 
 
-def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", lang: str = "en") -> str:
-    """Concise structural prior block for LLM prompts (English-first by default in v7.0!)."""
+def format_360_benchmark_prompt_block(
+    group: str = "overall",
+    domain: str = "",
+    lang: str = "en",
+    *,
+    source_mode: str = "v14_live",
+    knowledge_tables: Any | None = None,
+) -> str:
+    """Concise structural prior block for LLM prompts (Single Source of Truth from live v14 tables by default!)."""
     key = map_paper_type_to_group(group, domain)
     data = _data()
     g = data["groups"][key]
@@ -655,17 +705,45 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
     c = data["craft_laws"][key]
     rw = s["related_work_placement"]
 
+    use_live = source_mode != "legacy_v12"
+    live_map: dict[str, dict[str, Any]] = {}
+    src_tag = "LEGACY_V12_ARCHIVE"
+    src_sha_short = "legacy"
+    live_quant_pct: float | None = None
+    if use_live:
+        try:
+            live_map, src_tag, full_sha = _live_style_lookup(key, knowledge_tables=knowledge_tables)
+            src_sha_short = full_sha[:12]
+            reaudit = _live_v14_reaudit()
+            q_cell = (
+                reaudit.get("grid_2x2_extractor_x_classifier", {})
+                .get("metric_abstract_quant_or_rate_pct", {})
+                .get("new_extractor__new_classifier", {})
+                .get("classics_134", {})
+            )
+            if isinstance(q_cell.get("rate_pct"), (int, float)):
+                live_quant_pct = float(q_cell["rate_pct"])
+        except Exception:
+            use_live = False
+
     def med(k: str) -> str:
+        if use_live and k in live_map and live_map[k]["value"] is not None:
+            return _number(float(live_map[k]["value"]), lang=lang)
         return _number(g["metrics"].get(k, {}).get("median"), lang=lang)
+
+    abs_n = live_map["abstract_words"]["measurable_n"] if (use_live and "abstract_words" in live_map) else g["n"]
+    intro_n = live_map["intro_paragraph_count"]["measurable_n"] if (use_live and "intro_paragraph_count" in live_map) else g["n"]
+    quant_pct = live_quant_pct if (use_live and live_quant_pct is not None) else float(c["abstract_has_quant_result_pct"])
 
     if lang != "en":
         return (
-            f"360° 结构参照｜{g['label_zh']} n={g['n']}（仅作结构先验，绝非硬达标线）。\n"
+            f"360° 结构参照｜{g['label_zh']} n={g['n']}（数据源 `{src_tag}` sha256=`{src_sha_short}`；仅作描述性先验，绝非硬达标线或段落配额）。\n"
             f"正文 {med('main_body_pages')} 页，{med('section_count_main')} 节；"
             f"引言/相关工作/方法理论/实验结果/讨论结论占比中位数："
             f"{' / '.join(_number(m['median'], 'zh') + '%' for m in s['section_budget_pct'].values())}。\n"
-            f"摘要 {med('abstract_words')} 词、{med('abstract_sentences')} 句；"
-            f"显式问句中位 {med('explicit_questions_main')} 句；图注五词重合 {med('caption_body_overlap_pct')}%。\n"
+            f"摘要中位 {med('abstract_words')} 词（可测 n={abs_n}）、{med('abstract_sentences')} 句；"
+            f"引言中位 {med('intro_total_words')} 词 / {med('intro_paragraph_count')} 段（可测 n={intro_n}）；"
+            f"图注中位 {med('caption_alpha_words_median')} 实词；显式问句中位 {med('explicit_questions_main')} 句。\n"
             f"{CALIBRATION[key]}"
         )
 
@@ -673,12 +751,15 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
         f"{_number(m['median'], 'en')}%" for m in s["section_budget_pct"].values()
     )
     return (
-        f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; descriptive priors ONLY, NEVER mechanical quotas):\n"
+        f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; source={src_tag} sha256={src_sha_short}; "
+        f"descriptive priors ONLY, NEVER mechanical quotas — a venue average paragraph count NEVER dictates author paragraph count):\n"
         f"- Typical main body: {med('main_body_pages')} pages, {med('section_count_main')} top-level sections, "
         f"first core contribution at {med('first_core_contribution_page_frac')} relative page depth.\n"
         f"- Section word-budget medians (Intro / Related Work / Method-Theory / Experiments / Discussion): {budgets}.\n"
         f"- Related Work placement: early {rw['early']:.1f}%, mid {rw['mid']:.1f}%, late {rw['late']:.1f}%, inline {rw['integrated_inline']:.1f}%.\n"
-        f"- Abstract median: {med('abstract_words')} words ({med('abstract_sentences')} sentences); quantitative signal {c['abstract_has_quant_result_pct']:.1f}%.\n"
+        f"- Abstract median: {med('abstract_words')} words (n={abs_n}, {med('abstract_sentences')} sentences); quantitative/rate signal {quant_pct:.1f}%.\n"
+        f"- Intro median: {med('intro_total_words')} words, {med('intro_paragraph_count')} paragraphs (n={intro_n}); "
+        f"caption alpha-word median: {med('caption_alpha_words_median')}; sentence-length median: {med('sentence_len_median')} words.\n"
         f"- Explicit questions median: {med('explicit_questions_main')} (use real obstructions, NOT question spam). "
         f"Teaser Fig 1 in pages 1-2: {c['intro_has_teaser_fig_pct']:.1f}%; caption-body 5-gram overlap median: {med('caption_body_overlap_pct')}%.\n"
         f"- Discipline calibration: {CALIBRATION_EN[key]}\n"
@@ -686,16 +767,28 @@ def format_360_benchmark_prompt_block(group: str = "overall", domain: str = "", 
     )
 
 
-def format_scientific_codex_prompt_en(paper_type: str = "overall", domain: str = "") -> str:
-    """Pure English-first editorial constitution combining the 7 Deep Epistemic Laws + structural priors."""
+def format_scientific_codex_prompt_en(
+    paper_type: str = "overall",
+    domain: str = "",
+    *,
+    source_mode: str = "v14_live",
+    knowledge_tables: Any | None = None,
+) -> str:
+    """Pure English-first editorial constitution combining the 7 Deep Epistemic Laws + live v14 structural priors."""
     key = map_paper_type_to_group(paper_type, domain)
     laws_block = "\n".join(
         f"- {law['title_en']}: {law['rule_en']}"
         for law in SCIENTIFIC_CRAFT_CODEX
     )
-    prior_block = format_360_benchmark_prompt_block(key, domain=domain, lang="en")
+    prior_block = format_360_benchmark_prompt_block(
+        key,
+        domain=domain,
+        lang="en",
+        source_mode=source_mode,
+        knowledge_tables=knowledge_tables,
+    )
     return (
-        "SCIENTIFIC CRAFT CODEX (v7.0 — 7 Deep Epistemic Construction Laws):\n"
+        "SCIENTIFIC CRAFT CODEX (v14.0 — 7 Deep Epistemic Construction Laws):\n"
         f"{laws_block}\n\n"
         f"{prior_block}\n\n"
         "HARD SCIENTIFIC INVARIANTS (ZERO TOLERANCE):\n"
@@ -830,10 +923,22 @@ def format_benchmark_prompt_brief(paper_type: str = "overall", domain: str = "",
     )
 
 
-def format_reusable_standard_prompt(paper_type: str = "overall", domain: str = "", lang: str = "en") -> str:
-    """Prompt-sized constitution, without per-paper lookups or model calls (English-first in v7.0!)."""
+def format_reusable_standard_prompt(
+    paper_type: str = "overall",
+    domain: str = "",
+    lang: str = "en",
+    *,
+    source_mode: str = "v14_live",
+    knowledge_tables: Any | None = None,
+) -> str:
+    """Prompt-sized constitution from live v14 tables (single source of truth; legacy_v12 opt-in only)."""
     if lang == "en":
-        return format_scientific_codex_prompt_en(paper_type, domain=domain)
+        return format_scientific_codex_prompt_en(
+            paper_type,
+            domain=domain,
+            source_mode=source_mode,
+            knowledge_tables=knowledge_tables,
+        )
     # Chinese portable constitution (kept for Chinese UI copy button when user explicitly chooses ZH)
     key = map_paper_type_to_group(paper_type, domain)
     data = _data()

@@ -66,6 +66,18 @@ export interface V13ReaderTestedInterventionRow {
 
 export interface V13KnowledgeTablesPayload {
   schema_version: string;
+  source_sha256?: string;
+  reaudit_sha256?: string;
+  v13_to_v14_correction_diff_count?: number;
+  missing_case_sensitivity_bounds?: {
+    warning?: string;
+    intro_paragraph_count?: {
+      median_difference_bounds?: [number, number] | null;
+      classics_134?: { measured?: number; missing_applicable?: number; median_measured?: number; median_lower?: number; median_upper?: number };
+      controls_v13_unconfounded?: { measured?: number; missing_applicable?: number; median_measured?: number; median_lower?: number; median_upper?: number };
+    };
+  };
+  grid_2x2_extractor_x_classifier?: Record<string, unknown>;
   official_venue_rules: {
     table: string;
     schema_version: string;
@@ -155,12 +167,28 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
             <div className="bpl-kicker">
               <Database size={13} />{' '}
               {isEn
-                ? 'Paper Studio v13.0 · Strictly Separated 4-Table Evidence Architecture (No Composite Score)'
-                : 'Paper Studio v13.0 · 严格分离四表知识库（官方规则 / 描述统计 / 机制假设 / 真人验证，禁用单一总分）'}
+                ? `Paper Studio v${tables.schema_version || '14.0'} · Strictly Separated 4-Table Evidence Architecture (No Composite Score)`
+                : `Paper Studio v${tables.schema_version || '14.0'} · 严格分离四表知识库（官方规则 / 描述统计 / 机制假设 / 真人验证，禁用单一总分）`}
             </div>
             <h2 className="bpl-title">
               {isEn ? 'Four-Table Scientific Writing Knowledge Base' : '科研写作四表分离证据库'}
             </h2>
+            {tables.source_sha256 && (
+              <div className="muted-note" style={{ fontSize: 11, marginTop: 2 }}>
+                {isEn ? 'Single-Source SHA-256:' : '同源数据指纹：'}{' '}
+                <code data-testid="v14-tables-sha256">{tables.source_sha256.slice(0, 12)}</code>
+                {tables.missing_case_sensitivity_bounds?.intro_paragraph_count?.median_difference_bounds && (
+                  <>
+                    {' · '}
+                    {isEn ? 'Intro-Para Missing Sensitivity Bound (NOT CI):' : '引言段数缺失敏感性界（非置信区间）：'}{' '}
+                    <code>
+                      [{tables.missing_case_sensitivity_bounds.intro_paragraph_count.median_difference_bounds[0]},{' '}
+                      {tables.missing_case_sensitivity_bounds.intro_paragraph_count.median_difference_bounds[1]}]
+                    </code>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>

@@ -1140,8 +1140,50 @@ def corpus_search_cmd(
 @corpus_app.command("stats")
 @_cli_errors()
 def corpus_stats_cmd() -> None:
-    """查看精选案例库的分层统计。"""
-    typer.echo(json.dumps(get_default_corpus().stats(), ensure_ascii=False, indent=2))
+    """查看精选案例库的分层统计与实时知识表版本指纹。"""
+    import hashlib
+    from paperstudio.corpus.knowledge import load_knowledge_tables
+
+    tables = load_knowledge_tables()
+    kt_sha = hashlib.sha256(
+        json.dumps(tables.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    payload = {
+        **get_default_corpus().stats(),
+        "knowledge_tables_version": f"v14.0-live-{tables.descriptive_style_stats.schema_version}",
+        "knowledge_tables_sha256": kt_sha,
+        "knowledge_table_counts": {
+            "official_venue_rules": len(tables.official_venue_rules.rows),
+            "descriptive_style_stats": len(tables.descriptive_style_stats.rows),
+            "mechanism_hypotheses": len(tables.mechanism_hypotheses.rows),
+            "reader_tested_interventions": len(tables.reader_tested_interventions.rows),
+            "human_status": tables.reader_tested_interventions.human_status,
+        },
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+@app.command("research")
+@_cli_errors()
+def research_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    json_out: bool = typer.Option(False, "--json", help="输出结构化 JSON"),
+) -> None:
+    """v14 通用科学研究与双遍表达分析（科学决策重建、前提/符号审计、止步门禁、前后遍读者轨迹与全篇联动）。"""
+    from paperstudio.research.expression_track import build_research_bundle
+
+    svc, pid = _load_service_and_project(project_dir)
+    st = svc.get_state(pid)
+    bundle = build_research_bundle(st)
+    if json_out:
+        typer.echo(bundle.model_dump_json(indent=2))
+        return
+    sc = bundle.science_track
+    ex = bundle.expression_track
+    console.print(f"[bold cyan]Paper Studio v14 Research Analysis[/bold cyan] · knowledge={bundle.knowledge_source_version} ({bundle.knowledge_source_sha256[:12]})")
+    console.print(f"  Sufficiency Gate: [bold]{sc.sufficiency_gate.status}[/bold] (halt_polishing={sc.sufficiency_gate.should_halt_polishing})")
+    console.print(f"  Narrative Mode: {ex.narrative_mode} — {ex.narrative_mode_rationale}")
+    console.print(f"  Assumptions: {len(sc.assumptions)} | Symbol Conflicts: {len(sc.symbol_conflicts)} | Orphaned Advice: {len(sc.orphaned_advice)} | Interventions: {len(ex.interventions)}")
 
 
 @blind_app.command("probe")

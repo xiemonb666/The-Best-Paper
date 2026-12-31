@@ -1,0 +1,495 @@
+"""Expression Track & Whole-Paper Coherence Engine (§6.1–§6.2).
+
+Runs a genuine two-pass structural reading on ANY paper:
+- Pass 1 (Forward Reader-Order Lock): locks what a reader can infer at Title, Abstract,
+  First Figure, End of Introduction, Pre-Core-Result, and Ending, identifying forward-undefined
+  symbols and likely misconceptions.
+- Pass 2 (Backward Payoff & Deletion Trace): maps early promises/foreshadows to downstream
+  resolutions, detects unpaid promises, late definitions, redundant explanations, purely
+  defensive disclaimers, and abrupt endings.
+- Whole-Paper Coherence & Evidence Propagation: links every intervention to upstream definitions,
+  downstream ripple nodes, preserved scientific invariants, most likely misunderstanding, and
+  a falsifiable reader test — plus deterministic propagation when upstream evidence changes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import defaultdict
+from typing import Any
+
+from paperstudio.corpus.knowledge import load_knowledge_tables
+from paperstudio.models import ProjectState, StructuralNode
+from paperstudio.patch.engine import is_comparison
+
+from .models import (
+    DecisionReconstruction,
+    DownstreamImpactReport,
+    EditorialInterventionRecord,
+    ExpressionTrace,
+    NarrativeMode,
+    PayoffTraceItem,
+    ReaderStateCheckpoint,
+    ResearchAnalysisBundle,
+    WholePaperCoherenceLink,
+)
+from .science_track import reconstruct_scientific_decision
+
+_DEFENSIVE_DISCLAIMER_RE = re.compile(
+    r"\b(?:we\s+do\s+not\s+claim|does\s+not\s+prove\s+equivalence|is\s+not\s+intended\s+to|"
+    r"we\s+make\s+no\s+claim\s+that|note\s+that\s+this\s+does\s+not|it\s+should\s+be\s+noted\s+that|"
+    r"not\s+on\s+this\s+curve|we\s+leave\s+this\s+for\s+future\s+work\s+and\s+do\s+not)\b",
+    re.I,
+)
+_PARADOX_CUE_RE = re.compile(
+    r"\b(?:paradox|surprisingly|unexpectedly|counterintuitiv|degradation|yet\s+.*worse|"
+    r"even\s+though|despite\s+.*exact|zero\s+within.*cross)\b",
+    re.I,
+)
+_CONSTRUCTIVE_CUE_RE = re.compile(
+    r"\b(?:unif(?:y|ies|ying)|reduct(?:ion|ive)|framework|algorithm|architecture|bottleneck|speedup|O\()\b",
+    re.I,
+)
+_CONCLUSION_HEAD_RE = re.compile(r"\b(?:conclusion|discussion|limitations|summary|closing|takeaways?)\b", re.I)
+_PROMISE_CUE_RE = re.compile(
+    r"\b(?:we\s+(?:show|prove|demonstrate|establish|introduce|present|propose|derive)|"
+    r"our\s+(?:main|key|core)\s+(?:result|theorem|finding|contribution|insight)|"
+    r"in\s+Section\s+\d+|§\s*\d+)\b",
+    re.I,
+)
+_MATH_SYM_RE = re.compile(r"\b([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))")
+_WORD_RE = re.compile(r"[a-z]{4,}")
+
+
+def _root_nodes(state: ProjectState) -> list[StructuralNode]:
+    comp_ids = {f.id for f in state.files if is_comparison(f.path)}
+    if not comp_ids:
+        return list(state.nodes)
+    return [n for n in state.nodes if n.anchor.source_file_id not in comp_ids]
+
+
+def _manuscript_sha(state: ProjectState) -> str:
+    files = sorted((f.path, f.sha256) for f in state.files if not is_comparison(f.path))
+    return hashlib.sha256(json.dumps(files, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _choose_narrative_mode(nodes: list[StructuralNode], decision: DecisionReconstruction) -> tuple[NarrativeMode, str]:
+    full = "\n".join(n.text or "" for n in nodes[:25])
+    if decision.sufficiency_gate.should_halt_polishing:
+        return "no_story_needed", "Scientific sufficiency stop-gate triggered; halt narrative reframing until core evidence gaps are fixed."
+    if _PARADOX_CUE_RE.search(full):
+        return "paradox_or_anomaly", "Opening presents a concrete expectation-violating anomaly/tradeoff grounded in manuscript text."
+    if _CONSTRUCTIVE_CUE_RE.search(full):
+        return "construction_or_unification", "Manuscript centers on a constructive mechanism, bottleneck reduction, or unified framework (no forced paradox needed)."
+    if decision.information_and_cost_axes:
+        return "simplification_or_decision", "Manuscript resolves a concrete practitioner/modeling decision across explicit cost/error axes."
+    return "direct_clear_exposition", "Clean direct exposition fits best; avoid fabricating artificial suspense or analogies."
+
+
+def _find_redundant_passages(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
+    """Detect near-duplicate multi-word claims repeated across separated sections (e.g. Abstract/§1/§6)."""
+    prose = [n for n in nodes if n.type in ("abstract", "paragraph") and len((n.text or "").split()) >= 18]
+    grams_by_node: list[tuple[StructuralNode, set[tuple[str, ...]]]] = []
+    for n in prose:
+        toks = _WORD_RE.findall((n.text or "").lower())
+        g4 = {tuple(toks[i:i + 4]) for i in range(max(0, len(toks) - 3))}
+        if g4:
+            grams_by_node.append((n, g4))
+
+    red: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for i in range(len(grams_by_node)):
+        n1, g1 = grams_by_node[i]
+        for j in range(i + 1, len(grams_by_node)):
+            n2, g2 = grams_by_node[j]
+            if n1.parent_id is not None and n1.parent_id == n2.parent_id and abs(i - j) <= 1:
+                continue
+            ov = g1 & g2
+            ratio = len(ov) / max(1, min(len(g1), len(g2)))
+            if len(ov) >= 3 and ratio >= 0.20 and (n1.id, n2.id) not in seen_pairs:
+                seen_pairs.add((n1.id, n2.id))
+                red.append({
+                    "node_a": n1.id,
+                    "page_a": n1.anchor.pdf_page if n1.anchor else None,
+                    "node_b": n2.id,
+                    "page_b": n2.anchor.pdf_page if n2.anchor else None,
+                    "overlap_4grams": len(ov),
+                    "overlap_ratio": round(ratio, 3),
+                    "sample_phrase": " ".join(sorted(ov)[0]),
+                })
+                if len(red) >= 12:
+                    return red
+    return red
+
+
+def analyze_expression_and_coherence(
+    state: ProjectState,
+    decision: DecisionReconstruction | None = None,
+) -> ExpressionTrace:
+    """Execute Pass 1 (Forward Lock) + Pass 2 (Backward Payoff) + Whole-Paper Coherence & Interventions."""
+    nodes = _root_nodes(state)
+    dec = decision or reconstruct_scientific_decision(state)
+    mode, mode_rationale = _choose_narrative_mode(nodes, dec)
+
+    # Pass 1 — Forward Reader-Order Checkpoints
+    title_node = next((n for n in nodes if n.type in ("title", "heading", "section")), nodes[0] if nodes else None)
+    abs_node = next((n for n in nodes if n.type == "abstract"), None)
+    fig_node = next((n for n in nodes if n.type == "figure"), None)
+    sec_nodes = [n for n in nodes if n.type in ("section", "heading")]
+    intro_end_node = nodes[min(len(nodes) - 1, 6)] if nodes else None
+    if len(sec_nodes) >= 2:
+        sec2_idx = next((i for i, n in enumerate(nodes) if n.id == sec_nodes[1].id), None)
+        if sec2_idx and sec2_idx > 1:
+            intro_end_node = nodes[sec2_idx - 1]
+    core_res_node = next(
+        (n for n in nodes if n.type in ("theorem", "proposition", "algorithm", "table")),
+        nodes[len(nodes) // 2] if nodes else None,
+    )
+    end_node = nodes[-1] if nodes else None
+
+    undefined_by_node: dict[str, list[str]] = defaultdict(list)
+    for sc in dec.symbol_conflicts:
+        if sc.issue_kind in ("used_before_definition", "undefined_symbol"):
+            undefined_by_node[sc.first_use_node_id].append(sc.symbol)
+
+    def _mk_checkpoint(stage: Any, node: StructuralNode | None, misread: str, question: str) -> ReaderStateCheckpoint:
+        if node is None:
+            return ReaderStateCheckpoint(
+                stage=stage,
+                inferable_now="Milestone not present in manuscript.",
+                likely_misconception=misread,
+                open_question=question,
+            )
+        idx = next((i for i, n in enumerate(nodes) if n.id == node.id), 0)
+        seen_syms = sorted({
+            m.group(1)
+            for prev in nodes[:idx + 1]
+            for m in _MATH_SYM_RE.finditer(prev.text or "")
+        })[:15]
+        return ReaderStateCheckpoint(
+            stage=stage,
+            node_id=node.id,
+            page=node.anchor.pdf_page if node.anchor else None,
+            defined_symbols_so_far=seen_syms,
+            forward_undefined_symbols=sorted(set(undefined_by_node.get(node.id, []))),
+            inferable_now=(node.text or "").strip()[:220],
+            likely_misconception=misread,
+            open_question=question,
+        )
+
+    checkpoints = [
+        _mk_checkpoint("title", title_node, "Reader may overestimate generality before scope conditions appear.", "What concrete decision or obstruction does this paper resolve?"),
+        _mk_checkpoint("abstract", abs_node, "Reader may confuse qualitative mechanism claims with finite-sample empirical guarantees.", "Which assumption separates when the method wins vs. ties?"),
+        _mk_checkpoint("first_figure", fig_node, "Reader may read schematic coordinates as empirical measurements unless axes/units are explicit.", "What single comparison in this figure changes my next decision?"),
+        _mk_checkpoint("intro_end", intro_end_node, "Reader may lose track of which metric governs the stated gain.", "Why does the strongest non-adaptive or standard baseline fail here?"),
+        _mk_checkpoint("pre_core_result", core_res_node, "Reader may miss why the theorem's exact condition is necessary rather than technical clutter.", "What breaks if we drop the main hypothesis?"),
+        _mk_checkpoint("ending", end_node, "Reader may leave without knowing what diagnostic or control to run on their own pipeline.", "When should I stick with the simpler baseline instead?"),
+    ]
+
+    # Pass 2 — Backward Payoff Trace & Structural Diagnostics
+    payoffs: list[PayoffTraceItem] = []
+    early_bound = max(4, len(nodes) // 3)
+    later_nodes = nodes[early_bound:]
+    for node in nodes[:early_bound]:
+        if node.type not in ("abstract", "paragraph"):
+            continue
+        txt = node.text or ""
+        if not _PROMISE_CUE_RE.search(txt):
+            continue
+        key_terms = [w for w in _WORD_RE.findall(txt.lower()) if len(w) >= 6][:6]
+        best_later = None
+        best_hits = 0
+        for ln in later_nodes:
+            ltxt = (ln.text or "").lower()
+            hits = sum(1 for k in key_terms if k in ltxt)
+            if hits > best_hits:
+                best_hits = hits
+                best_later = ln
+        status: Any = "resolved" if (best_later is not None and best_hits >= max(2, len(key_terms) // 2)) else "unpaid_promise"
+        payoffs.append(
+            PayoffTraceItem(
+                foreshadow_node_id=node.id,
+                foreshadow_page=node.anchor.pdf_page if node.anchor else None,
+                foreshadow_snippet=txt[:220],
+                payoff_node_id=best_later.id if best_later else None,
+                payoff_page=(best_later.anchor.pdf_page if (best_later and best_later.anchor) else None),
+                status=status,
+                deletion_loss_hypothesis=(
+                    "Deleting this early framing tests whether readers still anticipate the downstream mechanism before seeing formal proof/experiments."
+                ),
+            )
+        )
+        if len(payoffs) >= 10:
+            break
+
+    # Defensive disclaimers & redundant passages & abrupt ending check
+    defensive: list[dict[str, Any]] = []
+    for n in nodes:
+        if n.type in ("preamble", "comment", "bibliography"):
+            continue
+        for m in _DEFENSIVE_DISCLAIMER_RE.finditer(n.text or ""):
+            defensive.append({
+                "node_id": n.id,
+                "page": n.anchor.pdf_page if n.anchor else None,
+                "phrase": m.group(0),
+                "snippet": (n.text or "")[max(0, m.start() - 35):min(len(n.text or ""), m.end() + 75)].strip(),
+            })
+            if len(defensive) >= 15:
+                break
+
+    redundancies = _find_redundant_passages(nodes)
+    has_conclusion = any(
+        _CONCLUSION_HEAD_RE.search(n.text or "") or _CONCLUSION_HEAD_RE.search(n.title or "")
+        for n in nodes[-max(5, len(nodes) // 4):]
+    )
+    abrupt_ending = (len(nodes) >= 6) and (not has_conclusion)
+
+    # Whole-Paper Coherence Links & Falsifiable Interventions
+    coherence_links: list[WholePaperCoherenceLink] = []
+    interventions: list[EditorialInterventionRecord] = []
+
+    if dec.sufficiency_gate.should_halt_polishing:
+        # Stop-gate: emit strictly keep_original + freeze downstream polish!
+        anchor_id = title_node.id if title_node else "root"
+        interventions.append(
+            EditorialInterventionRecord(
+                intervention_id="INT-STOP-EVIDENCE",
+                anchor_node_id=anchor_id,
+                anchor_page=title_node.anchor.pdf_page if (title_node and title_node.anchor) else 1,
+                recommended_strategy="keep_original",
+                alternatives_considered=["keep_original"],
+                provenance="editorial_suggestion",
+                reader_distinction_needed="Manuscript has unresolved core scientific evidence gaps; fix underlying proofs/baselines before narrative rewriting.",
+                most_likely_misunderstanding="Polishing fluent prose over unfinished evidence makes missing results look verified.",
+                falsifiable_reader_test="Verify all TODO/placeholder/missing-baseline items are resolved and independently reproducible before enabling exposition rewrites.",
+                downstream_ripple_node_ids=[n.id for n in nodes[:5]],
+                evidence_source_ids=["sufficiency_gate"],
+                frozen_by_upstream_conflict=True,
+                freeze_reason="; ".join(dec.sufficiency_gate.blocking_gaps),
+            )
+        )
+    else:
+        # 1. Symbol / early-definition clarity interventions
+        for idx, sc in enumerate(dec.symbol_conflicts[:5], 1):
+            iid = f"INT-SYM-{idx:02d}"
+            ripple = [sc.first_use_node_id] + ([sc.definition_node_id] if sc.definition_node_id else [])
+            coherence_links.append(
+                WholePaperCoherenceLink(
+                    link_id=f"COH-SYM-{idx:02d}",
+                    anchor_node_id=sc.first_use_node_id,
+                    anchor_page=sc.first_use_page,
+                    reader_question=f"What quantity does `{sc.symbol}` control at its first appearance?",
+                    prior_judgment="Reader guesses symbol meaning from context or conflates it with another section's notation.",
+                    key_evidence=sc.evidence_snippets[0] if sc.evidence_snippets else sc.symbol,
+                    inference=f"Resolving `{sc.symbol}` ({sc.issue_kind}) restores unambiguous reading order.",
+                    next_decision="Define symbol at first use or separate colliding notations across sections.",
+                    upstream_definition_nodes=[sc.definition_node_id] if sc.definition_node_id else [],
+                    downstream_impact_nodes=ripple,
+                    preserved_invariants=["exact mathematical meaning of every equation and theorem"],
+                )
+            )
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id=iid,
+                    anchor_node_id=sc.first_use_node_id,
+                    anchor_page=sc.first_use_page,
+                    recommended_strategy="fix_fact_only",
+                    alternatives_considered=["keep_original", "fix_fact_only"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed=f"Distinguish/define `{sc.symbol}` ({sc.issue_kind}) before relying on it in downstream reasoning.",
+                    most_likely_misunderstanding=f"Renaming or relocating `{sc.symbol}` inconsistently could break cross-references in proofs or figures.",
+                    falsifiable_reader_test=f"Ask an isolated reader who only reads up to page {sc.first_use_page or 1} what quantity `{sc.symbol}` represents; expect higher exact-identification accuracy than baseline.",
+                    downstream_ripple_node_ids=ripple,
+                    evidence_source_ids=["MH-LARSEN-2023-TEST-EVERYDAY-PRACTICE-POSITIVE", "DSS-classics_134-equation_pre_motivation_pct"],
+                )
+            )
+
+        # 2. Orphaned advice interventions
+        for idx, orph in enumerate(dec.orphaned_advice[:3], 1):
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id=f"INT-ORPHAN-{idx:02d}",
+                    anchor_node_id=orph.node_id,
+                    anchor_page=orph.page,
+                    recommended_strategy="fix_fact_only",
+                    alternatives_considered=["keep_original", "fix_fact_only"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed="Every operational check recommended to readers must map to an actually analyzed procedure or proof.",
+                    most_likely_misunderstanding="Removing the row without linking the true verified diagnostic could leave the reader without an actionable check.",
+                    falsifiable_reader_test="Check whether a reader following the table's advice can locate the exact matching section/theorem in the paper.",
+                    downstream_ripple_node_ids=[orph.node_id],
+                    evidence_source_ids=["MH-ATTENTION-01-DECISION-MATRIX-AND-REGIME-CROSSOVER"],
+                )
+            )
+
+        # 3. Redundancy / defensive disclaimer consolidation
+        if redundancies:
+            r0 = redundancies[0]
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id="INT-REDUND-01",
+                    anchor_node_id=r0["node_a"],
+                    anchor_page=r0["page_a"],
+                    recommended_strategy="reorder_or_reexample",
+                    alternatives_considered=["keep_original", "reorder_or_reexample", "figure_carries_explanation"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed=f"Replace repeated restatement ('{r0['sample_phrase']}...') across {r0['node_a']} and {r0['node_b']} with one decisive demonstration + crisp forward pointer.",
+                    most_likely_misunderstanding="Over-trimming could drop a necessary scope qualifier if it only appeared in the deleted repeat.",
+                    falsifiable_reader_test="Verify all scope conditions remain stated once at the primary claim and test whether readers still answer transfer questions accurately with shorter prose.",
+                    downstream_ripple_node_ids=[r0["node_a"], r0["node_b"]],
+                    evidence_source_ids=["DSS-classics_134-intro_total_words", "MH-RESNET-01-ELIMINATE-OBVIOUS-EXPLANATION"],
+                )
+            )
+
+        if defensive:
+            d0 = defensive[0]
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id="INT-DEF-01",
+                    anchor_node_id=d0["node_id"],
+                    anchor_page=d0["page"],
+                    recommended_strategy="reorder_or_reexample",
+                    alternatives_considered=["keep_original", "reorder_or_reexample"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed=f"Replace defensive disclaimer ('{d0['phrase']}') with exact delivery object, comparison class, condition, and counterexample.",
+                    most_likely_misunderstanding="Stripping a defensive clause carelessly can accidentally broaden the theorem's claimed scope.",
+                    falsifiable_reader_test="Have an isolated reader state the exact boundary where the result stops applying; expect equal or better boundary precision without defensive boilerplate.",
+                    downstream_ripple_node_ids=[d0["node_id"]],
+                    evidence_source_ids=["MH-HOGSGAARD-2023-SHARP-NEGATIVE-AND-SINGLE-MECHANISM-KEY"],
+                )
+            )
+
+        if abrupt_ending and end_node is not None:
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id="INT-END-01",
+                    anchor_node_id=end_node.id,
+                    anchor_page=end_node.anchor.pdf_page if end_node.anchor else None,
+                    recommended_strategy="structural_rewrite",
+                    alternatives_considered=["keep_original", "structural_rewrite"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed="Close the manuscript with a concrete practitioner decision boundary and actionable diagnostic rather than stopping mid-example.",
+                    most_likely_misunderstanding="Adding a generic summary paragraph wastes space without giving a falsifiable takeaway.",
+                    falsifiable_reader_test="After full read, ask an isolated reader what single control they would add to their pipeline and what observation would refute their hypothesis.",
+                    downstream_ripple_node_ids=[end_node.id],
+                    evidence_source_ids=["MH-GAN-01-ROLE-IDENTITY-SYNC"],
+                )
+            )
+
+        # Always include a clean baseline keep_original option if no mechanical/coherence issues fired
+        if not interventions and title_node is not None:
+            interventions.append(
+                EditorialInterventionRecord(
+                    intervention_id="INT-KEEP-01",
+                    anchor_node_id=title_node.id,
+                    anchor_page=title_node.anchor.pdf_page if title_node.anchor else 1,
+                    recommended_strategy="keep_original",
+                    alternatives_considered=["keep_original"],
+                    provenance="editorial_suggestion",
+                    reader_distinction_needed="Original exposition already shows coherent structure and clean definitions; prefer targeted author review over unnecessary rewriting.",
+                    most_likely_misunderstanding="Unnecessary stylistic rewriting can introduce subtle semantic drift in an already-clear manuscript.",
+                    falsifiable_reader_test="Run blind cold-read transfer tasks on original vs. any proposed edit and keep original unless candidate shows verifiable understanding gain.",
+                    downstream_ripple_node_ids=[title_node.id],
+                    evidence_source_ids=["DSS-classics_134-abstract_words"],
+                )
+            )
+
+    return ExpressionTrace(
+        manuscript_sha256=_manuscript_sha(state),
+        narrative_mode=mode,
+        narrative_mode_rationale=mode_rationale,
+        forward_checkpoints=checkpoints,
+        payoff_traces=payoffs,
+        defensive_disclaimers=defensive,
+        redundant_passages=redundancies,
+        abrupt_ending_detected=abrupt_ending,
+        coherence_links=coherence_links,
+        interventions=interventions,
+    )
+
+
+def build_research_bundle(
+    state: ProjectState,
+    *,
+    external_conjectures: list[dict[str, Any]] | None = None,
+) -> ResearchAnalysisBundle:
+    """Run unified Science Track + Expression Track pinned to exact live knowledge-table SHA-256."""
+    tables = load_knowledge_tables()
+    kt_sha = hashlib.sha256(
+        json.dumps(tables.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    dec = reconstruct_scientific_decision(state, external_conjectures=external_conjectures)
+    expr = analyze_expression_and_coherence(state, decision=dec)
+    return ResearchAnalysisBundle(
+        manuscript_sha256=dec.manuscript_sha256,
+        knowledge_source_version=f"v14.0-tables-{tables.descriptive_style_stats.schema_version}",
+        knowledge_source_sha256=kt_sha,
+        science_track=dec,
+        expression_track=expr,
+    )
+
+
+def propagate_evidence_change(
+    bundle: ResearchAnalysisBundle,
+    *,
+    trigger_table: str,
+    changed_evidence_ids: list[str],
+    freeze_on_conflict: bool = True,
+    before_values: dict[str, Any] | None = None,
+    after_values: dict[str, Any] | None = None,
+) -> tuple[ResearchAnalysisBundle, DownstreamImpactReport]:
+    """Deterministically propagate an upstream knowledge/source change to dependent interventions & prompts.
+
+    Never mutates or overwrites original receipts in-place — returns a fresh updated bundle + diff report.
+    """
+    changed_set = set(changed_evidence_ids)
+    affected_ids: list[str] = []
+    frozen_ids: list[str] = []
+    updated_interventions: list[EditorialInterventionRecord] = []
+
+    for iv in bundle.expression_track.interventions:
+        overlap = sorted(changed_set & set(iv.evidence_source_ids))
+        if overlap:
+            affected_ids.append(iv.intervention_id)
+            if freeze_on_conflict:
+                frozen_ids.append(iv.intervention_id)
+                updated_interventions.append(
+                    iv.model_copy(
+                        update={
+                            "frozen_by_upstream_conflict": True,
+                            "freeze_reason": f"Upstream evidence changed/disputed in {trigger_table}: {', '.join(overlap)}",
+                        }
+                    )
+                )
+            else:
+                updated_interventions.append(iv)
+        else:
+            updated_interventions.append(iv)
+
+    prompt_blocks: list[str] = []
+    if trigger_table in ("descriptive_style_stats", "corpus_reaudit"):
+        prompt_blocks.extend(["format_360_benchmark_prompt_block", "format_reusable_standard_prompt"])
+    elif trigger_table == "mechanism_hypotheses":
+        prompt_blocks.append("mechanism_seed_bank")
+    elif trigger_table == "official_venue_rules":
+        prompt_blocks.append("venue_policy_guard")
+
+    new_expr = bundle.expression_track.model_copy(update={"interventions": updated_interventions})
+    new_bundle = bundle.model_copy(update={"expression_track": new_expr})
+    report = DownstreamImpactReport(
+        trigger_table=trigger_table,
+        changed_evidence_ids=sorted(changed_set),
+        source_version_sha256=bundle.knowledge_source_sha256,
+        affected_intervention_ids=affected_ids,
+        frozen_intervention_ids=frozen_ids,
+        affected_prompt_blocks=prompt_blocks,
+        before_after_summary={
+            "before": before_values or {},
+            "after": after_values or {},
+            "affected_count": len(affected_ids),
+            "frozen_count": len(frozen_ids),
+        },
+    )
+    return new_bundle, report
