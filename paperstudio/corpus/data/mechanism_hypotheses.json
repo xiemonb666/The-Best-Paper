@@ -1,0 +1,139 @@
+{
+  "table": "mechanism_hypotheses",
+  "schema_version": "13.0",
+  "evidence_level": "PRIMARY_SOURCE_CLOSE_READ_HYPOTHESIS",
+  "promotion_guard": "Mechanisms here are primary-source verified observations and causal hypotheses derived from original classic pages. None may be treated as universal mandatory rules; every entry includes counterexamples, failure modes, minimal deletion tests, and non-imitable hazards.",
+  "rows": [
+    {
+      "id": "MH-GAN-01-ROLE-IDENTITY-SYNC",
+      "source": "Goodfellow et al. (2014), Generative Adversarial Nets, NeurIPS 2014 (official PDF sha256: 331961622a2f..., 9pp)",
+      "hypothesis": "Carrying the exact same two-agent operational identity (G vs D) synchronously across four consecutive representations—verbal analogy (p.1), 4-panel visual evolution (Fig. 1a-d, p.4 top), executable pseudocode (Alg. 1, p.4 mid), and closed-form optimality proposition (Prop. 1, p.4 bottom)—lets readers predict what happens when one player is fixed before seeing the proof.",
+      "locator": "Goodfellow et al. (NeurIPS 2014): p.1 Abstract & §1 para 2; p.3 Eq. (1); p.4 Fig. 1(a-d), Algorithm 1, §4.1 Prop. 1; p.5 Theorem 1",
+      "counterexample": "Larsen (COLT 2023, Bagging is an Optimal PAC Learner) achieves strong clarity on a pure theoretical result with ZERO metaphor and ZERO figures by pairing concrete algorithm contrasts (Hanneke's m^0.79 recursive subsets vs Breiman's O(log(m/delta)) bootstrap samples) directly with Theorem 1 on p.2.",
+      "failure_mode": "Readers may repeat the 'counterfeiters vs police' slogan without grasping what changes when G is fixed (D -> p_data/(p_data+p_g)) or may falsely conflate Theorem 1's non-parametric density-space convergence with finite-capacity neural-network SGD convergence.",
+      "deletion_test": "Compare (a) full p.1+p.4, (b) keep G/D operational roles and Fig. 1(a-d) while deleting the counterfeiters/police analogy, (c) replace Fig. 1(a-d) with information-matched text describing the four panels. Test whether readers can still predict: (1) holding G fixed, which curve updates and to what ratio; (2) why G(z) arrows contract where p_g is dense; (3) what D(x)=1/2 implies at equilibrium.",
+      "details": {
+        "work_id": "goodfellow_2014_gan_neurips",
+        "prior_reader_prediction": "Deep generative modeling requires intractable partition functions or Markov chains (Boltzmann machines / GSNs), so backprop-only training looks impossible.",
+        "key_move": "Introduce G and D directly in sentence 1 of the Abstract (refuting the false rule 'never introduce symbols before narrative conflict'), then align analogy -> minimax Eq. (1) -> Fig. 1(a-d) -> Alg. 1 -> Prop. 1 on a single page (p.4).",
+        "evidence_changing_prediction": "Fig. 1(a->b->c->d) visually shows D's gradient pushing G(z) mass toward p_data without evaluating p_g(x) explicitly, while Prop. 1 + Theorem 1 convert the game into minimizing JSD(p_data || p_g) - log 4.",
+        "prose_vs_visual_division": "Prose defines the minimax objective and non-parametric assumption; Fig. 1(a-d) carries spatial distribution shift and contraction/expansion arrows of x=G(z) that flat PDF text ('x z ... (a)(b)(c)(d)') completely destroys; Alg. 1 carries inner-loop k-step timing.",
+        "payoff_locator": "p.4 Prop. 1 -> p.5 Theorem 1 (C(G) = -log 4 + 2 JSD(p_data || p_g)) -> p.8 Table 2 (systematic comparison against directed/undirected/autoencoder models).",
+        "alternative_viable_narrative": "Start directly from density-ratio estimation / f-divergence variational lower bounds without any game-theoretic metaphor (as later done in f-GAN / WGAN), losing immediate intuition for alternating updates but avoiding non-parametric-vs-SGD confusion.",
+        "expected_misread": "Treating Proposition 1 and Theorem 1 (which optimize directly in probability density space) as a convergence guarantee for alternating SGD on multilayer perceptrons (and ignoring the saturation fix in §3 p.3 replacing min log(1-D(G(z))) with max log D(G(z))).",
+        "unseen_transfer_task": "Given a two-player minimax estimator for a new domain (e.g., adaptive sampler vs adversary), predict what happens to the inner-loop optimum when the outer player is held fixed and identify where finite-sample approximation breaks the population equilibrium.",
+        "non_imitable_hazard": "1) Never conflate non-parametric density-space guarantees with finite-capacity neural training guarantees. 2) Notice GAN p.8 Table 2 even contains a famous proofreading slip ('Helvetica.' stray text in the Training/Adversarial cell) — classic status never implies perfection.",
+        "reverse_close_read": "Tracing backward from Theorem 1 (p.5): requires Prop. 1 (p.4) -> requires Eq. (1) minimax value function (p.3) -> requires explicit non-parametric capacity caveat (§4 opening, p.3). Tracing forward from Abstract: 'no Markov chains' paid off in Alg. 1 (p.4) and Table 2 (p.8); 'unique solution D=1/2' paid off in Theorem 1 (p.5) ONLY under the 'space of arbitrary functions' condition already stated cleanly in Abstract sentence 4."
+      }
+    },
+    {
+      "id": "MH-RESNET-01-ELIMINATE-OBVIOUS-EXPLANATION",
+      "source": "He et al. (2016), Deep Residual Learning for Image Recognition, CVPR 2016 (official CVF PDF sha256: 51b5de45eb0b..., 9pp)",
+      "hypothesis": "Pairing an empirical paradox that explicitly rules out the reader's first two reflex explanations (vanishing gradients via BN/init; overfitting via side-by-side training+test error in Fig. 1) with an elementary 'solution by construction' thought experiment (copy shallower net + identity layers) creates genuine epistemic tension that makes the proposed reformulation F(x):=H(x)-x feel forced by logic rather than arbitrary.",
+      "locator": "He et al. (CVPR 2016): p.1 Fig. 1 (CIFAR-10 train+test), §1 paras 2-4; p.2 Fig. 2 & §1 para 5; p.4 Fig. 3; p.5 Fig. 4 (ImageNet 18/34 plain vs ResNet), Table 2, Footnote 3",
+      "counterexample": "Vaswani et al. (NeurIPS 2017, Attention Is All You Need) does NOT build an empirical paradox or construction puzzle in §1; instead it names a transparent structural bottleneck (sequential O(n) operations in RNNs blocking parallelization) and resolves it with a clean 3-axis complexity table (Table 1, p.6).",
+      "failure_mode": "Conflating two distinct experimental regimes (CIFAR-10 20/56-layer degradation in Fig. 1 vs ImageNet 18/34-layer controlled plain-vs-ResNet comparison in Fig. 4 & Table 2), or presenting only test error so readers misdiagnose the problem as overfitting.",
+      "deletion_test": "Minimal deletion test on p.1 Fig. 1: delete the left panel (training error) while keeping the right panel (test error) and compare reader diagnoses. Without the left panel, readers immediately attribute 56-layer > 20-layer error to overfitting rather than optimization degradation. Secondary deletion test: delete the 'identity mapping by construction' paragraph (p.1 col 2 bottom) and test whether readers see why F(x)=H(x)-x targets optimization rather than expressivity.",
+      "details": {
+        "work_id": "he_2016_resnet_cvpr",
+        "prior_reader_prediction": "1st guess: deeper networks fail because of vanishing/exploding gradients. 2nd guess: once BN fixes gradients, deeper networks have higher test error because of overfitting.",
+        "key_move": "Step 1 (p.1 col 2 para 2): pose crisp question ('Is learning better networks as easy as stacking more layers?') and cross off vanishing gradients via normalized init + BN. Step 2 (para 3 + Fig. 1): show HIGHER TRAINING ERROR on 56-layer vs 20-layer CIFAR-10, crossing off overfitting. Step 3 (para 4): prove by construction that a deeper net contains the shallower net's solution via identity layers. Step 4 (p.2 + Fig. 2): recast H(x) as F(x)+x so identity = zero residual.",
+        "evidence_changing_prediction": "Fig. 1 left panel (training error 56-layer strictly above 20-layer across all 6e4 iterations) kills overfitting; Fig. 4 + Table 2 (p.5, ImageNet 18 vs 34 layers with ZERO extra parameters: plain worsens 27.94% -> 28.54%, ResNet reverses 27.88% -> 25.03%) + Footnote 3 (3x longer training still degrades) kills 'insufficient training budget'.",
+        "prose_vs_visual_division": "Prose runs the logical elimination (BN -> not vanishing gradients; identity construction -> not capacity limit); Fig. 1 & Fig. 4 visually prove training-curve separation across the full optimization trajectory (thin=train, bold=val on ImageNet); Fig. 2 makes the parameter-free identity shortcut concrete in one glance.",
+        "payoff_locator": "p.2 Fig. 2 & F(x)+x -> p.3 Eq. (1)-(2) (parameter-free identity vs projection W_s) -> p.5 Fig. 4 & Table 2 (exact reversal with identical parameter counts) -> p.7 Fig. 7 (small residual layer response std supporting preconditioning hypothesis).",
+        "alternative_viable_narrative": "Lead directly with PDE multigrid / preconditioning theory (§2 Related Work p.2) and derive residual blocks as an Euler discretization of ODEs (Neural ODE perspective), then show empirical degradation as validation.",
+        "expected_misread": "Mixing CIFAR-10 Fig. 1 (20 vs 56 layers) with ImageNet Fig. 4 / Table 2 (18 vs 34 layers), or assuming ResNet adds expressivity rather than easing optimization (explicitly refuted by §3.1 p.3 'both forms should be able to asymptotically approximate the desired functions').",
+        "unseen_transfer_task": "When an author's proposed mechanism improves a richer model over a simpler baseline, design the minimal paired diagnostic figure/control that separates 'higher capacity / overfitting' from 'optimization / estimation bottleneck'.",
+        "non_imitable_hazard": "1) Never fabricate a paradox when none exists — ResNet's degradation puzzle worked ONLY because the authors actually measured higher training error on a model that provably contains the shallower optimum. 2) Notice p.1 Footnote 3 and §3.1 Footnote 2 candidly admit open questions ('This hypothesis, however, is still an open question', 'The reason for such optimization difficulties will be studied in the future').",
+        "reverse_close_read": "Tracing backward from Table 2 (p.5, plain 34 = 28.54 vs ResNet 34 = 25.03): relies on exact parameter-count parity established in §3.2 (p.3 'option A: zero-padding, no extra parameter') -> relies on Fig. 3 architecture parity (p.4) -> resolves the exact degradation puzzle planted on p.1 Fig. 1."
+      }
+    },
+    {
+      "id": "MH-ATTENTION-01-DECISION-MATRIX-AND-REGIME-CROSSOVER",
+      "source": "Vaswani et al. (2017), Attention Is All You Need, NeurIPS 2017 (11pp, sha256: d87d482d5ae7...) compared with arXiv v1 (15pp, 0a9bff1be357...) and arXiv v7 (15pp, bdfaa68d8984...)",
+      "hypothesis": "Replacing prose claims of superiority with a compact multi-axis complexity comparison table (Table 1: per-layer complexity, sequential operations, maximum path length) paired with an explicit regime-crossover inequality (n < d vs n > d) enables readers to predict WHEN the proposed mechanism wins and WHEN it loses without hiding trade-offs.",
+      "locator": "Vaswani et al. (NeurIPS 2017): p.1-2 §1 sequential bottleneck; p.3 Fig. 1; p.4 Fig. 2 & Footnote 4 (variance d_k scaling proof); p.6 Table 1 & §4 Why Self-Attention; p.8-9 Table 2 & Table 3 ablations; plus arXiv v1 vs v7 diff",
+      "counterexample": "Goodfellow et al. (NeurIPS 2014) puts its comparative taxonomy table (Table 2) at the very END of the paper (p.8) as a qualitative summary rather than a mid-paper quantitative crossover criterion, because GAN's core trade-off was stability/likelihood-intractability rather than an asymptotic (n, d) crossover.",
+      "failure_mode": "Readers ignore the n < d condition and assume self-attention is unconditionally faster than RNNs even for very long sequences (where O(n^2 d) overtakes O(n d^2)), OR analysts compare arXiv v1 vs v7 assuming equal 15-page length means identical numbers (missing the 41.0 -> 41.8 EN-FR BLEU shift!).",
+      "deletion_test": "Rewrite Table 1 (p.6) into an information-matched prose paragraph and test whether readers can accurately identify: (1) which layer type minimizes sequential ops, (2) exact path length of Conv vs Self-Attention, and (3) the exact sequence-length threshold where Self-Attention becomes MORE expensive per layer than Recurrent (n > d).",
+      "details": {
+        "work_id": "vaswani_2017_attention_neurips_and_arxiv_v1_v7",
+        "prior_reader_prediction": "Sequence transduction requires recurrence (LSTM/GRU) or convolutions as the backbone, with attention acting only as an auxiliary bridge between encoder and decoder.",
+        "key_move": "1) State the physical bottleneck cleanly in §1 (h_t depends on h_{t-1} -> blocks intra-example parallelization). 2) Justify the 1/sqrt(d_k) scaling in a 2-line probability calculation right in Footnote 4 (p.4: var(q·k) = d_k). 3) Present Table 1 + §4 (p.6) comparing 4 layer types on 3 axes with explicit n < d condition. 4) Anchor every design choice to a specific row in Table 3 ablations (A: heads, B: d_k, C: size, D: dropout, E: sinusoid vs learned).",
+        "evidence_changing_prediction": "Table 1 shows O(1) sequential operations AND O(1) max path length simultaneously; Table 2 shows 28.4 EN-DE BLEU (+2 BLEU over ensembles) at 2.3e19 FLOPs (vs 7.7e19-1.8e20 for competing ensembles); Table 3 row (A) shows single-head drops 0.9 BLEU AND too many heads (32) also drops 0.4 BLEU.",
+        "prose_vs_visual_division": "Fig. 1 (p.3) establishes macro dataflow (encoder/decoder N=6, residual+LayerNorm, shifted outputs); Fig. 2 (p.4) zooms into Q/K/V MatMul->Scale->Mask->SoftMax; Table 1 (p.6) carries the 3-axis crossover logic; Footnote 4 carries the exact variance rationale without breaking prose flow.",
+        "payoff_locator": "p.2 §1 parallelization claim -> p.6 Table 1 -> p.8 Table 2 (FLOPs + 12h/3.5d on 8 P100s) -> p.9 §7 candidly flags long-sequence restricted attention and non-autoregressive generation as open work.",
+        "alternative_viable_narrative": "Lead with the empirical translation table first (results-first) and derive Table 1 retrospectively as post-hoc explanation for why training took 3.5 days.",
+        "expected_misread": "1) Treating self-attention as universally cheaper than RNNs (forgetting n < d). 2) Citing '41.8 BLEU' while linking the NeurIPS 2017 proceedings PDF (which actually reports 41.0 BLEU; 41.8 appeared in arXiv v5-v7!).",
+        "version_evolution_diff_v1_to_v7": {
+          "neurips_2017_pages": 11,
+          "neurips_2017_en_fr_bleu": 41.0,
+          "arxiv_v1_pages": 15,
+          "arxiv_v1_en_fr_bleu": 41.0,
+          "arxiv_v7_pages": 15,
+          "arxiv_v7_en_fr_bleu": 41.8,
+          "pure_clarity_edits_observed": [
+            "Added cross-architecture bridge in §3.3: 'Another way of describing this is as two convolutions with kernel size 1.'",
+            "Added explicit ablation pointer in §3.5: '(see Table 3 row (E))'.",
+            "Removed premature/unfinished 'Attention Dropout' subsection from §5.4 that appeared in arXiv v1."
+          ],
+          "layout_and_result_lesson": "Equal page counts (15p vs 15p) can still conceal substantive empirical updates (41.0 -> 41.8 BLEU) and section removals; version identity MUST be pinned by SHA-256 and edition, never page count."
+        },
+        "unseen_transfer_task": "Given two competing algorithms whose cost formulas depend on two regime variables (e.g., batch count B vs horizon/dimension m), construct a compact comparison table and state the exact crossover condition where the baseline beats the proposed method.",
+        "non_imitable_hazard": "NeurIPS 2017 §5.4 still says 'We employ three types of regularization during training:' even though the third subsection (Attention Dropout from arXiv v1) was deleted, leaving only Residual Dropout and Label Smoothing! Always run reverse-consistency checks after deleting a subsection.",
+        "reverse_close_read": "Tracing backward from Abstract '41.0 BLEU' (NeurIPS 2017): matches Table 2 (p.8) and §6.1 (p.8); tracing §5.4 'three types of regularization' forward reveals an uncleaned residual count (only 2 listed after removing Attention Dropout from v1) — concrete proof of why reverse close-read catches real defects even in landmark papers!"
+      }
+    },
+    {
+      "id": "MH-LARSEN-2023-TEST-EVERYDAY-PRACTICE-POSITIVE",
+      "source": "Larsen (2023), Bagging is an Optimal PAC Learner, COLT 2023, PMLR vol. 195:1-20 (official PDF sha256: 9fda2fc3b887..., 19pp)",
+      "hypothesis": "Putting a familiar, widely taught everyday heuristic (Breiman's 1996 bagging) head-to-head against a complex theoretically optimal construction (Hanneke's 2016 m^0.79 recursive sub-sampler)—and explicitly explaining WHY the naive proof transfer fails before introducing the actual proof bridge (deterministic full-average voting classifier g_S + representative buckets)—creates intense theoretical pull without any figures or slogans.",
+      "locator": "Larsen (COLT 2023): p.1 Abstract & §1; p.2 gap between ERM and lower bound, Hanneke's m^0.79 bottleneck, Our Contribution & Theorem 1; p.3-4 §2 Hanneke's proof overview; p.5 §2 'Unfortunately, this line of argument fails...' -> g_S bridge; p.14 §4 Conclusion (open δ-dependence and ridiculous constant a)",
+      "counterexample": "Høgsgaard, Larsen & Ritzert (ICML 2023, same year & shared author!) asks the exact parallel question for AdaBoost vs majority-of-majorities and proves the OPPOSITE (negative) answer — proving that 'testing a familiar classic' is a neutral scientific framing, NOT a formula that guarantees a positive headline.",
+      "failure_mode": "Overgeneralizing 'Bagging is optimal' outside the realizable binary classification setting (c in C, noiseless labels) or ignoring the logarithmic dependence on 1/delta in t >= 18 ln(2m/delta) and large unspecified universal constant a.",
+      "deletion_test": "Delete the single diagnostic paragraph on p.5 ('Unfortunately, this line of argument fails when we start combining a non-constant number of hypotheses... In a nutshell, what saves Hanneke's construction is that a third of all sub-samples together still leave out a quarter of the training data. For bagging, such a property is just not true...'). Test whether a theory reader still understands WHY the paper introduces the uncomputable average classifier g_S and representative buckets (F, P) instead of adapting Hanneke's recursion directly.",
+      "details": {
+        "work_id": "larsen_2023_bagging_colt",
+        "prior_reader_prediction": "Achieving the optimal O(eps^{-1}(d + log(1/delta))) PAC bound requires Hanneke's meticulously engineered recursive subset overlaps; simple random bootstrap sub-sampling (bagging) lacks disjoint holdouts and should lose the log(1/eps) factor like ERM.",
+        "key_move": "1) State the 30-year lg(1/eps) gap between proper ERM and lower bound (p.2 top). 2) Credit Hanneke's breakthrough while quantifying its practical cost (m^{lg_4 3} ~ m^{0.79} linear-size subsets). 3) Deliver Theorem 1 completely by bottom of p.2 with exact conditions (realizable, t >= 18 ln(2m/delta), 0.02m <= n <= m). 4) On p.5, stage the failed naive proof attempt BEFORE unveiling g_S so the reader feels the exact mathematical obstruction.",
+        "evidence_changing_prediction": "First, p.4 explains WHY Hanneke works (1/3 of sub-samples omit 1/4 of S). Second, p.5 shows WHY bagging breaks that argument (union of l bootstrap samples covers all but exp(-Omega(l)) of S). Third, p.5-13 decompose the deterministic average g_S over representative buckets C_i where Hanneke's recursion DOES apply.",
+        "prose_vs_visual_division": "Zero figures; two crisp 5-line algorithms (Alg. 1 Hanneke Sub-Sample on p.3; Alg. 2 BuildBucket_d on p.11) carry the structural contrast between deterministic recursive overlaps and random bootstrap decomposition.",
+        "payoff_locator": "p.2 Theorem 1 -> p.5 g_S bridge -> p.11 Alg. 2 BuildBucket_d -> p.14 §4 honest discussion of constant a ('rather ridiculous') and open delta-dependence in t.",
+        "alternative_viable_narrative": "Start with random forests / empirical ML folklore about variance reduction in bagging, then specialize to realizable VC classes (weaker for COLT theory audience because it delays the exact 30-year lg(1/eps) gap).",
+        "expected_misread": "Claiming bagging is sample-optimal in agnostic/noisy learning or that the proven constant a is tight for finite m.",
+        "unseen_transfer_task": "Before introducing a technical auxiliary object (like a virtual replay distribution or deterministic average surrogate) in a theory paper, write a 4-sentence 'failed naive attempt' showing why direct induction on the physical algorithm breaks down.",
+        "non_imitable_hazard": "Larsen candidly calls his universal constant a 'rather ridiculous' on p.14 and flags his dependence on delta vs Hanneke's delta-free subset count. Do NOT suppress candid limitation analysis in theory conclusions.",
+        "reverse_close_read": "Tracing backward from Theorem 1 (p.2): every quantifier (realizable c in C, 0.02m <= n <= m, t >= 18 ln(2m/delta), universal a) is preserved verbatim from Abstract -> p.2 Theorem 1 -> p.11 Bucket C_0 ([0.01m, 0.9m]) -> p.14 Conclusion caveats. Zero promise drift."
+      }
+    },
+    {
+      "id": "MH-HOGSGAARD-2023-SHARP-NEGATIVE-AND-SINGLE-MECHANISM-KEY",
+      "source": "Høgsgaard, Larsen & Ritzert (2023), AdaBoost is not an Optimal Weak to Strong Learner, ICML 2023, PMLR vol. 202 (official PDF sha256: 38ab3a1e7f2e..., 23pp)",
+      "hypothesis": "Posing a crisp binary scientific question ('Is majority-of-majorities necessary, or does classic AdaBoost suffice?') right after the prior optimal rate, answering it with an unambiguous negative title and early Theorem 1.1 (p.2), and immediately naming the ONE structural mechanism exploited by the lower bound (invoking W on the full training set S lets W hide mistakes outside S) gives both a sharp negative result and an actionable algorithmic design lesson (subsample when invoking W).",
+      "locator": "Høgsgaard et al. (ICML 2023): Title; p.1 Abstract & §1 Eq. (1); p.1->p.2 cross-page core question ('Is this neces- / sary...'); p.2 Eq. (2), Theorem 1.1, single-sentence mechanism paragraph, Alg. 1; p.5 §2 actionable takeaway ('better algorithms should try to use subsampling'); p.6 Properties 1-3 & Theorem 3.1",
+      "counterexample": "Larsen (COLT 2023, Bagging is an Optimal PAC Learner) uses the exact same 'is the complex optimal construction necessary, or does the textbook classic suffice?' arc, yet reaches the opposite (positive) verdict — showing the cognitive power comes from sharpening the test between two live hypotheses, NOT from positive hype.",
+      "failure_mode": "1) Naive 'anti-defensiveness' rewriters strip negation from negative titles/claims, destroying the exact scientific contribution ('AdaBoost is NOT optimal'). 2) Naive PDF text extractors fail to strip the p.1 page number '1' and p.2 running header 'AdaBoost is not an Optimal Weak to Strong Learner', corrupting the core question 'Is this neces-sary' right across the page boundary!",
+      "deletion_test": "Delete the two sentences right after Theorem 1.1 on p.2 ('The key property those algorithms share and that we manage to exploit is that they run the weak learner W on the full training data set. This allows W to adversarially return hypotheses that accumulate mistakes outside of the training data, leading to poor generalization performance.'). Test whether a reader who reads only pp.1-2 can still answer: 'What concrete modification to AdaBoost would escape this lower bound?' (Answer: subsampling S before invoking W, expanded on p.5!)",
+      "details": {
+        "work_id": "hogsgaard_2023_adaboost_icml",
+        "prior_reader_prediction": "AdaBoost's existing upper bound (Eq. 2) has two extra log factors, which look like an artifact of loose analysis; classic AdaBoost is probably actually optimal.",
+        "key_move": "1) Put Eq. (1) optimal rate (Larsen & Ritzert 2022 majority-of-majorities) at p.1 bottom. 2) Ask 'Is this necessary for optimal weak-to-strong learning? Or does it suffice to use a classic algorithm like AdaBoost?' across p.1->p.2. 3) Show Eq. (2) current upper bound and validate the reader's skepticism ('However, this is just an upper bound, and until now, it remained completely plausible that a better analysis could remove the two logarithmic factors'). 4) Drop Theorem 1.1 (Omega(d ln(1/eps)/(gamma^2 eps))) + immediately reveal the exploited structural cause (full-dataset support supp(D)=S) on p.2, then formalize Properties 1-3 on p.6 showing exact scope.",
+        "evidence_changing_prediction": "Properties 1-3 (p.6) isolate the exact condition (Property 2: supp(D)=S reveals S to W) that lets an adversarial weak learner plant correlated -1 errors on unseen points in S_bar = X \\ S; p.5 shows why subsampling D_t onto a random constant fraction breaks the adversarial construction.",
+        "prose_vs_visual_division": "Algorithm 1 (p.2 right col) sits right next to Theorem 1.1 (p.2 left col) so readers can visually verify in line 1 & line 7 that D^(t) keeps strictly positive support on all m training samples — visually grounding Property 2 before §3.",
+        "payoff_locator": "p.2 single-sentence mechanism -> p.5 end of §2 ('if no subsampling happens when invoking the weak learner, the boosting algorithm will be suboptimal... Thus, better algorithms should try to use subsampling') -> p.6 Properties 1-3 & Theorem 3.1.",
+        "alternative_viable_narrative": "Lead directly with the abstract Properties 1-3 lower-bound theorem for general voting classifiers and list AdaBoost as Corollary 1 (more general mathematically, but loses immediate hook for readers who only care whether textbook AdaBoost is optimal).",
+        "expected_misread": "Thinking AdaBoost fails on EVERY practical weak learner (Theorem 1.1 is an existential worst-case construction: 'there exists a gamma-weak learner W...'; it does NOT claim average-case suboptimality on standard decision stumps).",
+        "cross_page_extraction_benchmark_anchor": {
+          "page_1_tail": "It is thus a majority of majorities. Is this neces-",
+          "page_1_footer_artifact": "1",
+          "page_2_header_artifact": "AdaBoost is not an Optimal Weak to Strong Learner",
+          "page_2_head": "sary for optimal weak-to-strong learning? Or does it suffice",
+          "expected_joined_word": "necessary"
+        },
+        "unseen_transfer_task": "When presenting a negative lower bound / impossibility result, state in one concrete sentence immediately after the main theorem WHICH structural property of the baseline algorithm the adversary exploits, and what concrete design change escapes the lower bound.",
+        "non_imitable_hazard": "NEVER weaken or remove scientific negation ('is not optimal', 'existential lower bound') under an 'anti-defensive' or 'confident tone' rule. Also notice the existential quantifier ('there exists a gamma-weak learner W') is non-negotiable scientific precision.",
+        "reverse_close_read": "Tracing backward from Theorem 3.1 (p.6) -> Properties 1-3 (p.6) -> Algorithm 1 (p.2) -> Theorem 1.1 (p.2) -> Abstract ('at least one logarithmic factor'). Every condition (0 < gamma < C, d = Omega(ln(1/gamma)), exp(-exp(Omega(d))) <= eps <= C, existential W) is preserved without overclaiming universal failure."
+      }
+    }
+  ]
+}

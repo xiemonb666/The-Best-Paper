@@ -1,0 +1,6152 @@
+{
+  "table": "descriptive_style_stats",
+  "schema_version": "13.0",
+  "generated_utc": "2026-12-31T07:00:34.906250+00:00",
+  "descriptive_only_guard": "Descriptive observational statistics only. Quantiles NEVER constitute hard writing mandates or causal proof.",
+  "rows": [
+    {
+      "id": "DSS-classics_134-intro_paragraph_count",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_134",
+      "unit": "paragraphs",
+      "value": 7.0,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 111,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 23,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8284,
+        "p10": 2.0,
+        "p25": 5.0,
+        "median": 7.0,
+        "p75": 11.0,
+        "p90": 23.0,
+        "iqr": 6.0,
+        "mean": 9.964,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 2.0,
+            "paper_id": "S07",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 5.0,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          },
+          "p75": {
+            "value": 11.0,
+            "paper_id": "E04",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 23.0,
+            "paper_id": "C23",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-intro_avg_para_words",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_134",
+      "unit": "words/para",
+      "value": 78.88,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 111,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 23,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8284,
+        "p10": 48.43,
+        "p25": 63.24,
+        "median": 78.88,
+        "p75": 102.0,
+        "p90": 128.0,
+        "iqr": 38.76,
+        "mean": 83.88,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 48.43,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 63.24,
+            "paper_id": "C34",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p50": {
+            "value": 78.88,
+            "paper_id": "A09",
+            "pages": [
+              2
+            ]
+          },
+          "p75": {
+            "value": 102.0,
+            "paper_id": "A02",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 128.0,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-intro_total_words",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "intro_total_words",
+      "cohort": "classics_134",
+      "unit": "words",
+      "value": 593.0,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 111,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 23,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8284,
+        "p10": 257.0,
+        "p25": 400.0,
+        "median": 593.0,
+        "p75": 975.0,
+        "p90": 1460.0,
+        "iqr": 575.0,
+        "mean": 735.063,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 257.0,
+            "paper_id": "S08",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 400.0,
+            "paper_id": "E15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 593.0,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 975.0,
+            "paper_id": "E50",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 1460.0,
+            "paper_id": "C23",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-abstract_words",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "abstract_words",
+      "cohort": "classics_134",
+      "unit": "words",
+      "value": 176.0,
+      "total_n": 134,
+      "applicable_n": 131,
+      "measurable_n": 119,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 3,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 12,
+        "coverage_rate_of_applicable": 0.9084,
+        "p10": 101.0,
+        "p25": 137.0,
+        "median": 176.0,
+        "p75": 219.0,
+        "p90": 261.0,
+        "iqr": 82.0,
+        "mean": 183.773,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 101.0,
+            "paper_id": "A06",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p25": {
+            "value": 137.0,
+            "paper_id": "C30",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 176.0,
+            "paper_id": "C24",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 219.0,
+            "paper_id": "E22",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p90": {
+            "value": 261.0,
+            "paper_id": "A03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_134",
+      "unit": "words",
+      "value": 288.0,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 46,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 23,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 65,
+        "coverage_rate_of_applicable": 0.3433,
+        "p10": 168.0,
+        "p25": 212.0,
+        "median": 288.0,
+        "p75": 519.0,
+        "p90": 730.0,
+        "iqr": 307.0,
+        "mean": 408.848,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 168.0,
+            "paper_id": "C13",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 212.0,
+            "paper_id": "S03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 287.0,
+            "paper_id": "N08",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 519.0,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 730.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-equation_count_main",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "equation_count_main",
+      "cohort": "classics_134",
+      "unit": "equations",
+      "value": 4.0,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 134,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 4.0,
+        "p75": 12.0,
+        "p90": 20.0,
+        "iqr": 12.0,
+        "mean": 9.552,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "S08",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 4.0,
+            "paper_id": "E05",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 12.0,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 20.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_134",
+      "unit": "%",
+      "value": 50.0,
+      "total_n": 134,
+      "applicable_n": 99,
+      "measurable_n": 99,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 35,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 12.5,
+        "median": 50.0,
+        "p75": 63.64,
+        "p90": 83.33,
+        "iqr": 51.14,
+        "mean": 43.069,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E41",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 12.5,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 50.0,
+            "paper_id": "C01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 63.64,
+            "paper_id": "A08",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 83.33,
+            "paper_id": "M03",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_134",
+      "unit": "hits/1k_words",
+      "value": 1.518,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 133,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 1,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9925,
+        "p10": 0.716,
+        "p25": 1.032,
+        "median": 1.518,
+        "p75": 2.054,
+        "p90": 2.887,
+        "iqr": 1.022,
+        "mean": 1.71,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.716,
+            "paper_id": "E44",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 1.032,
+            "paper_id": "N09",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p50": {
+            "value": 1.518,
+            "paper_id": "N19",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 2.054,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 2.887,
+            "paper_id": "N08",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-caption_alpha_words_median",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_134",
+      "unit": "alpha_words",
+      "value": 48.5,
+      "total_n": 134,
+      "applicable_n": 128,
+      "measurable_n": 128,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 6,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 22.0,
+        "p25": 36.0,
+        "median": 48.5,
+        "p75": 71.0,
+        "p90": 105.0,
+        "iqr": 35.0,
+        "mean": 60.023,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 22.0,
+            "paper_id": "C39",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 36.0,
+            "paper_id": "E01",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 49.5,
+            "paper_id": "E02",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 71.0,
+            "paper_id": "C18",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "p90": {
+            "value": 105.0,
+            "paper_id": "S06",
+            "pages": [
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-sentence_len_median",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_134",
+      "unit": "words/sentence",
+      "value": 22.0,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 134,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 19.0,
+        "p25": 20.0,
+        "median": 22.0,
+        "p75": 24.0,
+        "p90": 25.5,
+        "iqr": 4.0,
+        "mean": 21.996,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 19.0,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 20.0,
+            "paper_id": "E06",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 22.0,
+            "paper_id": "E01",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 24.0,
+            "paper_id": "C19",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 25.5,
+            "paper_id": "C26",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_134-short_punch_pct",
+      "source": "Paper Studio v13 re-audit of 134 curated classics (geometry-aware extractor)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_134",
+      "unit": "%",
+      "value": 15.7,
+      "total_n": 134,
+      "applicable_n": 134,
+      "measurable_n": 134,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 10.16,
+        "p25": 12.26,
+        "median": 15.7,
+        "p75": 19.81,
+        "p90": 23.91,
+        "iqr": 7.55,
+        "mean": 17.062,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 10.16,
+            "paper_id": "N06",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 12.26,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 15.7,
+            "paper_id": "A12",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 19.81,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 23.91,
+            "paper_id": "C17",
+            "pages": [
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-intro_paragraph_count",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "intro_paragraph_count",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "paragraphs",
+      "value": 4.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 38,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 12,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.76,
+        "p10": 2.0,
+        "p25": 3.0,
+        "median": 4.0,
+        "p75": 8.0,
+        "p90": 11.0,
+        "iqr": 5.0,
+        "mean": 6.316,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 2.0,
+            "paper_id": "V13CTRL_THEO_202409_2409.00901v3",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 3.0,
+            "paper_id": "V13CTRL_ARCH_202409_2409.00750v3",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 4.0,
+            "paper_id": "V13CTRL_GENE_202406_2406.00258v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 8.0,
+            "paper_id": "V13CTRL_ARCH_202406_2406.00249v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 11.0,
+            "paper_id": "V13CTRL_LLM__202412_2412.00742v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-intro_avg_para_words",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "intro_avg_para_words",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "words/para",
+      "value": 88.835,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 38,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 12,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.76,
+        "p10": 47.57,
+        "p25": 59.19,
+        "median": 88.835,
+        "p75": 114.43,
+        "p90": 156.25,
+        "iqr": 55.24,
+        "mean": 96.766,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 47.57,
+            "paper_id": "V13CTRL_ARCH_202409_2409.00673v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 59.19,
+            "paper_id": "V13CTRL_NATU_202406_2407.03344v1",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 86.67,
+            "paper_id": "V13CTRL_LLM__202412_2412.00724v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 114.43,
+            "paper_id": "V13CTRL_GENE_202406_2406.00432v2",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 156.25,
+            "paper_id": "V13CTRL_ARCH_202503_2503.00329v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-intro_total_words",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "intro_total_words",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "words",
+      "value": 475.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 38,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 12,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.76,
+        "p10": 115.0,
+        "p25": 245.0,
+        "median": 475.0,
+        "p75": 722.0,
+        "p90": 1100.0,
+        "iqr": 477.0,
+        "mean": 544.737,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 115.0,
+            "paper_id": "V13CTRL_LLM__202403_2403.00198v1",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 245.0,
+            "paper_id": "V13CTRL_GENE_202409_2409.00647v2",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 468.0,
+            "paper_id": "V13CTRL_ARCH_202403_2403.00315v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 722.0,
+            "paper_id": "V13CTRL_LLM__202412_2412.00742v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 1100.0,
+            "paper_id": "V13CTRL_LLM__202409_2409.00625v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-abstract_words",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "abstract_words",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "words",
+      "value": 192.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 46,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 2,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 2,
+        "coverage_rate_of_applicable": 0.92,
+        "p10": 114.0,
+        "p25": 152.0,
+        "median": 192.0,
+        "p75": 229.0,
+        "p90": 258.0,
+        "iqr": 77.0,
+        "mean": 188.804,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 114.0,
+            "paper_id": "V13CTRL_NATU_202412_2412.00771v1",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 152.0,
+            "paper_id": "V13CTRL_LLM__202403_2403.00260v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 191.0,
+            "paper_id": "V13CTRL_ARCH_202503_2503.00329v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 229.0,
+            "paper_id": "V13CTRL_THEO_202412_2412.00674v1",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 258.0,
+            "paper_id": "V13CTRL_GENE_202412_2412.00715v1",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "words",
+      "value": 191.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 10,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 12,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 28,
+        "coverage_rate_of_applicable": 0.2,
+        "p10": 95.0,
+        "p25": 120.0,
+        "median": 191.0,
+        "p75": 421.0,
+        "p90": 440.0,
+        "iqr": 301.0,
+        "mean": 245.3,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 95.0,
+            "paper_id": "V13CTRL_THEO_202403_2403.00465v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 120.0,
+            "paper_id": "V13CTRL_GENE_202406_2406.00432v2",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 183.0,
+            "paper_id": "V13CTRL_LLM__202403_2403.00260v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 421.0,
+            "paper_id": "V13CTRL_GENE_202412_2412.00767v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 440.0,
+            "paper_id": "V13CTRL_LLM__202412_2412.00742v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-equation_count_main",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "equation_count_main",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "equations",
+      "value": 7.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 50,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 7.0,
+        "p75": 16.0,
+        "p90": 26.0,
+        "iqr": 16.0,
+        "mean": 11.7,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "V13CTRL_ARCH_202409_2409.00673v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "V13CTRL_LLM__202503_2503.04792v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "V13CTRL_LLM__202409_2409.00735v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 16.0,
+            "paper_id": "V13CTRL_THEO_202503_2503.01005v3",
+            "pages": [
+              2
+            ]
+          },
+          "p90": {
+            "value": 26.0,
+            "paper_id": "V13CTRL_NATU_202412_2412.00771v1",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "%",
+      "value": 43.205,
+      "total_n": 50,
+      "applicable_n": 36,
+      "measurable_n": 36,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 14,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 33.33,
+        "median": 43.205,
+        "p75": 69.23,
+        "p90": 85.71,
+        "iqr": 35.9,
+        "mean": 46.118,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "V13CTRL_NATU_202406_2406.03406v1",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 33.33,
+            "paper_id": "V13CTRL_NATU_202403_2403.02350v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 43.55,
+            "paper_id": "V13CTRL_NATU_202406_2407.03344v1",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 69.23,
+            "paper_id": "V13CTRL_NATU_202412_2412.00771v1",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 85.71,
+            "paper_id": "V13CTRL_LLM__202409_2409.00735v1",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "hits/1k_words",
+      "value": 1.571,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 50,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.841,
+        "p25": 1.094,
+        "median": 1.571,
+        "p75": 2.674,
+        "p90": 3.346,
+        "iqr": 1.58,
+        "mean": 1.965,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.841,
+            "paper_id": "V13CTRL_GENE_202403_2403.00303v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 1.094,
+            "paper_id": "V13CTRL_LLM__202403_2403.00198v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 1.553,
+            "paper_id": "V13CTRL_THEO_202403_2403.00465v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 2.674,
+            "paper_id": "V13CTRL_LLM__202409_2409.00625v2",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 3.346,
+            "paper_id": "V13CTRL_GENE_202406_2406.00258v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-caption_alpha_words_median",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "alpha_words",
+      "value": 29.0,
+      "total_n": 50,
+      "applicable_n": 44,
+      "measurable_n": 44,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 6,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 8.0,
+        "p25": 15.0,
+        "median": 29.0,
+        "p75": 44.5,
+        "p90": 59.0,
+        "iqr": 29.5,
+        "mean": 32.682,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 8.0,
+            "paper_id": "V13CTRL_NATU_202406_2406.03406v1",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 15.0,
+            "paper_id": "V13CTRL_NATU_202412_2412.00771v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 30.0,
+            "paper_id": "V13CTRL_THEO_202409_2409.01243v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 44.5,
+            "paper_id": "V13CTRL_GENE_202403_2403.00303v2",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 59.0,
+            "paper_id": "V13CTRL_THEO_202406_2406.00339v1",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-sentence_len_median",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "sentence_len_median",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "words/sentence",
+      "value": 20.0,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 50,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 18.0,
+        "p25": 18.0,
+        "median": 20.0,
+        "p75": 21.0,
+        "p90": 24.0,
+        "iqr": 3.0,
+        "mean": 20.26,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 18.0,
+            "paper_id": "V13CTRL_THEO_202503_2503.00538v4",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 18.0,
+            "paper_id": "V13CTRL_NATU_202412_2412.00771v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 20.0,
+            "paper_id": "V13CTRL_GENE_202412_2412.00715v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 21.0,
+            "paper_id": "V13CTRL_NATU_202503_2503.00321v1",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 24.0,
+            "paper_id": "V13CTRL_THEO_202412_2412.00830v1",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-controls_v13_unconfounded-short_punch_pct",
+      "source": "Paper Studio v13 stratified cross-month unconfounded controls (seed=20261231, N=50)",
+      "metric": "short_punch_pct",
+      "cohort": "controls_v13_unconfounded",
+      "unit": "%",
+      "value": 16.575,
+      "total_n": 50,
+      "applicable_n": 50,
+      "measurable_n": 50,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 10.0,
+        "p25": 13.94,
+        "median": 16.575,
+        "p75": 22.51,
+        "p90": 28.29,
+        "iqr": 8.57,
+        "mean": 18.695,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 10.0,
+            "paper_id": "V13CTRL_ARCH_202406_2406.06555v1",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 13.94,
+            "paper_id": "V13CTRL_NATU_202403_2403.02350v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 16.36,
+            "paper_id": "V13CTRL_THEO_202403_2403.00749v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 22.51,
+            "paper_id": "V13CTRL_THEO_202409_2409.00901v3",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 28.29,
+            "paper_id": "V13CTRL_ARCH_202409_2409.00673v1",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-intro_paragraph_count",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "intro_paragraph_count",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "paragraphs",
+      "value": 7.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 40,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9302,
+        "p10": 3.0,
+        "p25": 4.0,
+        "median": 7.0,
+        "p75": 10.0,
+        "p90": 14.0,
+        "iqr": 6.0,
+        "mean": 8.775,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 3.0,
+            "paper_id": "LEGACY_2406.08740v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 4.0,
+            "paper_id": "LEGACY_2408.10811v1",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "LEGACY_2409.17852v3",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 10.0,
+            "paper_id": "LEGACY_2406.05088v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 14.0,
+            "paper_id": "LEGACY_2405.10310v1",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-intro_avg_para_words",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "intro_avg_para_words",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "words/para",
+      "value": 73.49,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 40,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9302,
+        "p10": 38.0,
+        "p25": 63.67,
+        "median": 73.49,
+        "p75": 91.8,
+        "p90": 129.0,
+        "iqr": 28.13,
+        "mean": 81.259,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 38.0,
+            "paper_id": "LEGACY_2406.08740v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 63.67,
+            "paper_id": "LEGACY_2406.12992v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 73.6,
+            "paper_id": "LEGACY_2405.03293v2",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 91.8,
+            "paper_id": "LEGACY_2407.14280v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 129.0,
+            "paper_id": "LEGACY_2409.12080v1",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-intro_total_words",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "intro_total_words",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "words",
+      "value": 570.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 40,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9302,
+        "p10": 201.0,
+        "p25": 382.0,
+        "median": 570.0,
+        "p75": 769.0,
+        "p90": 1064.0,
+        "iqr": 387.0,
+        "mean": 613.2,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 201.0,
+            "paper_id": "LEGACY_2405.10839v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 382.0,
+            "paper_id": "LEGACY_2406.12992v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 579.0,
+            "paper_id": "LEGACY_2407.10476v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 769.0,
+            "paper_id": "LEGACY_2406.05088v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 1064.0,
+            "paper_id": "LEGACY_2405.10817v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-abstract_words",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "abstract_words",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "words",
+      "value": 170.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 39,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 4,
+        "coverage_rate_of_applicable": 0.907,
+        "p10": 101.0,
+        "p25": 143.0,
+        "median": 170.0,
+        "p75": 199.0,
+        "p90": 280.0,
+        "iqr": 56.0,
+        "mean": 179.718,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 101.0,
+            "paper_id": "LEGACY_2405.04919v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 143.0,
+            "paper_id": "LEGACY_2406.08740v2",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 170.0,
+            "paper_id": "LEGACY_2408.09895v4",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 199.0,
+            "paper_id": "LEGACY_2409.12080v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 280.0,
+            "paper_id": "LEGACY_2406.16853v1",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-first_visual_ref_word_offset",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "words",
+      "value": 448.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 9,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 31,
+        "coverage_rate_of_applicable": 0.2093,
+        "p10": 43.0,
+        "p25": 164.0,
+        "median": 448.0,
+        "p75": 471.0,
+        "p90": 619.0,
+        "iqr": 307.0,
+        "mean": 351.111,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 43.0,
+            "paper_id": "LEGACY_2407.01903v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 164.0,
+            "paper_id": "LEGACY_2407.12889v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 448.0,
+            "paper_id": "LEGACY_2408.04220v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 471.0,
+            "paper_id": "LEGACY_2407.06169v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 619.0,
+            "paper_id": "LEGACY_2406.02052v2",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-equation_count_main",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "equation_count_main",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "equations",
+      "value": 5.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 43,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 1.0,
+        "median": 5.0,
+        "p75": 11.0,
+        "p90": 15.0,
+        "iqr": 10.0,
+        "mean": 8.674,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "LEGACY_2407.14280v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 1.0,
+            "paper_id": "LEGACY_2407.11594v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 5.0,
+            "paper_id": "LEGACY_2406.16168v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 11.0,
+            "paper_id": "LEGACY_2407.06169v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 15.0,
+            "paper_id": "LEGACY_2405.10839v2",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-equation_pre_motivation_pct",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "%",
+      "value": 41.03,
+      "total_n": 43,
+      "applicable_n": 33,
+      "measurable_n": 33,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 10,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 21.05,
+        "median": 41.03,
+        "p75": 66.67,
+        "p90": 100.0,
+        "iqr": 45.62,
+        "mean": 43.615,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "LEGACY_2408.04664v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 21.05,
+            "paper_id": "LEGACY_2405.06672v2",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 41.03,
+            "paper_id": "LEGACY_2405.09878v2",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "p75": {
+            "value": 66.67,
+            "paper_id": "LEGACY_2409.06738v1",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 100.0,
+            "paper_id": "LEGACY_2407.11594v1",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-tension_per_1k_new_clf",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "hits/1k_words",
+      "value": 2.229,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 43,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.745,
+        "p25": 1.36,
+        "median": 2.229,
+        "p75": 2.866,
+        "p90": 4.177,
+        "iqr": 1.506,
+        "mean": 2.266,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.745,
+            "paper_id": "LEGACY_2408.10441v3",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 1.36,
+            "paper_id": "LEGACY_2406.08740v2",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 2.229,
+            "paper_id": "LEGACY_2409.16298v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 2.866,
+            "paper_id": "LEGACY_2409.12603v1",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 4.177,
+            "paper_id": "LEGACY_2406.05088v2",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-caption_alpha_words_median",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "alpha_words",
+      "value": 35.5,
+      "total_n": 43,
+      "applicable_n": 42,
+      "measurable_n": 42,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 1,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 12.0,
+        "p25": 19.0,
+        "median": 35.5,
+        "p75": 51.5,
+        "p90": 68.0,
+        "iqr": 32.5,
+        "mean": 37.405,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 12.0,
+            "paper_id": "LEGACY_2405.06672v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 19.0,
+            "paper_id": "LEGACY_2406.07125v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 35.0,
+            "paper_id": "LEGACY_2407.12889v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 51.5,
+            "paper_id": "LEGACY_2409.16298v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 68.0,
+            "paper_id": "LEGACY_2405.10839v2",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-sentence_len_median",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "sentence_len_median",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "words/sentence",
+      "value": 21.0,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 43,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 17.0,
+        "p25": 20.0,
+        "median": 21.0,
+        "p75": 23.0,
+        "p90": 24.0,
+        "iqr": 3.0,
+        "mean": 20.953,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 17.0,
+            "paper_id": "LEGACY_2405.03293v2",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 20.0,
+            "paper_id": "LEGACY_2405.04919v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 21.0,
+            "paper_id": "LEGACY_2408.10811v1",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 23.0,
+            "paper_id": "LEGACY_2407.07860v2",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 24.0,
+            "paper_id": "LEGACY_2409.17852v3",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-legacy_controls_43_frozen-short_punch_pct",
+      "source": "Frozen v7 43 month-confounded controls (re-measured for audit comparability ONLY; never for causal attribution)",
+      "metric": "short_punch_pct",
+      "cohort": "legacy_controls_43_frozen",
+      "unit": "%",
+      "value": 16.23,
+      "total_n": 43,
+      "applicable_n": 43,
+      "measurable_n": 43,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 7.92,
+        "p25": 10.76,
+        "median": 16.23,
+        "p75": 22.35,
+        "p90": 30.46,
+        "iqr": 11.59,
+        "mean": 18.064,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 7.92,
+            "paper_id": "LEGACY_2408.04664v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 10.76,
+            "paper_id": "LEGACY_2409.17808v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 16.23,
+            "paper_id": "LEGACY_2408.04220v1",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 22.35,
+            "paper_id": "LEGACY_2405.04919v2",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 30.46,
+            "paper_id": "LEGACY_2406.12992v1",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-intro_paragraph_count",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "paragraphs",
+      "value": 8.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 27,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9,
+        "p10": 4.0,
+        "p25": 6.0,
+        "median": 8.0,
+        "p75": 14.0,
+        "p90": 23.0,
+        "iqr": 8.0,
+        "mean": 10.556,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 4.0,
+            "paper_id": "C08",
+            "pages": [
+              2
+            ]
+          },
+          "p25": {
+            "value": 6.0,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 8.0,
+            "paper_id": "C03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 14.0,
+            "paper_id": "C10",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 23.0,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-intro_avg_para_words",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "words/para",
+      "value": 70.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 27,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9,
+        "p10": 48.43,
+        "p25": 55.44,
+        "median": 70.5,
+        "p75": 88.9,
+        "p90": 101.4,
+        "iqr": 33.46,
+        "mean": 73.375,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 48.43,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 55.44,
+            "paper_id": "E01",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 70.5,
+            "paper_id": "C03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 88.9,
+            "paper_id": "E03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 101.4,
+            "paper_id": "C07",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-intro_total_words",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "intro_total_words",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "words",
+      "value": 564.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 27,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9,
+        "p10": 354.0,
+        "p25": 401.0,
+        "median": 564.0,
+        "p75": 961.0,
+        "p90": 1114.0,
+        "iqr": 560.0,
+        "mean": 714.852,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 354.0,
+            "paper_id": "E47",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 401.0,
+            "paper_id": "E12",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 564.0,
+            "paper_id": "C03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 961.0,
+            "paper_id": "C09",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 1114.0,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-abstract_words",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "abstract_words",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "words",
+      "value": 176.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 127.0,
+        "p25": 140.0,
+        "median": 176.0,
+        "p75": 211.0,
+        "p90": 230.0,
+        "iqr": 71.0,
+        "mean": 176.833,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 127.0,
+            "paper_id": "E30",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 140.0,
+            "paper_id": "E47",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 173.0,
+            "paper_id": "M09",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 211.0,
+            "paper_id": "N18",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 230.0,
+            "paper_id": "C05",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "words",
+      "value": 268.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 13,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 14,
+        "coverage_rate_of_applicable": 0.4333,
+        "p10": 207.0,
+        "p25": 230.0,
+        "median": 268.0,
+        "p75": 397.0,
+        "p90": 533.0,
+        "iqr": 167.0,
+        "mean": 333.077,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 207.0,
+            "paper_id": "E03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 230.0,
+            "paper_id": "M01",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 268.0,
+            "paper_id": "C01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 397.0,
+            "paper_id": "C10",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 533.0,
+            "paper_id": "E31",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-equation_count_main",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "equation_count_main",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "equations",
+      "value": 5.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 2.0,
+        "median": 5.5,
+        "p75": 12.0,
+        "p90": 15.0,
+        "iqr": 10.0,
+        "mean": 7.733,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 2.0,
+            "paper_id": "C03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 5.0,
+            "paper_id": "N18",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 12.0,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 15.0,
+            "paper_id": "E47",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "%",
+      "value": 41.67,
+      "total_n": 30,
+      "applicable_n": 25,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 5,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 20.0,
+        "median": 41.67,
+        "p75": 52.63,
+        "p90": 58.33,
+        "iqr": 32.63,
+        "mean": 35.279,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E11",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 20.0,
+            "paper_id": "N18",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 41.67,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 52.63,
+            "paper_id": "E30",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 58.33,
+            "paper_id": "M08",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "hits/1k_words",
+      "value": 1.395,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.856,
+        "p25": 1.054,
+        "median": 1.395,
+        "p75": 1.919,
+        "p90": 2.669,
+        "iqr": 0.865,
+        "mean": 1.569,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.856,
+            "paper_id": "C10",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 1.054,
+            "paper_id": "A02",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 1.362,
+            "paper_id": "C01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 1.919,
+            "paper_id": "C05",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 2.669,
+            "paper_id": "L19",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-caption_alpha_words_median",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "alpha_words",
+      "value": 42.0,
+      "total_n": 30,
+      "applicable_n": 29,
+      "measurable_n": 29,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 1,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 21.0,
+        "p25": 31.5,
+        "median": 42.0,
+        "p75": 54.0,
+        "p90": 73.0,
+        "iqr": 22.5,
+        "mean": 43.414,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 21.0,
+            "paper_id": "E30",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 31.5,
+            "paper_id": "E31",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 42.0,
+            "paper_id": "C09",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 54.0,
+            "paper_id": "C07",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 73.0,
+            "paper_id": "E03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-sentence_len_median",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "words/sentence",
+      "value": 20.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 17.5,
+        "p25": 19.0,
+        "median": 20.5,
+        "p75": 22.0,
+        "p90": 24.0,
+        "iqr": 3.0,
+        "mean": 20.833,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 17.5,
+            "paper_id": "C01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 19.0,
+            "paper_id": "M02",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 20.0,
+            "paper_id": "E06",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 22.0,
+            "paper_id": "M09",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 24.0,
+            "paper_id": "N18",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_architecture_mechanism-short_punch_pct",
+      "source": "Paper Studio v13 classics track stratum 'architecture_mechanism' (N=30)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_track:architecture_mechanism",
+      "unit": "%",
+      "value": 16.17,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 11.11,
+        "p25": 11.93,
+        "median": 16.17,
+        "p75": 19.81,
+        "p90": 23.24,
+        "iqr": 7.88,
+        "mean": 17.054,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 11.11,
+            "paper_id": "C10",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 11.93,
+            "paper_id": "C05",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 15.67,
+            "paper_id": "C09",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 19.81,
+            "paper_id": "L08",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 23.24,
+            "paper_id": "E06",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-intro_paragraph_count",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_track:generative_vision",
+      "unit": "paragraphs",
+      "value": 7.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 22,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 2,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9167,
+        "p10": 2.0,
+        "p25": 4.0,
+        "median": 7.0,
+        "p75": 9.0,
+        "p90": 13.0,
+        "iqr": 5.0,
+        "mean": 9.182,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 2.0,
+            "paper_id": "E36",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 4.0,
+            "paper_id": "E05",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 9.0,
+            "paper_id": "L18",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 13.0,
+            "paper_id": "A07",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-intro_avg_para_words",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_track:generative_vision",
+      "unit": "words/para",
+      "value": 70.07,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 22,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 2,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9167,
+        "p10": 37.91,
+        "p25": 51.17,
+        "median": 70.07,
+        "p75": 107.8,
+        "p90": 123.5,
+        "iqr": 56.63,
+        "mean": 80.5,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 37.91,
+            "paper_id": "C18",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "p25": {
+            "value": 51.17,
+            "paper_id": "C14",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 68.43,
+            "paper_id": "C15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 107.8,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 123.5,
+            "paper_id": "E14",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-intro_total_words",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "intro_total_words",
+      "cohort": "classics_track:generative_vision",
+      "unit": "words",
+      "value": 509.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 22,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 2,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9167,
+        "p10": 247.0,
+        "p25": 337.0,
+        "median": 509.0,
+        "p75": 656.0,
+        "p90": 1092.0,
+        "iqr": 319.0,
+        "mean": 595.682,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 247.0,
+            "paper_id": "E14",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 337.0,
+            "paper_id": "M03",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 502.0,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 656.0,
+            "paper_id": "E02",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 1092.0,
+            "paper_id": "C19",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-abstract_words",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "abstract_words",
+      "cohort": "classics_track:generative_vision",
+      "unit": "words",
+      "value": 168.5,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 22,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 2,
+        "coverage_rate_of_applicable": 0.9167,
+        "p10": 112.0,
+        "p25": 139.0,
+        "median": 168.5,
+        "p75": 208.0,
+        "p90": 240.0,
+        "iqr": 69.0,
+        "mean": 174.909,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 112.0,
+            "paper_id": "C15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 139.0,
+            "paper_id": "L17",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 168.0,
+            "paper_id": "E36",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 208.0,
+            "paper_id": "C16",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 240.0,
+            "paper_id": "E02",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_track:generative_vision",
+      "unit": "words",
+      "value": 313.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 10,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 2,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 12,
+        "coverage_rate_of_applicable": 0.4167,
+        "p10": 172.0,
+        "p25": 205.0,
+        "median": 313.0,
+        "p75": 493.0,
+        "p90": 519.0,
+        "iqr": 288.0,
+        "mean": 384.9,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 172.0,
+            "paper_id": "L18",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 205.0,
+            "paper_id": "E16",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 272.0,
+            "paper_id": "C12",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 493.0,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 519.0,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-equation_count_main",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "equation_count_main",
+      "cohort": "classics_track:generative_vision",
+      "unit": "equations",
+      "value": 4.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 24,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 2.0,
+        "median": 4.0,
+        "p75": 8.0,
+        "p90": 20.0,
+        "iqr": 6.0,
+        "mean": 6.875,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E09",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 2.0,
+            "paper_id": "C16",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 4.0,
+            "paper_id": "E05",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 8.0,
+            "paper_id": "E14",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 20.0,
+            "paper_id": "C19",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_track:generative_vision",
+      "unit": "%",
+      "value": 35.0,
+      "total_n": 24,
+      "applicable_n": 19,
+      "measurable_n": 19,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 5,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 35.0,
+        "p75": 66.67,
+        "p90": 75.0,
+        "iqr": 66.67,
+        "mean": 35.674,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "E14",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "E41",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 35.0,
+            "paper_id": "C19",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 66.67,
+            "paper_id": "C20",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 75.0,
+            "paper_id": "C18",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_track:generative_vision",
+      "unit": "hits/1k_words",
+      "value": 1.616,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 24,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.574,
+        "p25": 0.911,
+        "median": 1.616,
+        "p75": 2.47,
+        "p90": 2.823,
+        "iqr": 1.559,
+        "mean": 1.77,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.574,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 0.911,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 1.71,
+            "paper_id": "E15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 2.47,
+            "paper_id": "L18",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 2.823,
+            "paper_id": "C18",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-caption_alpha_words_median",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_track:generative_vision",
+      "unit": "alpha_words",
+      "value": 41.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 24,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 28.0,
+        "p25": 36.0,
+        "median": 41.0,
+        "p75": 55.0,
+        "p90": 87.0,
+        "iqr": 19.0,
+        "mean": 47.979,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 28.0,
+            "paper_id": "C20",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p25": {
+            "value": 36.0,
+            "paper_id": "C17",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 41.0,
+            "paper_id": "E34",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 55.0,
+            "paper_id": "L18",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 87.0,
+            "paper_id": "L10",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-sentence_len_median",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_track:generative_vision",
+      "unit": "words/sentence",
+      "value": 22.0,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 24,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 18.0,
+        "p25": 19.5,
+        "median": 22.0,
+        "p75": 24.0,
+        "p90": 25.0,
+        "iqr": 4.5,
+        "mean": 21.604,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 18.0,
+            "paper_id": "C15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 19.5,
+            "paper_id": "E41",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 22.0,
+            "paper_id": "C18",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "p75": {
+            "value": 24.0,
+            "paper_id": "C13",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 25.0,
+            "paper_id": "E15",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_generative_vision-short_punch_pct",
+      "source": "Paper Studio v13 classics track stratum 'generative_vision' (N=24)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_track:generative_vision",
+      "unit": "%",
+      "value": 17.07,
+      "total_n": 24,
+      "applicable_n": 24,
+      "measurable_n": 24,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 11.11,
+        "p25": 12.59,
+        "median": 17.07,
+        "p75": 22.25,
+        "p90": 24.85,
+        "iqr": 9.66,
+        "mean": 18.202,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 11.11,
+            "paper_id": "E15",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 12.59,
+            "paper_id": "C20",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 17.24,
+            "paper_id": "E14",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 22.25,
+            "paper_id": "C14",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 24.85,
+            "paper_id": "C11",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-intro_paragraph_count",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "paragraphs",
+      "value": 7.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 5,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8333,
+        "p10": 3.0,
+        "p25": 5.0,
+        "median": 7.0,
+        "p75": 10.0,
+        "p90": 23.0,
+        "iqr": 5.0,
+        "mean": 9.72,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 3.0,
+            "paper_id": "C28",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 5.0,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "L07",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 10.0,
+            "paper_id": "A04",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 23.0,
+            "paper_id": "C23",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-intro_avg_para_words",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "words/para",
+      "value": 87.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 5,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8333,
+        "p10": 60.11,
+        "p25": 68.67,
+        "median": 87.0,
+        "p75": 103.43,
+        "p90": 124.4,
+        "iqr": 34.76,
+        "mean": 89.274,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 60.11,
+            "paper_id": "M05",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p25": {
+            "value": 68.67,
+            "paper_id": "E39",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 87.0,
+            "paper_id": "N13",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 103.43,
+            "paper_id": "L07",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 124.4,
+            "paper_id": "E07",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-intro_total_words",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "intro_total_words",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "words",
+      "value": 608.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 5,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.8333,
+        "p10": 261.0,
+        "p25": 528.0,
+        "median": 608.0,
+        "p75": 926.0,
+        "p90": 1460.0,
+        "iqr": 398.0,
+        "mean": 756.24,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 261.0,
+            "paper_id": "C26",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 528.0,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 608.0,
+            "paper_id": "E38",
+            "pages": [
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 926.0,
+            "paper_id": "L03",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 1460.0,
+            "paper_id": "C23",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-abstract_words",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "abstract_words",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "words",
+      "value": 192.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 27,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 3,
+        "coverage_rate_of_applicable": 0.9,
+        "p10": 135.0,
+        "p25": 148.0,
+        "median": 192.0,
+        "p75": 224.0,
+        "p90": 279.0,
+        "iqr": 76.0,
+        "mean": 209.074,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 135.0,
+            "paper_id": "E10",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 148.0,
+            "paper_id": "C22",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 192.0,
+            "paper_id": "A15",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 224.0,
+            "paper_id": "E38",
+            "pages": [
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 279.0,
+            "paper_id": "C21",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "words",
+      "value": 300.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 13,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 5,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 12,
+        "coverage_rate_of_applicable": 0.4333,
+        "p10": 76.0,
+        "p25": 246.0,
+        "median": 300.0,
+        "p75": 537.0,
+        "p90": 1215.0,
+        "iqr": 291.0,
+        "mean": 491.154,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 76.0,
+            "paper_id": "N09",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p25": {
+            "value": 246.0,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 300.0,
+            "paper_id": "E08",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 537.0,
+            "paper_id": "A03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 1215.0,
+            "paper_id": "C29",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-equation_count_main",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "equation_count_main",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "equations",
+      "value": 2.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 2.5,
+        "p75": 10.0,
+        "p90": 13.0,
+        "iqr": 10.0,
+        "mean": 5.4,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "C21",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "E38",
+            "pages": [
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 2.0,
+            "paper_id": "C23",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 10.0,
+            "paper_id": "E07",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 13.0,
+            "paper_id": "N10",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "%",
+      "value": 60.0,
+      "total_n": 30,
+      "applicable_n": 21,
+      "measurable_n": 21,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 9,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 25.0,
+        "median": 60.0,
+        "p75": 84.62,
+        "p90": 100.0,
+        "iqr": 59.62,
+        "mean": 57.352,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "N19",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 25.0,
+            "paper_id": "E08",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 60.0,
+            "paper_id": "N09",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p75": {
+            "value": 84.62,
+            "paper_id": "C26",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 100.0,
+            "paper_id": "A15",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "hits/1k_words",
+      "value": 1.812,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 1.016,
+        "p25": 1.426,
+        "median": 1.812,
+        "p75": 2.631,
+        "p90": 3.144,
+        "iqr": 1.205,
+        "mean": 2.09,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 1.016,
+            "paper_id": "C24",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 1.426,
+            "paper_id": "C22",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 1.805,
+            "paper_id": "C21",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 2.631,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 3.144,
+            "paper_id": "C27",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-caption_alpha_words_median",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "alpha_words",
+      "value": 54.75,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 21.5,
+        "p25": 40.0,
+        "median": 54.75,
+        "p75": 72.0,
+        "p90": 86.0,
+        "iqr": 32.0,
+        "mean": 62.033,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 21.5,
+            "paper_id": "N13",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 40.0,
+            "paper_id": "E39",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 52.5,
+            "paper_id": "L07",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 72.0,
+            "paper_id": "E08",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 86.0,
+            "paper_id": "E38",
+            "pages": [
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-sentence_len_median",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "words/sentence",
+      "value": 23.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 20.0,
+        "p25": 21.0,
+        "median": 23.0,
+        "p75": 24.0,
+        "p90": 25.5,
+        "iqr": 3.0,
+        "mean": 22.683,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 20.0,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 21.0,
+            "paper_id": "C22",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 23.0,
+            "paper_id": "C21",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 24.0,
+            "paper_id": "C25",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 25.5,
+            "paper_id": "C26",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_llm_rl_empirical-short_punch_pct",
+      "source": "Paper Studio v13 classics track stratum 'llm_rl_empirical' (N=30)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_track:llm_rl_empirical",
+      "unit": "%",
+      "value": 15.135,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 10.13,
+        "p25": 11.47,
+        "median": 15.135,
+        "p75": 17.22,
+        "p90": 18.92,
+        "iqr": 5.75,
+        "mean": 14.655,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 10.13,
+            "paper_id": "A04",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 11.47,
+            "paper_id": "E08",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 15.07,
+            "paper_id": "A14",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 17.22,
+            "paper_id": "C29",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 18.92,
+            "paper_id": "M06",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-intro_paragraph_count",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "paragraphs",
+      "value": 7.0,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 17,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.85,
+        "p10": 2.0,
+        "p25": 3.0,
+        "median": 7.0,
+        "p75": 9.0,
+        "p90": 12.0,
+        "iqr": 6.0,
+        "mean": 6.706,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 2.0,
+            "paper_id": "S06",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 3.0,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          },
+          "p75": {
+            "value": 9.0,
+            "paper_id": "N23",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 12.0,
+            "paper_id": "N20",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-intro_avg_para_words",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "words/para",
+      "value": 96.89,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 17,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.85,
+        "p10": 52.62,
+        "p25": 66.0,
+        "median": 96.89,
+        "p75": 128.0,
+        "p90": 133.78,
+        "iqr": 62.0,
+        "mean": 96.599,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 52.62,
+            "paper_id": "S04",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 66.0,
+            "paper_id": "S07",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 96.89,
+            "paper_id": "N16",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 128.0,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 133.78,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-intro_total_words",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "intro_total_words",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "words",
+      "value": 421.0,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 17,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.85,
+        "p10": 257.0,
+        "p25": 266.0,
+        "median": 421.0,
+        "p75": 872.0,
+        "p90": 1204.0,
+        "iqr": 606.0,
+        "mean": 649.353,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 257.0,
+            "paper_id": "S08",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 266.0,
+            "paper_id": "N24",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 421.0,
+            "paper_id": "S04",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 872.0,
+            "paper_id": "N16",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 1204.0,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-abstract_words",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "abstract_words",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "words",
+      "value": 147.0,
+      "total_n": 20,
+      "applicable_n": 17,
+      "measurable_n": 13,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 3,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 4,
+        "coverage_rate_of_applicable": 0.7647,
+        "p10": 25.0,
+        "p25": 96.0,
+        "median": 147.0,
+        "p75": 242.0,
+        "p90": 319.0,
+        "iqr": 146.0,
+        "mean": 184.538,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 25.0,
+            "paper_id": "S04",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 96.0,
+            "paper_id": "N15",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 147.0,
+            "paper_id": "E50",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 242.0,
+            "paper_id": "S06",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 319.0,
+            "paper_id": "N16",
+            "pages": [
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "words",
+      "value": 373.5,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 4,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 3,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 13,
+        "coverage_rate_of_applicable": 0.2,
+        "p10": 176.0,
+        "p25": 212.0,
+        "median": 373.5,
+        "p75": 535.0,
+        "p90": 683.0,
+        "iqr": 323.0,
+        "mean": 401.5,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 176.0,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 212.0,
+            "paper_id": "S03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 535.0,
+            "paper_id": "N07",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p75": {
+            "value": 535.0,
+            "paper_id": "N07",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p90": {
+            "value": 683.0,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-equation_count_main",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "equation_count_main",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "equations",
+      "value": 0.0,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 0.0,
+        "p75": 3.0,
+        "p90": 9.0,
+        "iqr": 3.0,
+        "mean": 4.45,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "N17",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 0.0,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          },
+          "p75": {
+            "value": 3.0,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 9.0,
+            "paper_id": "N23",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "%",
+      "value": 4.0,
+      "total_n": 20,
+      "applicable_n": 9,
+      "measurable_n": 9,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 11,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 0.0,
+        "median": 4.0,
+        "p75": 28.57,
+        "p90": 66.67,
+        "iqr": 28.57,
+        "mean": 24.607,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "N20",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 0.0,
+            "paper_id": "S03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 4.0,
+            "paper_id": "N15",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 28.57,
+            "paper_id": "E50",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p90": {
+            "value": 66.67,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "hits/1k_words",
+      "value": 1.49,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.73,
+        "p25": 0.889,
+        "median": 1.49,
+        "p75": 1.834,
+        "p90": 2.054,
+        "iqr": 0.945,
+        "mean": 1.426,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.73,
+            "paper_id": "N20",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 0.889,
+            "paper_id": "N17",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 1.5,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          },
+          "p75": {
+            "value": 1.834,
+            "paper_id": "N07",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p90": {
+            "value": 2.054,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-caption_alpha_words_median",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "alpha_words",
+      "value": 107.0,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 44.0,
+        "p25": 56.5,
+        "median": 107.0,
+        "p75": 138.0,
+        "p90": 192.0,
+        "iqr": 81.5,
+        "mean": 110.4,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 44.0,
+            "paper_id": "N15",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 56.5,
+            "paper_id": "N01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 109.0,
+            "paper_id": "N24",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 138.0,
+            "paper_id": "N06",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 192.0,
+            "paper_id": "S08",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-sentence_len_median",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "words/sentence",
+      "value": 23.0,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 21.0,
+        "p25": 22.0,
+        "median": 23.0,
+        "p75": 25.0,
+        "p90": 26.0,
+        "iqr": 3.0,
+        "mean": 23.275,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 21.0,
+            "paper_id": "N17",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p25": {
+            "value": 22.0,
+            "paper_id": "N11",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 23.0,
+            "paper_id": "S03",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 25.0,
+            "paper_id": "N24",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 26.0,
+            "paper_id": "N06",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_nature_science_ai4s-short_punch_pct",
+      "source": "Paper Studio v13 classics track stratum 'nature_science_ai4s' (N=20)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_track:nature_science_ai4s",
+      "unit": "%",
+      "value": 13.6,
+      "total_n": 20,
+      "applicable_n": 20,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 9.13,
+        "p25": 10.16,
+        "median": 13.6,
+        "p75": 15.61,
+        "p90": 19.44,
+        "iqr": 5.45,
+        "mean": 13.949,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 9.13,
+            "paper_id": "S09",
+            "pages": [
+              1,
+              3
+            ]
+          },
+          "p25": {
+            "value": 10.16,
+            "paper_id": "N06",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 13.87,
+            "paper_id": "S06",
+            "pages": [
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 15.61,
+            "paper_id": "S02",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 19.44,
+            "paper_id": "S07",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-intro_paragraph_count",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "intro_paragraph_count",
+      "cohort": "classics_track:theory",
+      "unit": "paragraphs",
+      "value": 10.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 10,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.6667,
+        "p10": 2.0,
+        "p25": 6.0,
+        "median": 10.5,
+        "p75": 19.0,
+        "p90": 29.0,
+        "iqr": 13.0,
+        "mean": 13.1,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 2.0,
+            "paper_id": "A05",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 6.0,
+            "paper_id": "C39",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 11.0,
+            "paper_id": "E04",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 19.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 29.0,
+            "paper_id": "C36",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-intro_avg_para_words",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "intro_avg_para_words",
+      "cohort": "classics_track:theory",
+      "unit": "words/para",
+      "value": 70.95,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 10,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.6667,
+        "p10": 54.32,
+        "p25": 64.0,
+        "median": 70.95,
+        "p75": 107.5,
+        "p90": 118.57,
+        "iqr": 43.5,
+        "mean": 84.228,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 54.32,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 64.0,
+            "paper_id": "A05",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 71.67,
+            "paper_id": "L14",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p75": {
+            "value": 107.5,
+            "paper_id": "A13",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 118.57,
+            "paper_id": "L01",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-intro_total_words",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "intro_total_words",
+      "cohort": "classics_track:theory",
+      "unit": "words",
+      "value": 780.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 20,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 10,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.6667,
+        "p10": 190.0,
+        "p25": 614.0,
+        "median": 780.5,
+        "p75": 1353.0,
+        "p90": 1826.0,
+        "iqr": 739.0,
+        "mean": 962.05,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 190.0,
+            "paper_id": "A08",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 614.0,
+            "paper_id": "E18",
+            "pages": [
+              2,
+              4
+            ]
+          },
+          "p50": {
+            "value": 830.0,
+            "paper_id": "L01",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 1353.0,
+            "paper_id": "E22",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p90": {
+            "value": 1826.0,
+            "paper_id": "A06",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-abstract_words",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "abstract_words",
+      "cohort": "classics_track:theory",
+      "unit": "words",
+      "value": 172.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 27,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 3,
+        "coverage_rate_of_applicable": 0.9,
+        "p10": 88.0,
+        "p25": 115.0,
+        "median": 172.0,
+        "p75": 225.0,
+        "p90": 260.0,
+        "iqr": 110.0,
+        "mean": 173.037,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 88.0,
+            "paper_id": "C31",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 115.0,
+            "paper_id": "C37",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p50": {
+            "value": 172.0,
+            "paper_id": "E04",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 225.0,
+            "paper_id": "A01",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 260.0,
+            "paper_id": "C38",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-first_visual_ref_word_offset",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "first_visual_ref_word_offset",
+      "cohort": "classics_track:theory",
+      "unit": "words",
+      "value": 226.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 6,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 10,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 14,
+        "coverage_rate_of_applicable": 0.2,
+        "p10": 140.0,
+        "p25": 196.0,
+        "median": 226.0,
+        "p75": 730.0,
+        "p90": 730.0,
+        "iqr": 534.0,
+        "mean": 439.5,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 140.0,
+            "paper_id": "C34",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p25": {
+            "value": 196.0,
+            "paper_id": "E18",
+            "pages": [
+              2,
+              4
+            ]
+          },
+          "p50": {
+            "value": 224.0,
+            "paper_id": "E22",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p75": {
+            "value": 730.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 730.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-equation_count_main",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "equation_count_main",
+      "cohort": "classics_track:theory",
+      "unit": "equations",
+      "value": 8.5,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 0.0,
+        "p25": 3.0,
+        "median": 8.5,
+        "p75": 20.0,
+        "p90": 60.0,
+        "iqr": 17.0,
+        "mean": 21.067,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.0,
+            "paper_id": "M13",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 3.0,
+            "paper_id": "C32",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 7.0,
+            "paper_id": "A13",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p75": {
+            "value": 20.0,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p90": {
+            "value": 60.0,
+            "paper_id": "E18",
+            "pages": [
+              2,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-equation_pre_motivation_pct",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "equation_pre_motivation_pct",
+      "cohort": "classics_track:theory",
+      "unit": "%",
+      "value": 53.85,
+      "total_n": 30,
+      "applicable_n": 25,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 5,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 14.29,
+        "p25": 45.64,
+        "median": 53.85,
+        "p75": 60.92,
+        "p90": 69.23,
+        "iqr": 15.28,
+        "mean": 51.13,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 14.29,
+            "paper_id": "A01",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 45.64,
+            "paper_id": "E13",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p50": {
+            "value": 53.85,
+            "paper_id": "A10",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 60.92,
+            "paper_id": "C36",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p90": {
+            "value": 69.23,
+            "paper_id": "C37",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-tension_per_1k_new_clf",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "tension_per_1k_new_clf",
+      "cohort": "classics_track:theory",
+      "unit": "hits/1k_words",
+      "value": 1.43,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 29,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 1,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 0.9667,
+        "p10": 0.61,
+        "p25": 0.835,
+        "median": 1.43,
+        "p75": 2.041,
+        "p90": 2.641,
+        "iqr": 1.206,
+        "mean": 1.609,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 0.61,
+            "paper_id": "E23",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 0.835,
+            "paper_id": "A11",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p50": {
+            "value": 1.43,
+            "paper_id": "C36",
+            "pages": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p75": {
+            "value": 2.041,
+            "paper_id": "E18",
+            "pages": [
+              2,
+              4
+            ]
+          },
+          "p90": {
+            "value": 2.641,
+            "paper_id": "A13",
+            "pages": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-caption_alpha_words_median",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "caption_alpha_words_median",
+      "cohort": "classics_track:theory",
+      "unit": "alpha_words",
+      "value": 44.0,
+      "total_n": 30,
+      "applicable_n": 25,
+      "measurable_n": 25,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 5,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 14.5,
+        "p25": 23.0,
+        "median": 44.0,
+        "p75": 61.0,
+        "p90": 88.0,
+        "iqr": 38.0,
+        "mean": 48.14,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 14.5,
+            "paper_id": "E28",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 23.0,
+            "paper_id": "C38",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 44.0,
+            "paper_id": "A10",
+            "pages": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "p75": {
+            "value": 61.0,
+            "paper_id": "E27",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 88.0,
+            "paper_id": "C35",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-sentence_len_median",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "sentence_len_median",
+      "cohort": "classics_track:theory",
+      "unit": "words/sentence",
+      "value": 22.0,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 19.0,
+        "p25": 20.0,
+        "median": 22.0,
+        "p75": 24.0,
+        "p90": 25.0,
+        "iqr": 4.0,
+        "mean": 21.933,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 19.0,
+            "paper_id": "L14",
+            "pages": [
+              1,
+              2,
+              3
+            ]
+          },
+          "p25": {
+            "value": 20.0,
+            "paper_id": "M13",
+            "pages": [
+              1
+            ]
+          },
+          "p50": {
+            "value": 22.0,
+            "paper_id": "C35",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 24.0,
+            "paper_id": "E27",
+            "pages": [
+              1,
+              2
+            ]
+          },
+          "p90": {
+            "value": 25.0,
+            "paper_id": "N14",
+            "pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "DSS-classics_track_theory-short_punch_pct",
+      "source": "Paper Studio v13 classics track stratum 'theory' (N=30)",
+      "metric": "short_punch_pct",
+      "cohort": "classics_track:theory",
+      "unit": "%",
+      "value": 18.08,
+      "total_n": 30,
+      "applicable_n": 30,
+      "measurable_n": 30,
+      "missing_breakdown": {
+        "STRUCTURALLY_NA": 0,
+        "EXTRACTION_FAILED": 0,
+        "EVIDENCE_CONFLICT": 0
+      },
+      "details": {
+        "verified_absent_n": 0,
+        "coverage_rate_of_applicable": 1.0,
+        "p10": 11.03,
+        "p25": 14.89,
+        "median": 18.08,
+        "p75": 21.96,
+        "p90": 24.65,
+        "iqr": 7.07,
+        "mean": 20.64,
+        "quantile_record_drilldown": {
+          "p10": {
+            "value": 11.03,
+            "paper_id": "N14",
+            "pages": [
+              1
+            ]
+          },
+          "p25": {
+            "value": 14.89,
+            "paper_id": "E22",
+            "pages": [
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "p50": {
+            "value": 17.98,
+            "paper_id": "C38",
+            "pages": [
+              1
+            ]
+          },
+          "p75": {
+            "value": 21.96,
+            "paper_id": "A08",
+            "pages": [
+              1
+            ]
+          },
+          "p90": {
+            "value": 24.65,
+            "paper_id": "E18",
+            "pages": [
+              2,
+              4
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
