@@ -897,6 +897,41 @@ def _assess_manuscript(review: _CandidateReview) -> None:
         )
     if load_persisted_evidence_freezes(state.project.project_dir):
         frozen_nodes, frozen_ivs = get_frozen_anchor_node_ids(state)
+        frozen_spans = [
+            (
+                n.anchor.source_file_id,
+                n.anchor.byte_start,
+                n.anchor.byte_end,
+                n.anchor.char_start,
+                n.anchor.char_end,
+                n.id,
+            )
+            for n in state.nodes
+            if n.id in frozen_nodes
+        ]
+
+        def _ranges_overlap(a0: int, a1: int, b0: int, b1: int) -> bool:
+            if a0 == a1:
+                return b0 <= a0 <= b1
+            return a0 < b1 and a1 > b0
+
+        def _matched_frozen_nodes(anc) -> set[str]:
+            hits: set[str] = set()
+            if anc is None:
+                return hits
+            if anc.node_id in frozen_nodes:
+                hits.add(anc.node_id)
+            # Physical file byte/char span overlap check: prevents bypassing freeze by spoofing
+            # anchor.node_id to an unfrozen node while targeting a frozen node's physical span!
+            for f_fid, fb0, fb1, fc0, fc1, f_nid in frozen_spans:
+                if anc.source_file_id != f_fid:
+                    continue
+                if _ranges_overlap(anc.byte_start, anc.byte_end, fb0, fb1) or _ranges_overlap(
+                    anc.char_start, anc.char_end, fc0, fc1
+                ):
+                    hits.add(f_nid)
+            return hits
+
         hit_nodes: set[str] = set()
         for p in state.proposals:
             if p.status not in {"accept", "custom"}:
@@ -906,12 +941,12 @@ def _assess_manuscript(review: _CandidateReview) -> None:
             eff_ops = p.custom_ops if p.status == "custom" else p.suggested_ops
             if not eff_ops:
                 continue
-            touched = {anc.node_id for anc in p.source_anchors}
+            for anc in p.source_anchors:
+                hit_nodes.update(_matched_frozen_nodes(anc))
             for op in eff_ops:
-                touched.add(op.anchor.node_id)
+                hit_nodes.update(_matched_frozen_nodes(op.anchor))
                 if op.target_anchor is not None:
-                    touched.add(op.target_anchor.node_id)
-            hit_nodes.update(touched & frozen_nodes)
+                    hit_nodes.update(_matched_frozen_nodes(op.target_anchor))
         if hit_nodes:
             a.blocking_reasons.append(
                 BlockingReason(

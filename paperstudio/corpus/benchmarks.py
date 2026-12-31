@@ -918,32 +918,61 @@ def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
     return laws
 
 
+def _cliffs_effect_label(delta: float) -> str:
+    ad = abs(delta)
+    if ad < 0.147:
+        return "negligible"
+    if ad < 0.33:
+        return "small"
+    if ad < 0.474:
+        return "medium"
+    return "large"
+
+
 def _live_v14_discriminative_power(raw_dp: Record) -> Record:
-    """Reconcile overlapping discriminative_power rows with live v14 Holm-corrected re-audit (zero 40.5 vs 48 split)."""
+    """Reconcile overlapping discriminative_power rows with live v14 Holm-corrected re-audit (zero alias drift)."""
     dp = deepcopy(raw_dp)
     try:
+        from paperstudio.corpus.knowledge import load_knowledge_tables
+
+        tables = load_knowledge_tables()
+        means_by_cohort: dict[tuple[str, str], float] = {}
+        for r in tables.descriptive_style_stats.rows:
+            mv = (r.details or {}).get("mean")
+            if isinstance(mv, (int, float)):
+                means_by_cohort[(r.cohort, r.metric)] = float(mv)
+
         reaudit = _live_v14_reaudit()
         hc = reaudit.get("holm_comparison_classics_vs_new_unconfounded_controls") or {}
         by_metric = {r.get("metric"): r for r in (hc.get("rows") or []) if isinstance(r, dict)}
         mapping = {
-            "caption_words_median": ("caption_alpha_words_median", "Self-contained figure caption alpha-word depth (v14 live geometry+TOC)", "自包含图注实词深度（v14 实时几何+目录重审）"),
-            "tension_per_1k_words": ("tension_per_1k_new_clf", "Epistemic contrast signal density (v14 live classifier)", "认识论张力信号密度（v14 实时分类器）"),
-            "short_punch_sentence_pct": ("short_punch_pct", "Short punchy sentence share (v14 live)", "短句占比（v14 实时）"),
+            "caption_words_median": ("caption_alpha_words_median", "caption_alpha_words_median", "Self-contained figure caption alpha-word depth (v14 live geometry+TOC)", "自包含图注实词深度（v14 实时几何+目录重审）"),
+            "tension_per_1k_words": ("tension_per_1k_new_clf", "tension_per_1k_new_clf", "Epistemic contrast signal density (v14 live classifier)", "认识论张力信号密度（v14 实时分类器）"),
+            "short_punch_sentence_pct": ("short_punch_pct", "short_punch_pct", "Short punchy sentence share (v14 live)", "短句占比（v14 实时）"),
         }
-        for dp_key, (ra_key, label_en, label_zh) in mapping.items():
+        for dp_key, (ra_key, dss_key, label_en, label_zh) in mapping.items():
             row = by_metric.get(ra_key)
             if dp_key in dp and isinstance(dp[dp_key], dict) and row:
                 delta = -float(row.get("rank_biserial_r", 0.0))
                 p_raw = float(row.get("p_raw", 1.0))
                 p_holm = float(row.get("p_holm", 1.0))
                 sig = bool(row.get("significant_at_0_05"))
+                c_med = float(row["classics_median"])
+                o_med = float(row["controls_v13_median"])
+                c_mean = means_by_cohort.get(("classics_134", dss_key), c_med)
+                o_mean = means_by_cohort.get(("controls_v13_unconfounded", dss_key), o_med)
                 dp[dp_key].update({
                     "classic_n": int(row["classics_n"]),
                     "control_n": int(row["controls_v13_n"]),
-                    "classic_median": float(row["classics_median"]),
-                    "control_median": float(row["controls_v13_median"]),
+                    "classic_median": c_med,
+                    "classics_median": c_med,
+                    "control_median": o_med,
+                    "controls_median": o_med,
+                    "classic_mean": round(c_mean, 4),
+                    "control_mean": round(o_mean, 4),
                     "cliffs_delta": round(delta, 4),
                     "cliffs_delta_ci95": None,
+                    "effect_size": _cliffs_effect_label(delta),
                     "p_raw": p_raw,
                     "p_adjusted": p_holm,
                     "source": "v14_live_holm_reaudit",
@@ -956,6 +985,7 @@ def _live_v14_discriminative_power(raw_dp: Record) -> Record:
             o_pos, o_n = int(fisher["controls_v13_pos"]), int(fisher["controls_v13_n"])
             c_rate = round(100.0 * c_pos / max(1, c_n), 1)
             o_rate = round(100.0 * o_pos / max(1, o_n), 1)
+            delta = round((c_rate - o_rate) / 100.0, 4)
             p_raw = float(fisher["p_raw_fisher"])
             dp["abstract_has_quant_result_pct"].update({
                 "classic_n": c_n,
@@ -964,8 +994,11 @@ def _live_v14_discriminative_power(raw_dp: Record) -> Record:
                 "control_positive_count": o_pos,
                 "classic_rate_pct": c_rate,
                 "control_rate_pct": o_rate,
-                "cliffs_delta": round((c_rate - o_rate) / 100.0, 4),
+                "classic_mean": round(100.0 * c_pos / max(1, c_n), 4),
+                "control_mean": round(100.0 * o_pos / max(1, o_n), 4),
+                "cliffs_delta": delta,
                 "cliffs_delta_ci95": None,
+                "effect_size": _cliffs_effect_label(delta),
                 "p_raw": p_raw,
                 "p_adjusted": min(1.0, p_raw),
                 "source": "v14_live_holm_reaudit",

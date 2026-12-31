@@ -387,31 +387,130 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     for prop in frozen_anchor_props:
         assert prop.kind in ("keep", "scientific_gap") and not prop.suggested_ops
 
-    # Exact Codex Round-3 reproduction: POST edit turns `keep` on frozen anchor into `custom` replacing "in order to" -> "to"
-    # Even with a passing Gate-3 fixture, export preflight & certify_release MUST block (`upstream_evidence_frozen`, `can_export_verified=False`)!
+    # Exact Codex Round-3 & Round-4 reproductions with REAL candidate-bound PASSING Gate-3 report:
+    # (a) HTTP POST /edit turns `keep` on frozen anchor into `custom` replacing phrase -> Gate 3 PASS -> STILL blocked solely by upstream_evidence_frozen!
     target_keep = frozen_anchor_props[0]
     edit_res = client.post(
         f"/api/projects/{proj.id}/proposals/{target_keep.id}/edit",
-        json={"new_text": "to"},
+        json={"new_text": "Note that"},
     )
     assert edit_res.status_code == 200
-    pre_frozen = svc.get_export_preflight(
-        proj.id,
-        export_kind="verified",
-        gate3_report={"status": "PASS", "scores": {target_keep.id: "pass"}, "verdict": "PASS"},
-    )
+    st_edited = svc.get_state(proj.id)
+    base_assess = svc.assess_candidate(proj.id)
+    passing_gate3 = {
+        "candidate_hash": base_assess.candidate_hash,
+        "project_revision_id": st_edited.project_revision_id,
+        "by_proposal_id": {target_keep.id: {"scientific_fidelity_pass": True}},
+    }
+    pre_frozen = svc.get_export_preflight(proj.id, export_kind="verified", gate3_report=passing_gate3)
     assert pre_frozen["effective_edit_count"] >= 1
+    assert pre_frozen["gate3_fail_count"] == 0 and pre_frozen["gate3_stale_count"] == 0 and pre_frozen["gate3_unscored_count"] == 0
+    assert not pre_frozen["missing_evidence"]
     assert pre_frozen["can_export_verified"] is False
-    assert any(r["code"] == "upstream_evidence_frozen" for r in pre_frozen["blocking_reasons"])
+    assert "upstream_evidence_frozen" in [r["code"] for r in pre_frozen["blocking_reasons"]]
     with pytest.raises(ValueError, match="upstream_evidence_frozen"):
-        svc.certify_release(
-            proj.id,
-            gate3_report={"status": "PASS", "scores": {target_keep.id: "pass"}, "verdict": "PASS"},
-        )
+        svc.certify_release(proj.id, gate3_report=passing_gate3)
 
-    # Also verify native `replace`, `move` (frozen destination), and `merge` (frozen secondary) targeting the frozen anchor are all rejected!
+    # (b) Baseline-clean manuscript with ZERO other blockers: verify BOTH
+    #     (i) HTTP POST /edit on frozen `keep` ("in order to" -> "to") AND
+    #     (ii) spoofed-node_id physical-span custom_ops targeting frozen INT-END-01
+    #     fail SOLELY because of `upstream_evidence_frozen` (and succeed when unfrozen!).
+    clean_md = tmp_path / "clean_freeze_gate.md"
+    clean_md.write_text(
+        "# Clean Adaptive Sketch\n\n"
+        "## Abstract\n\n"
+        "We compare a two-stage sketch against static Count-Min sketching.\n\n"
+        "## 1. Introduction\n\n"
+        "The practitioner chooses between static allocation and two-stage refinement.\n\n"
+        "## 2. Method\n\n"
+        "Theorem 1 establishes variance reduction in order to tighten the bound.\n",
+        encoding="utf-8",
+    )
+    proj_cl = svc.open_project(clean_md, project_dir=tmp_path / "clean_freeze.paperproject")
+    st_cl0 = svc.get_state(proj_cl.id)
+    cl_bundle = build_research_bundle(st_cl0)
+    cl_end_iv = next(iv for iv in cl_bundle.expression_track.interventions if iv.intervention_id == "INT-END-01")
+    cl_end_node = next(n for n in st_cl0.nodes if n.id == cl_end_iv.anchor_node_id)
+    cl_other_node = next(n for n in st_cl0.nodes if n.id != cl_end_node.id and not n.read_only and len(n.text.strip()) >= 20)
+    # Freeze INT-END-01 on clean_md
+    client.post(
+        f"/api/projects/{proj_cl.id}/research-propagation",
+        json={"trigger_table": "manuscript_self_audit", "changed_evidence_ids": list(cl_end_iv.evidence_source_ids), "freeze_on_conflict": True},
+    )
+    # Add one `keep` proposal on frozen INT-END-01 and one unfrozen proposal on cl_other_node
+    from paperstudio.models import PatchOp, Proposal
+
+    phrase = "in order to"
+    idx_ph = cl_end_node.text.index(phrase)
+    end_anc = svc.make_anchor(proj_cl.id, cl_end_node.id, idx_ph, idx_ph + len(phrase))
+    other_anc = svc.make_anchor(proj_cl.id, cl_other_node.id, 0, min(15, len(cl_other_node.text)))
+    p_keep = Proposal(
+        kind="keep",
+        category="prose_clarity",
+        issue_dimension="prose_clarity",
+        severity="low",
+        title="Frozen keep",
+        why_hard_to_read="frozen",
+        how_revised="keep",
+        source_anchors=[end_anc],
+        suggested_ops=[],
+    )
+    p_other = Proposal(
+        kind="replace",
+        category="prose_clarity",
+        issue_dimension="prose_clarity",
+        severity="low",
+        title="Unfrozen edit",
+        why_hard_to_read="clarity",
+        how_revised="tighten",
+        source_anchors=[other_anc],
+        suggested_ops=[PatchOp(op="replace", anchor=other_anc, new_text=cl_other_node.text[:15])],
+    )
+    st_cl1 = svc.add_proposals(proj_cl.id, [p_keep, p_other], replace=True, expected_version=st_cl0.project.version)
+    kp_id, oth_id = st_cl1.proposals[0].id, st_cl1.proposals[1].id
+
+    # (b-i) HTTP POST /edit turns `keep` on frozen INT-END-01 into `custom` replacing "in order to" -> "to"
+    r_ed = client.post(f"/api/projects/{proj_cl.id}/proposals/{kp_id}/edit", json={"new_text": "to"})
+    assert r_ed.status_code == 200
+    st_b1 = svc.get_state(proj_cl.id)
+    a_b1 = svc.assess_candidate(proj_cl.id)
+    g3_b1 = {"candidate_hash": a_b1.candidate_hash, "project_revision_id": st_b1.project_revision_id, "by_proposal_id": {kp_id: {"scientific_fidelity_pass": True}}}
+    pf_b1 = svc.get_export_preflight(proj_cl.id, export_kind="verified", gate3_report=g3_b1)
+    assert pf_b1["effective_edit_count"] == 1
+    assert pf_b1["gate3_fail_count"] == 0 and pf_b1["gate3_unscored_count"] == 0 and not pf_b1["missing_evidence"]
+    assert pf_b1["can_export_verified"] is False
+    assert [r["code"] for r in pf_b1["blocking_reasons"]] == ["upstream_evidence_frozen"]
+    with pytest.raises(ValueError, match="upstream_evidence_frozen"):
+        svc.certify_release(proj_cl.id, gate3_report=g3_b1)
+
+    # (b-ii) Spoofed-node_id physical-span attack on unfrozen proposal targeting frozen INT-END-01's exact bytes!
+    svc.reset_proposal(proj_cl.id, kp_id)
+    spoof_anc = end_anc.model_copy(update={"node_id": cl_other_node.id})
+    svc.edit_proposal(
+        proj_cl.id,
+        oth_id,
+        custom_ops=[{"op": "replace", "anchor": spoof_anc.model_dump(mode="json"), "new_text": "to"}],
+    )
+    st_b2 = svc.get_state(proj_cl.id)
+    a_b2 = svc.assess_candidate(proj_cl.id)
+    g3_b2 = {"candidate_hash": a_b2.candidate_hash, "project_revision_id": st_b2.project_revision_id, "by_proposal_id": {oth_id: {"scientific_fidelity_pass": True}}}
+    pf_b2 = svc.get_export_preflight(proj_cl.id, export_kind="verified", gate3_report=g3_b2)
+    assert pf_b2["effective_edit_count"] == 1
+    assert pf_b2["gate3_fail_count"] == 0 and pf_b2["gate3_unscored_count"] == 0 and not pf_b2["missing_evidence"]
+    assert pf_b2["can_export_verified"] is False
+    assert [r["code"] for r in pf_b2["blocking_reasons"]] == ["upstream_evidence_frozen"]
+    with pytest.raises(ValueError, match="upstream_evidence_frozen"):
+        svc.certify_release(proj_cl.id, gate3_report=g3_b2)
+
+    # Verify same edit SUCCEEDS once freeze is cleared (proving freeze was the SOLE gate!)
+    client.post(f"/api/projects/{proj_cl.id}/research-propagation", json={"clear": True})
+    cert_ok = svc.certify_release(proj_cl.id, gate3_report=g3_b2)
+    assert cert_ok.candidate_hash == a_b2.candidate_hash
+
     end_node = next(n for n in st_after_run.nodes if n.id == end_iv.anchor_node_id)
     non_frozen_node = next(n for n in st_after_run.nodes if n.id not in frozen_targets and not n.read_only and len(n.text.strip()) >= 40)
+
+    # Also verify native `replace`, `move` (frozen destination), and `merge` (frozen secondary) targeting the frozen anchor are all rejected!
     ms_sha = __import__("paperstudio.editorial.pipeline", fromlist=["manuscript_sha256"]).manuscript_sha256(st_after_run)
     for bad_prop in (
         {
@@ -459,7 +558,7 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
         with pytest.raises(ValueError, match="Blocked by upstream evidence freeze"):
             pipe.ingest_native_proposals(svc, proj.id, {"manuscript_sha256": ms_sha, "proposals": [bad_prop]})
 
-    # Single source of truth: standard --json & handbooks MUST agree 100% (ZERO 182.5 / 657.50 / 40.5 split truth!)
+    # Single source of truth: standard --json & handbooks MUST agree 100% including ALL alias keys (ZERO 182.5 / 657.50 / 40.5 / 40.0 split truth!)
     from paperstudio.corpus.benchmarks import get_reusable_writing_standard
 
     std = get_reusable_writing_standard("overall")
@@ -473,8 +572,14 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert std["intro_architecture_standard"]["intro_paragraph_count"]["median"] == 8.0
     assert "680.00 词（n=117" in std["core_laws"][2]["headline_stat"]
     assert "657.50" not in std["core_laws"][2]["headline_stat"]
-    assert std["discriminative_power"]["caption_words_median"]["classic_median"] == 48.0
+    cap_dp = std["discriminative_power"]["caption_words_median"]
+    assert cap_dp["classic_median"] == cap_dp["classics_median"] == 48.0
+    assert cap_dp["control_median"] == cap_dp["controls_median"] == 27.5
     assert std["visual_layout_standard"]["caption_words_median"]["median"] == 48.0
+    for dp_k in ("tension_per_1k_words", "short_punch_sentence_pct"):
+        row_dp = std["discriminative_power"][dp_k]
+        assert row_dp["classic_median"] == row_dp["classics_median"]
+        assert row_dp["control_median"] == row_dp["controls_median"]
 
     # Packaged resources handbooks MUST stay byte-identical to root handbooks and contain ZERO 40.5 / 182.5!
     repo_root = Path(__file__).resolve().parents[1]
