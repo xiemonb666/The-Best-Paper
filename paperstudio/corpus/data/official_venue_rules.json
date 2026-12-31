@@ -2,7 +2,7 @@
   "table": "official_venue_rules",
   "schema_version": "13.0",
   "verified_date_utc": "2026-12-31",
-  "policy_separation_note": "Strictly official venue rules verified from venue author instructions / CFP pages. Project-specific author preferences (e.g., R3 46p target / <=50p cap / <=36p appendix preference) are NEVER stored as official venue rules.",
+  "policy_separation_note": "Strictly official venue rules verified from venue author instructions / CFP pages. Project-specific author preferences (e.g., optional total-page or appendix-page targets) are NEVER stored as official venue rules.",
   "rows": [
     {
       "id": "OVR-ICML-2027-MAIN",

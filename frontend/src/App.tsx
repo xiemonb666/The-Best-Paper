@@ -3024,19 +3024,23 @@ export default function App() {
                   : L('Original Source PDF', '原稿编译 PDF')
               }
               beforeSha256={
+                payload.state.files.find((f) => !f.path.startsWith('comparison/') && f.path.toLowerCase().endsWith('.pdf'))
+                  ?.sha256 ??
                 payload.state.files.find((f) => f.path === payload.state.project.entrypoint)?.sha256 ??
                 payload.state.files[0]?.sha256 ??
                 null
               }
               afterFileRole={
                 payload.state.project.format === 'pdf_compare'
-                  ? L('Comparison Reference PDF (Separate From Root Edits)', '对照参考 PDF（与根目标改稿分离）')
+                  ? L('Comparison Reference PDF (Read-Only)', '对照参考 PDF（只读·与根编辑隔离）')
                   : compileMode === 'accepted'
                     ? L('Compiled Approved PDF', '已采纳编译 PDF')
                     : L('Compiled Preview PDF', '候选预览编译 PDF')
               }
               afterSha256={
                 payload.v11_snapshot?.release?.final_pdf_sha256 ??
+                payload.state.files.find((f) => f.path.startsWith('comparison/') && f.path.toLowerCase().endsWith('.pdf'))
+                  ?.sha256 ??
                 payload.v10_assessment?.candidate_hash ??
                 payload.state.files.find((f) => f.path.startsWith('comparison/'))?.sha256 ??
                 null
@@ -3996,7 +4000,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v11.0</span>
+          <span>Paper Studio v13.0</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

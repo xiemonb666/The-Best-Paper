@@ -238,7 +238,7 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
                 <div style={{ fontSize: 13, lineHeight: 1.55 }}>{row.rule}</div>
                 <div className="bpl-muted" style={{ fontSize: 11.5, marginTop: 6 }}>
                   <b>{isEn ? 'Locator:' : '条款定位：'}</b> {row.locator} ·{' '}
-                  <a href={row.source} target="_blank" rel="noreferrer">
+                  <a href={row.source} target="_blank" rel="noreferrer" style={{ color: 'var(--cobalt, #60a5fa)', textDecoration: 'underline' }}>
                     {row.source}
                   </a>
                 </div>
@@ -278,16 +278,16 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
             ))}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <div style={{ overflowX: 'auto', width: '100%' }}>
+            <table className="data-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr>
-                  <th style={{ textAlign: 'left', padding: 6 }}>{isEn ? 'Metric' : '指标'}</th>
-                  <th style={{ textAlign: 'left', padding: 6 }}>{isEn ? 'Cohort' : '样本队列'}</th>
-                  <th style={{ textAlign: 'right', padding: 6 }}>{isEn ? 'Value' : '数值'}</th>
-                  <th style={{ textAlign: 'right', padding: 6 }}>{isEn ? 'Meas / App / Total' : '可测 / 适用 / 总计'}</th>
-                  <th style={{ textAlign: 'left', padding: 6 }}>{isEn ? '5-State Breakdown' : '五态缺失拆分'}</th>
-                  <th style={{ textAlign: 'center', padding: 6 }}>{isEn ? 'Drilldown' : '钻取'}</th>
+                  <th style={{ textAlign: 'left', padding: 6, width: '28%' }}>{isEn ? 'Metric' : '指标'}</th>
+                  <th style={{ textAlign: 'left', padding: 6, width: '17%' }}>{isEn ? 'Cohort' : '样本队列'}</th>
+                  <th style={{ textAlign: 'right', padding: 6, width: '15%' }}>{isEn ? 'Value' : '数值'}</th>
+                  <th style={{ textAlign: 'right', padding: 6, width: '14%' }}>{isEn ? 'Meas / App / Total' : '可测 / 适用 / 总计'}</th>
+                  <th style={{ textAlign: 'left', padding: 6, width: '18%' }}>{isEn ? '5-State Breakdown' : '五态缺失拆分'}</th>
+                  <th style={{ textAlign: 'center', padding: 6, width: '8%' }}>{isEn ? 'Drilldown' : '钻取'}</th>
                 </tr>
               </thead>
               <tbody>

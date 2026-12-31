@@ -1004,7 +1004,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
 
       {/* STICKY DUAL HEADERS WITH EXPLICIT FILE ROLE + SHA-256 & INDEPENDENT RIGHT-PAGE SHIFT OFFSET */}
       <div className="dual-headers-row">
-        <div className="sheet-caption-bar" data-testid="dual-before-role-sha">
+        <div className="sheet-caption-bar" data-testid="dual-before-role-sha" style={{ flexWrap: 'wrap', gap: 6 }}>
           <span className="sheet-caption-title">
             {beforeFileRole || (isEn ? 'Original Source PDF' : '原稿 PDF')}
           </span>
@@ -1017,7 +1017,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             {beforePages.length} {isEn ? 'pages' : '页'} · p.{clampedPage}
           </span>
         </div>
-        <div className="sheet-caption-bar dual-header-right" data-testid="dual-after-role-sha">
+        <div className="sheet-caption-bar dual-header-right" data-testid="dual-after-role-sha" style={{ flexWrap: 'wrap', gap: 6 }}>
           <span className="sheet-caption-title" style={{ color: 'var(--ok)' }}>
             {afterFileRole ||
               (compileMode === 'accepted'
