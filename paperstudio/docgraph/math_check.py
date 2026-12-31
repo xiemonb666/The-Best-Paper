@@ -33,7 +33,11 @@ _MATH_FONT = re.compile(r"(?:^|\+)(?:CM(?:MI|SY|EX|B?SY)|MS[AB]M|LM(?:Math|MI|SY
 _ROMAN_FONT = re.compile(r"(?:^|\+)CMR\d+", re.I)
 _MARKS = r"=<>≤≥≈≠∈∝±∑∫∏∞√→⇔∀∃∣^_²³₀-₉⁰-⁹"
 _SIGNAL = re.compile(rf"[{_MARKS}]|(?<=\w)\s*[+*/−]\s*(?=\w)")
-_STRUCTURAL = re.compile(r"[|∣$]|\\(?:[dt]?frac|mid|forall|exists|in|leq?|geq?|neq|to|sqrt|sum)\b")
+_STRUCTURAL = re.compile(
+    r"[|∣$]|\\(?:[dt]?frac|mid|forall|exists|in|leq?|geq?|neq|to|sqrt|sum|int|iint|"
+    r"overline|bar|hat|widehat|underline|tilde|vec)\b"
+    r"|(?<=\w)\s*-\s*(?=\w)|[\[(]\s*[-+.\w∞]+\s*,\s*[-+.\w∞]+\s*[\])]"
+)
 _TICK = re.compile(r"(?:[−+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:/\d+|%)?|[←↑→↓↔⇒⇔√]+)")
 _OPERAND = r"(?:[A-Za-zα-ωΑ-Ω][A-Za-zα-ωΑ-Ω0-9]{0,2}|\d+(?:\.\d+)?)"
 _PLAIN = re.compile(
@@ -171,8 +175,11 @@ _ALIASES = {
     r"\sqrt": "√", r"\frac": "frac", r"\tfrac": "frac", r"\dfrac": "frac",
     r"\le": "≤", r"\ge": "≥", r"\leq": "≤", r"\geq": "≥", r"\neq": "≠",
     r"\mid": "|", r"\forall": "∀", r"\exists": "∃", r"\in": "∈", r"\to": "→",
-    r"\cdot": "·", r"\times": "×", r"\infty": "∞", r"\sum": "∑", "−": "-",
+    r"\cdot": "·", r"\times": "×", r"\infty": "∞", r"\sum": "∑", r"\int": "∫", "−": "-",
+    r"\bar": r"\overline", r"\widehat": r"\hat",
 }
+_ACCENTS = {r"\overline": "overline", r"\hat": "hat", r"\underline": "underline",
+            r"\tilde": "tilde", r"\vec": "vector"}
 _SKIP = {r"\left", r"\right", r"\,", r"\!", r"\;", r"\:", r"\quad", r"\qquad",
          r"\displaystyle", r"\(", r"\)", r"\[", r"\]", "$", "~"}
 
@@ -234,6 +241,8 @@ class _Formula:
             return radical
         if token == "frac":
             return {"numerator": self._atom(depth + 1), "denominator": self._atom(depth + 1)}
+        if token in _ACCENTS:
+            return {_ACCENTS[token]: self._atom(depth + 1)}
         return token
 
     def _group(self, stop: str, depth: int):
@@ -277,7 +286,7 @@ class _Formula:
 
 def _bindings(tree: dict) -> dict[str, list]:
     """Record attachment points and scopes, canonicalizing x_i^2 and x^2_i."""
-    found = {k: [] for k in ("radical", "subscript", "exponent", "denominator")}
+    found = {k: [] for k in ("radical", "subscript", "exponent", "denominator", *_ACCENTS.values())}
     position = 0
 
     def visit(node):
@@ -287,7 +296,7 @@ def _bindings(tree: dict) -> dict[str, list]:
                 visit(child)
         elif isinstance(node, dict):
             for key in ("sequence", "group", "index", "radical", "numerator", "denominator",
-                        "base", "subscript", "exponent"):
+                        "base", "subscript", "exponent", *_ACCENTS.values()):
                 if key in node:
                     if key in found:
                         found[key].append((position, node.get("base"), node[key]))
@@ -323,6 +332,13 @@ def _span_scripts(spans: Iterable[dict]) -> list[dict]:
 def _printed_tokens(tokens: list[str]) -> str:
     """Project scripts to plain glyphs solely to detect loss of their baseline."""
     return "".join(t for t in tokens if t not in {"^", "_", "{", "}", r"\{", r"\}"})
+
+
+def _relations(text):
+    for match in _RAW.finditer(text):
+        symbol = _ALIASES.get(match[0], match[0])
+        if symbol in {"=", "<", ">", "≤", "≥", "≠", "≈", "∈", "∉", "∼", "≡", "≍"}:
+            yield dict(symbol=symbol, text=match[0], span=list(match.span()))
 
 
 def check_math_integrity(
@@ -378,10 +394,20 @@ def check_math_integrity(
                 errors.add("token_order_drift")
             else:
                 errors.add("math_token_mismatch")
+        if "math_token_mismatch" in errors:
+            # Compare in reading order only when the relation slots correspond.
+            # Keep each original spelling and its character range for inspection.
+            expected, actual = list(_relations(raw_text)), list(_relations(observed_text))
+            if len(expected) == len(actual):
+                changes = [dict(reference=a, observed=b) for a, b in zip(expected, actual)
+                           if a["symbol"] != b["symbol"]]
+                if changes:
+                    errors.add("relation_mismatch")
+                    result["relation_changes"] = changes
     result["conflicts"] = sorted(errors)
     result["unverified"] = unresolved
     result["status"] = (
         "EXTRACTION_FAILED" if not raw_text.strip() or observed_text is not None and not observed_text.strip()
-        else "EVIDENCE_CONFLICT" if errors else "MEASURED"
+        else "EVIDENCE_CONFLICT" if errors else "EXTRACTION_FAILED" if unresolved else "MEASURED"
     )
     return result

@@ -74,7 +74,7 @@ _BIB_LINE = re.compile(
     r"|\b(?:pp\.|vol\.|volume\b|proceedings\b|arxiv:|doi:|https?://|in\s+(?-i:[A-Z]{3,})\b)"
     r"|\b(?:and|or|of|for|with|in|to|on|by|from|the|a|an|as|at)$|[.,:;]$", re.I
 )
-_TAG = re.compile(r"\(([A-Z]?\d+(?:\.\d+)*[a-z]?)\)\s*$")
+_TAG = re.compile(r"\(((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?)\)\s*$")
 
 
 def _lettered_appendix(text: str) -> bool:
@@ -101,6 +101,7 @@ def _equation(text: str) -> bool:
         return False
     # Avoid treating an inline relation embedded in prose as a display.
     if not (re.search(r"[=≈≍≠≤≥<>∑∏∫∝±√∞∈→∼≡^]|(?<=\w)\s*[+*/−]\s*(?=\w)", text)
+            or re.fullmatch(r"(?:[^\W\d_]|\d+(?:\.\d+)?)\s*-\s*(?:[^\W\d_]|\d+(?:\.\d+)?)", text)
             or re.fullmatch(r"[\w.]+\([^()]+\)\s*\([A-Z]?\d+(?:\.\d+)*[a-z]?\)", text)):
         return False
     prose = re.findall(r"[a-zA-Z]{4,}", text)
@@ -220,11 +221,18 @@ def _margin_key(line, height):
     return None
 
 
+def _numeric_key(line, height):
+    # Unlike a text header, a numerical value is position-sensitive. A figure
+    # label in the body must not vote for a matching value in the margin.
+    return ("number", round(line.box[0]), round(1000 * line.center / height), line.text)
+
+
 def recurring_lines(pages):
     """One vote per page prevents repeated same-page labels becoming headers."""
     counts = Counter()
     for lines, height in pages:
         counts.update({k for line in lines if (k := _margin_key(line, height))})
+        counts.update({_numeric_key(line, height) for line in lines if line.text.isdecimal()})
     return frozenset(key for key, count in counts.items() if count >= 2)
 
 
@@ -257,7 +265,13 @@ def _discard_reasons(lines, width, height, repeated, rules, body):
         if line.center < .065 * height or line.center > .91 * height:
             reasons[id(line)] = "page_number"
         if x < .105 or x > .895 or abs(x - .5) < .04:
-            if (len(line.text) >= 3 and (line.text.startswith("0") or x < .09 or x > .91)) or any(
+            # A three-digit table entry or an isolated experimental value can
+            # also sit in the margin. Require padding or a local sequence.
+            small_label = len(line.text) >= 3 and (
+                line.text.startswith("0") and line.size < body
+                or _numeric_key(line, height) in repeated and (line.size < body or x < .09 or x > .91)
+            )
+            if small_label or any(
                 abs(other.box[0] - line.box[0]) < 4
                 and abs(int(other.text) - int(line.text)) == 1
                 and .5 * body < abs(other.center - line.center) < 3 * body

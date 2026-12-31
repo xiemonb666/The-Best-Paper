@@ -82,25 +82,23 @@ _pair_tags = _reading_order
 
 
 def _submission_numbers(lines: list[_Line], width: float) -> set[int]:
-    """Identify margin labels before a gutter label can split a two-column band."""
+    """Require aligned, consecutive labels, even at the outer margins."""
     labels = set()
-    gutter = []
+    candidates = defaultdict(list)
     for line in lines:
         if not re.fullmatch(r"[0-9]{3,4}", line.text):
             continue
         x = (line.box[0] + line.box[2]) / (2 * width)
-        if x <= .105 or x >= .895:
-            labels.add(id(line))
-        elif abs(x - .5) <= .04:
-            gutter.append(line)
-    # A lone year or table cell can be centred. Look for zero padding or a
-    # sequence of aligned labels before removing numbers inside the page.
-    for line in gutter:
-        if line.text.startswith("0") or any(
-            abs(other.box[0] - line.box[0]) < 6 and abs(int(other.text) - int(line.text)) == 1
-            for other in gutter
-        ):
-            labels.add(id(line))
+        if x <= .105 or x >= .895 or abs(x - .5) <= .04:
+            candidates[int(line.text)].append(line)
+    # A wrapped threshold, year or table cell may share a label's x position.
+    # Check the vertical direction and spacing as well as the numeric sequence.
+    for value, rows in candidates.items():
+        for line in rows:
+            for other in candidates.get(value + 1, ()):
+                if (abs(other.box[0] - line.box[0]) < 6
+                        and 0 < other.center - line.center <= 3 * max(line.size, other.size, 10)):
+                    labels.update((id(line), id(other)))
     return labels
 
 
@@ -118,6 +116,8 @@ def _graph_block(obj: DocumentObject) -> _Block:
         kind = "other"
     if obj.first_ref_id:
         metadata.update(docgraph_first_ref_id=obj.first_ref_id, docgraph_back_ref_ids=obj.back_ref_ids)
+    if obj.review_reason:
+        metadata["docgraph_review_reason"] = obj.review_reason
     metadata.update(
         docgraph_role=obj.role,
         docgraph_object_id=obj.object_id,
@@ -161,23 +161,39 @@ def _plain_pages(reader):
             # Transform the text origin into unrotated, crop-relative coordinates.
             x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4] - float(box.left)
             y = float(box.top) - (tm[4] * cm[1] + tm[5] * cm[3] + cm[5])
-            if text.strip() and (y < height * .08 or re.fullmatch(r"\s*\d{3,4}\s*", text)):
-                fragments.append(_Line(0, text.strip(), (x, y, x, y)))
+            if text.strip():
+                fragments.append(_Line(0, text.strip(), (x, y, x, y), size))
 
         text = page.extract_text(visitor_text=visit) or ""
         labels = _submission_numbers(fragments, width)
-        numbers = Counter(f.text for f in fragments if id(f) in labels)
-        headers = {f.text: key for f in fragments if (key := _margin_key(f, height))}
-        counts.update(set(headers.values()))
-        pages.append((text, numbers, headers))
-    for text, numbers, headers in pages:
+        # Match the exact occurrence. Removing the first line with the same
+        # string can delete a body result that precedes its margin namesake.
+        occurrences = Counter()
+        margins = {}
+        for fragment in fragments:
+            value = fragment.text
+            occurrences[value] += 1
+            key = _margin_key(fragment, height) if fragment.center < height * .08 else None
+            if id(fragment) in labels or key:
+                margins[value, occurrences[value]] = key
+        counts.update({key for key in margins.values() if key})
+        pages.append((text, margins, {value: occurrences[value] for value, _ in margins}))
+    for text, margins, occurrences in pages:
         keep = []
-        for raw in text.splitlines():
+        lines = text.splitlines()
+        totals = Counter(raw.strip() for raw in lines)
+        seen = Counter()
+        for raw in lines:
             value = raw.strip()
-            if numbers[value]:
-                numbers[value] -= 1
-            elif counts[headers.pop(value, None)] < 2:
-                keep.append(raw)
+            seen[value] += 1
+            occurrence = value, seen[value]
+            # Text fragments need not be in one-to-one correspondence with
+            # reconstructed lines. Retain ambiguity instead of guessing.
+            if occurrence in margins and totals[value] == occurrences[value]:
+                key = margins[occurrence]
+                if key is None or counts[key] >= 2:
+                    continue
+            keep.append(raw)
         yield list(_plain_blocks("\n".join(keep)))
 
 
@@ -214,6 +230,14 @@ def _pages(source: SourceFile, data: bytes, render_dir: Path, result: IngestResu
             joined[evidence["to_id"]].append(evidence)
         for obj in graph.objects:
             block = _graph_block(obj)
+            # Consumers of IngestResult do not retain the whole graph. Preserve
+            # the spatial alternatives alongside the original Markdown anchor.
+            if indices := block.metadata.get("math_region_indices"):
+                regions = graph.pages[obj.page - 1]["math_regions"]
+                block.metadata["math_candidates"] = [
+                    {key: regions[i][key] for key in ("latex", "bbox", "number", "review_reasons", "object_ids")}
+                    for i in indices
+                ]
             if obj.object_id in joined:
                 block.metadata["joined_words"] = joined[obj.object_id]
             by_page[obj.page].append(block)
