@@ -1,11 +1,17 @@
-"""Paper Studio v13 integration tests for the 4 separated knowledge tables, COLT/ICML/NeurIPS/JMLR venue rules, and anti-bait governance."""
+"""Paper Studio v13 integration tests for the 4 separated knowledge tables, COLT/ICML/NeurIPS/JMLR venue rules, comparison isolation, and anti-bait governance."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from paperstudio import __version__
-from paperstudio.corpus.knowledge import load_knowledge_tables
+from paperstudio.corpus.knowledge import ReaderTestedIntervention, load_knowledge_tables
+from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
 from paperstudio.evaluation.channels import (
     HeldOutEvalRecord,
     HumanReaderEvidence,
@@ -13,7 +19,9 @@ from paperstudio.evaluation.channels import (
     ScientificFidelityEvidence,
     evaluate_four_channel_board,
 )
+from paperstudio.models import PatchOp, Proposal
 from paperstudio.server.app import create_app
+from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.venue.registry import resolve_venue_policy
 
 
@@ -36,13 +44,29 @@ def test_shipped_v13_four_knowledge_tables_validate_strictly() -> None:
     assert ("NeurIPS", 2026) in venues_present
     assert ("JMLR", 2026) in venues_present
 
-    # Every descriptive stat reconciles total_n / applicable_n / measurable_n + verified_absent_n + missing_breakdown.
+    # JMLR distinguishes >35 reviewer risk and >50 cover-letter justification.
+    jmlr_row = next(r for r in tables.official_venue_rules.rows if r.venue == "JMLR")
+    assert "35" in jmlr_row.rule and "50" in jmlr_row.rule
+    assert jmlr_row.details.get("reviewer_assignment_risk_pages") == 35
+    assert jmlr_row.details.get("cover_letter_justification_pages") == 50
+
+    # Primary-source accuracy in mechanism_hypotheses (GAN Prop. 2 & 2 JSD; Larsen PMLR 195:450-468).
+    gan = next(r for r in tables.mechanism_hypotheses.rows if "GAN" in r.id)
+    assert "Prop. 2" in gan.failure_mode
+    assert "2 JSD" in str(gan.details.get("evidence_changing_prediction", ""))
+    larsen = next(r for r in tables.mechanism_hypotheses.rows if "LARSEN" in r.id)
+    assert "450-468" in larsen.source
+
+    # Every descriptive stat reconciles 5-state denominators AND matches p50 drilldown exactly.
     for row in tables.descriptive_style_stats.rows:
         na = row.missing_breakdown.get("STRUCTURALLY_NA", 0)
         fail = row.missing_breakdown.get("EXTRACTION_FAILED", 0)
         conf = row.missing_breakdown.get("EVIDENCE_CONFLICT", 0)
         assert row.total_n == row.applicable_n + na
         assert row.applicable_n == row.resolved_n + fail + conf
+        drill = (row.details or {}).get("quantile_record_drilldown")
+        if isinstance(drill, dict) and "p50" in drill and row.value is not None:
+            assert drill["p50"]["value"] == pytest.approx(row.value, abs=1e-3)
 
 
 def test_v13_venue_registry_covers_icml2027_colt2027_neurips2026_jmlr() -> None:
@@ -57,6 +81,8 @@ def test_v13_venue_registry_covers_icml2027_colt2027_neurips2026_jmlr() -> None:
     assert colt.main_page_limit == 12
     assert colt.layout == "single_column"
     assert colt.double_blind_required is True
+    assert colt.style_package_patterns == []  # Do not hard-block on unannounced 2027 package name
+    assert any("AI" in s.name for s in colt.optional_sections)
     assert "learningtheory.org/colt2027/cfp.html" in colt.official_sources[0]
     assert resolve_venue_policy("colt") == colt
 
@@ -84,7 +110,21 @@ def test_api_v13_knowledge_tables_endpoint() -> None:
     assert body["reader_tested_interventions"]["status"] == "HUMAN_UNVERIFIED"
 
 
-def test_anti_bait_four_channel_board_forbids_composite_and_allows_original_wins() -> None:
+def test_forbid_simulated_human_interventions_and_bare_transfer_counts() -> None:
+    # 1. Knowledge table rejects INTERNAL_SIMULATION_ONLY / simulated rows claiming HUMAN_VERIFIED.
+    with pytest.raises(ValidationError):
+        ReaderTestedIntervention(
+            id="SIM-01",
+            source="blind_cold_read_archive.json",
+            intervention="Hook rewrite",
+            reader_group="LLM Stratum 1",
+            readers_n=4,
+            status="HUMAN_VERIFIED",
+            outcome="PARTIAL_WIN",
+            evidence="INTERNAL_SIMULATION_ONLY blind cold read",
+        )
+
+    # 2. Channels board refuses HUMAN_VERIFIED when only transfer_total=1 exists without measured accuracy.
     board = evaluate_four_channel_board(
         original_sha256="a" * 64,
         candidate_sha256="b" * 64,
@@ -99,10 +139,100 @@ def test_anti_bait_four_channel_board_forbids_composite_and_allows_original_wins
                 verbatim_evidence=["Original kept exact qualifier."],
             )
         ],
-        human_reader=HumanReaderEvidence(enrolled_human_readers=0),
+        human_reader=HumanReaderEvidence(
+            enrolled_human_readers=1,
+            by_reader_role={"ml_researcher": {"transfer_total": 1}},
+        ),
     )
     assert board.composite_total_score_banned is True
     assert board.human_effect_status == "HUMAN_UNVERIFIED"
     assert board.axes.reader_outcomes == "HUMAN_UNVERIFIED"
     assert board.simulated_eval_status == "ORIGINAL_WINS"
     assert "KEEP ORIGINAL" in board.recommendation
+
+
+def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp_path: Path) -> None:
+    src = tmp_path / "paper.md"
+    src.write_text("# Intro\n\nWe test a clean hypothesis here.\n", encoding="utf-8")
+    svc = PaperStudioService()
+    proj = svc.open_project(src, project_dir=tmp_path / "proj.paperproject")
+    st = svc.get_state(proj.id)
+    node = next(n for n in st.nodes if n.type == "paragraph")
+    anc = svc.make_anchor(proj.id, node.id, 0, len(node.text))
+    st = svc.add_proposals(
+        proj.id,
+        [
+            Proposal(
+                id="P1",
+                kind="replace",
+                category="Clarity",
+                severity="low",
+                evidence_source="author",
+                title="Clarify",
+                why_hard_to_read="Brief",
+                how_revised="Sharper",
+                source_anchors=[anc],
+                suggested_ops=[PatchOp(op="replace", anchor=anc, new_text="We test a sharp hypothesis here.")],
+            )
+        ],
+    )
+    # Arbitrary positive numeric score MUST NOT vote pass.
+    assert select_safe_pass_proposals(st, scores={"P1": 0.01})[0] == {}
+    assert select_safe_pass_proposals(st, scores={"P1": 10.0})[0] == {}
+    # Bare scientific_fidelity_pass_all=True with 0 per-harness votes MUST NOT pass.
+    assert select_safe_pass_proposals(
+        st,
+        gate3_report={"by_proposal_id": {"P1": {"scientific_fidelity_pass_all": True}}},
+    )[0] == {}
+    # Unbound report fails when require_binding=True even with per-harness vote.
+    assert select_safe_pass_proposals(
+        st,
+        gate3_report={
+            "by_proposal_id": {
+                "P1": {
+                    "scientific_fidelity_pass_all": True,
+                    "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}},
+                }
+            }
+        },
+        require_binding=True,
+    )[0] == {}
+
+
+def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_path: Path) -> None:
+    import pymupdf as fitz
+
+    def _make_pdf(path: Path, text: str) -> None:
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), text, fontsize=11)
+        doc.save(str(path))
+        doc.close()
+
+    orig_pdf = tmp_path / "orig.pdf"
+    comp_pdf = tmp_path / "comp.pdf"
+    _make_pdf(orig_pdf, "1. Introduction\n\nOur method achieved p = 0.01 on the benchmark with significant gains.")
+    _make_pdf(comp_pdf, "1. Introduction\n\nOur method achieved p = 0.42 on the benchmark with no significant gains.")
+
+    svc = PaperStudioService()
+    proj = svc.open_project(orig_pdf, project_dir=tmp_path / "cmp.paperproject", compare_path=comp_pdf)
+    pipe = PaperAnalysisPipeline()
+    pipe.run(svc, proj.id, AnalysisConfig(provider="offline"))
+    st = svc.get_state(proj.id)
+    # Comparison PDF must NEVER leak contradictions or claims into root analysis.
+    assert all("comparison/" not in (next((f.path for f in st.files if f.id == c.anchors[0].source_file_id), "")) for c in st.claims if c.anchors)
+    assert not any(p.category == "internal_contradiction" for p in st.proposals)
+    # Read-only comparison PDF hits MUST NOT be marked as rendered target edits.
+    assert st.rendered_proposal_ids == []
+    assert st.rendered_compile_mode is None
+
+    # API state returns exact rendered PDF digests bound to the PDF files.
+    client = TestClient(create_app(svc))
+    resp = client.get(f"/api/projects/{proj.id}/state")
+    assert resp.status_code == 200
+    digests = resp.json()["pdf_digests"]
+    assert digests["before"] is not None and len(digests["before"]) == 64
+    assert digests["after"] is not None and len(digests["after"]) == 64
+    assert digests["before"] != digests["after"]
+    assert digests["after_role"] == "comparison_reference"
+    assert json.dumps(digests)  # JSON-serializable

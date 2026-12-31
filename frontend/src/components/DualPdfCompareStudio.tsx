@@ -1147,20 +1147,34 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               )}
               {scoreRec && (
                 <span
-                  className={`hover-guard-flag ${scoreRec.scientific_fidelity_pass_all ? 'is-pass' : 'is-block'} num-tabular`}
+                  className={`hover-guard-flag ${
+                    hoveredProposal.status === 'custom'
+                      ? 'is-warn'
+                      : scoreRec.scientific_fidelity_pass_all
+                        ? 'is-pass'
+                        : 'is-block'
+                  } num-tabular`}
                   title={
-                    isEn
-                      ? 'Separate non-compensable scientific fidelity check (composite total score disabled in v13)'
-                      : '独立非抵消科学保真核查（v13 已禁用单一综合总分）'
+                    hoveredProposal.status === 'custom'
+                      ? isEn
+                        ? 'Custom edit modified text after prior Gate 3 review — re-verify before accepting'
+                        : '已手改文本，原有 Gate 3 评审结果已过期，需重新核验'
+                      : isEn
+                        ? 'Separate non-compensable scientific fidelity check (composite total score disabled in v13)'
+                        : '独立非抵消科学保真核查（v13 已禁用单一综合总分）'
                   }
                 >
-                  {scoreRec.scientific_fidelity_pass_all
+                  {hoveredProposal.status === 'custom'
                     ? isEn
-                      ? 'Fidelity PASS'
-                      : '保真通过'
-                    : isEn
-                      ? 'Fidelity FAIL'
-                      : '保真阻断'}
+                      ? 'Custom · Re-check'
+                      : '手改待重核'
+                    : scoreRec.scientific_fidelity_pass_all
+                      ? isEn
+                        ? 'Fidelity PASS'
+                        : '保真通过'
+                      : isEn
+                        ? 'Fidelity FAIL'
+                        : '保真阻断'}
                 </span>
               )}
               {(hoveredProposal.guard_status === 'BLOCK' || hoveredProposal.severity.toLowerCase() === 'block') && (

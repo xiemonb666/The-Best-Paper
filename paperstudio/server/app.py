@@ -1355,7 +1355,9 @@ def create_app(
         st = svc.get_state(project_id)
         pdir = Path(st.project.project_dir)
         analysis = PaperAnalysisPipeline.load_analysis_artifact(pdir)
-        metrics = compute_document_metrics(st.nodes)
+        comp_file_ids = {f.id for f in st.files if is_comparison(f.path)}
+        root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_file_ids]
+        metrics = compute_document_metrics(root_nodes)
 
         # Hydrate referenced exemplars in ONE batched query (eliminates N+1!)
         ex_ids = {eid for p in st.proposals for eid in p.exemplar_ids}
@@ -1461,7 +1463,7 @@ def create_app(
                         else:
                             revised_nodes.append(n.model_copy(update={"text": ntxt}))
                 best_paper_audit_dict = audit_against_best_paper_standard(
-                    st.nodes,
+                    root_nodes,
                     paper_type=p_type,
                     domain=p_dom,
                     pdf_path=before_pdf,
@@ -1634,6 +1636,28 @@ def create_app(
             except Exception:
                 v11_snapshot_dict = None
 
+        # Bind rendered PDF SHA-256 digests strictly to the actual rendered PDF artifacts!
+        pdf_dir_dig = pdir / "artifacts" / "pdf"
+        before_pdf_disk = next((p for p in (pdf_dir_dig / "before.pdf", pdf_dir_dig / "original.pdf") if p.is_file()), None)
+        after_pdf_disk = next((p for p in (pdf_dir_dig / "revised.pdf", pdf_dir_dig / "after_preview.pdf", pdf_dir_dig / "after.pdf") if p.is_file()), None)
+        before_rendered_sha = (
+            st.companion_pdf_sha256
+            or (hashlib.sha256(before_pdf_disk.read_bytes()).hexdigest() if before_pdf_disk else None)
+            or next((f.sha256 for f in st.files if not is_comparison(f.path) and f.path.lower().endswith(".pdf")), None)
+        )
+        if st.revised_pdf_sha256:
+            after_rendered_sha = st.revised_pdf_sha256
+            after_rendered_role = "compiled_accepted" if st.rendered_compile_mode == "accepted" else "compiled_preview"
+        elif pdf_pages["after"]:
+            after_rendered_sha = (
+                next((f.sha256 for f in st.files if is_comparison(f.path) and f.path.lower().endswith(".pdf")), None)
+                or (hashlib.sha256(after_pdf_disk.read_bytes()).hexdigest() if after_pdf_disk else None)
+            )
+            after_rendered_role = "comparison_reference"
+        else:
+            after_rendered_sha = None
+            after_rendered_role = None
+
         return {
             "state": st.model_dump(mode="json"),
             "metrics": metrics,
@@ -1646,6 +1670,11 @@ def create_app(
             "citation_audit": citation_audit_dict,
             "exemplars": exemplars_map,
             "pdf_renders": pdf_pages,
+            "pdf_digests": {
+                "before": before_rendered_sha,
+                "after": after_rendered_sha,
+                "after_role": after_rendered_role,
+            },
             "latex_macros": _extract_latex_macros(st),
             "v8_tournament": v8_tournament_dict,
             "v8_discovery_workbench": v8_discovery_dict,
@@ -1931,7 +1960,7 @@ def create_app(
         skipped: list[dict[str, Any]] = []
         if req.accept_all_pass:
             gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
-            safe_decisions, skipped = select_safe_pass_proposals(st, gate3_report=gate3)
+            safe_decisions, skipped = select_safe_pass_proposals(st, gate3_report=gate3, require_binding=True)
             decisions = {**safe_decisions, **decisions}
         if not decisions:
             return {"state": st.model_dump(mode="json"), "updated_count": 0, "skipped": skipped}

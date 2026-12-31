@@ -1064,8 +1064,8 @@ export default function App() {
       await refreshActive(activeId);
       notify(
         L(
-          `Gate 3 scoring complete: ${res.per_edit_scores.total_edits_scored} edits · mean ${res.per_edit_scores.overall_mean_score}/10.`,
-          `独立逐条打分完成：共评 ${res.per_edit_scores.total_edits_scored} 处 · 均分 ${res.per_edit_scores.overall_mean_score}/10`,
+          `Gate 3 isolated review complete: ${res.per_edit_scores.total_edits_scored} edits reviewed · ${res.per_edit_scores.factual_fail_count ?? 0} fidelity blocker(s).`,
+          `Gate 3 独立逐条核查完成：共核 ${res.per_edit_scores.total_edits_scored} 处 · 科学保真阻断 ${res.per_edit_scores.factual_fail_count ?? 0} 处`,
         ),
       );
     } catch (e: unknown) {
@@ -1796,6 +1796,7 @@ export default function App() {
                       : L('Single-Harness Isolated Review (Separate Channels)', '单 Harness 独立上下文评审（分通道）')
                     : L('Stage 6 Isolated Semantic Audit', '阶段 6 独立上下文复核');
                   const dims = editScore?.consensus_dimensions;
+                  const isCustomStale = activeProposal.status === 'custom';
                   const fidelityPass = editScore
                     ? editScore.scientific_fidelity_pass_all
                     : semAudit?.verdict === 'EQUIVALENT';
@@ -1812,8 +1813,12 @@ export default function App() {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5, gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{modeBadge}</span>
-                        <span className={`pill bpl-mono ${fidelityPass ? 'pill-ok' : 'pill-red'}`}>
-                          {fidelityPass ? L('Fidelity PASS', '科学保真 PASS') : L('Fidelity FAIL', '科学保真阻断')}
+                        <span className={`pill bpl-mono ${isCustomStale ? 'pill-warn' : fidelityPass ? 'pill-ok' : 'pill-red'}`}>
+                          {isCustomStale
+                            ? L('Custom Edit · Re-check', '已手改 · 待重核')
+                            : fidelityPass
+                              ? L('Fidelity PASS', '科学保真 PASS')
+                              : L('Fidelity FAIL', '科学保真阻断')}
                         </span>
                       </div>
                       {dims && (
@@ -2288,12 +2293,7 @@ export default function App() {
                       {(activeProposal.custom_ops.length > 0 || activeProposal.status !== 'pending') && (
                         <button
                           className="btn btn-sm"
-                          onClick={async () => {
-                            await handleResetSuggestion(activeProposal);
-                            if (activeProposal.status !== 'pending') {
-                              await handleDecide(activeProposal, 'pending');
-                            }
-                          }}
+                          onClick={() => handleResetSuggestion(activeProposal)}
                           title={L('Rollback this single item to its original pending state', '单条回滚至未修改原态')}
                         >
                           <RotateCcw size={12} /> {L('Rollback Item', '单条回滚')}
@@ -2400,14 +2400,17 @@ export default function App() {
           const isCopied = copiedItemPid === p.id;
           const editScore = payload?.per_edit_scores?.by_proposal_id?.[p.id];
           const semItem = payload?.analysis?.pipeline_trace?.semantic_audit_by_proposal?.[p.id];
-          const channelTag = editScore
-            ? editScore.scientific_fidelity_pass_all
-              ? `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} PASS`
-              : `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} BLOCK`
-            : semItem?.verdict
-              ? semItem.verdict
-              : null;
-          const channelOk = editScore ? editScore.scientific_fidelity_pass_all : semItem?.verdict === 'EQUIVALENT';
+          const channelTag =
+            p.status === 'custom' && (editScore || semItem)
+              ? L('Re-check', '待重核')
+              : editScore
+                ? editScore.scientific_fidelity_pass_all
+                  ? `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} PASS`
+                  : `${payload?.per_edit_scores?.harness_count === 2 ? '2H' : '1H'} BLOCK`
+                : semItem?.verdict
+                  ? semItem.verdict
+                  : null;
+          const channelOk = p.status !== 'custom' && (editScore ? editScore.scientific_fidelity_pass_all : semItem?.verdict === 'EQUIVALENT');
           return (
             <div
               key={`rat-${p.id}`}
@@ -3023,28 +3026,16 @@ export default function App() {
                   ? L('Original PDF (Read-Only)', '原稿 PDF（只读基准）')
                   : L('Original Source PDF', '原稿编译 PDF')
               }
-              beforeSha256={
-                payload.state.files.find((f) => !f.path.startsWith('comparison/') && f.path.toLowerCase().endsWith('.pdf'))
-                  ?.sha256 ??
-                payload.state.files.find((f) => f.path === payload.state.project.entrypoint)?.sha256 ??
-                payload.state.files[0]?.sha256 ??
-                null
-              }
+              beforeSha256={payload.pdf_digests?.before ?? null}
               afterFileRole={
+                payload.pdf_digests?.after_role === 'comparison_reference' ||
                 payload.state.project.format === 'pdf_compare'
                   ? L('Comparison Reference PDF (Read-Only)', '对照参考 PDF（只读·与根编辑隔离）')
-                  : compileMode === 'accepted'
+                  : payload.pdf_digests?.after_role === 'compiled_accepted' || compileMode === 'accepted'
                     ? L('Compiled Approved PDF', '已采纳编译 PDF')
                     : L('Compiled Preview PDF', '候选预览编译 PDF')
               }
-              afterSha256={
-                payload.v11_snapshot?.release?.final_pdf_sha256 ??
-                payload.state.files.find((f) => f.path.startsWith('comparison/') && f.path.toLowerCase().endsWith('.pdf'))
-                  ?.sha256 ??
-                payload.v10_assessment?.candidate_hash ??
-                payload.state.files.find((f) => f.path.startsWith('comparison/'))?.sha256 ??
-                null
-              }
+              afterSha256={payload.pdf_digests?.after ?? null}
               proposals={statusFilteredProposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
@@ -3076,13 +3067,9 @@ export default function App() {
                 const target = proposals.find((x) => x.id === pid);
                 if (target) handleDecide(target, dec);
               }}
-              onRollbackProposal={async (pid) => {
+              onRollbackProposal={(pid) => {
                 const target = proposals.find((x) => x.id === pid);
-                if (!target) return;
-                await handleResetSuggestion(target);
-                if (target.status !== 'pending') {
-                  await handleDecide(target, 'pending');
-                }
+                if (target) handleResetSuggestion(target);
               }}
               onCopyProposalPrompt={handleCopyProposalPrompt}
               onAttachPdfFile={handleAttachPdfFile}

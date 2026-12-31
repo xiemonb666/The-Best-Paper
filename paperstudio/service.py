@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
-from math import isfinite
 from pathlib import Path
 import re
 import shutil
@@ -104,7 +103,11 @@ def _vote_status(record: dict[str, Any]) -> str | None:
 
 
 def _gate3_statuses(
-    state: ProjectState, report: dict[str, Any] | None, *, candidate_hash: str | None = None,
+    state: ProjectState,
+    report: dict[str, Any] | None,
+    *,
+    candidate_hash: str | None = None,
+    require_binding: bool = False,
 ) -> dict[str, str]:
     """An aggregate cannot overrule an omitted or dissenting judge."""
     if not report:
@@ -119,9 +122,14 @@ def _gate3_statuses(
         rows = report
     files = sorted((f.path, f.sha256) for f in state.files)
     manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
+    has_manuscript_binding = (
+        report.get("manuscript_sha256") == manuscript
+        or report.get("project_revision_id") == state.project_revision_id
+    )
     stale = (report.get("manuscript_sha256") not in (None, manuscript)
              or report.get("project_revision_id") not in (None, state.project_revision_id)
-             or report.get("gate3_stale_count") or report.get("gate3_stale"))
+             or report.get("gate3_stale_count") or report.get("gate3_stale")
+             or (require_binding and not has_manuscript_binding))
     omitted = set(report.get("omitted_proposal_ids") or ())
     for harness in report.get("harnesses", []):
         omitted.update(harness.get("omitted_proposal_ids") or ())
@@ -154,7 +162,9 @@ def _gate3_statuses(
             "revised_text_sha256", "after_text_sha256", "after_sha256", "text_sha256"
         ) if k in rec]
         binding = row.get("candidate_hash") or report.get("candidate_hash")
+        has_edit_binding = bool(hashes or binding or "proposal_hashes" in report or row.get("proposal_hash"))
         if (stale or p.id in (report.get("stale_proposal_ids") or ())
+                or (require_binding and not has_edit_binding)
                 or ("proposal_hashes" in report and (
                     p.id not in pair_hashes or row.get("proposal_hash", pair_hashes[p.id]) != pair_hashes[p.id]
                 ))
@@ -165,13 +175,17 @@ def _gate3_statuses(
             statuses[p.id] = "stale"
             continue
         results = [_vote_status(rec) for rec in records]
+        needs_per_harness_votes = require_binding or (
+            "scientific_fidelity_pass_all" in row and "scientific_fidelity_pass" not in row
+        )
+        min_votes = max(expected, 1 if needs_per_harness_votes else 0)
         if "stale" in results:
             statuses[p.id] = "stale"
         elif "fail" in results or report.get("gate3_fail_count") or report.get("gate3_fail"):
             statuses[p.id] = "fail"
         elif (p.id not in omitted and not report.get("missing_required_harnesses") and declared <= votes.keys()
-              and len(votes) >= expected and all(v == "pass" for v in results[2:])
-              and "pass" in results[1:]):
+              and len(votes) >= min_votes and all(v == "pass" for v in results[2:])
+              and ("pass" in results[2:] if needs_per_harness_votes else "pass" in results[1:])):
             statuses[p.id] = "pass"
     return statuses
 
@@ -220,12 +234,17 @@ def select_safe_pass_proposals(
     state: ProjectState, *, gate3_report: dict[str, Any] | None | object = _UNSET,
     scores: dict[str, Any] | None = None, verdicts: dict[str, str] | None = None,
     require_gate3: bool | None = None,
+    require_binding: bool = False,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Explicit gate3_report=None (including CLI --accept-pass) means no votes."""
     if require_gate3 is None:
         require_gate3 = gate3_report is not _UNSET or scores is not None or verdicts is not None
     try:
-        statuses = _gate3_statuses(state, None if gate3_report is _UNSET else gate3_report)
+        statuses = _gate3_statuses(
+            state,
+            None if gate3_report is _UNSET else gate3_report,
+            require_binding=require_binding,
+        )
     except (ValueError, TypeError, AttributeError, KeyError):
         statuses = {p.id: "fail" for p in state.proposals}
     for pid, score in (scores or {}).items():
@@ -239,9 +258,7 @@ def select_safe_pass_proposals(
         elif isinstance(score, str):
             status = score.casefold()
         else:
-            status = "pass" if score is True or (
-                type(score) in (float, int) and isfinite(score) and score > 0
-            ) else "fail"
+            status = "pass" if score is True else "fail"
         statuses[pid] = status if status in {"pass", "stale"} else "fail"
     for pid, verdict in (verdicts or {}).items():
         flag = str(verdict).strip().casefold()
@@ -1096,10 +1113,10 @@ class PaperStudioService:
             if proposal.source_anchors:
                 proposal.match_confidence = confidence_tier(proposal.source_anchors[0].pdf_match_confidence)
 
-        # In pdf_compare mode, the caller already provided an external revised PDF
-        # (either state.revised_pdf_sha256 or the comparison/*.pdf file in state.files):
-        # automatically locate each proposal's revised text on the right-hand PDF so
-        # bilateral boxes, underlines, and semantic diffs render cleanly.
+        # Locate revised text on the right-hand PDF when a compiled target PDF or external
+        # comparison PDF is attached, while STRICTLY never reporting read-only comparison
+        # PDF hits as compiled/rendered target edits!
+        has_compiled_revised = bool(state.revised_pdf_sha256)
         right_digest = state.revised_pdf_sha256 or pdfs.get(True)
         if state.project.format == "pdf_compare" and right_digest:
             after_queries: list[tuple[int, Proposal, tuple[str, str]]] = []
@@ -1138,11 +1155,16 @@ class PaperStudioService:
                         prop.after_pdf_rects = prop.after_pdf_page_rects[prop.after_pdf_page]
                         vals = set(after_confs[prop.id])
                         prop.after_pdf_match_confidence = vals.pop() if len(vals) == 1 else "approximate"
-            state.rendered_proposal_ids = sorted(
-                {p.id for p in state.proposals if p.after_pdf_page and p.kind not in {"keep", "scientific_gap"}}
-            )
-            state.rendered_compile_mode = "preview"
-            state.revised_pdf_stale = False
+            if has_compiled_revised:
+                state.rendered_proposal_ids = sorted(
+                    {p.id for p in state.proposals if p.after_pdf_page and p.kind not in {"keep", "scientific_gap"}}
+                )
+                state.rendered_compile_mode = "preview"
+                state.revised_pdf_stale = False
+            else:
+                state.rendered_proposal_ids = []
+                state.rendered_compile_mode = None
+                state.revised_pdf_stale = False
 
     def attach_pdf(
         self, project_id: str, pdf_path: str | Path, *, expected_version: int | None = None,

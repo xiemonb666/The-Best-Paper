@@ -357,11 +357,31 @@ def measure_pdf_v13(pdf_path: pathlib.Path, paper_id: str, title: str, track: st
             abs_page = 1
         else:
             abs_status = "STRUCTURALLY_NA"
-    elif paper_id in {"C18", "M13"} or (intro_idx is not None and intro_idx <= 12):
-        # Confirmed no abstract section between title/authors and §1 Introduction (e.g. WGAN, Shannon 1948)
+    elif paper_id in {"C18", "M13"}:
+        # Manually verified primary-source papers with no abstract section (e.g., WGAN C18, Shannon 1948 M13)
         abs_status = "VERIFIED_ABSENT"
+    elif intro_idx is not None:
+        # Check if there is an unheaded abstract block (>=25 prose words) between author/title and §1 Introduction
+        pre_intro_prose = [
+            ln for ln in main_lines[:intro_idx]
+            if ln["page"] == 1
+            and len(ln["text"]) >= 35
+            and ln["size"] <= ln["body_size"] * 1.08
+            and ln["size"] >= ln["body_size"] * 0.85
+            and not re.search(r"@|university|institute|department|laboratory|google|microsoft|meta|openai|deepmind|mit|stanford|berkeley|eth zurich|copyright|proceedings", ln["text"], re.I)
+        ]
+        candidate_unheaded = join_lines_clean(pre_intro_prose)
+        if count_words(candidate_unheaded) >= 40:
+            # Unheaded abstract present (e.g., E08); do NOT falsely classify as VERIFIED_ABSENT!
+            abs_text = candidate_unheaded
+            abs_status = "MEASURED"
+            abs_page = 1
+        elif intro_idx <= 12 and count_words(candidate_unheaded) == 0:
+            abs_status = "VERIFIED_ABSENT"
+        else:
+            abs_status = "EXTRACTION_FAILED"
     else:
-        abs_status = "VERIFIED_ABSENT" if intro_idx is not None else "EXTRACTION_FAILED"
+        abs_status = "EXTRACTION_FAILED"
 
     abs_words = count_words(abs_text) if abs_status == "MEASURED" else None
     abs_quant_old = bool(OLD_QUANT_ABSTRACT_RE.search(abs_text)) if abs_status == "MEASURED" else None
@@ -450,6 +470,7 @@ def measure_pdf_v13(pdf_path: pathlib.Path, paper_id: str, title: str, track: st
     seen_eq_nums = set()
     eq_motivated = 0
     eq_total = 0
+    eq_pages: list[int] = []
     rolling_ctx = ""
     for i, ln in enumerate(main_lines):
         if i in cap_line_indices:
@@ -469,6 +490,7 @@ def measure_pdf_v13(pdf_path: pathlib.Path, paper_id: str, title: str, track: st
                     is_eq_tag = True
                     seen_eq_nums.add(num)
                     eq_total += 1
+                    eq_pages.append(ln["page"])
                     if EQ_MOTIVE_RE.search(rolling_ctx) or NEW_EPISTEMIC_TENSION_RE.search(rolling_ctx):
                         eq_motivated += 1
         if not is_eq_tag and len(txt) >= 15:
@@ -529,10 +551,13 @@ def measure_pdf_v13(pdf_path: pathlib.Path, paper_id: str, title: str, track: st
         "tension_per_1k_old_clf": old_tension_per_1k,
         "tension_per_1k_new_clf": new_tension_per_1k,
         "equation_count_main": eq_total,
+        "equation_pages": sorted(set(eq_pages)),
         "equation_pre_motivation_status": eq_mot_status,
         "equation_pre_motivation_pct": eq_mot_pct,
         "figure_caption_count": len(fig_caps),
+        "figure_caption_pages": sorted({c["page"] for c in fig_caps}),
         "table_caption_count": len(tab_caps),
+        "main_pages_list": main_pages,
         "caption_tokens_median": round(st.median([c["tokens"] for c in fig_caps]), 1) if fig_caps else None,
         "caption_alpha_words_median": round(st.median([c["alpha_words"] for c in fig_caps]), 1) if fig_caps else None,
         "sentence_count": len(sent_lens),
@@ -549,8 +574,20 @@ def measure_pdf_v13(pdf_path: pathlib.Path, paper_id: str, title: str, track: st
     }
 
 
+def _pages_for_metric(rec: dict, field: str) -> list[int]:
+    if field.startswith("abstract"):
+        return [rec["abstract_page"]] if rec.get("abstract_page") else [1]
+    if field.startswith("intro") or field.startswith("first_"):
+        return rec.get("intro_pages") or [1]
+    if field.startswith("equation"):
+        return rec.get("equation_pages") or rec.get("main_pages_list") or [1]
+    if field.startswith("caption"):
+        return rec.get("figure_caption_pages") or rec.get("main_pages_list") or [1]
+    return rec.get("main_pages_list") or [1]
+
+
 def quantile_with_drilldown(records: list[dict], field: str) -> dict[str, Any]:
-    pairs = [(r[field], r["id"], r.get("intro_pages") or [1]) for r in records if isinstance(r.get(field), (int, float))]
+    pairs = [(r[field], r["id"], _pages_for_metric(r, field)) for r in records if isinstance(r.get(field), (int, float))]
     if not pairs:
         return {"n": 0, "p10": None, "p25": None, "median": None, "p75": None, "p90": None, "iqr": None, "drilldown": {}}
     pairs.sort(key=lambda x: x[0])
@@ -558,26 +595,45 @@ def quantile_with_drilldown(records: list[dict], field: str) -> dict[str, Any]:
     n = len(vals)
 
     def pick(q: float):
-        pos = int(round((n - 1) * q))
-        return {"value": round(float(vals[pos]), 3), "paper_id": pairs[pos][1], "pages": pairs[pos][2]}
+        exact_idx = (n - 1) * q
+        lo = int(exact_idx)
+        hi = min(n - 1, lo + 1)
+        frac = exact_idx - lo
+        interp_val = round(float(vals[lo] + frac * (vals[hi] - vals[lo])), 3)
+        if lo == hi or abs(vals[lo] - vals[hi]) < 1e-12:
+            return {
+                "value": interp_val,
+                "paper_id": pairs[lo][1],
+                "pages": pairs[lo][2],
+                "exact_single_record": True,
+            }
+        return {
+            "value": interp_val,
+            "interpolated_between": [
+                {"paper_id": pairs[lo][1], "value": round(float(vals[lo]), 3), "pages": pairs[lo][2]},
+                {"paper_id": pairs[hi][1], "value": round(float(vals[hi]), 3), "pages": pairs[hi][2]},
+            ],
+            "paper_id": pairs[lo][1],
+            "pages": pairs[lo][2],
+            "exact_single_record": False,
+        }
 
-    p25_v = float(vals[int(round((n - 1) * 0.25))])
-    p75_v = float(vals[int(round((n - 1) * 0.75))])
+    p10_d, p25_d, p50_d, p75_d, p90_d = pick(0.10), pick(0.25), pick(0.50), pick(0.75), pick(0.90)
     return {
         "n": n,
-        "p10": round(float(vals[int(round((n - 1) * 0.10))]), 3),
-        "p25": round(p25_v, 3),
-        "median": round(float(st.median(vals)), 3),
-        "p75": round(p75_v, 3),
-        "p90": round(float(vals[int(round((n - 1) * 0.90))]), 3),
-        "iqr": round(p75_v - p25_v, 3),
+        "p10": p10_d["value"],
+        "p25": p25_d["value"],
+        "median": p50_d["value"],
+        "p75": p75_d["value"],
+        "p90": p90_d["value"],
+        "iqr": round(p75_d["value"] - p25_d["value"], 3),
         "mean": round(float(st.mean(vals)), 3),
         "drilldown": {
-            "p10": pick(0.10),
-            "p25": pick(0.25),
-            "p50": pick(0.50),
-            "p75": pick(0.75),
-            "p90": pick(0.90),
+            "p10": p10_d,
+            "p25": p25_d,
+            "p50": p50_d,
+            "p75": p75_d,
+            "p90": p90_d,
         },
     }
 

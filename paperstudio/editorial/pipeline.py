@@ -53,6 +53,7 @@ from paperstudio.editorial.coherence import (
     build_coherence_charter,
 )
 from paperstudio.editorial.diagnostics import analyze_document, detect_internal_contradictions
+from paperstudio.patch.engine import is_comparison
 from paperstudio.editorial.pdf_metrics import (
     compute_latex_section_numbers,
     detect_min_body_heading_level,
@@ -753,6 +754,14 @@ def _evenly_spaced(indices: list[int], count: int) -> list[int]:
 
 def _is_tex_control_fragment(n: StructuralNode) -> bool:
     return bool(_TEX_CTRL_FRAG_RE.fullmatch(n.text.strip()))
+
+
+def _root_nodes(state: ProjectState) -> list[StructuralNode]:
+    """Exclude read-only comparison/ reference files from root manuscript diagnostics and claims."""
+    comp_ids = {f.id for f in state.files if is_comparison(f.path)}
+    if not comp_ids:
+        return list(state.nodes)
+    return [n for n in state.nodes if n.anchor.source_file_id not in comp_ids]
 
 
 def _body_nodes(nodes: list[StructuralNode], exhaustive: bool) -> list[StructuralNode]:
@@ -1636,11 +1645,12 @@ class PaperAnalysisPipeline:
         override_paper_type: str = "",
         override_domain: str = "",
     ):
-        auto_type, auto_domain = _guess_paper_type_and_domain(state.nodes)
+        root_nodes = _root_nodes(state)
+        auto_type, auto_domain = _guess_paper_type_and_domain(root_nodes)
         ptype = override_paper_type or auto_type
         domain = override_domain or auto_domain
-        metrics, findings = analyze_document(state.nodes)
-        contradictions = detect_internal_contradictions(state.nodes)
+        metrics, findings = analyze_document(root_nodes)
+        contradictions = detect_internal_contradictions(root_nodes)
         tags = list(dict.fromkeys(f["bottleneck_tag"] for f in findings))
         hits = self.corpus.retrieve(RetrievalQuery(
             paper_type=ptype, domain=domain, bottleneck_tags=tags[:8], verified_only=True, limit=6,
@@ -1648,7 +1658,7 @@ class PaperAnalysisPipeline:
         pdf_dir = Path(state.project.project_dir) / "artifacts" / "pdf"
         before = next((p for p in (pdf_dir / "before.pdf", pdf_dir / "original.pdf") if p.is_file()), None)
         audit = audit_against_best_paper_standard(
-            state.nodes, paper_type=ptype, domain=domain, pdf_path=before, revised_nodes=revised_nodes,
+            root_nodes, paper_type=ptype, domain=domain, pdf_path=before, revised_nodes=revised_nodes,
         )
         narrative = NarrativeDiagnosis(
             detected_paper_type=ptype, detected_domain=domain,
@@ -1741,11 +1751,12 @@ class PaperAnalysisPipeline:
         metrics, audit, narrative, contradictions = self._native_context(
             state, override_paper_type=override_pt, override_domain=override_dom,
         )
-        sec_nums = compute_latex_section_numbers(state.nodes)
+        root_nodes = _root_nodes(state)
+        sec_nums = compute_latex_section_numbers(root_nodes)
         citations = _citation_audit(state)
         eff_intensity, eff_rationale = _resolve_elevation_intensity("auto", audit, metrics, plan)
         slim_nodes = []
-        for n in state.nodes:
+        for n in root_nodes:
             nd = n.model_dump(
                 mode="json",
                 exclude={"anchor": {"pdf_rects", "utf16_start", "utf16_end"}},
@@ -1756,7 +1767,7 @@ class PaperAnalysisPipeline:
         claims_payload = [c.model_dump(mode="json") for c in state.claims]
         if stage == "diagnose" and not claims_payload:
             packet["offline_claim_skeletons"] = [
-                c.model_dump(mode="json") for c in _extract_offline_claims(state.nodes, exhaustive=False)
+                c.model_dump(mode="json") for c in _extract_offline_claims(root_nodes, exhaustive=False)
             ]
         packet.update(
             nodes=slim_nodes,
@@ -1817,7 +1828,7 @@ class PaperAnalysisPipeline:
                     verified=False,
                 ))
         elif not state.claims:
-            claims_to_save = _extract_offline_claims(state.nodes, exhaustive=False)
+            claims_to_save = _extract_offline_claims(_root_nodes(state), exhaustive=False)
         if claims_to_save:
             state = service.add_claims(project_id, claims_to_save, replace=True, expected_version=base_version)
             base_version = state.project.version
@@ -1874,7 +1885,7 @@ class PaperAnalysisPipeline:
         for claim in state.claims:
             for a in claim.anchors:
                 claims_by_node.setdefault(a.node_id, []).append(claim.id)
-        auto_pt, auto_dom = _guess_paper_type_and_domain(state.nodes)
+        auto_pt, auto_dom = _guess_paper_type_and_domain(_root_nodes(state))
         ptype = (plan or {}).get("override_paper_type") or auto_pt
         domain = (plan or {}).get("override_domain") or auto_dom
         proposals, dependencies, _ = self._build_proposals(
@@ -1895,12 +1906,13 @@ class PaperAnalysisPipeline:
         view = service.get_merged_view(pid, mode="preview")
         override_pt = (plan or {}).get("override_paper_type", "")
         override_dom = (plan or {}).get("override_domain", "")
+        root_nodes = _root_nodes(state)
         revised_for_audit = None
         if not diagnosing:
             try:
                 revised_for_audit = list(service.materialize_and_reingest(pid, mode="preview").nodes)
             except Exception:
-                revised_for_audit = _revised_nodes(state.nodes, view)
+                revised_for_audit = _revised_nodes(root_nodes, view)
         metrics, audit, narrative, contradictions = self._native_context(
             state,
             revised_for_audit,
@@ -1914,9 +1926,9 @@ class PaperAnalysisPipeline:
         if plan and plan.get("scientific_gaps"):
             narrative.scientific_gaps = list(plan["scientific_gaps"])
         coherence = audit_merged_manuscript_coherence(
-            state.nodes, view, state.proposals, state.dependencies,
+            root_nodes, view, state.proposals, state.dependencies,
             charter=build_coherence_charter(
-                state.nodes, narrative.model_dump(), audit, epistemic_model=narrative.epistemic_model,
+                root_nodes, narrative.model_dump(), audit, epistemic_model=narrative.epistemic_model,
             ),
             before_profile=audit.get("manuscript_profile"),
             after_profile=audit.get("revised_profile"),
@@ -2313,7 +2325,7 @@ class PaperAnalysisPipeline:
 
         state: ProjectState = service.get_state(project_id)
         base_version = state.project.version
-        nodes = state.nodes
+        nodes = _root_nodes(state)
         english = config.language_for_explanations == "en"
         expl_lang = _explanation_language(config)
         if config.provider == "offline" and config.peer_provider not in ("none", "ollama"):

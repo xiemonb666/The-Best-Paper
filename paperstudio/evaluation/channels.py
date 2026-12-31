@@ -240,14 +240,25 @@ def evaluate_four_channel_board(
         else:
             sim_status = "TIE_OR_INSUFFICIENT_EVIDENCE"
 
-    # E03: Enrollment count alone NEVER establishes HUMAN_VERIFIED — require real measured human outcomes!
+    # E03: Enrollment count or bare transfer_total/completed_retellings counters NEVER establish HUMAN_VERIFIED —
+    # require real measured human transfer accuracy (paired with transfer_total >= 1) or genuine verbatim human notes!
+    _sim_tags = ("internal_simulation_only", "human_unverified", "simulated_only")
+
+    def _is_real_human_note(text: str) -> bool:
+        s = text.strip()
+        return bool(s) and not any(tag in s.casefold() for tag in _sim_tags)
+
     has_measured_human_outcomes = any(
-        text.strip()
+        _is_real_human_note(text)
         for text in hr.spontaneous_questions_sample + hr.belief_revisions_sample + hr.delayed_recall_notes
     ) or any(
-        type(stats.get("transfer_accuracy")) in (int, float) and 0 <= stats["transfer_accuracy"] <= 1
-        or any(type(stats.get(key)) is int and stats[key] > 0
-               for key in ("transfer_total", "completed_retellings"))
+        type(stats.get("transfer_accuracy")) in (int, float)
+        and 0 <= stats["transfer_accuracy"] <= 1
+        and (
+            "transfer_total" not in stats
+            or (type(stats.get("transfer_total")) is int and stats["transfer_total"] >= 1)
+        )
+        and not bool(stats.get("is_simulated"))
         for stats in hr.by_reader_role.values()
     )
     human_status: Literal["HUMAN_VERIFIED", "HUMAN_UNVERIFIED"] = (
