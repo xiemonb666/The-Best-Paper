@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from .layout import collect_lines, enclosing_box, layout_page, recurring_lines
+from .audit import audit_document
 from .math_check import caption_metrics, check_math_integrity
 from .models import (
     Anchor, DiscardRegion, DocumentGraph, DocumentObject, FieldMeasurement, MeasurementStatus,
@@ -215,7 +216,7 @@ def _structure(graph):
             for match in re.finditer(r"\b(fig(?:ure)?|tab(?:le)?|algorithm)\.?\s*([A-Z]?\d+(?:\.\d+)*)", obj.raw_text, re.I):
                 kind = {"f": "figure", "t": "table", "a": "algorithm"}[match[1][0].lower()]
                 references[kind, match[2]].append(obj.object_id)
-            for match in re.finditer(r"\b(?:eq(?:uation)?s?)\.?\s*\(([A-Z]?\d+(?:\.\d+)*)\)",
+            for match in re.finditer(r"\b(?:eq(?:uation)?s?)\.?\s*\(((?:[A-Z]\.?)?\d+(?:\.\d+)*)\)",
                                      obj.raw_text, re.I):
                 references["equation", match[1]].append(obj.object_id)
         if meta["kind"] == "table":
@@ -275,6 +276,40 @@ def _observe(page, fitz, graph, reader, ocr, panels, cross_check):
     return lines
 
 
+def _spatial_evidence(page, graph, receipt, objects):
+    """Link a geometric reading to contributing blocks, preserving alternatives."""
+    from .spatial_math import reconstruct_page
+
+    receipt["math_regions"] = []
+    try:
+        regions = reconstruct_page(page)
+    except (AttributeError, ImportError, ValueError, RuntimeError, OSError) as exc:
+        receipt["math_review_reason"] = f"spatial extraction failed ({type(exc).__name__})"
+        graph.diagnostics.append(f"Page {page.number + 1}: {receipt['math_review_reason']}")
+        return
+    receipt["math_regions"] = regions
+    for idx, region in enumerate(regions):
+        left, top, right, bottom = region["bbox"]
+        contributors = region["object_ids"] = []
+        for obj in objects:
+            x0, y0, x1, y1 = obj.bbox
+            overlap = max(0, min(x1, right) - max(x0, left)) * max(0, min(y1, bottom) - max(y0, top))
+            area = min((right - left) * (bottom - top), (x1 - x0) * (y1 - y0))
+            if not area or overlap < .45 * area:
+                continue
+            contributors.append(obj.object_id)
+            obj.metadata.setdefault("math_region_indices", []).append(idx)
+            if obj.formula_tree is not None:
+                obj.formula_tree.setdefault("spatial_candidates", []).append(
+                    dict(region_index=idx, latex=region["latex"], review_reasons=region["review_reasons"])
+                )
+            if region["review_reasons"]:
+                reasons = [obj.review_reason] if obj.review_reason else []
+                obj.review_reason = ", ".join(dict.fromkeys(reasons + region["review_reasons"]))
+        if not contributors:
+            region["review_reasons"].append("no_matching_layout_block")
+
+
 def _layout(page, fitz, graph, lines, repeated):
     number, receipt = page.number + 1, graph.pages[page.number]
     try:
@@ -292,6 +327,7 @@ def _layout(page, fitz, graph, lines, repeated):
                          bookmarks=[b for b in graph.bookmarks if b["page"] == number])
     receipt.update(bands=layout.bands, body_size=layout.body_size)
     prefix = f"{graph.identity.artifact_sha256[:16]}:p{number}"
+    page_start = len(graph.objects)
     for index, block in enumerate(layout.blocks):
         obj = _object(block, number, len(graph.objects), f"{prefix}:b{index}")
         graph.objects.append(obj)
@@ -300,6 +336,7 @@ def _layout(page, fitz, graph, lines, repeated):
         obj = _object(block, number, index, f"{prefix}:d{index}", discarded=True)
         graph.discards.append(obj)
         receipt["lines"].extend(_records(block, obj))
+    _spatial_evidence(page, graph, receipt, graph.objects[page_start:])
 
 
 def extract_document(
@@ -341,10 +378,14 @@ def extract_document(
         repeated = recurring_lines((lines, info["height"]) for lines, info in zip(pages, graph.pages))
         for page, lines in zip(doc, pages):
             _layout(page, fitz, graph, lines, repeated)
-    routes = {p["route"] for p in graph.pages}
-    graph.route = "mixed" if len(routes) > 1 else next(iter(routes), "native_pdf")
-    graph.metadata.update(pdf_route=graph.route, page_count=len(graph.pages))
-    _structure(graph)
+        routes = {p["route"] for p in graph.pages}
+        graph.route = "mixed" if len(routes) > 1 else next(iter(routes), "native_pdf")
+        graph.metadata.update(pdf_route=graph.route, page_count=len(graph.pages))
+        _structure(graph)
+        if tex_path is not None:
+            from .source import attach_source
+            attach_source(graph, tex_path)
+        audit_document(graph, doc)
     coverage = []
     for receipt in graph.pages:
         anchor = Anchor(page=receipt["page"], bbox=(0, 0, receipt["width"], receipt["height"]),
@@ -358,7 +399,4 @@ def extract_document(
         else:
             coverage.append(FieldMeasurement(status=MeasurementStatus.EXTRACTION_FAILED, anchors=[anchor]))
     graph.measurements["page_lines"] = FieldMeasurement.summarize(coverage)
-    if tex_path is not None:
-        from .source import attach_source
-        attach_source(graph, tex_path)
     return graph

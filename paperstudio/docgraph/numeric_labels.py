@@ -86,11 +86,21 @@ def read_endpoint(page, point, side, width, row_spacing):
     receipt = {"point": point, "bbox": list(rect), "value": None}
     if rect.is_empty:
         return receipt
-    words = [w for w in page.get_text("words", clip=rect) if re.fullmatch(r"-?\d+(?:\.\d+)?", w[4])]
-    if len(words) == 1:
-        return dict(receipt, backend="native", value=words[0][4], bbox=list(words[0][:4]))
+    # Clipping *before* tokenization can turn a negative value positive or
+    # silently drop leading digits. Select whole words in the endpoint lane.
+    words = [w for w in page.get_text("words")
+             if rect.y0 <= (w[1] + w[3]) / 2 <= rect.y1 and w[0] < x1 and w[2] > x0]
+    if words:
+        label = words[0][4].replace("−", "-")
+        if (len(words) != 1 or not re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)", label)
+                or (side < 0 and words[0][2] > x) or (side > 0 and words[0][0] < x)):
+            return dict(receipt, backend="native", reason="ambiguous or qualified numeric label",
+                        candidates=[w[4] for w in words])
+        return dict(receipt, backend="native", value=label, bbox=list(words[0][:4]))
     pix = page.get_pixmap(matrix=page.derotation_matrix * pymupdf.Matrix(5, 5),
                           colorspace=pymupdf.csGRAY, clip=rect * page.rotation_matrix)
     image = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+    if not image.size or (image[:, (0, -1)] < 155).any():
+        return dict(receipt, backend="rendered_digit_matching", reason="possibly clipped label")
     value, glyphs = _read_digits(image)
     return dict(receipt, backend="rendered_digit_matching", value=value, glyphs=glyphs)

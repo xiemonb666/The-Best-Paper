@@ -62,8 +62,9 @@ _EXPOSITION = re.compile(
 )
 _ASSOCIATION = re.compile(r"\b(?:correlat\w*|associat\w*|linked|predict\w*|coincid\w*)\b|相关", re.I)
 _CAUSE = re.compile(r"\b(?:caus(?:e\w*|al\w*|ing|ation)|leads? to|results? in|drives?|induces?|due to)\b|导致|引起", re.I)
+_IFF = re.compile(r"\bif\s+and\s+only\s+if\b", re.I)
 _CONDITION = re.compile(
-    r"\b(?:only if|if|when(?:ever)?|provided that|assuming|under(?!\s+(?:\d|review\b|our framework\b))|"
+    r"\b(?:only if|iff?|when(?:ever)?|provided that|assuming|under(?!\s+(?:\d|review\b|our framework\b))|"
     r"conditional on|unless)\b|仅当|除非|如果|假设", re.I
 )
 _SPLIT_METRIC = re.compile(
@@ -86,10 +87,16 @@ _ASSUMPTION = re.compile(
     r"|\b(?i:on|using)\s+(?:(?i:the)\s+)?(?:[A-Z]{2,}|[A-Z][a-z]+[A-Z])[A-Za-z0-9_-]*\b"
 )
 _PREMISE = re.compile(
-    r"\b(?:if|when(?:ever)?|assuming|provided that|under(?!\s+our framework\b))\s+"
-    r"([^,.;:!?\n]*?)(?=\bthen\b|[,.;:!?\n]|$)", re.I
+    r"\b(?:only if|iff?|unless|when(?:ever)?|assuming|provided that|under(?!\s+our framework\b))\s+"
+    r"((?:[^,.;:!?]|[.,](?=\d))*?)(?=\bthen\b|[.,](?!\d)|[;:!?]|$)", re.I
 )
 _CONJUNCTION = re.compile(r"\b(?:and|or)\b", re.I)
+_ONES = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_WORD_BOUND = re.compile(
+    r"\b(?:exactly|at\s+(?:least|most)|(?:more|less|fewer)\s+than)\s+"
+    rf"(?:zero|{_ONES}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    rf"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\s]+{_ONES})?)\b", re.I
+)
 _CHANGE_ROLE = re.compile(
     r"\b(?:drops?|dropped|falls?|fell|ris(?:es?|ing)|rose|increas\w*|decreas\w*|grow\w*|grew|"
     rf"improv\w*|reduc\w*|declin\w*|lower\w*|rais\w*)\s+(by|to)\s+({_NUMBER.pattern})", re.I
@@ -353,6 +360,10 @@ _CAUSAL_LINK = re.compile(
     rf"(?<!\w)({_OPERAND})\s+(?:(?P<inverse>(?:is\s+)?(?:caused by|due to))|"
     rf"causes?|caused|leads? to|results? in|drives?|induces?)\s+({_OPERAND})", re.I
 )
+_ASSOCIATION_LINK = re.compile(
+    rf"(?<!\w)({_OPERAND})\s+(?:(?:is|are|was|were)\s+)?"
+    rf"(?:correlat(?:e[sd]?|ing) with|associated with|linked to|predicts?)\s+({_OPERAND})", re.I
+)
 _INEQUALITIES = re.compile(rf"(?<!\w)({_OPERAND})\s*([<>≤≥])\s*({_OPERAND})")
 _OPERATOR = re.compile(r"[<>≤≥≠=]")
 _SIMPLE_RELATION = re.compile(r"\b[a-zA-Z]\s*[<>≤≥≠=]\s*[a-zA-Z]\b")
@@ -398,17 +409,61 @@ def _split_roles(text: str) -> Counter:
 
 
 def _conditions(text: str) -> Counter:
+    text = _IFF.sub("iff", text)
     conditions = Counter(m[0].casefold() for m in _CONDITION.finditer(text))
     conditions.update(("assumption", m[0].casefold().replace(".", "")) for m in _ASSUMPTION.finditer(text))
-    for premise in _PREMISE.finditer(text):
-        conditions.update(m[0].casefold() for m in _CONJUNCTION.finditer(text, *premise.span(1)))
+    for paragraph in re.split(r"\n\s*\n", text):
+        for premise in _PREMISE.finditer(paragraph):
+            conditions.update(m[0].casefold() for m in _CONJUNCTION.finditer(paragraph, *premise.span(1)))
     return conditions
+
+
+def _premises_swapped(before: str, after: str) -> bool:
+    """Require both a retained premise and a retained assertion for a swap."""
+    def bindings(text):
+        result = Counter()
+        for sentence in re.split(r"[;!?。；]|\.(?=\s|$)|\n\s*\n", _IFF.sub("iff", text)):
+            match = _PREMISE.search(sentence)
+            if not match or _PREMISE.search(sentence, match.end()):
+                continue
+            assertion = sentence[:match.start()].strip() or sentence[match.end():].lstrip(" ,")
+            assertion = re.sub(r"^then\s+", "", assertion, flags=re.I)
+            if assertion and match[1].strip():
+                result[" ".join(assertion.split()), " ".join(match[1].split())] += 1
+        return result
+
+    old, new = bindings(before), bindings(after)
+    lost, gained = old - new, new - old
+    assertions = {claim for claim, _ in lost}
+    premises = {premise for _, premise in lost}
+    return any(claim in assertions and premise in premises for claim, premise in gained)
 
 
 def _logical_swap(before: str, after: str) -> bool:
     old, new = (Counter(m[0].casefold().removesuffix("ce").removesuffix("t") for m in _LOGICAL.finditer(t))
                 for t in (before, after))
-    return bool(old - new and new - old)
+    if old - new and new - old:
+        return True
+    if not (_CONJUNCTION.search(before) and _CONJUNCTION.search(after)):
+        return False
+
+    def expressions(text):
+        result = Counter()
+        for sentence in re.split(r"[;!?。；]|\.(?=\s|$)|\n\s*\n", _IFF.sub("iff", text)):
+            operators = {m[0].casefold() for m in _CONJUNCTION.finditer(sentence)}
+            if not operators or not (_CONDITION.search(sentence) or _WORD_BOUND.search(sentence)
+                                     or len(_FORMULA_PREDICATE.findall(sentence)) >= 2):
+                continue
+            # Preserve operator positions and grouping. Whole sentences may
+            # move, but the same operands can express a different condition.
+            operands = " ".join(re.sub(r"[()]", " ", _CONJUNCTION.sub(" ", sentence)).split())
+            normalized = _CONJUNCTION.sub(lambda m: m[0].casefold(), sentence)
+            expression = " ".join(re.sub(r"([()])", r" \1 " if len(operators) > 1 else " ", normalized).split())
+            result[operands, expression] += 1
+        return result
+
+    old, new = expressions(before), expressions(after)
+    return bool({key for key, _ in old - new} & {key for key, _ in new - old})
 
 
 def _retained_roles_changed(old: Counter, new: Counter, retained: Counter) -> bool:
@@ -535,7 +590,8 @@ def _added_without(before: str, after: str) -> bool:
 
 
 _CLAUSES = re.compile(
-    r"[。；;!?]|\.(?=\s|$)|,(?!\d)|\n\s*\n|\n(?=[ \t]*[A-Z]\b)|\b(?i:and|but|whereas|while|yet)\b"
+    r"[。；;!?]|\.(?=\s|$)|,(?!\d)|\n\s*\n|\n(?=[ \t]*[A-Z]\b)|"
+    r"\b(?i:and|or|but|whereas|while|yet|iff?|unless|then)\b"
 )
 _STATEMENT_BREAK = re.compile(r"(?<=[.!?。！？])\s+|\r?\n[ \t]*\r?\n")
 
@@ -586,6 +642,9 @@ def _reordered_statements(before: str, after: str) -> bool:
     for separator in (";", " and "):
         if separator not in before or separator not in after:
             continue
+        if separator == " and " and (_CONDITION.search(before) or _CONDITION.search(after)):
+            # A conjunct can be inside the premise on just one side.
+            continue
         def clauses(text):
             parts = [part.strip() for part in text.strip().removesuffix(".").split(separator)]
             return [part[0].lower() + part[1:] if _QUANT.match(part) else part for part in parts]
@@ -617,10 +676,13 @@ def _predicate_reversal(before: str, after: str) -> bool:
     def predicates(text):
         result = Counter()
         for clause in _CLAUSES.split(text):
-            match = _FORMULA_PREDICATE.search(clause)
-            if match:
-                context = " ".join((clause[:match.start()] + " " + clause[match.end():]).split())
-                result[context, bool(match["positive"])] += 1
+            matches = list(_FORMULA_PREDICATE.finditer(clause))
+            if matches:
+                # A retained first predicate can hide a reversal in a nested
+                # proposition. Compare every slot in the same surrounding text.
+                context = " ".join(_FORMULA_PREDICATE.sub(" ", clause).split())
+                for index, match in enumerate(matches):
+                    result[(context, index), bool(match["positive"])] += 1
         return result
 
     if not _FORMULA_PREDICATE.search(before) or not _FORMULA_PREDICATE.search(after):
@@ -651,16 +713,15 @@ def negation_binding_changed(before: str, after: str) -> bool:
         return True
     if not _NEGATION.search(before) or not _NEGATION.search(after):
         return False
-    return _polarity_transfer(before, after, _NEGATION)
+    return bool(_polarity_flips(before, after, _NEGATION))
 
 
-def _polarity_transfer(before: str, after: str, pattern: re.Pattern) -> bool:
+def _polarity_flips(before: str, after: str, pattern: re.Pattern) -> set[bool]:
     old, new = (_polarities(text, pattern) for text in (before, after))
     removed, added = old - new, new - old
     # One retained predicate switching polarity is sufficient evidence. A
     # paraphrase of the receiving clause need not have the same verb stem.
-    flipped = {polarity for key, polarity in removed if (key, not polarity) in added}
-    return bool(flipped) if pattern is _NEGATION else flipped == {True, False}
+    return {polarity for key, polarity in removed if (key, not polarity) in added}
 
 
 def _formula_bindings(text: str, syntax, signatures: list[str]) -> Counter:
@@ -820,12 +881,12 @@ _SUMMARIES = {
 
 
 _EVIDENCE_PATTERNS = {
-    "negation": (_NEGATION,), "certainty": (_PROBABLE, _CERTAIN, _MODAL),
+    "negation": (_NEGATION, _FORMULA_PREDICATE), "certainty": (_PROBABLE, _CERTAIN, _MODAL),
     "complexity": (_GROWTH,), "comparison": (_COMPARISON,),
-    "direction": (_DIRECTION,), "condition": (_CONDITION, _ASSUMPTION, _LOGICAL, _PREMISE),
+    "direction": (_DIRECTION,), "condition": (_CONDITION, _ASSUMPTION, _LOGICAL, _PREMISE, _CONJUNCTION),
     "causality": (_CAUSE, _ASSOCIATION, _CAUSAL_LINK),
     "bound": (_BOUNDS,),
-    "operator": (re.compile(r"(?:\b\w+\s*)?[<>≤≥≠=]\s*\w*"),),
+    "operator": (re.compile(r"(?:\b\w+\s*)?[<>≤≥≠=]\s*\w*"), _WORD_BOUND),
 }
 _SYNTAX_EVIDENCE = re.compile(r"\\(?:begin|end)\{[^}]*\}|\\[\[\]()]|[{}$]|~~~|\x60{3}")
 
@@ -1015,9 +1076,9 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         qualified = extra_without > 0 and _added_without(a, core)
         if qualified:
             core = _WITHOUT.sub("", core, count=extra_without)
-        if (_predicate_reversal(a, core) or (extra_without > 0 and not qualified)
+        if (_predicate_reversal(a, b) or (extra_without > 0 and not qualified)
                 or len(_NEGATION.findall(a)) != len(_NEGATION.findall(core))
-                or _NEGATION.search(a) and _polarity_transfer(a, core, _NEGATION)):
+                or _NEGATION.search(a) and _polarity_flips(a, core, _NEGATION)):
             risk("negation_drift", "The polarity of a statement changed.")
         elif added or qualified:
             narrow("negation_added_scope", "Review the added limitation on what the result establishes.")
@@ -1025,7 +1086,10 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         added, removed = bounds[1] - bounds[0], bounds[0] - bounds[1]
         if added and removed:
             risk("bound_drift", "A boundedness assumption was reversed.")
-        if _ASSOCIATION.search(a) and _CAUSE.search(b) and not _CAUSE.search(a):
+        if _ASSOCIATION.search(a) and _CAUSE.search(b) and (
+                not _CAUSE.search(a) or
+                (Counter(_ASSOCIATION_LINK.findall(a)) - Counter(_ASSOCIATION_LINK.findall(b)))
+                & (_causal_roles(b) - _causal_roles(a))):
             risk("causality_drift", "An association was rewritten as a causal claim.")
         elif _CAUSE.search(a) and _ASSOCIATION.search(b) and not _CAUSE.search(b):
             narrow("causality_narrowed", "The edit limits a causal assertion to an association.")
@@ -1041,17 +1105,26 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
             risk("complexity_drift", "The growth rate or the direction of a complexity bound changed.")
         conditions = [_conditions(t) for t in (a, b)]
         lost = conditions[0] - conditions[1]
+        gained = conditions[1] - conditions[0]
         if (conditions[0].total() > conditions[1].total() or _logical_swap(a, b)
-                or lost.keys() & {"only if", "unless", "仅当", "除非", "and", "or"}
+                or lost.keys() & {"only if", "iff", "unless", "仅当", "除非", "and", "or"}
+                or ("if" in lost and gained.keys() & {"iff", "only if", "unless"})
+                or "or" in gained
+                or (conditions[0].total() >= 2 and _premises_swapped(a, b))
                 or any(isinstance(key, tuple) for key in lost)):
             risk("condition_drift", "A condition on the result was removed or reversed.")
         elif conditions[1].total() > conditions[0].total():
             narrow("condition_narrowed", "An additional condition may narrow the claim.")
-        if ((_PROBABLE.search(a) and (not _PROBABLE.search(b) or _polarity_transfer(a, b, _PROBABLE))) or
+        hedges = _polarity_flips(a, b, _PROBABLE) if _PROBABLE.search(a) and _PROBABLE.search(b) else set()
+        if ((_PROBABLE.search(a) and (not _PROBABLE.search(b) or hedges == {True, False})) or
                 (_CERTAIN.search(b) and not _CERTAIN.search(a)) or
                 (_MODAL.search(b) and not _MODAL.search(a) and not _EXPOSITION.search(a)
                  and not _EXPOSITION.search(b))):
             risk("certainty_drift", "A qualified claim may have become unconditional.")
+        elif True in hedges:
+            # One possible omission merits review. The interaction check still
+            # blocks a set of fragments that jointly removes all qualifications.
+            checks.append(finding("certainty_drift", "WARN", "A retained clause lost its qualification."))
         elif _CERTAIN.search(a) and _PROBABLE.search(b) and not _CERTAIN.search(b):
             narrow("certainty_narrowed", "The claim now expresses a possibility.")
         qa, qb = [[bool(q["all"]) for q in _QUANT.finditer(t)] for t in (a, b)]
@@ -1089,7 +1162,12 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         assignments = (illustrative and new_ops.count("=") > old_ops.count("=")
                        and [op for op in old_ops if op != "="] == [op for op in new_ops if op != "="]
                        and (not old_ops or a.strip() in compared))
-        if old_ops != new_ops and not assignments:
+        # Written count bounds bypass the digit tokenizer. Preserve all
+        # occurrences so a first unchanged bound cannot mask a later edit.
+        old_bounds, new_bounds = (Counter(" ".join(m[0].casefold().split()) for m in _WORD_BOUND.finditer(t))
+                                  for t in (a, compared))
+        if ((old_ops != new_ops and not assignments) or old_bounds - new_bounds
+                or (not illustrative and new_bounds - old_bounds)):
             risk("operator_drift", "A comparison operator or inequality boundary changed.")
         else:
             if _INEQUALITIES.findall(a) != _INEQUALITIES.findall(compared):

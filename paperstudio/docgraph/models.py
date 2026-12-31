@@ -10,7 +10,7 @@ from typing import Any, Annotated, Iterable, Self
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field, model_validator
 
-PIPELINE_VERSION = "docgraph-13.0"
+PIPELINE_VERSION = "docgraph-14.0"
 BBox = tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat]
 Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
