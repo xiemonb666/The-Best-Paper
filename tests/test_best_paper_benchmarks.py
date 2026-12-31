@@ -373,7 +373,8 @@ def test_standard_reuses_snapshot_without_per_paper_retrieval(key):
     )
     assert (
         s["discipline_calibration"]["group"] == key
-        and s["core_laws"] == SNAP["core_laws"]
+        and len(s["core_laws"]) == len(SNAP["core_laws"])
+        and "680.00 词（n=117" in s["core_laws"][2]["headline_stat"]
     )
     prompt = format_reusable_standard_prompt(key)
     assert 1800 < len(prompt) < 6000

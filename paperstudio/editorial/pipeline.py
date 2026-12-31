@@ -2188,6 +2188,9 @@ class PaperAnalysisPipeline:
                     if not dst_node or dst_node.read_only or dst_node.id == node.id:
                         reject(item, "Invalid move destination")
                         continue
+                    if dst_node.id in frozen_node_ids:
+                        reject(item, f"Blocked by upstream evidence freeze on move destination ({', '.join(frozen_iv_ids[:4])})")
+                        continue
                     heading = dst_node.type in ("section", "heading")
                     after_dst = heading or (item.move_position == "after")
                     offset = len(dst_node.text) if after_dst else 0
@@ -2203,9 +2206,21 @@ class PaperAnalysisPipeline:
                     if not secondary or any(not n or n.read_only or n.id == node.id for n in secondary):
                         reject(item, "Invalid or empty secondary merge node")
                         continue
+                    if any(n.id in frozen_node_ids for n in secondary if n is not None):
+                        reject(item, f"Blocked by upstream evidence freeze on merge secondary node ({', '.join(frozen_iv_ids[:4])})")
+                        continue
                     anchors.extend(n.anchor for n in secondary)
                     ops = [PatchOp(op="replace", anchor=anchor, new_text=item.revised_text)]
                     ops.extend(PatchOp(op="delete", anchor=a) for a in anchors[1:])
+                # Final exhaustive read/write anchor freeze sweep across ALL generated ops & anchors
+                touched_nodes = {a.node_id for a in anchors}
+                for op in ops:
+                    touched_nodes.add(op.anchor.node_id)
+                    if op.target_anchor is not None:
+                        touched_nodes.add(op.target_anchor.node_id)
+                if ops and (touched_nodes & frozen_node_ids):
+                    reject(item, f"Blocked by upstream evidence freeze ({', '.join(frozen_iv_ids[:4])})")
+                    continue
 
             spans = [span, *(_local_span(op.target_anchor or op.anchor, node_map) for op in ops)]
             if any(span_idx.overlaps(part) for part in spans):

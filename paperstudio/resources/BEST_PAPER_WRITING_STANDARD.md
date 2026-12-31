@@ -54,7 +54,7 @@ Prefer surgical subtraction over additive padding: cut posture disclaimers ('it 
 
 ## 3. Classics vs. Ordinary Control Group (Discriminative Power)
 
-Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics`) across 134 verified classics and 43 cleaned ordinary arXiv control papers (two-sided Mann–Whitney U + Holm–Bonferroni correction + 95% bootstrap CI):
+Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics` + v14 live geometry/TOC reconciliation on overlapping metrics) across 134 verified classics and ordinary arXiv controls (two-sided Mann–Whitney U + Holm–Bonferroni correction):
 
 > Important confounders: 134 classics span 1948-2026 (including 2025-2026 award winners & 6 published Nature PDFs) whereas controls are 2024 arXiv preprints capped at 6-32pp. Treat all comparisons strictly as advisory priors, never auto-rewrite triggers or causal predictors.
 
@@ -62,16 +62,16 @@ Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metr
 |---|---:|---:|---:|---:|---|
 | `fig1_page` | 2 | 2 | -0.009 [-0.20, +0.20] | 0.9304 / 1.0000 | Lower = earlier hero visual anchor — negligible (δ=-0.009, 95% CI [-0.202, +0.195], p_adj=1.0000; not statistically significant) |
 | `fig1_area_pct` | 11.7 | 10.3 | +0.096 [-0.12, +0.31] | 0.3598 / 1.0000 | Hero figure visual prominence — negligible (δ=+0.096, 95% CI [-0.116, +0.311], p_adj=1.0000; not statistically significant) |
-| `caption_words_median` | 40.5 | 40 | +0.206 [+0.01, +0.41] | 0.0478 / 0.5741 | Self-contained figure caption depth — small (δ=+0.206, 95% CI [+0.009, +0.413], p_adj=0.5741; exploratory (p_raw<0.05, not significant after Holm-Bonferroni)) |
+| `caption_words_median` | 48 | 27.5 | +0.491 | 0.0000 / 0.0000 | Self-contained figure caption alpha-word depth (v14 live geometry+TOC) — distinguishable (descriptive, NOT causal quota) (p_holm=0.0000) |
 | `max_visual_drought_pages` | 3 | 3 | +0.119 [-0.08, +0.31] | 0.2346 / 1.0000 | Lower = fewer visual-free text walls — negligible (δ=+0.119, 95% CI [-0.081, +0.310], p_adj=1.0000; not statistically significant) |
 | `main_body_figures` | 5 | 4 | +0.111 [-0.09, +0.30] | 0.2705 / 1.0000 | Visual anchors in main body — negligible (δ=+0.111, 95% CI [-0.086, +0.301], p_adj=1.0000; not statistically significant) |
 | `intro_share_pct` | 10.83 | 13.54 | -0.201 [-0.39, -0.00] | 0.0516 / 0.5741 | Introduction proportion of main body — small (δ=-0.201, 95% CI [-0.391, -0.001], p_adj=0.5741; not statistically significant) |
 | `first_tension_intro_pct` | 24.18 | 17.65 | +0.179 [-0.04, +0.38] | 0.1171 / 0.8195 | Lower = earlier epistemic tension hook — small (δ=+0.179, 95% CI [-0.035, +0.380], p_adj=0.8195; not statistically significant) |
-| `tension_per_1k_words` | 1.56 | 2.06 | -0.241 [-0.44, -0.03] | 0.0179 / 0.2499 | Epistemic contrast word density — small (δ=-0.241, 95% CI [-0.440, -0.034], p_adj=0.2499; exploratory (p_raw<0.05, not significant after Holm-Bonferroni)) |
+| `tension_per_1k_words` | 1.53 | 1.57 | -0.090 | 0.3506 / 1.0000 | Epistemic contrast signal density (v14 live classifier) — no significant difference after Holm adjustment (p_holm=1.0000) |
 | `defensive_phrase_per_1k_words` | 0 | 0 | -0.083 [-0.23, +0.06] | 0.1941 / 1.0000 | Lower = cleaner anti-defense voice — negligible (δ=-0.083, 95% CI [-0.232, +0.059], p_adj=1.0000; not statistically significant) |
 | `explicit_questions_main` | 0 | 0 | +0.192 [+0.02, +0.35] | 0.0368 / 0.4784 | Explicit interrogative sentences in main body — small (δ=+0.192, 95% CI [+0.024, +0.346], p_adj=0.4784; exploratory (p_raw<0.05, not significant after Holm-Bonferroni)) |
-| `abstract_has_quant_result_pct` | 30.2% (35/116) | 14.6% (6/41) | +0.155 [+0.01, +0.29] | 0.0526 / 0.5741 | Quantitative evidence rate in parsed abstracts — small (δ=+0.155, 95% CI [+0.008, +0.289], p_adj=0.5741; not statistically significant) |
-| `short_punch_sentence_pct` | 19.82 | 17.09 | +0.175 [-0.03, +0.38] | 0.0847 / 0.6777 | Short punchy sentence share — small (δ=+0.175, 95% CI [-0.032, +0.382], p_adj=0.6777; not statistically significant) |
+| `abstract_has_quant_result_pct` | 40.0% (52/130) | 23.4% (11/47) | +0.166 | 0.0507 / 0.0507 | Quantitative/rate signal in parsed abstracts (v14 live) — Fisher p=0.0507 (descriptive prior only) |
+| `short_punch_sentence_pct` | 16.14 | 16.89 | -0.100 | 0.2958 / 1.0000 | Short punchy sentence share (v14 live) — no significant difference after Holm adjustment (p_holm=1.0000) |
 | `long_sentence_pct` | 15.35 | 14.77 | +0.090 [-0.11, +0.28] | 0.3738 / 1.0000 | Very long sentence share — negligible (δ=+0.090, 95% CI [-0.114, +0.282], p_adj=1.0000; not statistically significant) |
 | `sentence_length_cv` | 0.58 | 0.56 | +0.182 [-0.02, +0.40] | 0.0739 / 0.6651 | Sentence length variation (CV) — small (δ=+0.182, 95% CI [-0.017, +0.397], p_adj=0.6651; not statistically significant) |
 

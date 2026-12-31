@@ -153,7 +153,7 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
         "We show that a two-stage sketch lowers worst-case estimation error by 40% whenever Zipfian skew exceeds alpha > 1.2.\n\n"
         "## 2. Method and Theorem\n\n"
         "Assume all stream keys arrive independently from a bounded Zipfian distribution. "
-        "Theorem 1 proves that reserving 25% of counters reduces heavy-hitter collision variance versus static Count-Min.\n",
+        "It should be noted that Theorem 1 proves that reserving 25% of counters reduces heavy-hitter collision variance versus static Count-Min in order to achieve tighter error bounds.\n",
         encoding="utf-8",
     )
     proj = svc.open_project(good_md, project_dir=tmp_path / "sketch.paperproject")
@@ -369,7 +369,7 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert post_frozen == get_frozen
     assert {distinct_ivs[0][0], distinct_ivs[1][0]} <= set(post_frozen)
 
-    # Frozen anchor enforcement in pipeline.run(): freezing INT-END-01 blocks replacement ops on its anchor!
+    # Frozen anchor enforcement in pipeline.run() AND custom-edit bypass prevention in service.py!
     end_iv = next(iv for iv in bundle.expression_track.interventions if iv.intervention_id == "INT-END-01")
     assert end_iv.anchor_node_id
     client.post(
@@ -379,36 +379,87 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     pipe.run(svc, proj.id, AnalysisConfig(provider="offline", workflow_stage="full_optimize"))
     st_after_run = svc.get_state(proj.id)
     frozen_targets = {end_iv.anchor_node_id, *end_iv.downstream_ripple_node_ids}
-    for prop in st_after_run.proposals:
-        if any(anc.node_id in frozen_targets for anc in prop.source_anchors):
-            assert prop.kind in ("keep", "scientific_gap") and not prop.suggested_ops
-    # Also verify native proposal submission targeting the frozen anchor is rejected!
-    end_node = next(n for n in st_after_run.nodes if n.id == end_iv.anchor_node_id)
-    with pytest.raises(ValueError, match="Blocked by upstream evidence freeze"):
-        pipe.ingest_native_proposals(
-            svc,
+    frozen_anchor_props = [
+        prop for prop in st_after_run.proposals
+        if any(anc.node_id in frozen_targets for anc in prop.source_anchors)
+    ]
+    assert len(frozen_anchor_props) >= 1, "Expected at least one deterministic proposal on INT-END-01 frozen anchor"
+    for prop in frozen_anchor_props:
+        assert prop.kind in ("keep", "scientific_gap") and not prop.suggested_ops
+
+    # Exact Codex Round-3 reproduction: POST edit turns `keep` on frozen anchor into `custom` replacing "in order to" -> "to"
+    # Even with a passing Gate-3 fixture, export preflight & certify_release MUST block (`upstream_evidence_frozen`, `can_export_verified=False`)!
+    target_keep = frozen_anchor_props[0]
+    edit_res = client.post(
+        f"/api/projects/{proj.id}/proposals/{target_keep.id}/edit",
+        json={"new_text": "to"},
+    )
+    assert edit_res.status_code == 200
+    pre_frozen = svc.get_export_preflight(
+        proj.id,
+        export_kind="verified",
+        gate3_report={"status": "PASS", "scores": {target_keep.id: "pass"}, "verdict": "PASS"},
+    )
+    assert pre_frozen["effective_edit_count"] >= 1
+    assert pre_frozen["can_export_verified"] is False
+    assert any(r["code"] == "upstream_evidence_frozen" for r in pre_frozen["blocking_reasons"])
+    with pytest.raises(ValueError, match="upstream_evidence_frozen"):
+        svc.certify_release(
             proj.id,
-            {
-                "manuscript_sha256": __import__("paperstudio.editorial.pipeline", fromlist=["manuscript_sha256"]).manuscript_sha256(st_after_run),
-                "proposals": [
-                    {
-                        "id_hint": "NAT-FROZEN-1",
-                        "node_id": end_node.id,
-                        "kind": "replace",
-                        "category": "prose_clarity",
-                        "issue_dimension": "prose_clarity",
-                        "severity": "medium",
-                        "title": "Touch frozen anchor",
-                        "target_quote": end_node.text[:40],
-                        "revised_text": "Should be blocked by upstream freeze.",
-                        "why_hard_to_read": "test",
-                        "how_revised": "test",
-                    }
-                ],
-            },
+            gate3_report={"status": "PASS", "scores": {target_keep.id: "pass"}, "verdict": "PASS"},
         )
 
-    # Single source of truth: get_reusable_writing_standard craft_codex_12d AND craft_laws MUST match v14 live (178, n=130), NOT 182.5!
+    # Also verify native `replace`, `move` (frozen destination), and `merge` (frozen secondary) targeting the frozen anchor are all rejected!
+    end_node = next(n for n in st_after_run.nodes if n.id == end_iv.anchor_node_id)
+    non_frozen_node = next(n for n in st_after_run.nodes if n.id not in frozen_targets and not n.read_only and len(n.text.strip()) >= 40)
+    ms_sha = __import__("paperstudio.editorial.pipeline", fromlist=["manuscript_sha256"]).manuscript_sha256(st_after_run)
+    for bad_prop in (
+        {
+            "id_hint": "NAT-FROZEN-REPLACE",
+            "node_id": end_node.id,
+            "kind": "replace",
+            "category": "prose_clarity",
+            "issue_dimension": "prose_clarity",
+            "severity": "medium",
+            "title": "Touch frozen anchor",
+            "target_quote": end_node.text[:40],
+            "revised_text": "Should be blocked by upstream freeze.",
+            "why_hard_to_read": "test",
+            "how_revised": "test",
+        },
+        {
+            "id_hint": "NAT-FROZEN-MOVE-DST",
+            "node_id": non_frozen_node.id,
+            "kind": "move",
+            "move_target_node_id": end_node.id,
+            "category": "coherence_flow",
+            "issue_dimension": "coherence_flow",
+            "severity": "medium",
+            "title": "Move into frozen destination",
+            "target_quote": non_frozen_node.text[:40],
+            "revised_text": non_frozen_node.text[:40],
+            "why_hard_to_read": "test",
+            "how_revised": "test",
+        },
+        {
+            "id_hint": "NAT-FROZEN-MERGE-SEC",
+            "node_id": non_frozen_node.id,
+            "kind": "merge",
+            "secondary_node_ids": [end_node.id],
+            "category": "coherence_flow",
+            "issue_dimension": "coherence_flow",
+            "severity": "medium",
+            "title": "Merge with frozen secondary",
+            "target_quote": non_frozen_node.text[:40],
+            "revised_text": "Merged text absorbing frozen anchor.",
+            "why_hard_to_read": "test",
+            "how_revised": "test",
+        },
+    ):
+        with pytest.raises(ValueError, match="Blocked by upstream evidence freeze"):
+            pipe.ingest_native_proposals(svc, proj.id, {"manuscript_sha256": ms_sha, "proposals": [bad_prop]})
+
+    # Single source of truth: standard --json & handbooks MUST agree 100% (ZERO 182.5 / 657.50 / 40.5 split truth!)
     from paperstudio.corpus.benchmarks import get_reusable_writing_standard
 
     std = get_reusable_writing_standard("overall")
@@ -420,8 +471,18 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert std["craft_laws"]["intro_total_words"]["median"] == 680.0
     assert std["craft_laws"]["intro_total_words"]["n"] == 117
     assert std["intro_architecture_standard"]["intro_paragraph_count"]["median"] == 8.0
+    assert "680.00 词（n=117" in std["core_laws"][2]["headline_stat"]
+    assert "657.50" not in std["core_laws"][2]["headline_stat"]
+    assert std["discriminative_power"]["caption_words_median"]["classic_median"] == 48.0
+    assert std["visual_layout_standard"]["caption_words_median"]["median"] == 48.0
 
-    # Packaged resources handbooks MUST stay byte-identical to root handbooks!
+    # Packaged resources handbooks MUST stay byte-identical to root handbooks and contain ZERO 40.5 / 182.5!
     repo_root = Path(__file__).resolve().parents[1]
-    assert (repo_root / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_bytes() == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_bytes()
-    assert (repo_root / "BEST_PAPER_WRITING_STANDARD.md").read_bytes() == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.md").read_bytes()
+    hb_zh = (repo_root / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf-8")
+    hb_en = (repo_root / "BEST_PAPER_WRITING_STANDARD.md").read_text(encoding="utf-8")
+    assert hb_zh == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_text(encoding="utf-8")
+    assert hb_en == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.md").read_text(encoding="utf-8")
+    assert "| `caption_words_median` | 48 |" in hb_en
+    assert "| `caption_words_median` | 48 |" in hb_zh
+    assert "| `caption_words_median` | 40.5 |" not in hb_en
+    assert "| `caption_words_median` | 40.5 |" not in hb_zh

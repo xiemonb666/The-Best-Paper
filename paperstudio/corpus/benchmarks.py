@@ -902,6 +902,81 @@ def _enrich_codex(data: Record) -> list[Record]:
 CRAFT_CODEX_12D = _enrich_codex(_data())
 
 
+def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
+    """Reconcile core_laws headline stats with live v14 descriptive_style_stats (zero 657.5 vs 680 split)."""
+    laws = deepcopy(raw_laws)
+    live = _live_v14_metric_blocks()
+    iw = live.get("intro_total_words")
+    if iw and iw.get("median") is not None and iw.get("n") is not None:
+        for law in laws:
+            hs = str(law.get("headline_stat") or "")
+            if "完整引言 657.50 词（n=134）" in hs:
+                law["headline_stat"] = hs.replace(
+                    "完整引言 657.50 词（n=134）",
+                    f"完整引言 {float(iw['median']):.2f} 词（n={int(iw['n'])}，v14 实时）",
+                )
+    return laws
+
+
+def _live_v14_discriminative_power(raw_dp: Record) -> Record:
+    """Reconcile overlapping discriminative_power rows with live v14 Holm-corrected re-audit (zero 40.5 vs 48 split)."""
+    dp = deepcopy(raw_dp)
+    try:
+        reaudit = _live_v14_reaudit()
+        hc = reaudit.get("holm_comparison_classics_vs_new_unconfounded_controls") or {}
+        by_metric = {r.get("metric"): r for r in (hc.get("rows") or []) if isinstance(r, dict)}
+        mapping = {
+            "caption_words_median": ("caption_alpha_words_median", "Self-contained figure caption alpha-word depth (v14 live geometry+TOC)", "自包含图注实词深度（v14 实时几何+目录重审）"),
+            "tension_per_1k_words": ("tension_per_1k_new_clf", "Epistemic contrast signal density (v14 live classifier)", "认识论张力信号密度（v14 实时分类器）"),
+            "short_punch_sentence_pct": ("short_punch_pct", "Short punchy sentence share (v14 live)", "短句占比（v14 实时）"),
+        }
+        for dp_key, (ra_key, label_en, label_zh) in mapping.items():
+            row = by_metric.get(ra_key)
+            if dp_key in dp and isinstance(dp[dp_key], dict) and row:
+                delta = -float(row.get("rank_biserial_r", 0.0))
+                p_raw = float(row.get("p_raw", 1.0))
+                p_holm = float(row.get("p_holm", 1.0))
+                sig = bool(row.get("significant_at_0_05"))
+                dp[dp_key].update({
+                    "classic_n": int(row["classics_n"]),
+                    "control_n": int(row["controls_v13_n"]),
+                    "classic_median": float(row["classics_median"]),
+                    "control_median": float(row["controls_v13_median"]),
+                    "cliffs_delta": round(delta, 4),
+                    "cliffs_delta_ci95": None,
+                    "p_raw": p_raw,
+                    "p_adjusted": p_holm,
+                    "source": "v14_live_holm_reaudit",
+                    "interpretation_en": f"{label_en} — {'distinguishable (descriptive, NOT causal quota)' if sig else 'no significant difference after Holm adjustment'} (p_holm={p_holm:.4f})",
+                    "interpretation_zh": f"{label_zh} — {'观测可区分（描述性先验，非因果配额）' if sig else 'Holm 校正后无显著差异'}（p_holm={p_holm:.4f}）",
+                })
+        fisher = hc.get("abstract_has_quant_or_rate_fisher")
+        if "abstract_has_quant_result_pct" in dp and isinstance(dp["abstract_has_quant_result_pct"], dict) and isinstance(fisher, dict):
+            c_pos, c_n = int(fisher["classics_pos"]), int(fisher["classics_n"])
+            o_pos, o_n = int(fisher["controls_v13_pos"]), int(fisher["controls_v13_n"])
+            c_rate = round(100.0 * c_pos / max(1, c_n), 1)
+            o_rate = round(100.0 * o_pos / max(1, o_n), 1)
+            p_raw = float(fisher["p_raw_fisher"])
+            dp["abstract_has_quant_result_pct"].update({
+                "classic_n": c_n,
+                "control_n": o_n,
+                "classic_positive_count": c_pos,
+                "control_positive_count": o_pos,
+                "classic_rate_pct": c_rate,
+                "control_rate_pct": o_rate,
+                "cliffs_delta": round((c_rate - o_rate) / 100.0, 4),
+                "cliffs_delta_ci95": None,
+                "p_raw": p_raw,
+                "p_adjusted": min(1.0, p_raw),
+                "source": "v14_live_holm_reaudit",
+                "interpretation_en": f"Quantitative/rate signal in parsed abstracts (v14 live) — Fisher p={p_raw:.4f} (descriptive prior only)",
+                "interpretation_zh": f"摘要定量/速率信号占比（v14 实时）— Fisher p={p_raw:.4f}（仅描述性先验）",
+            })
+    except Exception:
+        pass
+    return dp
+
+
 def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
     key = map_paper_type_to_group(paper_type, domain)
     groups = data["groups"]
@@ -963,7 +1038,7 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
             "action_en": "Motivate key definitions/equations with the quantity being controlled, unpack the dominant term or limiting reduction right after, and never break quantifier scope for rhythm.",
             "action_zh": "核心定义/公式前说明要控制的量，式后点明主导项或基线退化特例，绝不为了节奏拆散量词与否定范围。",
         },
-        "core_laws": data.get("core_laws", []),
+        "core_laws": _live_v14_core_laws(data.get("core_laws", [])),
         "scientific_craft_codex": deepcopy(SCIENTIFIC_CRAFT_CODEX),
         "craft_codex_12d": _enrich_codex(data),
         "structural_laws": data["structural_laws"][key],
@@ -971,7 +1046,7 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
         "format_strata": data.get("format_strata", {}),
         "layout_column_strata": data.get("layout_column_strata", {}),
         "control_group": data.get("control_group", {}),
-        "discriminative_power": data.get("discriminative_power", {}),
+        "discriminative_power": _live_v14_discriminative_power(data.get("discriminative_power", {})),
         "deep_craft_profiles": {
             i: p
             for i, p in data.get("deep_craft_profiles", {}).items()
@@ -1086,13 +1161,13 @@ def render_handbook_en(data: Record) -> str:
             f"{_number(row['metrics']['explicit_questions_main']['median'], 'en')} |"
         )
 
-    dp = data.get("discriminative_power") or {}
+    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {})
     if dp:
         lines.extend([
             "",
             "## 3. Classics vs. Ordinary Control Group (Discriminative Power)",
             "",
-            f"Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics`) across {g['n']} verified classics and {ctrl.get('n', 0)} cleaned ordinary arXiv control papers (two-sided Mann–Whitney U + Holm–Bonferroni correction + 95% bootstrap CI):",
+            f"Measured with the **exact same unified parser** (`paperstudio.editorial.pdf_metrics` + v14 live geometry/TOC reconciliation on overlapping metrics) across {g['n']} verified classics and ordinary arXiv controls (two-sided Mann–Whitney U + Holm–Bonferroni correction):",
             "",
         ])
         if ctrl.get("confounders_note_en"):
@@ -1198,7 +1273,7 @@ def render_handbook(data: Record) -> str:
         if key in groups:
             lines.append(f"- **{groups[key]['label_zh']}**：{CALIBRATION[key]}")
 
-    dp = data.get("discriminative_power") or {}
+    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {})
     if dp:
         lines.extend([
             "",

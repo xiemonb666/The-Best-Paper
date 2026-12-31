@@ -897,19 +897,27 @@ def _assess_manuscript(review: _CandidateReview) -> None:
         )
     if load_persisted_evidence_freezes(state.project.project_dir):
         frozen_nodes, frozen_ivs = get_frozen_anchor_node_ids(state)
-        hit_nodes = sorted({
-            anc.node_id
-            for p in state.proposals
-            if p.status in {"accept", "custom"} and p.kind not in ("keep", "scientific_gap")
-            for anc in p.source_anchors
-            if anc.node_id in frozen_nodes
-        })
+        hit_nodes: set[str] = set()
+        for p in state.proposals:
+            if p.status not in {"accept", "custom"}:
+                continue
+            # Inspect ACTUAL effective operations (never filter by p.kind — a `keep` proposal
+            # turned into `status="custom"` via edit_proposal has real write custom_ops!).
+            eff_ops = p.custom_ops if p.status == "custom" else p.suggested_ops
+            if not eff_ops:
+                continue
+            touched = {anc.node_id for anc in p.source_anchors}
+            for op in eff_ops:
+                touched.add(op.anchor.node_id)
+                if op.target_anchor is not None:
+                    touched.add(op.target_anchor.node_id)
+            hit_nodes.update(touched & frozen_nodes)
         if hit_nodes:
             a.blocking_reasons.append(
                 BlockingReason(
                     code="upstream_evidence_frozen",
-                    message=f"Accepted edit touches anchor frozen by upstream evidence conflict ({', '.join(frozen_ivs[:6])}).",
-                    details={"frozen_node_ids": hit_nodes, "frozen_intervention_ids": frozen_ivs},
+                    message=f"Accepted or custom edit touches anchor frozen by upstream evidence conflict ({', '.join(frozen_ivs[:6])}).",
+                    details={"frozen_node_ids": sorted(hit_nodes), "frozen_intervention_ids": frozen_ivs},
                 )
             )
     if a.compilation_requested:
