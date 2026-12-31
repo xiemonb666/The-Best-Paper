@@ -798,28 +798,51 @@ def format_scientific_codex_prompt_en(
     )
 
 
+def _live_v14_classics_medians() -> dict[str, tuple[float | None, int | None]]:
+    """Pull live classics_134 descriptive medians & measurable_n from descriptive_style_stats.json (single source of truth)."""
+    try:
+        from paperstudio.corpus.knowledge import load_knowledge_tables
+
+        tables = load_knowledge_tables()
+        out: dict[str, tuple[float | None, int | None]] = {}
+        for row in tables.descriptive_style_stats.rows:
+            if row.cohort == "classics_134":
+                out[row.metric] = (row.value, row.measurable_n)
+        return out
+    except Exception:
+        return {}
+
+
 def _enrich_codex(data: Record) -> list[Record]:
     rules = deepcopy(_CRAFT_RULES_CLEAN)
     m = data["metrics"]
+    live = _live_v14_classics_medians()
 
     def v(key: str, stat: str = "median") -> str:
+        if stat == "median" and key in live and live[key][0] is not None:
+            val = float(live[key][0])
+            return f"{val:.1f}".removesuffix(".0")
         val = m.get(key, {}).get(stat)
         if val is None:
             return "—"
         return f"{val:.1f}".removesuffix(".0")
 
+    abs_n = live["abstract_words"][1] if ("abstract_words" in live and live["abstract_words"][1] is not None) else data["corpus"]["n"]
+    intro_n = live["intro_total_words"][1] if ("intro_total_words" in live and live["intro_total_words"][1] is not None) else data["corpus"]["n"]
+    cap_key = "caption_alpha_words_median" if "caption_alpha_words_median" in live else "caption_words_median"
+
     observed_en = {
-        2: f"[Observed n={data['corpus']['n']}: median {v('abstract_sentences')} sentences, {v('abstract_words')} words] ",
-        3: f"[Observed: median {v('intro_total_words')} intro words, first tension around {v('first_tension_intro_pct')}%] ",
+        2: f"[Observed n={abs_n} (v14 live): median {v('abstract_sentences')} sentences, {v('abstract_words')} words] ",
+        3: f"[Observed n={intro_n} (v14 live): median {v('intro_total_words')} intro words, {v('intro_paragraph_count')} paras, first tension around {v('first_tension_intro_pct')}%] ",
         4: f"[Observed: median {v('explicit_questions_main')} explicit questions, IQR {v('explicit_questions_main', 'q25')}–{v('explicit_questions_main', 'q75')}] ",
-        7: f"[Observed: median caption {v('caption_words_median')} words, 5-gram overlap {v('caption_body_overlap_pct')}%] ",
+        7: f"[Observed (v14 live): median caption {v(cap_key)} alpha words, 5-gram overlap {v('caption_body_overlap_pct')}%] ",
         9: f"[Observed: median defensive disclaimers {v('defensive_phrase_per_1k_words')}/1k words] ",
     }
     observed_zh = {
-        2: f"（观测：摘要中位 {v('abstract_sentences')} 句、{v('abstract_words')} 词）",
-        3: f"（观测：引言中位 {v('intro_total_words')} 词，首次张力约在 {v('first_tension_intro_pct')}%）",
+        2: f"（观测 n={abs_n}，v14 实时：摘要中位 {v('abstract_sentences')} 句、{v('abstract_words')} 词）",
+        3: f"（观测 n={intro_n}，v14 实时：引言中位 {v('intro_total_words')} 词 / {v('intro_paragraph_count')} 段，首次张力约在 {v('first_tension_intro_pct')}%）",
         4: f"（观测：{data['corpus']['n']} 篇正文显式问句中位 {v('explicit_questions_main')} 句，IQR {v('explicit_questions_main', 'q25')}–{v('explicit_questions_main', 'q75')} 句）",
-        7: f"（观测：图注中位 {v('caption_words_median')} 词，五词重合率中位 {v('caption_body_overlap_pct')}%）",
+        7: f"（观测 v14 实时：图注中位 {v(cap_key)} 实词，五词重合率中位 {v('caption_body_overlap_pct')}%）",
         9: f"（观测：防御套语中位每千词 {v('defensive_phrase_per_1k_words')} 次）",
     }
     for j, prefix in observed_en.items():

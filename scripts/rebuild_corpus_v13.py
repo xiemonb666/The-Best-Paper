@@ -13,6 +13,7 @@ Strictly implements Paper-Studio-v13.zh-CN.md §§1, 2.3, 3.1, 3.2, 3.4:
   and never claims significance or equivalence when unsupported.
 """
 from __future__ import annotations
+import os
 
 import json
 import pathlib
@@ -26,9 +27,9 @@ from typing import Any
 import pymupdf as fitz
 from scipy import stats as sp_stats
 
-REPO = pathlib.Path(r"c:\Users\XieMo\Desktop\AI-Paper\paper-studio")
+REPO = pathlib.Path(__file__).resolve().parents[1]
 DATA_DIR = REPO / "paperstudio/corpus/data"
-CACHE_ROOT = pathlib.Path(r"c:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch")
+CACHE_ROOT = pathlib.Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(pathlib.Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch")))
 V13_CTRL_MANIFEST = CACHE_ROOT / "control_group_v13_unconfounded/control_v13_sampling_manifest.json"
 V7_CTRL_DIR = CACHE_ROOT / "control_group_v7"
 

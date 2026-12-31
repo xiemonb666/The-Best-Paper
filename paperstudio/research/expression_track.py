@@ -17,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import defaultdict
 from typing import Any
 
 from paperstudio.corpus.knowledge import load_knowledge_tables
@@ -143,16 +142,25 @@ def analyze_expression_and_coherence(
         sec2_idx = next((i for i, n in enumerate(nodes) if n.id == sec_nodes[1].id), None)
         if sec2_idx and sec2_idx > 1:
             intro_end_node = nodes[sec2_idx - 1]
-    core_res_node = next(
-        (n for n in nodes if n.type in ("theorem", "proposition", "algorithm", "table")),
-        nodes[len(nodes) // 2] if nodes else None,
+    core_idx = next(
+        (i for i, n in enumerate(nodes) if n.type in ("theorem", "proposition", "algorithm", "table")),
+        len(nodes) // 2 if nodes else None,
     )
+    # Strictly BEFORE the core result node itself (Pass 1 must NEVER peek at core result content or its own symbols!)
+    pre_core_node = nodes[max(0, core_idx - 1)] if (core_idx is not None and nodes) else None
     end_node = nodes[-1] if nodes else None
 
-    undefined_by_node: dict[str, list[str]] = defaultdict(list)
-    for sc in dec.symbol_conflicts:
-        if sc.issue_kind in ("used_before_definition", "undefined_symbol"):
-            undefined_by_node[sc.first_use_node_id].append(sc.symbol)
+    def _prefix_defined_and_undefined(prefix_nodes: list[StructuralNode], target_node: StructuralNode) -> tuple[list[str], list[str]]:
+        """Strictly causal prefix-only symbol audit (zero peeking past target_node)."""
+        defined: set[str] = set()
+        for prev in prefix_nodes:
+            ptxt = prev.text or ""
+            for m in re.finditer(r"(?:\b(?:let|denote|define|write|set|where)\s+|\bdefined\s+as\s+)\$?([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))", ptxt, re.I):
+                defined.add(m.group(1))
+            for m in re.finditer(r"([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))\s*(?::=|\\coloneqq|=)", ptxt):
+                defined.add(m.group(1))
+        used_here = {m.group(1) for m in _MATH_SYM_RE.finditer(target_node.text or "") if len(m.group(1)) >= 4}
+        return sorted(defined)[:15], sorted(used_here - defined)[:15]
 
     def _mk_checkpoint(stage: Any, node: StructuralNode | None, misread: str, question: str) -> ReaderStateCheckpoint:
         if node is None:
@@ -163,17 +171,14 @@ def analyze_expression_and_coherence(
                 open_question=question,
             )
         idx = next((i for i, n in enumerate(nodes) if n.id == node.id), 0)
-        seen_syms = sorted({
-            m.group(1)
-            for prev in nodes[:idx + 1]
-            for m in _MATH_SYM_RE.finditer(prev.text or "")
-        })[:15]
+        # Strictly causal prefix nodes ONLY (up to and including idx, never beyond!)
+        seen_defined, forward_undef = _prefix_defined_and_undefined(nodes[:idx + 1], node)
         return ReaderStateCheckpoint(
             stage=stage,
             node_id=node.id,
             page=node.anchor.pdf_page if node.anchor else None,
-            defined_symbols_so_far=seen_syms,
-            forward_undefined_symbols=sorted(set(undefined_by_node.get(node.id, []))),
+            defined_symbols_so_far=seen_defined,
+            forward_undefined_symbols=forward_undef,
             inferable_now=(node.text or "").strip()[:220],
             likely_misconception=misread,
             open_question=question,
@@ -184,7 +189,7 @@ def analyze_expression_and_coherence(
         _mk_checkpoint("abstract", abs_node, "Reader may confuse qualitative mechanism claims with finite-sample empirical guarantees.", "Which assumption separates when the method wins vs. ties?"),
         _mk_checkpoint("first_figure", fig_node, "Reader may read schematic coordinates as empirical measurements unless axes/units are explicit.", "What single comparison in this figure changes my next decision?"),
         _mk_checkpoint("intro_end", intro_end_node, "Reader may lose track of which metric governs the stated gain.", "Why does the strongest non-adaptive or standard baseline fail here?"),
-        _mk_checkpoint("pre_core_result", core_res_node, "Reader may miss why the theorem's exact condition is necessary rather than technical clutter.", "What breaks if we drop the main hypothesis?"),
+        _mk_checkpoint("pre_core_result", pre_core_node, "Reader may miss why the upcoming result's exact condition is necessary rather than technical clutter.", "What breaks if we drop the main hypothesis?"),
         _mk_checkpoint("ending", end_node, "Reader may leave without knowing what diagnostic or control to run on their own pipeline.", "When should I stick with the simpler baseline instead?"),
     ]
 
@@ -422,10 +427,54 @@ def analyze_expression_and_coherence(
     )
 
 
+def load_persisted_evidence_freezes(project_dir: str | None) -> list[dict[str, Any]]:
+    """Load persisted upstream evidence freeze records from `{project_dir}/artifacts/v14/frozen_evidence.json`."""
+    if not project_dir:
+        return []
+    from pathlib import Path
+
+    fpath = Path(project_dir) / "artifacts" / "v14" / "frozen_evidence.json"
+    if not fpath.is_file():
+        return []
+    try:
+        data = json.loads(fpath.read_text(encoding="utf-8"))
+        return data.get("freezes", []) if isinstance(data, dict) else []
+    except Exception:
+        return []
+
+
+def save_persisted_evidence_freeze(
+    project_dir: str | None,
+    *,
+    trigger_table: str,
+    changed_evidence_ids: list[str],
+    clear: bool = False,
+) -> list[dict[str, Any]]:
+    """Persist upstream evidence freezes so future research-analysis & pipeline runs enforce them."""
+    if not project_dir:
+        return []
+    from pathlib import Path
+
+    v14_dir = Path(project_dir) / "artifacts" / "v14"
+    v14_dir.mkdir(parents=True, exist_ok=True)
+    fpath = v14_dir / "frozen_evidence.json"
+    if clear:
+        freezes: list[dict[str, Any]] = []
+    else:
+        freezes = load_persisted_evidence_freezes(project_dir)
+        freezes.append({
+            "trigger_table": trigger_table,
+            "changed_evidence_ids": sorted(set(changed_evidence_ids)),
+        })
+    fpath.write_text(json.dumps({"schema_version": "14.0", "freezes": freezes}, indent=2) + "\n", encoding="utf-8")
+    return freezes
+
+
 def build_research_bundle(
     state: ProjectState,
     *,
     external_conjectures: list[dict[str, Any]] | None = None,
+    apply_persisted_freezes: bool = True,
 ) -> ResearchAnalysisBundle:
     """Run unified Science Track + Expression Track pinned to exact live knowledge-table SHA-256."""
     tables = load_knowledge_tables()
@@ -434,13 +483,22 @@ def build_research_bundle(
     ).hexdigest()
     dec = reconstruct_scientific_decision(state, external_conjectures=external_conjectures)
     expr = analyze_expression_and_coherence(state, decision=dec)
-    return ResearchAnalysisBundle(
+    bundle = ResearchAnalysisBundle(
         manuscript_sha256=dec.manuscript_sha256,
         knowledge_source_version=f"v14.0-tables-{tables.descriptive_style_stats.schema_version}",
         knowledge_source_sha256=kt_sha,
         science_track=dec,
         expression_track=expr,
     )
+    if apply_persisted_freezes:
+        for fr in load_persisted_evidence_freezes(state.project.project_dir):
+            bundle, _ = propagate_evidence_change(
+                bundle,
+                trigger_table=str(fr.get("trigger_table") or "descriptive_style_stats"),
+                changed_evidence_ids=[str(x) for x in (fr.get("changed_evidence_ids") or [])],
+                freeze_on_conflict=True,
+            )
+    return bundle
 
 
 def propagate_evidence_change(

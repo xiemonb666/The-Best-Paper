@@ -6,6 +6,7 @@ Never accepts a PDF whose first page does not match the target title!
 """
 
 from __future__ import annotations
+import os
 
 import hashlib
 import io
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import pymupdf
 
-SCRATCH_DIR = Path(r"C:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch\v8_new_classics")
+SCRATCH_DIR = Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch"))) / 'v8_new_classics'
 MANIFEST_OUT = SCRATCH_DIR / "v8_new_classics_manifest.json"
 USER_AGENT = "PaperStudio-v8-CorpusBuilder/8.0 (academic-research; mailto:research@example.org)"
 

@@ -246,3 +246,31 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert bad_bundle.science_track.sufficiency_gate.should_halt_polishing is True
     assert bad_bundle.expression_track.narrative_mode == "no_story_needed"
     assert all(iv.recommended_strategy == "keep_original" and iv.frozen_by_upstream_conflict for iv in bad_bundle.expression_track.interventions)
+
+    # Pipeline enforcement: PaperAnalysisPipeline.run MUST halt rewrite mode on STOP_EVIDENCE_GAP!
+    from paperstudio.editorial.pipeline import AnalysisConfig, PaperAnalysisPipeline
+
+    pipe = PaperAnalysisPipeline()
+    outcome_stop = pipe.run(svc, proj_bad.id, AnalysisConfig(provider="offline", workflow_stage="full_optimize"))
+    assert outcome_stop.proposals_count == 0
+    assert outcome_stop.pipeline_trace.get("halted_by_stop_gate") is True
+    assert any("STOP_EVIDENCE_GAP" in w for w in outcome_stop.warnings)
+
+    # Persisted freeze check: POST /research-propagation persists frozen state on subsequent GET /research-analysis!
+    after_get = client.get(f"/api/projects/{proj.id}/research-analysis")
+    assert after_get.status_code == 200
+    assert any(iv["frozen_by_upstream_conflict"] for iv in after_get.json()["expression_track"]["interventions"])
+
+    # Pass-1 causality check: pre_core_result checkpoint MUST strictly precede core theorem/proposition node!
+    pre_cp = next(c for c in bundle.expression_track.forward_checkpoints if c.stage == "pre_core_result")
+    core_node = next((n for n in st.nodes if n.type in ("theorem", "proposition", "algorithm", "table")), None)
+    if core_node is not None:
+        assert pre_cp.node_id != core_node.id
+
+    # Single source of truth: get_reusable_writing_standard craft_codex_12d MUST match v14 live (178, n=130), NOT 182.5!
+    from paperstudio.corpus.benchmarks import get_reusable_writing_standard
+
+    std = get_reusable_writing_standard("overall")
+    assert "182.5" not in std["craft_codex_12d"][1]["rule_en"]
+    assert "178 words" in std["craft_codex_12d"][1]["rule_en"]
+    assert "n=130" in std["craft_codex_12d"][1]["rule_en"]

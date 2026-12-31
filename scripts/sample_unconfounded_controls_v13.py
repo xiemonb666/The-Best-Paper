@@ -8,6 +8,7 @@ Design guarantees:
 - Never overlaps with any of the 134 classics or 43 frozen legacy controls.
 """
 from __future__ import annotations
+import os
 
 import hashlib
 import json
@@ -22,8 +23,8 @@ import xml.etree.ElementTree as ET
 import pymupdf as fitz
 
 SEED = 20261231
-REPO = pathlib.Path(r"c:\Users\XieMo\Desktop\AI-Paper\paper-studio")
-CACHE_ROOT = pathlib.Path(r"c:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch\control_group_v13_unconfounded")
+REPO = pathlib.Path(__file__).resolve().parents[1]
+CACHE_ROOT = pathlib.Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(pathlib.Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch"))) / 'control_group_v13_unconfounded'
 CACHE_ROOT.mkdir(parents=True, exist_ok=True)
 MANIFEST_OUT = CACHE_ROOT / "control_v13_sampling_manifest.json"
 

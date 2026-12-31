@@ -2646,17 +2646,28 @@ def create_app(
 
     @app.post("/api/projects/{project_id}/research-propagation")
     def project_research_propagation(project_id: str, req: dict[str, Any]) -> dict[str, Any]:
-        """Simulate or execute upstream evidence change propagation to dependent interventions & prompt blocks."""
-        from paperstudio.research.expression_track import build_research_bundle, propagate_evidence_change
+        """Execute and persist upstream evidence change propagation to dependent interventions & prompt blocks."""
+        from paperstudio.research.expression_track import (
+            build_research_bundle,
+            propagate_evidence_change,
+            save_persisted_evidence_freeze,
+        )
 
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
-        bundle = build_research_bundle(st)
+        trigger_table = str(req.get("trigger_table") or "descriptive_style_stats")
+        changed_ids = [str(x) for x in (req.get("changed_evidence_ids") or [])]
+        freeze_flag = bool(req.get("freeze_on_conflict", True))
+        if bool(req.get("clear", False)):
+            save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=[], clear=True)
+        elif freeze_flag and changed_ids:
+            save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=changed_ids)
+        bundle = build_research_bundle(st, apply_persisted_freezes=False)
         updated, impact = propagate_evidence_change(
             bundle,
-            trigger_table=str(req.get("trigger_table") or "descriptive_style_stats"),
-            changed_evidence_ids=[str(x) for x in (req.get("changed_evidence_ids") or [])],
-            freeze_on_conflict=bool(req.get("freeze_on_conflict", True)),
+            trigger_table=trigger_table,
+            changed_evidence_ids=changed_ids,
+            freeze_on_conflict=freeze_flag,
             before_values=req.get("before_values") if isinstance(req.get("before_values"), dict) else None,
             after_values=req.get("after_values") if isinstance(req.get("after_values"), dict) else None,
         )

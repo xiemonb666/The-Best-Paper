@@ -16,6 +16,7 @@ Fixes all corpus & documentation defects identified in the v9.0 joint Codex + An
 """
 
 from __future__ import annotations
+import os
 
 import json
 import re
@@ -26,7 +27,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO / "paperstudio" / "corpus" / "data"
 DOCS_DIR = REPO / "docs"
-SCRATCH_ROOT = Path(r"C:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch")
+SCRATCH_ROOT = Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch")))
 QUEUE_PATH = SCRATCH_ROOT / "v8_deep_read_queue.json"
 WORK_ROOT = SCRATCH_ROOT / "v8_close_read_work"
 

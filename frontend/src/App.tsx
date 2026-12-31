@@ -4119,11 +4119,11 @@ export default function App() {
                 <>
                   <div className="field">
                     <label>{L('Local Entrypoint Path (.tex / .md / .pdf)', '本机主文件路径（支持包含 \\input 的 .tex 工程或 .pdf）')}</label>
-                    <input type="text" value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="C:\path\to\paper\main.tex" />
+                    <input type="text" value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="./paper/main.tex" />
                   </div>
                   <div className="field">
                     <label>{L('Optional: Companion Original PDF Path', '可选：配套原版 PDF 路径（留空自动探测同名 PDF）')}</label>
-                    <input type="text" value={importCompanionPdfPath} onChange={(e) => setImportCompanionPdfPath(e.target.value)} placeholder="C:\path\to\paper\main.pdf" />
+                    <input type="text" value={importCompanionPdfPath} onChange={(e) => setImportCompanionPdfPath(e.target.value)} placeholder="./paper/main.pdf" />
                   </div>
                 </>
               )}

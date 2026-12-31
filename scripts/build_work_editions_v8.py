@@ -7,6 +7,7 @@ editions (`arXiv`, `conference`, `journal`, `biorxiv`) keyed by exact `edition_i
 """
 
 from __future__ import annotations
+import os
 
 import hashlib
 import json
@@ -15,7 +16,7 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO / "paperstudio" / "corpus" / "data"
-SCRATCH_ROOT = Path(r"C:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch")
+SCRATCH_ROOT = Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch")))
 NEW_MANIFEST = SCRATCH_ROOT / "v8_new_classics" / "v8_new_classics_manifest.json"
 OUT_EDITIONS = DATA_DIR / "work_editions.json"
 OUT_CORPUS_INDEX = SCRATCH_ROOT / "v8_deep_read_queue.json"

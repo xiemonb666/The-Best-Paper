@@ -1,7 +1,7 @@
 """Prepare uncompressed full-PDF text + rendered figure/key page PNGs for all 130+ v8.0 corpus classics.
 
 Each paper gets an isolated read-only dossier workspace under:
-`C:/Users/XieMo/Desktop/AI-Paper/_exemplar_cache_scratch/v8_close_read_work/<work_id>/`
+`<PAPERSTUDIO_CORPUS_CACHE>/v8_close_read_work/<work_id>/`
 containing:
 - `meta.json`: exact Work/Edition/SHA-256 identity & figure-page index
 - `full_text.txt`: ALL pages with `[PAGE k]` markers (zero truncation!)
@@ -9,6 +9,7 @@ containing:
 """
 
 from __future__ import annotations
+import os
 
 import json
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-SCRATCH_ROOT = Path(r"C:\Users\XieMo\Desktop\AI-Paper\_exemplar_cache_scratch")
+SCRATCH_ROOT = Path(os.environ.get("PAPERSTUDIO_CORPUS_CACHE", str(Path(__file__).resolve().parents[2] / "_exemplar_cache_scratch")))
 QUEUE_PATH = SCRATCH_ROOT / "v8_deep_read_queue.json"
 WORK_ROOT = SCRATCH_ROOT / "v8_close_read_work"
 _FIG_RE = re.compile(r"(?:^|\n)\s*(?:Figure|Fig\.?)\s+(?:\d+|[IVX]{1,4})\s*(?:[:.|—–\-]|\s+[A-Z(])")

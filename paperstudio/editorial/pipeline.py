@@ -2351,6 +2351,55 @@ class PaperAnalysisPipeline:
         stage_trace: list[dict[str, Any]] = []
         warnings: list[str] = []
         diagnosing = config.workflow_stage == "diagnose_only"
+
+        # v14 Science Track hard stop-gate & persisted upstream-evidence freeze enforcement
+        from paperstudio.research.expression_track import load_persisted_evidence_freezes
+        from paperstudio.research.science_track import check_scientific_sufficiency
+
+        sufficiency_gate = check_scientific_sufficiency(state, root_nodes=nodes)
+        persisted_freezes = load_persisted_evidence_freezes(state.project.project_dir)
+        if persisted_freezes:
+            frozen_ev = sorted({eid for fr in persisted_freezes for eid in (fr.get("changed_evidence_ids") or [])})
+            warnings.append(f"Upstream evidence freeze active ({', '.join(frozen_ev[:6])}); dependent rewrite proposals are blocked until resolved.")
+        if sufficiency_gate.should_halt_polishing and not diagnosing:
+            warnings.append(f"STOP_EVIDENCE_GAP: {sufficiency_gate.guidance}")
+            for gap in sufficiency_gate.blocking_gaps:
+                warnings.append(f"Blocking scientific gap: {gap}")
+            stop_metrics, _ = analyze_document(nodes)
+            stop_narrative = NarrativeDiagnosis(
+                evidence_source="computed",
+                detected_paper_type=config.paper_type or "auto",
+                detected_domain=config.domain or "auto",
+                target_venue=config.venue,
+                core_scientific_question="HALTED BY STOP_EVIDENCE_GAP — resolve missing core proofs/baselines before narrative rewriting.",
+                scientific_gaps=list(sufficiency_gate.blocking_gaps),
+            )
+            outcome_stop = AnalysisOutcome(
+                project_id=project_id,
+                provider=config.provider,
+                model=config.model or config.provider,
+                provider_tier="offline" if config.provider == "offline" else "configured",
+                metrics=stop_metrics,
+                best_paper_audit={},
+                coherence_audit={},
+                narrative=stop_narrative,
+                claims_count=0,
+                proposals_count=0,
+                dependencies_count=0,
+                validation_status="fail",
+                stages_completed=["v14_science_sufficiency_stop_gate"],
+                pipeline_trace={
+                    "workflow_stage": "diagnose_only",
+                    "total_duration_sec": 0.0,
+                    "halted_by_stop_gate": True,
+                    "sufficiency_gate": sufficiency_gate.model_dump(mode="json"),
+                    "stages": [{"stage": "v14_science_sufficiency_stop_gate", "status": "STOP_EVIDENCE_GAP"}],
+                },
+                warnings=warnings,
+            )
+            self._save_analysis_artifact(state.project.project_dir, outcome_stop)
+            emit("done", "STOP_EVIDENCE_GAP: Core scientific evidence gaps detected — polishing halted.", 100)
+            return outcome_stop
         explicit_plan = config.approved_plan is not None
         plan = config.approved_plan
         if not diagnosing and plan is None:
