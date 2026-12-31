@@ -54,15 +54,15 @@
       "id": "OVR-COLT-2027-MAIN",
       "venue": "COLT",
       "year": 2027,
-      "rule": "Main body is limited to 12 pages in official PMLR formatting style (single PDF submission). References, Ethics/AI statements, and Appendices do not count toward the 12-page limit and have no hard page limit.",
+      "rule": "Main body is limited to 12 pages in official PMLR formatting style (single PDF submission; official 2027 style package pending publication). References, Ethics/AI usage disclosures (required for ANY LLM usage including writing support, specifying models and prompting approach; recommended \\section*{AI usage}), and Appendices do not count toward the 12-page limit and have no hard page limit.",
       "locator": "COLT 2027 Call for Papers (https://learningtheory.org/colt2027/cfp.html)",
       "source": "https://learningtheory.org/colt2027/cfp.html",
       "details": {
         "track": "main_conference",
         "stage": "initial_submission",
         "main_page_hard_limit": 12,
-        "exclusions": ["References", "Ethics/AI Statements", "Appendices"],
-        "template_style": "PMLR (jmlr.cls / colt2027)",
+        "exclusions": ["References", "Ethics/AI usage disclosures", "Appendices"],
+        "template_style": "PMLR (official 2027 style package pending publication)",
         "submission_deadline": "2027-01-29 AoE",
         "conference_dates": "2027-06-28 to 2027-07-02 (Tokyo, Japan)",
         "verification_status": "VERIFIED_OFFICIAL_CFP"

@@ -83,6 +83,9 @@ def test_v13_venue_registry_covers_icml2027_colt2027_neurips2026_jmlr() -> None:
     assert colt.double_blind_required is True
     assert colt.style_package_patterns == []  # Do not hard-block on unannounced 2027 package name
     assert any("AI" in s.name for s in colt.optional_sections)
+    import re
+    ai_spec = next(s for s in colt.optional_sections if "AI" in s.name)
+    assert any(re.search(pat, "\n\\section*{AI usage}\nWe used GPT for editing.", re.I) for pat in ai_spec.section_patterns)
     assert "learningtheory.org/colt2027/cfp.html" in colt.official_sources[0]
     assert resolve_venue_policy("colt") == colt
 
@@ -111,44 +114,46 @@ def test_api_v13_knowledge_tables_endpoint() -> None:
 
 
 def test_forbid_simulated_human_interventions_and_bare_transfer_counts() -> None:
-    # 1. Knowledge table rejects INTERNAL_SIMULATION_ONLY / simulated rows claiming HUMAN_VERIFIED.
-    with pytest.raises(ValidationError):
-        ReaderTestedIntervention(
-            id="SIM-01",
-            source="blind_cold_read_archive.json",
-            intervention="Hook rewrite",
-            reader_group="LLM Stratum 1",
-            readers_n=4,
-            status="HUMAN_VERIFIED",
-            outcome="PARTIAL_WIN",
-            evidence="INTERNAL_SIMULATION_ONLY blind cold read",
-        )
-
-    # 2. Channels board refuses HUMAN_VERIFIED when only transfer_total=1 exists without measured accuracy.
-    board = evaluate_four_channel_board(
-        original_sha256="a" * 64,
-        candidate_sha256="b" * 64,
-        mechanical=MechanicalCheckSummary(),
-        scientific=ScientificFidelityEvidence(checked_claims=12, evidence_pointer="verify_all.json"),
-        heldout_records=[
-            HeldOutEvalRecord(
-                paper_id="unseen_01",
-                is_unseen_paper=True,
-                isolation_mode="LOGICAL_SEPARATION_INTERNAL_SIMULATION",
-                outcome="ORIGINAL_WINS",
-                verbatim_evidence=["Original kept exact qualifier."],
+    # 1. Knowledge table rejects INTERNAL_SIMULATION_ONLY, LOGICAL_SEPARATION_INTERNAL_SIMULATION, SIMULATED_ONLY.
+    for bad_ev in ("INTERNAL_SIMULATION_ONLY blind cold read", "LOGICAL_SEPARATION_INTERNAL_SIMULATION", "SIMULATED_ONLY run"):
+        with pytest.raises(ValidationError):
+            ReaderTestedIntervention(
+                id="SIM-01",
+                source="blind_cold_read_archive.json",
+                intervention="Hook rewrite",
+                reader_group="LLM Stratum 1",
+                readers_n=4,
+                status="HUMAN_VERIFIED",
+                outcome="PARTIAL_WIN",
+                evidence=bad_ev,
             )
-        ],
-        human_reader=HumanReaderEvidence(
-            enrolled_human_readers=1,
-            by_reader_role={"ml_researcher": {"transfer_total": 1}},
-        ),
-    )
-    assert board.composite_total_score_banned is True
-    assert board.human_effect_status == "HUMAN_UNVERIFIED"
-    assert board.axes.reader_outcomes == "HUMAN_UNVERIFIED"
-    assert board.simulated_eval_status == "ORIGINAL_WINS"
-    assert "KEEP ORIGINAL" in board.recommendation
+
+    # 2. Channels board refuses HUMAN_VERIFIED for bare transfer_total=1 AND for accuracy tagged INTERNAL_SIMULATION_ONLY.
+    for bad_role in (
+        {"ml_researcher": {"transfer_total": 1}},
+        {"A": {"transfer_total": 1, "transfer_accuracy": 1, "status": "INTERNAL_SIMULATION_ONLY"}},
+    ):
+        board = evaluate_four_channel_board(
+            original_sha256="a" * 64,
+            candidate_sha256="b" * 64,
+            mechanical=MechanicalCheckSummary(),
+            scientific=ScientificFidelityEvidence(checked_claims=12, evidence_pointer="verify_all.json"),
+            heldout_records=[
+                HeldOutEvalRecord(
+                    paper_id="unseen_01",
+                    is_unseen_paper=True,
+                    isolation_mode="LOGICAL_SEPARATION_INTERNAL_SIMULATION",
+                    outcome="ORIGINAL_WINS",
+                    verbatim_evidence=["Original kept exact qualifier."],
+                )
+            ],
+            human_reader=HumanReaderEvidence(enrolled_human_readers=1, by_reader_role=bad_role),
+        )
+        assert board.composite_total_score_banned is True
+        assert board.human_effect_status == "HUMAN_UNVERIFIED"
+        assert board.axes.reader_outcomes == "HUMAN_UNVERIFIED"
+        assert board.simulated_eval_status == "ORIGINAL_WINS"
+        assert "KEEP ORIGINAL" in board.recommendation
 
 
 def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp_path: Path) -> None:
@@ -176,31 +181,43 @@ def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp
             )
         ],
     )
+    from hashlib import sha256 as _sha256
+
+    m_sha = _sha256(json.dumps(sorted((f.path, f.sha256) for f in st.files), ensure_ascii=False).encode()).hexdigest()
+    good_after_sha = _sha256(b"We test a sharp hypothesis here.").hexdigest()
     # Arbitrary positive numeric score MUST NOT vote pass.
     assert select_safe_pass_proposals(st, scores={"P1": 0.01})[0] == {}
     assert select_safe_pass_proposals(st, scores={"P1": 10.0})[0] == {}
+    assert select_safe_pass_proposals(st, scores={"P1": True}, require_binding=True)[0] == {}
     # Bare scientific_fidelity_pass_all=True with 0 per-harness votes MUST NOT pass.
     assert select_safe_pass_proposals(
         st,
         gate3_report={"by_proposal_id": {"P1": {"scientific_fidelity_pass_all": True}}},
     )[0] == {}
-    # Unbound report fails when require_binding=True even with per-harness vote.
-    assert select_safe_pass_proposals(
-        st,
-        gate3_report={
-            "by_proposal_id": {
-                "P1": {
-                    "scientific_fidelity_pass_all": True,
-                    "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}},
-                }
+    # Unbound report, forged proposal_hash, forged candidate_hash, or revision_id without manuscript_sha256 MUST FAIL.
+    for forged in (
+        {"by_proposal_id": {"P1": {"scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}}}}},
+        {"manuscript_sha256": m_sha, "by_proposal_id": {"P1": {"proposal_hash": "0" * 64, "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}}}}},
+        {"manuscript_sha256": m_sha, "by_proposal_id": {"P1": {"candidate_hash": "0" * 64, "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}}}}},
+        {"project_revision_id": st.project_revision_id, "by_proposal_id": {"P1": {"after_sha256": good_after_sha, "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}}}}},
+    ):
+        assert select_safe_pass_proposals(st, gate3_report=forged, require_binding=True)[0] == {}
+    # Properly bound manuscript_sha256 + recomputed after_sha256 + per-harness vote PASSES!
+    valid = {
+        "manuscript_sha256": m_sha,
+        "by_proposal_id": {
+            "P1": {
+                "after_sha256": good_after_sha,
+                "scores_by_harness": {"judge1": {"scientific_fidelity_pass": True}},
             }
         },
-        require_binding=True,
-    )[0] == {}
+    }
+    assert select_safe_pass_proposals(st, gate3_report=valid, require_binding=True)[0] == {"P1": "accept"}
 
 
 def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_path: Path) -> None:
     import pymupdf as fitz
+    from paperstudio.editorial.diagnostics import detect_internal_contradictions
 
     def _make_pdf(path: Path, text: str) -> None:
         doc = fitz.open()
@@ -211,26 +228,33 @@ def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_p
 
     orig_pdf = tmp_path / "orig.pdf"
     comp_pdf = tmp_path / "comp.pdf"
-    _make_pdf(orig_pdf, "1. Introduction\n\nOur method achieved p = 0.01 on the benchmark with significant gains.")
-    _make_pdf(comp_pdf, "1. Introduction\n\nOur method achieved p = 0.42 on the benchmark with no significant gains.")
+    _make_pdf(orig_pdf, "1. Introduction\n\nWe find a nonsignificant effect (p = 4.2e-1).")
+    _make_pdf(comp_pdf, "1. Introduction\n\nWe show that all tests yield p < 5e-2.")
 
     svc = PaperStudioService()
     proj = svc.open_project(orig_pdf, project_dir=tmp_path / "cmp.paperproject", compare_path=comp_pdf)
+    st_raw = svc.get_state(proj.id)
+    # Positive control: WITHOUT isolation, mixing root + comparison nodes DOES trigger an internal contradiction!
+    assert len(detect_internal_contradictions(st_raw.nodes)) >= 1
+
     pipe = PaperAnalysisPipeline()
     pipe.run(svc, proj.id, AnalysisConfig(provider="offline"))
     st = svc.get_state(proj.id)
     # Comparison PDF must NEVER leak contradictions or claims into root analysis.
+    assert len(st.claims) == 1
     assert all("comparison/" not in (next((f.path for f in st.files if f.id == c.anchors[0].source_file_id), "")) for c in st.claims if c.anchors)
     assert not any(p.category == "internal_contradiction" for p in st.proposals)
     # Read-only comparison PDF hits MUST NOT be marked as rendered target edits.
     assert st.rendered_proposal_ids == []
     assert st.rendered_compile_mode is None
 
-    # API state returns exact rendered PDF digests bound to the PDF files.
+    # API state & load return root-only word counts and exact rendered PDF digests.
     client = TestClient(create_app(svc))
     resp = client.get(f"/api/projects/{proj.id}/state")
     assert resp.status_code == 200
-    digests = resp.json()["pdf_digests"]
+    body = resp.json()
+    assert body["metrics"]["word_count"] <= 12  # root only, NOT root + comparison (~23w)
+    digests = body["pdf_digests"]
     assert digests["before"] is not None and len(digests["before"]) == 64
     assert digests["after"] is not None and len(digests["after"]) == 64
     assert digests["before"] != digests["after"]

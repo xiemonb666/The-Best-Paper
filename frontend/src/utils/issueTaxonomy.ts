@@ -341,13 +341,13 @@ export function getRightSideOutcome(
       headingEn: 'Deferred for discussion',
     };
   }
-  if (renderedCompileMode === null && p.status === 'pending') {
+  if (renderedCompileMode === null && renderedProposalIds !== undefined && renderedProposalIds !== null && !renderedProposalIds.has(p.id)) {
     return {
       tone: 'muted',
       badgeText: '对照参考',
       badgeTextEn: 'Comparison Ref',
       heading: '只读对照参考（未直接改动根稿）',
-      headingEn: 'Read-only comparison reference (root edit pending)',
+      headingEn: 'Read-only comparison reference (separate from root edits)',
     };
   }
   const notAppliedInAcceptedPdf =

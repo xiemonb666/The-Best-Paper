@@ -287,6 +287,14 @@ def _find_tex_entrypoint(extract_dir: Path, preferred: str | None = None) -> Pat
     return min(tex_files, key=_rank)
 
 
+def _root_nodes_only(st: Any) -> list[Any]:
+    """Filter out read-only comparison/ reference file nodes from root manuscript metrics and audits."""
+    comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+    if not comp_ids:
+        return list(st.nodes)
+    return [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+
+
 def _effective_proposal_ops_dict(p: dict[str, Any]) -> list[dict[str, Any]]:
     """Mirror `paperstudio.patch.engine.effective_ops` exactly on serialized proposal dicts."""
     if p.get("severity", "").strip().casefold() == "block":
@@ -1213,7 +1221,7 @@ def create_app(
             st = svc.get_state(proj.id)
             return {
                 "project": proj.model_dump(mode="json"),
-                "metrics": compute_document_metrics(st.nodes),
+                "metrics": compute_document_metrics(_root_nodes_only(st)),
                 "warnings": st.warnings,
             }
         except Exception as exc:
@@ -1230,7 +1238,7 @@ def create_app(
             st = svc.get_state(proj.id)
             return {
                 "project": proj.model_dump(mode="json"),
-                "metrics": compute_document_metrics(st.nodes),
+                "metrics": compute_document_metrics(_root_nodes_only(st)),
             }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1296,7 +1304,7 @@ def create_app(
                 st = svc.get_state(proj.id)
                 return {
                     "project": proj.model_dump(mode="json"),
-                    "metrics": compute_document_metrics(st.nodes),
+                    "metrics": compute_document_metrics(_root_nodes_only(st)),
                     "warnings": st.warnings,
                 }
 
@@ -1355,8 +1363,7 @@ def create_app(
         st = svc.get_state(project_id)
         pdir = Path(st.project.project_dir)
         analysis = PaperAnalysisPipeline.load_analysis_artifact(pdir)
-        comp_file_ids = {f.id for f in st.files if is_comparison(f.path)}
-        root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_file_ids]
+        root_nodes = _root_nodes_only(st)
         metrics = compute_document_metrics(root_nodes)
 
         # Hydrate referenced exemplars in ONE batched query (eliminates N+1!)
@@ -1452,7 +1459,7 @@ def create_app(
                 if revised_nodes is None and mv_prev_for_audit and st.proposals:
                     by_id = {b.node_id: b.text for b in mv_prev_for_audit.blocks}
                     revised_nodes = []
-                    for n in st.nodes:
+                    for n in root_nodes:
                         ntxt = by_id.get(n.id, n.text)
                         if ntxt != n.text and n.type in ("figure", "table"):
                             ncap = _extract_caption_braced(ntxt)
@@ -1483,11 +1490,11 @@ def create_app(
                 mv_prev = mv_prev_for_audit or svc.get_merged_view(project_id, mode="preview")
                 nar_dict = (analysis or {}).get("narrative")
                 charter = build_coherence_charter(
-                    st.nodes, nar_dict, best_paper_audit_dict,
+                    root_nodes, nar_dict, best_paper_audit_dict,
                     epistemic_model=(nar_dict or {}).get("epistemic_model") or st.epistemic_model,
                 )
                 coherence_audit_dict = audit_merged_manuscript_coherence(
-                    st.nodes, mv_prev, st.proposals, st.dependencies,
+                    root_nodes, mv_prev, st.proposals, st.dependencies,
                     charter=charter,
                     before_profile=(best_paper_audit_dict or {}).get("manuscript_profile"),
                     after_profile=(best_paper_audit_dict or {}).get("revised_profile"),
@@ -1961,7 +1968,7 @@ def create_app(
         if req.accept_all_pass:
             gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
             safe_decisions, skipped = select_safe_pass_proposals(st, gate3_report=gate3, require_binding=True)
-            decisions = {**safe_decisions, **decisions}
+            decisions = dict(safe_decisions)
         if not decisions:
             return {"state": st.model_dump(mode="json"), "updated_count": 0, "skipped": skipped}
         try:
@@ -2633,7 +2640,7 @@ def create_app(
         _ensure_loaded(project_id)
         st = svc.get_state(project_id)
         out_dir = Path(req.out_dir) if req.out_dir else (Path(st.project.project_dir) / "artifacts" / "probes" / f"v{st.project.version:03d}")
-        nodes_dicts = [n.model_dump(mode="json") for n in st.nodes]
+        nodes_dicts = [n.model_dump(mode="json") for n in _root_nodes_only(st)]
         bundle = BlindEvaluator.probe(st.project.name, nodes_dicts, target_node_id=req.target_node_id, out_dir=out_dir)
         data = bundle.model_dump(mode="json")
         data["saved_dir"] = str(out_dir)

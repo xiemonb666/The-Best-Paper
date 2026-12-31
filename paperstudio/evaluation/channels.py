@@ -9,11 +9,39 @@ Explicitly bans:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
 from paperstudio.models import Schema
+
+NON_HUMAN_EVIDENCE_MARKERS: tuple[str, ...] = (
+    "internal_simulation_only",
+    "logical_separation_internal_simulation",
+    "human_unverified",
+    "simulated_only",
+    "llm_simulation",
+    "model_simulation",
+    "simulated_reader",
+    "synthetic_reader",
+    "llm-only",
+    "llm_only",
+    "bot_only",
+)
+
+
+def has_non_human_evidence_marker(value: Any) -> bool:
+    """Recursively detect any simulation, LLM-only, or unverified provenance marker."""
+    if isinstance(value, str):
+        low = value.casefold()
+        return any(marker in low for marker in NON_HUMAN_EVIDENCE_MARKERS)
+    if isinstance(value, dict):
+        if value.get("is_simulated") is True or value.get("human_verified") is False:
+            return True
+        return any(has_non_human_evidence_marker(k) or has_non_human_evidence_marker(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set)):
+        return any(has_non_human_evidence_marker(item) for item in value)
+    return False
 
 EvaluationChannel = Literal[
     "mechanical_verification",
@@ -241,12 +269,10 @@ def evaluate_four_channel_board(
             sim_status = "TIE_OR_INSUFFICIENT_EVIDENCE"
 
     # E03: Enrollment count or bare transfer_total/completed_retellings counters NEVER establish HUMAN_VERIFIED —
-    # require real measured human transfer accuracy (paired with transfer_total >= 1) or genuine verbatim human notes!
-    _sim_tags = ("internal_simulation_only", "human_unverified", "simulated_only")
-
+    # require real measured human transfer accuracy (paired with transfer_total >= 1) or genuine verbatim human notes,
+    # and reject ANY simulation/LLM-only/unverified marker anywhere in notes or by_reader_role records!
     def _is_real_human_note(text: str) -> bool:
-        s = text.strip()
-        return bool(s) and not any(tag in s.casefold() for tag in _sim_tags)
+        return bool(text.strip()) and not has_non_human_evidence_marker(text)
 
     has_measured_human_outcomes = any(
         _is_real_human_note(text)
@@ -258,7 +284,7 @@ def evaluate_four_channel_board(
             "transfer_total" not in stats
             or (type(stats.get("transfer_total")) is int and stats["transfer_total"] >= 1)
         )
-        and not bool(stats.get("is_simulated"))
+        and not has_non_human_evidence_marker(stats)
         for stats in hr.by_reader_role.values()
     )
     human_status: Literal["HUMAN_VERIFIED", "HUMAN_UNVERIFIED"] = (

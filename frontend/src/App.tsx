@@ -3029,11 +3029,15 @@ export default function App() {
               beforeSha256={payload.pdf_digests?.before ?? null}
               afterFileRole={
                 payload.pdf_digests?.after_role === 'comparison_reference' ||
-                payload.state.project.format === 'pdf_compare'
+                (!payload.pdf_digests?.after_role && payload.state.project.format === 'pdf_compare')
                   ? L('Comparison Reference PDF (Read-Only)', '对照参考 PDF（只读·与根编辑隔离）')
-                  : payload.pdf_digests?.after_role === 'compiled_accepted' || compileMode === 'accepted'
+                  : payload.pdf_digests?.after_role === 'compiled_accepted'
                     ? L('Compiled Approved PDF', '已采纳编译 PDF')
-                    : L('Compiled Preview PDF', '候选预览编译 PDF')
+                    : payload.pdf_digests?.after_role === 'compiled_preview'
+                      ? L('Compiled Preview PDF', '候选预览编译 PDF')
+                      : compileMode === 'accepted'
+                        ? L('Compiled Approved PDF', '已采纳编译 PDF')
+                        : L('Compiled Preview PDF', '候选预览编译 PDF')
               }
               afterSha256={payload.pdf_digests?.after ?? null}
               proposals={statusFilteredProposals}

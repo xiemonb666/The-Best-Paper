@@ -235,10 +235,10 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     onVisiblePageChange?.(clampedPage, rightClampedPage);
   }, [clampedPage, rightClampedPage, onVisiblePageChange]);
 
-  // Preserve an explicit empty Set when renderedCompileMode === 'accepted' (never coerce [] -> null!)
+  // Preserve an explicit empty Set when renderedCompileMode is 'accepted' OR null (read-only comparison PDF)!
   const renderedIdSet = useMemo(() => {
     if (renderedProposalIds === undefined || renderedProposalIds === null) return null;
-    if (renderedProposalIds.length === 0 && renderedCompileMode !== 'accepted') return null;
+    if (renderedProposalIds.length === 0 && renderedCompileMode === 'preview') return null;
     return new Set(renderedProposalIds);
   }, [renderedProposalIds, renderedCompileMode]);
 

@@ -7,6 +7,8 @@ import {
   V13KnowledgeAndAuditPanel,
   type V13KnowledgeTablesPayload,
 } from '../components/V13KnowledgeAndAuditPanel';
+import { getRightSideOutcome } from '../utils/issueTaxonomy';
+import type { Proposal } from '../types';
 
 const SAMPLE_V13_TABLES: V13KnowledgeTablesPayload = {
   schema_version: '13.0',
@@ -126,5 +128,39 @@ describe('Paper Studio v13 UI: Separated 4-Table Knowledge Base & Explicit File 
     expect(html).toContain('sha256:f9ed88180b');
     expect(html).toContain('sha256:b38256d726');
     expect(html).toContain('Comparison Reference PDF (Read-Only)');
+  });
+
+  it('keeps read-only comparison PDF labeled Comparison Ref across pending, accept, and custom states', () => {
+    const base = {
+      id: 'P1',
+      kind: 'replace',
+      category: 'Clarity',
+      severity: 'low',
+      evidence_source: 'author',
+      section_title: 'Intro',
+      title: 'Clarify',
+      why_hard_to_read: 'Dense',
+      reader_misconception: '',
+      how_revised: 'Clearer',
+      tradeoff_cost: '',
+      guard_conditions: [],
+      exemplar_ids: [],
+      claim_ids: [],
+      source_anchors: [],
+      suggested_ops: [],
+      custom_ops: [],
+      guard_status: 'PASS',
+      change_class: 'EQUIVALENT',
+      guard_checks: [],
+      reader_expectation_before: '',
+      reader_expectation_gap: '',
+      reader_takeaway_after: '',
+    } as unknown as Proposal;
+
+    for (const status of ['pending', 'accept', 'custom'] as const) {
+      const outcome = getRightSideOutcome({ ...base, status }, new Set<string>(), null);
+      expect(outcome.badgeTextEn).toBe('Comparison Ref');
+      expect(outcome.badgeText).toBe('对照参考');
+    }
   });
 });

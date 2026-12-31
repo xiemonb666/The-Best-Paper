@@ -14,7 +14,7 @@ from typing import Annotated, Generic, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
-from paperstudio.evaluation.channels import ComparisonOutcome
+from paperstudio.evaluation.channels import ComparisonOutcome, has_non_human_evidence_marker
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Count = Annotated[int, Field(ge=0)]
@@ -90,16 +90,6 @@ class MechanismHypothesis(_Row):
     deletion_test: Text
 
 
-_NON_HUMAN_MARKERS = (
-    "internal_simulation_only",
-    "human_unverified",
-    "llm_simulation",
-    "model_simulation",
-    "simulated_reader",
-    "synthetic_reader",
-)
-
-
 class ReaderTestedIntervention(_Row):
     """Explicit human evidence only. Simulation and planned tests belong elsewhere."""
 
@@ -112,22 +102,18 @@ class ReaderTestedIntervention(_Row):
 
     @model_validator(mode="after")
     def _forbid_simulated_evidence(self) -> Self:
-        blob = " ".join(
-            [
-                self.intervention,
-                self.reader_group,
-                self.evidence,
-                self.source,
-                json.dumps(self.details, sort_keys=True),
-            ]
-        ).casefold()
-        for marker in _NON_HUMAN_MARKERS:
-            if marker in blob:
-                raise ValueError(
-                    f"Simulated or unverified marker {marker!r} is forbidden in HUMAN_VERIFIED reader_tested_interventions"
-                )
-        if self.details.get("is_simulated") is True or self.details.get("human_verified") is False:
-            raise ValueError("Simulated or unverified intervention cannot self-declare HUMAN_VERIFIED")
+        if has_non_human_evidence_marker(
+            {
+                "intervention": self.intervention,
+                "reader_group": self.reader_group,
+                "evidence": self.evidence,
+                "source": self.source,
+                "details": self.details,
+            }
+        ):
+            raise ValueError(
+                "Simulated, LLM-only, or unverified provenance marker is forbidden in HUMAN_VERIFIED reader_tested_interventions"
+            )
         return self
 
 

@@ -299,7 +299,10 @@ def open_paper(
     svc = PaperStudioService()
     proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name)
     st = svc.get_state(proj.id)
-    metrics = compute_document_metrics(st.nodes)
+    from paperstudio.patch.engine import is_comparison
+    comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+    root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+    metrics = compute_document_metrics(root_nodes)
     res = {
         "project": proj.model_dump(mode="json"),
         "nodes_count": len(st.nodes),
@@ -616,7 +619,7 @@ def batch_decide(
     svc, pid = _load_service_and_project(project_dir)
     state = svc.get_state(pid)
     gate3 = PaperAnalysisPipeline.load_per_edit_scores(state.project.project_dir)
-    decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3)
+    decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3, require_binding=True)
     result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version,
                                         actor="auto_pass")
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")

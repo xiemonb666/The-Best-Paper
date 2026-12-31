@@ -188,15 +188,15 @@ VENUE_POLICIES: dict[str, VenuePolicy] = {
         main_page_limit=12,
         optional_sections=[
             MandatorySectionSpec(
-                name="AI Usage Statement",
+                name="AI usage",
                 section_patterns=[
-                    r"(?:^|\n)\s*(?:\\(?:sub)*section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?(?:AI\s+(?:Disclosure|Use|Usage)\s+Statement|LLM\s+Usage\s+Statement|Ethics(?:\s+and\s+AI)?\s+Statement)\b",
+                    r"(?:^|\n)\s*(?:\\(?:sub)*section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?(?:AI\s+(?:usage|use|disclosure)(?:\s+statement)?|LLM\s+(?:usage|use)(?:\s+statement)?|Ethics(?:\s+and\s+AI)?\s+Statement)\b",
                 ],
                 required=False,
                 exempt_from_main_limit=True,
                 min_words=10,
                 rule_strength="CONDITIONAL",
-                notes="Conditional AI/LLM usage disclosure when AI tools were used beyond basic editing (exempt from 12p main limit).",
+                notes="COLT 2027 CFP requires disclosing ANY LLM/AI usage (including writing support), specifying models and prompting approach; recommended unnumbered section \\section*{AI usage} (exempt from 12p main limit).",
             )
         ],
         exempt_regions=["MANDATORY_STATEMENT", "REFERENCES", "APPENDIX"],
@@ -205,7 +205,7 @@ VENUE_POLICIES: dict[str, VenuePolicy] = {
         double_blind_required=True,
         anonymity_rules=["anonymous_authors", "no_identifying_urls", "no_pdf_author_metadata", "third_person_self_citations"],
         ai_disclosure_required=False,
-        ai_disclosure_notes="Conditional AI/LLM usage disclosure required if AI tools were used substantively per COLT 2027 CFP (exempt from 12-page main limit).",
+        ai_disclosure_notes="Conditional: must disclose ANY LLM/AI usage (including writing support), specifying model(s) and prompting approach per COLT 2027 CFP; recommended unnumbered \\section*{AI usage} (exempt from 12-page main limit).",
         official_sources=["https://learningtheory.org/colt2027/cfp.html"],
         rule_strength="HARD",
         notes="COLT 2027 (PMLR single-column; exact 2027 style package pending publication, do not hard-block on unannounced package name): strict 12-page main body; References, conditional Ethics/AI statements, and Appendices exempt in a single combined PDF; all substantiating proofs must be inside the single PDF; double-anonymous review.",

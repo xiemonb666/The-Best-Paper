@@ -122,10 +122,7 @@ def _gate3_statuses(
         rows = report
     files = sorted((f.path, f.sha256) for f in state.files)
     manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
-    has_manuscript_binding = (
-        report.get("manuscript_sha256") == manuscript
-        or report.get("project_revision_id") == state.project_revision_id
-    )
+    has_manuscript_binding = report.get("manuscript_sha256") == manuscript
     stale = (report.get("manuscript_sha256") not in (None, manuscript)
              or report.get("project_revision_id") not in (None, state.project_revision_id)
              or report.get("gate3_stale_count") or report.get("gate3_stale")
@@ -136,15 +133,18 @@ def _gate3_statuses(
     expected = max(report.get("harness_count", 0), report.get("required_harness_count", 0),
                    len(report.get("harnesses", [])))
     declared = {h["harness_label"] for h in report.get("harnesses", []) if "harness_label" in h}
-    # Native Gate 3 packets bind original/revised edit pairs. Recompute that
-    # identity for batch decisions, without treating it as a release fingerprint.
+    # Native Gate 3 packets bind original/revised edit pairs. ALWAYS recompute when
+    # either report["proposal_hashes"] OR any row["proposal_hash"] is present!
     pair_hashes = {}
-    if "proposal_hashes" in report:
+    has_any_pair_hash = "proposal_hashes" in report or any(
+        isinstance(r, dict) and "proposal_hash" in r for r in rows.values()
+    )
+    if has_any_pair_hash:
         from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
 
         pair_hashes = {item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
                        for item in _edit_pairs(state, state.proposals)}
-        if report["proposal_hashes"] != pair_hashes:
+        if "proposal_hashes" in report and report["proposal_hashes"] != pair_hashes:
             stale = True
     statuses = {}
     for p in state.proposals:
@@ -162,16 +162,27 @@ def _gate3_statuses(
             "revised_text_sha256", "after_text_sha256", "after_sha256", "text_sha256"
         ) if k in rec]
         binding = row.get("candidate_hash") or report.get("candidate_hash")
-        has_edit_binding = bool(hashes or binding or "proposal_hashes" in report or row.get("proposal_hash"))
+        # Verified edit binding requires recomputed hash verification (NEVER an unchecked candidate_hash string!).
+        row_pair_hash = row.get("proposal_hash")
+        pair_hash_mismatch = (
+            (row_pair_hash is not None and (p.id not in pair_hashes or row_pair_hash != pair_hashes[p.id]))
+            or ("proposal_hashes" in report and p.id not in pair_hashes)
+        )
+        verified_pair_binding = (
+            not pair_hash_mismatch
+            and p.id in pair_hashes
+            and (row_pair_hash == pair_hashes[p.id] or (report.get("proposal_hashes") or {}).get(p.id) == pair_hashes[p.id])
+        )
+        verified_text_binding = bool(hashes) and all(h == digest for h in hashes)
+        verified_candidate_binding = bool(candidate_hash and binding == candidate_hash)
+        has_verified_edit_binding = verified_text_binding or verified_pair_binding or verified_candidate_binding
         if (stale or p.id in (report.get("stale_proposal_ids") or ())
-                or (require_binding and not has_edit_binding)
-                or ("proposal_hashes" in report and (
-                    p.id not in pair_hashes or row.get("proposal_hash", pair_hashes[p.id]) != pair_hashes[p.id]
-                ))
+                or pair_hash_mismatch
+                or (require_binding and not has_verified_edit_binding)
                 or any(rec.get("project_revision_id") not in (None, state.project_revision_id)
                        or rec.get("candidate_hash") not in (None, binding) for rec in records)
                 or (candidate_hash and binding != candidate_hash)
-                or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not binding)):
+                or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not verified_candidate_binding)):
             statuses[p.id] = "stale"
             continue
         results = [_vote_status(rec) for rec in records]
@@ -252,9 +263,15 @@ def select_safe_pass_proposals(
             continue
         if isinstance(score, dict):
             try:
-                status = _gate3_statuses(state, {"by_proposal_id": {pid: score}}).get(pid)
+                status = _gate3_statuses(
+                    state,
+                    {"by_proposal_id": {pid: score}},
+                    require_binding=require_binding,
+                ).get(pid)
             except (ValueError, TypeError, AttributeError, KeyError):
                 status = "fail"
+        elif require_binding:
+            status = "fail"
         elif isinstance(score, str):
             status = score.casefold()
         else:
