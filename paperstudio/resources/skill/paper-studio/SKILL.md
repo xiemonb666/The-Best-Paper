@@ -62,7 +62,9 @@ paperstudio v11-audit ./paper.paperproject --venue ICML --year 2027 --phase init
 # 4. Launch Web Studio v15 (bilateral PDF compare, stratified metrics drilldown, anonymous export & 1-click rollback)
 paperstudio studio ./paper.paperproject
 
-# 5. Export cleanly (default: anonymous zero-leak bundle) or roll back entire managed tree
+# 5. Assess, certify, export cleanly (default: anonymous zero-leak bundle), or roll back entire managed tree
+paperstudio assess ./paper.paperproject --mode accepted --compile-pdf --json
+paperstudio certify ./paper.paperproject --compile-pdf --json
 paperstudio export ./paper.paperproject ./out_dir --export-mode anonymous --compile
 paperstudio rollback ./paper.paperproject
 ```

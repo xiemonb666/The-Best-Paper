@@ -115,6 +115,7 @@ export interface PageBindingInfo {
   unresolved: number;
   reason?: string | null;
   method?: string | null;
+  unmapped_glyph_pages?: number[];
 }
 
 export interface MetricsDrilldownItem {
