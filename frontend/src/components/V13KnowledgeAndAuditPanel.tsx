@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 
 export interface V13OfficialVenueRuleRow {
   id: string;
@@ -139,8 +140,8 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
   if (loading) {
     return (
       <section className="card bpl-section" data-testid="v13-knowledge-tables-panel">
-        <div className="bpl-kicker">Paper Studio v13.0 · Knowledge Separation</div>
-        <p className="muted-note">{isEn ? 'Loading separated v13 knowledge tables…' : '正在加载 v13 四张分离知识表…'}</p>
+        <div className="bpl-kicker">{APP_NAME_VERSION} · Knowledge Separation</div>
+        <p className="muted-note">{isEn ? 'Loading separated 4-table knowledge base…' : '正在加载四张分离知识表…'}</p>
       </section>
     );
   }
@@ -148,9 +149,9 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
   if (error || !tables) {
     return (
       <section className="card bpl-section" data-testid="v13-knowledge-tables-panel">
-        <div className="bpl-kicker">Paper Studio v13.0 · Knowledge Separation</div>
+        <div className="bpl-kicker">{APP_NAME_VERSION} · Knowledge Separation</div>
         <p className="muted-note" style={{ color: error ? 'var(--crimson)' : undefined }}>
-          {error || (isEn ? 'v13 knowledge tables unavailable.' : '尚未加载 v13 知识表。')}
+          {error || (isEn ? 'Separated knowledge tables unavailable.' : '尚未加载知识表。')}
         </p>
       </section>
     );
@@ -167,8 +168,8 @@ export const V13KnowledgeAndAuditPanel: React.FC<Props> = ({ tables, loading = f
             <div className="bpl-kicker">
               <Database size={13} />{' '}
               {isEn
-                ? `Paper Studio v${tables.schema_version || '14.0'} · Strictly Separated 4-Table Evidence Architecture (No Composite Score)`
-                : `Paper Studio v${tables.schema_version || '14.0'} · 严格分离四表知识库（官方规则 / 描述统计 / 机制假设 / 真人验证，禁用单一总分）`}
+                ? `${APP_NAME_VERSION} · Strictly Separated 4-Table Evidence Architecture (schema v${tables.schema_version || '13.0'}, No Composite Score)`
+                : `${APP_NAME_VERSION} · 严格分离四表知识库（表架构 v${tables.schema_version || '13.0'} · 禁用单一总分）`}
             </div>
             <h2 className="bpl-title">
               {isEn ? 'Four-Table Scientific Writing Knowledge Base' : '科研写作四表分离证据库'}

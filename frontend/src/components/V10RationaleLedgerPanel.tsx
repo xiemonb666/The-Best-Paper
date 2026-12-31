@@ -10,6 +10,7 @@ import {
   Target,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 import type {
   V10CandidateAssessment,
   V10EvaluatorCalibration,
@@ -49,8 +50,8 @@ export const V10RationaleLedgerPanel: React.FC<Props> = ({
             <div className="bpl-kicker">
               <FileCheck2 size={13} />{' '}
               {isEn
-                ? 'Paper Studio v10.0 · Unified Release Evidence, Calibration Gate & Operation-Level Rationale Ledger'
-                : 'Paper Studio v10.0 · 统一签章证据链 · 评估器反作弊校准 · 操作级理由账本'}
+                ? `${APP_NAME_VERSION} · Unified Release Evidence, Calibration Gate & Operation-Level Rationale Ledger`
+                : `${APP_NAME_VERSION} · 统一签章证据链 · 评估器反作弊校准 · 操作级理由账本`}
             </div>
             <h2 className="bpl-title">
               {isEn

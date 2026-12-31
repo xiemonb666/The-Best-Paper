@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, FileSearch, Layers, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 import type {
   AnalysisBinding,
   ProjectInvalidationInfo,
@@ -54,8 +55,8 @@ export const V15AuditAndMetricsPanel: React.FC<Props> = ({
           <div className="bpl-kicker">
             <Layers size={13} />{' '}
             {isEn
-              ? 'Paper Studio v15.0 · Stratified Equation/Word Drilldown, Version Binding & Atomic Rollback'
-              : 'Paper Studio v15.0 · 主文/文献/附录分层核计、版本绑定与一键全树回退'}
+              ? `${APP_NAME_VERSION} · Stratified Equation/Word Drilldown, Version Binding & Atomic Rollback`
+              : `${APP_NAME_VERSION} · 主文/文献/附录分层核计、版本绑定与一键全树回退`}
           </div>
           {binding && (
             <div className="muted-note" style={{ fontSize: 11.5, marginTop: 4 }} data-testid="v15-version-binding">

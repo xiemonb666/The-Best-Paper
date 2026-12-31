@@ -14,9 +14,11 @@ import pytest
 from paperstudio.corpus.benchmarks import (
     format_benchmark_prompt_brief,
     format_reusable_standard_prompt,
+    get_archived_empirical_core_laws,
     get_benchmark_for_paper_type,
     get_benchmark_group,
     get_empirical_core_laws,
+    get_360_craft_laws,
     get_reusable_writing_standard,
     load_empirical_benchmarks,
     map_paper_type_to_group,
@@ -322,7 +324,7 @@ def test_aliases(alias, key):
 
 
 def test_laws_trace_to_headlines_and_papers():
-    laws = get_empirical_core_laws()
+    laws = get_archived_empirical_core_laws()
     assert len({law["id"] for law in laws}) == len(laws) == 6
     for law, (a, b) in zip(
         laws,
@@ -395,7 +397,42 @@ def test_standard_reuses_snapshot_without_per_paper_retrieval(key):
     assert g.get("label_en", g["label_zh"]) in format_benchmark_prompt_brief(key)
     assert "None" not in prompt and "nan" not in prompt.lower()
     s["core_laws"].clear()
-    assert get_empirical_core_laws() == SNAP["core_laws"]
+    # Live core laws must remain intact (immutability) and match live reconciled BP03 (680.00, n=117),
+    # while explicit archived accessor preserves raw schema_version 2.2 snapshot entries.
+    live_laws = get_empirical_core_laws()
+    assert live_laws and len(live_laws) == len(SNAP["core_laws"])
+    assert "680.00" in live_laws[2]["headline_stat"] and "n=117" in live_laws[2]["headline_stat"]
+    assert "657.50" not in live_laws[2]["headline_stat"]
+    archived_laws = get_archived_empirical_core_laws()
+    assert [
+        {k: v for k, v in law.items() if k != "source"} for law in archived_laws
+    ] == SNAP["core_laws"]
+
+
+def test_v15_bp03_core_laws_single_source_of_truth():
+    """Cross-interface regression (P1-B): BP03 intro median (680.00, n=117 measurable) agrees across ALL public accessors."""
+    core_laws = get_empirical_core_laws()
+    bp03 = next(law for law in core_laws if law.get("id") == "BP03")
+    grp = get_benchmark_group("overall")
+    std = get_reusable_writing_standard("overall")
+    craft = get_360_craft_laws("overall")
+    prompt = format_reusable_standard_prompt("overall", lang="en")
+
+    assert bp03["source"] == "v15_live_descriptive_style_stats"
+    assert bp03["reconciled_metric"]["median"] == pytest.approx(680.0, abs=1e-6)
+    assert bp03["reconciled_metric"]["measurable_n"] == 117
+    assert bp03["reconciled_metric"]["applicable_n"] == 128
+    assert bp03["reconciled_metric"]["total_n"] == 134
+    assert "657.5" not in bp03["headline_stat"]
+
+    assert grp["metrics"]["intro_total_words"]["median"] == pytest.approx(680.0, abs=1e-6)
+    assert grp["metrics"]["intro_total_words"]["n"] == 117
+    assert std["intro_architecture_standard"]["intro_total_words"]["median"] == pytest.approx(680.0, abs=1e-6)
+    assert std["intro_architecture_standard"]["intro_total_words"]["n"] == 117
+    assert std["core_laws"][2]["headline_stat"] == bp03["headline_stat"]
+    assert craft["intro_total_words"]["median"] == pytest.approx(680.0, abs=1e-6)
+    assert craft["intro_total_words"]["n"] == 117
+    assert "657.5" not in prompt and "680" in prompt
 
 
 def test_handbook_is_generated_from_snapshot():

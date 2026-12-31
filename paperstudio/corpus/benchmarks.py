@@ -691,7 +691,16 @@ get_benchmark_for_paper_type = get_benchmark_group
 
 
 def get_empirical_core_laws() -> list[Record]:
-    return deepcopy(_data().get("core_laws", []))
+    """Return live-reconciled empirical core laws (zero 657.50 vs 680.00 split)."""
+    return _live_v14_core_laws(_data().get("core_laws", []))
+
+
+def get_archived_empirical_core_laws() -> list[Record]:
+    """Return raw archived schema_version 2.2 core laws explicitly tagged as archival."""
+    laws = deepcopy(_data().get("core_laws", []))
+    for law in laws:
+        law.setdefault("source", "archived_snapshot_v2.2")
+    return laws
 
 
 def get_scientific_craft_codex() -> list[Record]:
@@ -958,17 +967,39 @@ CRAFT_CODEX_12D = _enrich_codex(_data())
 
 
 def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
-    """Reconcile core_laws headline stats with live v14 descriptive_style_stats (zero 657.5 vs 680 split)."""
+    """Reconcile core_laws headline stats with live descriptive_style_stats (zero 657.50 vs 680.00 split)."""
     laws = deepcopy(raw_laws)
     live = _live_v14_metric_blocks()
     iw = live.get("intro_total_words")
     if iw and iw.get("median") is not None and iw.get("n") is not None:
+        med_str = f"{float(iw['median']):.2f}"
+        n_meas = int(iw["n"])
+        n_app = int(iw.get("applicable_n", n_meas))
+        n_tot = int(iw.get("total_n", 134))
         for law in laws:
+            law["source"] = "v15_live_descriptive_style_stats"
+            law["cohort"] = str(iw.get("cohort", "classics_134"))
             hs = str(law.get("headline_stat") or "")
             if "完整引言 657.50 词（n=134）" in hs:
                 law["headline_stat"] = hs.replace(
                     "完整引言 657.50 词（n=134）",
-                    f"完整引言 {float(iw['median']):.2f} 词（n={int(iw['n'])}，v14 实时）",
+                    f"完整引言 {med_str} 词（n={n_meas} 可测 / {n_app} 适用 / {n_tot} 总样本，v15 实时）",
+                )
+                law["reconciled_metric"] = {
+                    "metric": "intro_total_words",
+                    "median": float(iw["median"]),
+                    "measurable_n": n_meas,
+                    "applicable_n": n_app,
+                    "total_n": n_tot,
+                    "cohort": str(iw.get("cohort", "classics_134")),
+                    "source": "v15_live_descriptive_style_stats",
+                }
+            hs_en = str(law.get("headline_stat_en") or "")
+            if "657.50" in hs_en or "657.5" in hs_en:
+                law["headline_stat_en"] = (
+                    hs_en.replace("657.50", med_str)
+                    .replace("657.5", med_str)
+                    .replace("n=134", f"n={n_meas} measurable / {n_app} applicable / {n_tot} total")
                 )
     return laws
 

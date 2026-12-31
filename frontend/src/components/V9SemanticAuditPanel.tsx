@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 import type { V9AuditResponse } from '../types';
 
 const TRACK_OPTIONS: Array<{ id: string; en: string; zh: string }> = [
@@ -92,8 +93,8 @@ export const V9SemanticAuditPanel: React.FC<Props> = ({
             <div className="bpl-kicker">
               <Layers size={13} />{' '}
               {isEn
-                ? 'Paper Studio v10.0 · Whole-Manuscript Deliverability & Exploratory Lexical Diagnostics'
-                : 'Paper Studio v10.0 · 全多文件交付硬错检查与探索性词法/减法诊断'}
+                ? `${APP_NAME_VERSION} · Whole-Manuscript Deliverability & Exploratory Lexical Diagnostics`
+                : `${APP_NAME_VERSION} · 全多文件交付硬错检查与探索性词法/减法诊断`}
             </div>
             <h2 className="bpl-title">
               {isEn

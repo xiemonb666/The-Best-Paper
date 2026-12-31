@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 
 export interface V14ResearchAnalysisPayload {
   schema_version: string;
@@ -126,8 +127,8 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
   if (loading) {
     return (
       <section className="card bpl-section" data-testid="v14-research-panel">
-        <div className="bpl-kicker">Paper Studio v14.0 · Science & Expression Tracks</div>
-        <p className="muted-note">{isEn ? 'Running dual-track scientific & expression analysis…' : '正在运行 v14 科学线与双遍表达分析…'}</p>
+        <div className="bpl-kicker">{APP_NAME_VERSION} · Science & Expression Tracks</div>
+        <p className="muted-note">{isEn ? 'Running dual-track scientific & expression analysis…' : '正在运行科学线与双遍表达分析…'}</p>
       </section>
     );
   }
@@ -149,8 +150,8 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
           <div className="bpl-kicker">
             <Microscope size={13} />{' '}
             {isEn
-              ? 'Paper Studio v14.0 · Science Decision Track, Two-Pass Reader Trace & Whole-Paper Coherence'
-              : 'Paper Studio v14.0 · 科学决策重建、双遍读者轨迹与全篇证据联动'}
+              ? `${APP_NAME_VERSION} · Science Decision Track, Two-Pass Reader Trace & Whole-Paper Coherence`
+              : `${APP_NAME_VERSION} · 科学决策重建、双遍读者轨迹与全篇证据联动`}
           </div>
           <div className="muted-note" style={{ fontSize: 12, marginTop: 4 }}>
             {isEn ? 'Live Knowledge Source:' : '实时同源知识库：'}{' '}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { APP_NAME_VERSION } from './version';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -4247,7 +4248,7 @@ export default function App() {
 
         {/* Minimal Archival Footer */}
         <footer className="footerbar">
-          <span>Paper Studio v14.0</span>
+          <span>{APP_NAME_VERSION}</span>
           {payload && (
             <>
               <span>{payload.state.project.name}</span>

@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 import { MathText } from './MathText';
 import type {
   AlignmentEdge,
@@ -57,8 +58,8 @@ export const V8TournamentPanel: React.FC<Props> = ({
             <div className="bpl-kicker">
               <GitBranch size={13} />{' '}
               {isEn
-                ? 'Paper Studio v10.0 · Whole-Paper Architecture Compiler & Discovery Workbench'
-                : 'Paper Studio v10.0 · 全稿结构事务编译器与导师级科学共创台'}
+                ? `${APP_NAME_VERSION} · Whole-Paper Architecture Compiler & Discovery Workbench`
+                : `${APP_NAME_VERSION} · 全稿结构事务编译器与导师级科学共创台`}
             </div>
             <h2 className="bpl-title">
               {isEn

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { I18nProvider } from '../i18n';
 import { V14ResearchAndCoherencePanel, type V14ResearchAnalysisPayload } from '../components/V14ResearchAndCoherencePanel';
 import { V15AuditAndMetricsPanel } from '../components/V15AuditAndMetricsPanel';
+import { V11StudioWorkbench } from '../components/V11StudioWorkbench';
+import { APP_NAME_VERSION, APP_VERSION } from '../version';
 import type { V15ProjectMetricsPayload } from '../types';
 
 const sampleMetrics: V15ProjectMetricsPayload = {
@@ -137,5 +139,25 @@ describe('Paper Studio v15 Web Studio UI', () => {
     expect(html).toContain('v15-dry-run-propagation');
     expect(html).toContain('v15-apply-freeze-propagation');
     expect(html).toContain('v15-clear-freezes-btn');
+  });
+
+  it('uses unified Paper Studio v15.0 branding across panels with zero stale v11/v14 headers (P1-A)', () => {
+    expect(APP_VERSION).toBe('v15.0');
+    expect(APP_NAME_VERSION).toBe('Paper Studio v15.0');
+    const htmlWorkbench = renderToStaticMarkup(
+      <I18nProvider>
+        <V11StudioWorkbench data={null} />
+      </I18nProvider>,
+    );
+    const htmlResearch = renderToStaticMarkup(
+      <I18nProvider>
+        <V14ResearchAndCoherencePanel bundle={frozenBundle} />
+      </I18nProvider>,
+    );
+    for (const html of [htmlWorkbench, htmlResearch]) {
+      expect(html).toContain('Paper Studio v15.0');
+      expect(html).not.toContain('Paper Studio v14.0');
+      expect(html).not.toContain('Paper Studio v11.0');
+    }
   });
 });

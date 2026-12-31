@@ -12,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { APP_NAME_VERSION } from '../version';
 
 export interface V11GateEvidenceItem {
   gate_id: string;
@@ -176,9 +177,9 @@ export const V11StudioWorkbench: React.FC<Props> = ({ data, initialTab = 'budget
     return (
       <div className="bpl-root">
         <section className="card bpl-section">
-          <div className="bpl-kicker">Paper Studio v11.0</div>
+          <div className="bpl-kicker">{APP_NAME_VERSION}</div>
           <h2 className="bpl-title">
-            {isEn ? 'Space-Constrained Exposition & Submission Workbench' : '有限空间预算表达、配图与投稿合规工作台 (v11.0)'}
+            {isEn ? 'Space-Constrained Exposition & Submission Workbench' : '有限空间预算表达、配图与投稿合规工作台'}
           </h2>
           <p className="muted-note">
             {isEn
@@ -214,8 +215,8 @@ export const V11StudioWorkbench: React.FC<Props> = ({ data, initialTab = 'budget
             <div className="bpl-kicker">
               <Gauge size={13} />{' '}
               {isEn
-                ? 'Paper Studio v11.0 · Space-Constrained Expression, Visuals & Conservation'
-                : 'Paper Studio v11.0 · 有限空间预算表达、配图与全稿守恒工作台'}
+                ? `${APP_NAME_VERSION} · Space-Constrained Expression, Visuals & Conservation`
+                : `${APP_NAME_VERSION} · 有限空间预算表达、配图与全稿守恒工作台`}
             </div>
             <h2 className="bpl-title">
               {data.policy ? `${data.policy.venue} ${data.policy.year} (${data.policy.submission_phase})` : isEn ? 'Manuscript Compliance & Craft' : '投稿合规与精修总控台'}
