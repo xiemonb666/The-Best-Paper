@@ -165,7 +165,7 @@ def test_root_and_packaged_wheel_skill_md_are_identical_v10():
     root_skill = (repo / "skill" / "paper-studio" / "SKILL.md").read_text(encoding="utf-8")
     pkg_skill = (repo / "paperstudio" / "resources" / "skill" / "paper-studio" / "SKILL.md").read_text(encoding="utf-8")
     assert root_skill == pkg_skill
-    assert "Paper Studio v11.0" in root_skill
+    assert any(v in root_skill for v in ("Paper Studio v14.0", "Paper Studio v11.0"))
     assert "paperstudio assess" in root_skill
     assert "paperstudio certify" in root_skill
     assert "paperstudio v11-audit" in root_skill

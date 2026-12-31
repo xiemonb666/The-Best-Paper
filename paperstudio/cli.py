@@ -157,7 +157,10 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             "schema_version": "11.0",
             "eligible_routes": len({route.route_kind for route in TWELVE_ELIGIBLE_ROUTES}),
             "decoy_kinds": len(get_args(DecoyKind)),
-            "skill_ready": ("Paper Studio v11.0" in skill or "Paper Studio v10.0" in skill),
+            "skill_ready": any(
+                tag in skill
+                for tag in ("Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
+            ),
             "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
         }
         principles["ready"] = (

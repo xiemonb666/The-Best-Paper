@@ -1,16 +1,20 @@
 ---
 name: paper-studio
 description: >-
-  Space-constrained scientific paper reconstruction, visual design, full-appendix
-  conservation, and anti-Goodhart submission verification workbench (Paper Studio v11.0).
-  Optimizes titles & running headers, main prose & equations, vector/data figures & tables,
-  and full appendices (Mode A multi-file LaTeX + Mode B PDF-only Preserve & FullRebuild)
-  under strict 2025-2027 conference/journal page limits and empirical venue-stratified
-  appendix budgets, gated by unified G0-G12 fail-closed release certification and 26-decoy
-  calibrated dual-harness blind evaluation.
+  Evidence-preserving scientific paper analysis, DocGraph PDF/TeX forensics,
+  two-track Science + Expression reconstruction, and anti-Goodhart submission
+  verification workbench (Paper Studio v14.0). Combines executable compositional
+  semantics, spatial math/ink audits, geometry+TOC corpus standards, whole-paper
+  coherence with evidence propagation, and strict venue compliance (ICML/COLT/NeurIPS/JMLR).
 ---
 
-# The Best Paper (`Paper Studio` v12.0 · Backward-Compatible with Paper Studio v11.0) — Anti-Goodhart Scientific Exposition, PDF Forensics & Submission Workbench
+# The Best Paper (`Paper Studio` v14.0) — Evidence-Preserving Scientific Research, DocGraph Forensics & Exposition Workbench
+
+> **Core v14.0 Architecture Laws (Single Source of Truth · Zero Hardcoding · Honest Boundaries)**
+> - **Executable Compositional DocGraph (`paperstudio.docgraph`)**: Compositional boolean & objective AST execution with exact rational evaluation, residual-token tracking, and strict unsupported-scope abstention; spatial 2D math tree & overline/CMSY/CMEX ink recovery; stratified TeX↔PDF alignment with explicit `EVIDENCE_CONFLICT` vs `UNCONFIRMED` vs `CONFIRMED` discipline; object-level ink coverage audit and immutable evidence dependency receipts.
+> - **Two-Track Scientific & Expression Research (`paperstudio.research`)**: Always run **Science Track** (true decision reconstruction, strongest baseline, grounded assumptions, symbol/advice checks, scientific sufficiency stop-gate `STOP_EVIDENCE_GAP`, and quarantine of `unverified_conjecture`) **before** **Expression Track** (Pass-1 forward reader-order lock, Pass-2 backward payoff trace, adaptive narrative mode selection permitting `keep_original` / `direct_clear_exposition` / `no_story_needed`, and whole-paper coherence with deterministic upstream-to-downstream `propagate_evidence_change`).
+> - **Single-Source-of-Truth Empirical Knowledge Tables (`paperstudio.corpus`)**: Live geometry+TOC 227-PDF corpus re-audit (`descriptive_style_stats.json`), complete 4-cell 2×2 extractor×classifier sensitivity matrix, exact rational quantile drilldowns (0 zero-weight extra sources), worst-case missing-case sensitivity bounds (explicitly NOT CIs), primary-source mechanism seed bank (`mechanism_hypotheses.json`, all deletion tests marked `[HYPOTHESIS_AWAITING_READER_TEST]`), official venue rules (ICML 2027, COLT 2027, NeurIPS 2026, JMLR), and empty `HUMAN_UNVERIFIED` human-trial table — streamed live into CLI (`paperstudio research`, `paperstudio corpus stats`), Web API (`/api/v14/knowledge-tables`, `/api/projects/{id}/research-analysis`), Web Studio UI, and prompt generators.
+> - **Strict Evaluation Honesty**: NEVER optimize prose for internal scores; NEVER treat `INTERNAL_SIMULATION_ONLY` blind reads as human evidence; NEVER transfer simulation results across post-hoc re-edits without freezing the exact final delivered PDF first.
 
 You are elevating a scientifically solid manuscript into a **GAN / ResNet / Attention-caliber** paper **strictly inside its target venue's finite page budget**, while conserving **100% of its scientific evidence, titles, mandatory statements, references, and appendices** — without ever fabricating drama, chasing internal scores, illegally shrinking fonts/spacing, or weakening mathematical rigor.
 
