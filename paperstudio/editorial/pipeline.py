@@ -460,6 +460,31 @@ class AnalysisOutcome(BaseModel):
     stages_completed: list[str] = Field(default_factory=list)
     pipeline_trace: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
+    analysis_binding: dict[str, Any] = Field(default_factory=dict)
+    project_revision_id: str | None = None
+
+
+def _build_analysis_binding(state: ProjectState) -> dict[str, str]:
+    """Build canonical manuscript + corpus version binding matching paperstudio.manuscript.binding."""
+    try:
+        from paperstudio.manuscript.binding import bind_state
+
+        return bind_state(state)
+    except ImportError:
+        from paperstudio.corpus.benchmarks import get_corpus_version_binding
+
+        cb = get_corpus_version_binding()
+        manifest = json.dumps(
+            sorted((f.path, f.sha256) for f in state.files),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return {
+            "manuscript_sha256": hashlib.sha256(manifest).hexdigest(),
+            "corpus_version": str(cb.get("corpus_version", "")),
+            "denominator_definition": str(cb.get("denominator_definition", "")),
+            "template_version": "editorial-audit-v15",
+            "algorithm_version": "regional-measurement-v15.1",
+        }
 
 
 class _ConfiguredCodex(CodexCLIProvider):
@@ -1974,6 +1999,8 @@ class PaperAnalysisPipeline:
             pipeline_trace={"workflow_stage": "diagnose_only" if diagnosing else "full_optimize",
                             "awaiting_user_approval": diagnosing,
                             "internal_contradictions_count": len(contradictions)},
+            analysis_binding=_build_analysis_binding(state),
+            project_revision_id=getattr(state, "project_revision_id", None),
         ))
         return validation
 
@@ -3634,6 +3661,8 @@ class PaperAnalysisPipeline:
                 "semantic_audit_by_proposal": sem_by_pid,
             },
             warnings=warnings,
+            analysis_binding=_build_analysis_binding(state),
+            project_revision_id=getattr(state, "project_revision_id", None),
         )
         self._save_analysis_artifact(state.project.project_dir, outcome)
         emit("done", "全流程分析与科学核验完成", 100)

@@ -100,7 +100,8 @@ interface Props {
   loading?: boolean;
   onRefresh?: () => void;
   onJumpNode?: (nodeId: string) => void;
-  onSimulatePropagation?: (evidenceId: string) => void;
+  onSimulatePropagation?: (evidenceId: string, dryRun?: boolean) => void;
+  onClearFreezes?: () => void;
   propagationSummary?: {
     trigger_table: string;
     changed_evidence_ids: string[];
@@ -115,6 +116,7 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
   onRefresh,
   onJumpNode,
   onSimulatePropagation,
+  onClearFreezes,
   propagationSummary = null,
 }) => {
   const { lang } = useI18n();
@@ -287,14 +289,35 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
                   </button>
                 ))}
                 {onSimulatePropagation && activeIv.evidence_source_ids[0] && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="v15-dry-run-propagation"
+                      onClick={() => onSimulatePropagation(activeIv.evidence_source_ids[0], true)}
+                    >
+                      {isEn
+                        ? `Preview Dispute Impact (Dry-Run · ${activeIv.evidence_source_ids[0]})`
+                        : `预演上游证据勘误 (无持久化 · ${activeIv.evidence_source_ids[0]})`}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="v15-apply-freeze-propagation"
+                      onClick={() => onSimulatePropagation(activeIv.evidence_source_ids[0], false)}
+                    >
+                      {isEn ? 'Apply Freeze' : '应用冻结'}
+                    </button>
+                  </>
+                )}
+                {onClearFreezes && ex.interventions.some((iv) => iv.frozen_by_upstream_conflict) && (
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => onSimulatePropagation(activeIv.evidence_source_ids[0])}
+                    className="btn btn-sm btn-ok"
+                    data-testid="v15-clear-freezes-btn"
+                    onClick={onClearFreezes}
                   >
-                    {isEn
-                      ? `Test Upstream Dispute (${activeIv.evidence_source_ids[0]})`
-                      : `模拟上游证据勘误 (${activeIv.evidence_source_ids[0]})`}
+                    {isEn ? 'Clear / Unfreeze All' : '解除全部上游冻结'}
                   </button>
                 )}
               </div>

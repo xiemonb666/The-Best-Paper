@@ -78,6 +78,45 @@ class VisualDataLineage(Schema):
     ai_editorial_permission_documented: bool = False
 
 
+class FigureArgumentContract(Schema):
+    """Paper Studio v15 (§6): Every candidate figure must answer what reader judgment changes."""
+
+    before_reader_judgment: str
+    after_reader_judgment: str
+    visual_task: Literal[
+        "compare_error_directions",
+        "expose_mechanism_difference",
+        "locate_failure_regime",
+        "show_exact_geometric_construction",
+        "summarize_multi_axis_tradeoff",
+    ] = "expose_mechanism_difference"
+    alternatives_compared: list[Literal[
+        "original_figure",
+        "minimal_evidence_figure",
+        "redesigned_figure",
+        "delete_figure",
+        "compact_table",
+        "single_sentence",
+    ]] = Field(default_factory=lambda: ["original_figure", "minimal_evidence_figure", "compact_table"])
+    standalone_evidence_question: str = "What visual evidence supports your conclusion, and what cannot be inferred from the figure alone?"
+    standalone_checked: bool = False
+    figure_plus_caption_checked: bool = False
+    in_context_checked: bool = False
+    equal_area_fair_comparison: bool = True
+
+
+class FigureGeometryAuditV15(Schema):
+    """Vector PDF/SVG visual collision, margin-clipping, legibility & duplicate-legend audit."""
+
+    passed: bool
+    text_overlap_pairs: list[dict[str, Any]] = Field(default_factory=list)
+    edge_clip_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    small_text_spans: list[dict[str, Any]] = Field(default_factory=list)
+    duplicate_legend_entries: list[str] = Field(default_factory=list)
+    extractor_available: bool = True
+    notes: list[str] = Field(default_factory=list)
+
+
 class VisualSpecV11(Schema):
     figure_id: str
     panel_ids: list[str] = Field(default_factory=list)
@@ -94,6 +133,7 @@ class VisualSpecV11(Schema):
     latex_table_source: str = ""
     lineage: VisualDataLineage
     boundary_assertions: list[BoundaryAssertion] = Field(default_factory=list)
+    argument_contract: FigureArgumentContract | None = None
 
 
 class SixAxisVerification(Schema):
@@ -157,12 +197,32 @@ def _deuteranopia_sim(rgb: tuple[float, float, float]) -> tuple[float, float, fl
     )
 
 
+def _protanopia_sim(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Viénot et al. protanopia projection in linear-approx RGB."""
+    r, g, b = rgb
+    return (
+        min(1.0, max(0.0, 0.567 * r + 0.433 * g)),
+        min(1.0, max(0.0, 0.558 * r + 0.442 * g)),
+        min(1.0, max(0.0, 0.242 * g + 0.758 * b)),
+    )
+
+
+def _tritanopia_sim(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Viénot et al. tritanopia projection in linear-approx RGB."""
+    r, g, b = rgb
+    return (
+        min(1.0, max(0.0, 0.950 * r + 0.050 * g)),
+        min(1.0, max(0.0, 0.433 * g + 0.567 * b)),
+        min(1.0, max(0.0, 0.475 * g + 0.525 * b)),
+    )
+
+
 def _luminance(rgb: tuple[float, float, float]) -> float:
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 
 
 def check_palette_accessibility(palette_hex: list[str]) -> tuple[float, list[str]]:
-    """Verify palette discriminability under both grayscale printing and deuteranopia simulation."""
+    """Verify palette discriminability across grayscale, deuteranopia, protanopia, and tritanopia."""
     rgbs = [(h, _hex_to_rgb(h)) for h in palette_hex]
     valid = [(h, c) for h, c in rgbs if c is not None]
     if len(valid) < 2:
@@ -176,16 +236,127 @@ def check_palette_accessibility(palette_hex: list[str]) -> tuple[float, list[str
             h1, c1 = valid[i]
             h2, c2 = valid[j]
             d1, d2 = _deuteranopia_sim(c1), _deuteranopia_sim(c2)
+            p1, p2 = _protanopia_sim(c1), _protanopia_sim(c2)
+            t1, t2 = _tritanopia_sim(c1), _tritanopia_sim(c2)
             deut_dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(d1, d2)))
+            prot_dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(p1, p2)))
+            trit_dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(t1, t2)))
+            min_cvd = min(deut_dist, prot_dist, trit_dist)
             gray_diff = abs(_luminance(c1) - _luminance(c2))
-            if deut_dist >= 0.14 or gray_diff >= 0.16:
+            if min_cvd >= 0.14 or gray_diff >= 0.16:
                 distinct_pairs += 1
             else:
                 warnings.append(
                     f"Palette pair ({h1}, {h2}) has low colorblind/grayscale separation "
-                    f"(deut={deut_dist:.2f}, gray={gray_diff:.2f}); differentiate also by dash/marker shape."
+                    f"(min_cvd={min_cvd:.2f}, gray={gray_diff:.2f}); differentiate also by dash/marker shape."
                 )
     return round(distinct_pairs / max(total_pairs, 1), 3), warnings
+
+
+def _load_pymupdf():
+    """Load PyMuPDF cleanly via shared optional_pdf helper when available, else clean actionable RuntimeError."""
+    try:
+        from paperstudio.ingest.optional_pdf import require_pymupdf  # type: ignore
+
+        return require_pymupdf()
+    except ImportError:
+        pass
+    try:
+        import pymupdf as fitz  # type: ignore
+
+        return fitz
+    except ImportError:
+        try:
+            import fitz  # type: ignore
+
+            return fitz
+        except ImportError as exc:
+            raise RuntimeError("Install optional PDF support with: pip install 'paperstudio[pdf]'") from exc
+
+
+def audit_figure_geometry_v15(
+    pdf_path: str | Path,
+    *,
+    min_font_pt: float = 6.0,
+    edge_margin_pt: float = 1.5,
+) -> FigureGeometryAuditV15:
+    """Audit rendered vector PDF figure for text-text collisions, clipped edges, tiny fonts, and duplicate legend tokens."""
+    path = Path(pdf_path)
+    if not path.is_file():
+        return FigureGeometryAuditV15(passed=False, extractor_available=False, notes=[f"Missing PDF: {path.name}"])
+    try:
+        fitz = _load_pymupdf()
+    except RuntimeError as exc:
+        return FigureGeometryAuditV15(
+            passed=False,
+            extractor_available=False,
+            notes=[str(exc)],
+        )
+
+    overlaps: list[dict[str, Any]] = []
+    clips: list[dict[str, Any]] = []
+    smalls: list[dict[str, Any]] = []
+    dup_legends: list[str] = []
+
+    doc = fitz.open(str(path))
+    try:
+        for pno in range(len(doc)):
+            page = doc[pno]
+            pw, ph = float(page.rect.width), float(page.rect.height)
+            spans: list[tuple[str, tuple[float, float, float, float], float]] = []
+            seen_legend: dict[str, int] = {}
+            data = page.get_text("dict")
+            for blk in data.get("blocks", []):
+                if blk.get("type") != 0:
+                    continue
+                for ln in blk.get("lines", []):
+                    for sp in ln.get("spans", []):
+                        txt = str(sp.get("text") or "").strip()
+                        if not txt:
+                            continue
+                        x0, y0, x1, y1 = [float(v) for v in sp.get("bbox", (0, 0, 0, 0))]
+                        sz = float(sp.get("size") or 0.0)
+                        spans.append((txt, (x0, y0, x1, y1), sz))
+                        if 0 < sz < min_font_pt and len(txt) >= 2:
+                            smalls.append({"page": pno + 1, "text": txt[:40], "font_pt": round(sz, 2)})
+                        if x0 < -edge_margin_pt or y0 < -edge_margin_pt or x1 > pw + edge_margin_pt or y1 > ph + edge_margin_pt:
+                            clips.append({"page": pno + 1, "text": txt[:40], "bbox": [round(v, 1) for v in (x0, y0, x1, y1)]})
+                        if len(txt) >= 5 and re.search(r"[A-Za-z]{3,}", txt):
+                            key = re.sub(r"\s+", " ", txt).strip().lower()
+                            seen_legend[key] = seen_legend.get(key, 0) + 1
+            for key, cnt in seen_legend.items():
+                if cnt >= 3 and key not in {"time t", "position z", "iteration", "epoch", "accuracy", "loss"}:
+                    dup_legends.append(f"p{pno + 1}: {key!r} x{cnt}")
+
+            for i in range(len(spans)):
+                t1, (ax0, ay0, ax1, ay1), _ = spans[i]
+                area1 = max(1e-3, (ax1 - ax0) * (ay1 - ay0))
+                for j in range(i + 1, len(spans)):
+                    t2, (bx0, by0, bx1, by1), _ = spans[j]
+                    ix0, iy0 = max(ax0, bx0), max(ay0, by0)
+                    ix1, iy1 = min(ax1, bx1), min(ay1, by1)
+                    if ix1 > ix0 + 1.5 and iy1 > iy0 + 1.5:
+                        inter = (ix1 - ix0) * (iy1 - iy0)
+                        area2 = max(1e-3, (bx1 - bx0) * (by1 - by0))
+                        ratio = inter / min(area1, area2)
+                        if ratio >= 0.22:
+                            overlaps.append({
+                                "page": pno + 1,
+                                "text_a": t1[:30],
+                                "text_b": t2[:30],
+                                "overlap_ratio": round(ratio, 3),
+                            })
+    finally:
+        doc.close()
+
+    return FigureGeometryAuditV15(
+        passed=(not overlaps and not clips and not smalls),
+        text_overlap_pairs=overlaps[:20],
+        edge_clip_warnings=clips[:20],
+        small_text_spans=smalls[:20],
+        duplicate_legend_entries=dup_legends[:15],
+        extractor_available=True,
+    )
 
 
 def diagnose_pdf_figures(pdf_path: str | Path, *, crop_out_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -193,10 +364,7 @@ def diagnose_pdf_figures(pdf_path: str | Path, *, crop_out_dir: Path | None = No
     path = Path(pdf_path)
     if not path.is_file():
         return []
-    try:
-        import pymupdf as fitz  # type: ignore
-    except ImportError:
-        import fitz  # type: ignore
+    fitz = _load_pymupdf()
 
     doc = fitz.open(str(path))
     findings: list[dict[str, Any]] = []
@@ -388,16 +556,21 @@ def verify_visual_v11(
     blocking: list[str] = []
     warnings: list[str] = []
 
-    # 0. Strict 5-type evidence lineage checks (preventing curve fabrication & unapproved AI media!)
+    # 0. Strict 5-type evidence lineage checks (preventing curve fabrication & diffusion/AI-generated figures!)
     lin = spec.lineage
     if lin.evidence_type == "PROPOSED_NOT_MEASURED":
         blocking.append(
             "PROPOSED_NOT_MEASURED visual cannot enter a submission manuscript; keep only as an external study proposal."
         )
-    if lin.ai_generated_media and venue_forbids_unapproved_ai_images and not lin.ai_editorial_permission_documented:
+    if lin.ai_generated_media:
         blocking.append(
-            "AI-generated visual media lacks documented editorial permission required by target venue policy."
+            "Paper Studio v15 (§6) prohibits diffusion or generative image models for scientific figures; render deterministically via code (PDF/SVG/TikZ/Matplotlib)."
         )
+    if spec.argument_contract is not None:
+        if not spec.argument_contract.before_reader_judgment.strip() or not spec.argument_contract.after_reader_judgment.strip():
+            blocking.append(
+                "FigureArgumentContract must explicitly state both before_reader_judgment and after_reader_judgment."
+            )
 
     provenance_ok = False
     if lin.evidence_type in {"EMPIRICAL", "REPRODUCED"}:

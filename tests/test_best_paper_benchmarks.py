@@ -314,9 +314,11 @@ def test_real_section_and_caption_boundaries():
 )
 def test_aliases(alias, key):
     assert map_paper_type_to_group(alias) == key
-    assert (
-        get_benchmark_group(alias) == get_benchmark_for_paper_type(key) == GROUPS[key]
-    )
+    resolved = get_benchmark_group(alias)
+    assert resolved == get_benchmark_for_paper_type(key)
+    assert resolved["paper_ids"] == GROUPS[key]["paper_ids"]
+    assert resolved["n"] == GROUPS[key]["n"]
+    assert resolved.get("corpus_binding", {}).get("corpus_version")
 
 
 def test_laws_trace_to_headlines_and_papers():

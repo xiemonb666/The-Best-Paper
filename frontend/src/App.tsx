@@ -50,6 +50,7 @@ import {
   V14ResearchAndCoherencePanel,
   type V14ResearchAnalysisPayload,
 } from './components/V14ResearchAndCoherencePanel';
+import { V15AuditAndMetricsPanel } from './components/V15AuditAndMetricsPanel';
 import { BidirectionalBlindReportPanel } from './components/BidirectionalBlindReportPanel';
 import { DualPdfCompareStudio } from './components/DualPdfCompareStudio';
 import { describeGuardCheck } from './components/GuardGlossary';
@@ -87,6 +88,7 @@ import type {
   Proposal,
   ReadingStatus,
   SignoffPreflight,
+  V15ProjectMetricsPayload,
 } from './types';
 
 function localizeCitationNote(s: string, isEn: boolean): string {
@@ -294,6 +296,10 @@ export default function App() {
   const [exportDir, setExportDir] = useState<string>('');
   const [exportCompile, setExportCompile] = useState<boolean>(false);
   const [exportKind, setExportKind] = useState<'draft' | 'verified'>('draft');
+  const [exportMode, setExportMode] = useState<'anonymous' | 'private_audit'>('anonymous');
+  const [v15Metrics, setV15Metrics] = useState<V15ProjectMetricsPayload | null>(null);
+  const [loadingV15Metrics, setLoadingV15Metrics] = useState<boolean>(false);
+  const [rollingBack, setRollingBack] = useState<boolean>(false);
   const [certifyingRelease, setCertifyingRelease] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<Record<string, unknown> | null>(null);
   const [exportPreflight, setExportPreflight] = useState<ExportPreflight | null>(null);
@@ -552,22 +558,41 @@ export default function App() {
     }
   }, [tab, activeId, citationAudit]);
 
-  const openExportModal = useCallback(async () => {
-    if (!activeId) return;
-    setExportResult(null);
-    setExportPreflight(null);
-    setLoadingExportPreflight(true);
-    setShowExport(true);
-    try {
-      const pf = await api.exportPreflight(activeId);
-      setExportPreflight(pf);
-    } catch (e: unknown) {
+  const loadV15Metrics = useCallback(
+    async (projectId: string, mode: 'preview' | 'accepted' = compileMode) => {
+      setLoadingV15Metrics(true);
+      try {
+        const res = await api.getProjectMetrics(projectId, mode);
+        setV15Metrics(res);
+      } catch {
+        // Older backend gracefully omits /metrics
+      } finally {
+        setLoadingV15Metrics(false);
+      }
+    },
+    [compileMode],
+  );
+
+  const openExportModal = useCallback(
+    async (kindOverride?: 'draft' | 'verified') => {
+      if (!activeId) return;
+      const targetKind = kindOverride ?? exportKind;
+      setExportResult(null);
       setExportPreflight(null);
-      notify((e as Error).message, true);
-    } finally {
-      setLoadingExportPreflight(false);
-    }
-  }, [activeId, notify]);
+      setLoadingExportPreflight(true);
+      setShowExport(true);
+      try {
+        const pf = await api.exportPreflight(activeId, targetKind);
+        setExportPreflight(pf);
+      } catch (e: unknown) {
+        setExportPreflight(null);
+        notify((e as Error).message, true);
+      } finally {
+        setLoadingExportPreflight(false);
+      }
+    },
+    [activeId, exportKind, notify],
+  );
 
   const proposals = payload?.state.proposals ?? [];
   const dependencies = payload?.state.dependencies ?? [];
@@ -1015,17 +1040,65 @@ export default function App() {
       const res = await api.batchDecide(activeId, { accept_all_pass: true });
       await refreshActive(activeId);
       if (showExport) {
-        const pf = await api.exportPreflight(activeId);
+        const pf = await api.exportPreflight(activeId, exportKind);
         setExportPreflight(pf);
       }
+      const skippedCount = res.skipped?.length ?? 0;
+      if (res.updated_count === 0 && skippedCount > 0) {
+        const reasons = Array.from(new Set(res.skipped!.map((s) => s.reason || 'skipped'))).slice(0, 3).join(', ');
+        notify(
+          L(
+            `0 edits accepted (${skippedCount} skipped: ${reasons}).`,
+            `采纳 0 处修改（跳过 ${skippedCount} 处，原因：${reasons}）`,
+          ),
+          true,
+        );
+      } else {
+        notify(
+          L(
+            `Batch accepted ${res.updated_count} non-blocked edits${skippedCount ? ` (${skippedCount} skipped)` : ''} (single undoable revision).`,
+            `已一键采纳 ${res.updated_count} 处通过科学守卫的改写${skippedCount ? `（跳过 ${skippedCount} 处）` : ''}（支持单步撤销）`,
+          ),
+        );
+      }
+    } catch (e: unknown) {
+      notify((e as Error).message, true);
+    }
+  }
+
+  async function handleAcceptGroup(proposalIds: string[]) {
+    if (!activeId || proposalIds.length === 0) return;
+    try {
+      await api.acceptGroup(activeId, proposalIds, payload?.state.project.version ?? null);
+      await refreshActive(activeId);
       notify(
         L(
-          `Batch accepted ${res.updated_count} non-blocked edits (single undoable revision).`,
-          `已一键采纳 ${res.updated_count} 处通过科学守卫的改写（支持单步撤销）`,
+          `Atomically accepted dependency group (${proposalIds.length} edit(s) + prerequisites).`,
+          `已按依赖组原子采纳（${proposalIds.length} 处及其全部前置依赖）`,
         ),
       );
     } catch (e: unknown) {
       notify((e as Error).message, true);
+    }
+  }
+
+  async function handleFullTreeRollback() {
+    if (!activeId) return;
+    setRollingBack(true);
+    try {
+      await api.rollbackProject(activeId, payload?.state.project.version ?? null);
+      await refreshActive(activeId);
+      void loadV15Metrics(activeId, compileMode);
+      notify(
+        L(
+          'Atomically rolled back source tree, binary figures, scripts, bibliography, and layout to verified original snapshot.',
+          '已一键原子回退原始源码、二进制配图、脚本、参考文献与版面至核验快照！',
+        ),
+      );
+    } catch (e: unknown) {
+      notify(L(`Full rollback failed: ${(e as Error).message}`, `全树回退失败: ${(e as Error).message}`), true);
+    } finally {
+      setRollingBack(false);
     }
   }
 
@@ -1041,14 +1114,49 @@ export default function App() {
 
   async function handleSyncSourceFile(file: File) {
     if (!activeId) return;
+    const trackedFiles = payload?.state.files ?? [];
+    const baseName = file.name;
+    const matches = trackedFiles.filter((f) => {
+      const norm = f.path.replace(/\\/g, '/');
+      return norm === baseName || norm.endsWith(`/${baseName}`);
+    });
+    let resolvedRelPath: string | undefined;
+    if (matches.length === 1) {
+      resolvedRelPath = matches[0].path;
+    } else if (matches.length > 1) {
+      const picked = window.prompt(
+        L(
+          `Multiple tracked files named "${baseName}" exist. Enter exact relative path:\n${matches.map((m) => m.path).join('\n')}`,
+          `项目中存在多个名为 "${baseName}" 的文件，请输入精确相对路径：\n${matches.map((m) => m.path).join('\n')}`,
+        ),
+        matches[0].path,
+      );
+      if (!picked || !picked.trim()) return;
+      resolvedRelPath = picked.trim();
+    } else if (trackedFiles.length > 0) {
+      const entry = payload?.state.project.entrypoint ?? '';
+      const entryBase = entry.replace(/\\/g, '/').split('/').pop() ?? entry;
+      if (baseName !== entryBase) {
+        notify(
+          L(
+            `Blocked overwrite: "${baseName}" does not match any tracked file in this project (refusing to overwrite ${entry}).`,
+            `已拦截误覆盖："${baseName}" 不在当前项目文件列表中，拒绝覆盖主文件 ${entry}。`,
+          ),
+          true,
+        );
+        return;
+      }
+      resolvedRelPath = entry;
+    }
     setSyncingSource(true);
     try {
-      const res = await api.syncSource(activeId, file);
+      const res = await api.syncSource(activeId, file, resolvedRelPath);
       await refreshActive(activeId);
+      void loadV15Metrics(activeId, compileMode);
       notify(
         L(
-          `Synced updated source (${res.synced_path}) into the same project with full undo history.`,
-          `已将最新源码（${res.synced_path}）同步回当前项目（保留完整撤销历史）`,
+          `Synced updated source (${res.synced_path}) into the same project with scoped re-verification and full undo history.`,
+          `已将最新文件（${res.synced_path}）精准同步回当前项目并触发局部重核（保留完整撤销历史）`,
         ),
       );
     } catch (e: unknown) {
@@ -1415,14 +1523,22 @@ export default function App() {
         output_dir: exportDir.trim() || undefined,
         compile_tex: exportCompile,
         export_kind: exportKind,
+        export_mode: exportMode,
       });
       setExportResult(res);
       const kind = String(res.export_kind || exportKind);
+      const emode = String(res.export_mode || exportMode);
       notify(
         res.success
           ? kind === 'verified'
-            ? L('Verified Release exported with cryptographic certificate!', '已签章验证版无损导出成功！')
-            : L('Unverified Draft exported (see UNVERIFIED_DRAFT_WARNING.txt).', '未验证草稿导出完成（未含验证版签章）。')
+            ? L(
+                `Verified Release (${emode}) exported with cryptographic certificate!`,
+                `已签章验证版（${emode === 'anonymous' ? '严格匿名' : '私有审计'}）无损导出成功！`,
+              )
+            : L(
+                `Unverified Draft (${emode}) exported (see UNVERIFIED_DRAFT_WARNING.txt).`,
+                `未验证草稿（${emode === 'anonymous' ? '严格匿名' : '私有审计'}）导出完成。`,
+              )
           : L('Export blocked: inspect guard or release-certificate requirements.', '导出受阻：请查看科学守卫或签章要求。'),
         !res.success,
       );
@@ -1778,6 +1894,24 @@ export default function App() {
                   {activeProposal.title || activeProposal.category}
                 </div>
 
+                {/* v15 Separated 4-State & Dependency Kind Strip */}
+                {(activeProposal.preview_status || activeProposal.author_decision || activeProposal.dependency_kind) && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8, fontSize: 11 }}>
+                    {activeProposal.preview_status && (
+                      <span className="pill">Preview: {activeProposal.preview_status}</span>
+                    )}
+                    {activeProposal.author_decision && (
+                      <span className="pill">Author: {activeProposal.author_decision}</span>
+                    )}
+                    {activeProposal.verification_status && (
+                      <span className="pill">Verify: {activeProposal.verification_status}</span>
+                    )}
+                    {activeProposal.dependency_kind && (
+                      <span className="pill">Dep: {activeProposal.dependency_kind}</span>
+                    )}
+                  </div>
+                )}
+
                 {/* Researcher Reading Status Pills */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 9, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{L('Reading note:', '阅读进度：')}</span>
@@ -1933,14 +2067,13 @@ export default function App() {
                       <button
                         className="btn btn-sm btn-primary"
                         onClick={() =>
-                          handleDecide(
-                            activeProposal,
-                            'accept',
-                            missingPrereqs.map((m) => m.target.id),
-                          )
+                          handleAcceptGroup([
+                            activeProposal.id,
+                            ...missingPrereqs.map((m) => m.target.id),
+                          ])
                         }
                       >
-                        {L('Accept Prerequisite + This Edit', '一并采纳前置定义并采纳本条')}
+                        {L('Accept Dependency Group Atomically', '按依赖组原子采纳（含全部前置）')}
                       </button>
                     </div>
                   </div>
@@ -2037,7 +2170,7 @@ export default function App() {
 
                 {activeProposal.tradeoff_cost && (
                   <div className="diag-section">
-                    <div className="diag-label">{L('Tradeoff / Cost', '修改代价与权衡')}</div>
+                    <div className="diag-label">{L('Reason to Keep Original / Tradeoff', '保留原文的理由与修改权衡')}</div>
                     <p className="diag-body">
                       <MathText text={activeProposal.tradeoff_cost} renderMath={true} />
                     </p>
@@ -2751,7 +2884,7 @@ export default function App() {
                       <ClipboardCheck size={13} /> {L('Open Gate 1 Approval Checklist', '打开问题审批清单 (Gate 1)')}
                     </button>
                     <a
-                      href={`/api/projects/${activeId}/diagnosis-bundle.zip`}
+                      href={`/api/projects/${activeId}/diagnosis-bundle.zip?export_mode=${encodeURIComponent(exportMode)}&lang=${encodeURIComponent(lang)}`}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2762,16 +2895,16 @@ export default function App() {
                     <div className="more-divider" />
                     <div className="more-section-label">{L('Gate 2/3 · Review & External Discussion', 'Gate 2/3 · 改后对比包（发给 ChatGPT / 同行）')}</div>
                     <a
-                      href={`/api/projects/${activeId}/review-bundle.zip?mode=${encodeURIComponent(compileMode)}`}
+                      href={`/api/projects/${activeId}/review-bundle.zip?mode=${encodeURIComponent(compileMode)}&export_mode=${encodeURIComponent(exportMode)}&lang=${encodeURIComponent(lang)}`}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
                       onClick={() => setExportMenuOpen(false)}
                     >
-                      <Download size={13} /> {L('Full Review Bundle (.zip)', '修改前后完整对比包 (.zip)')}
+                      <Download size={13} /> {L('Full Review Bundle (.zip · Anonymous Default)', '修改前后完整对比包 (.zip · 默认匿名)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/review-brief.md?mode=${encodeURIComponent(compileMode)}`}
+                      href={`/api/projects/${activeId}/review-brief.md?mode=${encodeURIComponent(compileMode)}&lang=${encodeURIComponent(lang)}`}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2780,7 +2913,7 @@ export default function App() {
                       <FileText size={13} /> {L('Single-File Markdown Brief (.md)', '单文件 Markdown 审阅稿 (.md)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/report.html?mode=${encodeURIComponent(compileMode)}`}
+                      href={`/api/projects/${activeId}/report.html?mode=${encodeURIComponent(compileMode)}&lang=${encodeURIComponent(lang)}`}
                       target="_blank"
                       rel="noreferrer"
                       className="more-item"
@@ -2929,6 +3062,16 @@ export default function App() {
                   }}
                 >
                   <Download size={13} /> {L('Verify & Export Source…', '核验并导出无损源码…')}
+                </button>
+                <button
+                  className="more-item"
+                  disabled={!activeId || rollingBack}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleFullTreeRollback();
+                  }}
+                >
+                  <RotateCcw size={13} /> {rollingBack ? L('Rolling back…', '全树回退中…') : L('1-Click Full Tree Rollback (Source + Figs + Bib)', '一键全量回退（源码 + 配图 + 书目）')}
                 </button>
                 <div className="more-divider" />
                 <div className="more-section-label">{L('History', '历史记录')}</div>
@@ -3608,29 +3751,63 @@ export default function App() {
         {/* TAB 3: Whole-Paper Curiosity Lab & Narrative Arc */}
         {activeId && payload && tab === 'overview' && (
           <main className="page-scroll">
+            <V15AuditAndMetricsPanel
+              metrics={v15Metrics}
+              loading={loadingV15Metrics}
+              analysisBinding={payload.state.analysis_binding ?? null}
+              signoffsTop={payload.state.signoffs_top}
+              invalidation={payload.state.invalidation ?? null}
+              onRefreshMetrics={() => activeId && void loadV15Metrics(activeId, compileMode)}
+              onRollbackAll={() => void handleFullTreeRollback()}
+              rollingBack={rollingBack}
+              onJumpPage={(pg) => {
+                setLayoutMode('dual_pdf');
+                setTab('workbench');
+                setJumpTargetPage({ origPage: pg, revPage: pg, seq: Date.now() });
+              }}
+            />
             <V14ResearchAndCoherencePanel
               bundle={v14ResearchBundle}
               loading={loadingV14Research}
               onRefresh={() => activeId && loadV14Research(activeId)}
               onJumpNode={(nid) => {
-                setTab('workbench');
                 const nd = payload.state.nodes.find((n) => n.id === nid);
                 const pg = nd?.anchor?.pdf_page;
                 if (pg) {
+                  setTab('workbench');
                   setLayoutMode('dual_pdf');
                   setJumpTargetPage({ origPage: pg, revPage: pg, seq: Date.now() });
+                } else {
+                  jumpToNode(nid);
                 }
               }}
-              onSimulatePropagation={async (evidenceId) => {
+              onSimulatePropagation={async (evidenceId, dryRun = true) => {
                 if (!activeId) return;
                 try {
                   const res = await api.runResearchPropagation(activeId, {
                     trigger_table: evidenceId.startsWith('MH-') ? 'mechanism_hypotheses' : 'descriptive_style_stats',
                     changed_evidence_ids: [evidenceId],
-                    freeze_on_conflict: true,
+                    freeze_on_conflict: !dryRun,
+                    dry_run: dryRun,
                   });
                   setV14ResearchBundle(res.bundle);
                   setV14PropagationSummary(res.impact);
+                  notify(
+                    dryRun
+                      ? L('Dry-run dispute impact previewed (project not locked).', '已预演上游勘误影响（未锁定项目）。')
+                      : L('Upstream evidence freeze applied (use "Clear / Unfreeze All" to lift).', '已应用上游证据冻结（可随时点击解除冻结）。'),
+                  );
+                } catch (e: unknown) {
+                  notify((e as Error).message, true);
+                }
+              }}
+              onClearFreezes={async () => {
+                if (!activeId) return;
+                try {
+                  await api.clearResearchFreezes(activeId);
+                  await loadV14Research(activeId);
+                  setV14PropagationSummary(null);
+                  notify(L('Cleared all upstream evidence freezes.', '已解除全部上游证据冻结！'));
                 } catch (e: unknown) {
                   notify((e as Error).message, true);
                 }
@@ -3701,6 +3878,9 @@ export default function App() {
                   if (resp.ok) {
                     await refreshActive(activeId);
                     notify(L(`Authorized route ${routeId}`, `已授权架构路线 ${routeId}`));
+                  } else {
+                    const txt = await resp.text().catch(() => '');
+                    notify(L(`Route authorization failed: ${txt || `HTTP ${resp.status}`}`, `路线授权失败：${txt || `HTTP ${resp.status}`}`), true);
                   }
                 }}
                 discoveryBlueprints={payload.v8_discovery_workbench?.blueprints ?? []}
@@ -4497,19 +4677,45 @@ export default function App() {
               ) : null}
 
               <div className="field">
+                <label>{L('Export Privacy Mode (v15 Dual Export)', '导出隐私模式（v15 双出口）')}</label>
+                <div className="seg-control">
+                  <button
+                    type="button"
+                    className={exportMode === 'anonymous' ? 'active' : ''}
+                    onClick={() => setExportMode('anonymous')}
+                  >
+                    {L('Anonymous Share (0 Local Paths / Usernames)', '严格匿名导出（0 本地路径/用户名泄漏）')}
+                  </button>
+                  <button
+                    type="button"
+                    className={exportMode === 'private_audit' ? 'active' : ''}
+                    onClick={() => setExportMode('private_audit')}
+                  >
+                    {L('Private Local Audit (Full Traceability)', '私有本地审计（保留完整追踪路径）')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
                 <label>{L('Export Release Kind', '导出发布类型')}</label>
                 <div className="seg-control">
                   <button
                     type="button"
                     className={exportKind === 'draft' ? 'active' : ''}
-                    onClick={() => setExportKind('draft')}
+                    onClick={() => {
+                      setExportKind('draft');
+                      void openExportModal('draft');
+                    }}
                   >
                     {L('Unverified Draft (explicitly watermarked)', '未验证草稿（附未验证声明）')}
                   </button>
                   <button
                     type="button"
                     className={exportKind === 'verified' ? 'active' : ''}
-                    onClick={() => setExportKind('verified')}
+                    onClick={() => {
+                      setExportKind('verified');
+                      void openExportModal('verified');
+                    }}
                   >
                     {L('Verified Release (requires certificate)', '签章验证版（需真实证书）')}
                   </button>

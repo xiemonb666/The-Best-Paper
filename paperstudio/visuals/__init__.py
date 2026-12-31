@@ -2,6 +2,8 @@
 
 from .engine import (
     COLORBLIND_SAFE_PALETTE,
+    FigureArgumentContract,
+    FigureGeometryAuditV15,
     SixAxisVerification,
     VisualAblationStimulus,
     VisualAuditReportV11,
@@ -11,6 +13,7 @@ from .engine import (
     VisualGrammarArchetype,
     VisualOpportunity,
     VisualSpecV11,
+    audit_figure_geometry_v15,
     build_visual_ablation_stimulus,
     check_palette_accessibility,
     diagnose_pdf_figures,
@@ -20,6 +23,8 @@ from .engine import (
 
 __all__ = [
     "COLORBLIND_SAFE_PALETTE",
+    "FigureArgumentContract",
+    "FigureGeometryAuditV15",
     "SixAxisVerification",
     "VisualAblationStimulus",
     "VisualAuditReportV11",
@@ -29,6 +34,7 @@ __all__ = [
     "VisualGrammarArchetype",
     "VisualOpportunity",
     "VisualSpecV11",
+    "audit_figure_geometry_v15",
     "build_visual_ablation_stimulus",
     "check_palette_accessibility",
     "diagnose_pdf_figures",

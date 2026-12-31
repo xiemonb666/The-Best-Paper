@@ -90,6 +90,75 @@ export interface AuthorSignOff {
   created_at: string;
 }
 
+export interface AnalysisBinding {
+  manuscript_sha256: string;
+  corpus_version: string;
+  denominator_definition: string;
+  template_version: string;
+  algorithm_version: string;
+}
+
+export interface RegionCounts {
+  display_environments: number;
+  equation_lines: number;
+  numbered_equations: number;
+  inline_math: number;
+  prose_words: number;
+  sections: number;
+}
+
+export interface PageBindingInfo {
+  status: 'VERIFIED' | 'REVIEW_REQUIRED' | string;
+  pdf_sha256?: string | null;
+  page_count?: number | null;
+  resolved: number;
+  unresolved: number;
+  reason?: string | null;
+  method?: string | null;
+}
+
+export interface MetricsDrilldownItem {
+  file: string;
+  line: number;
+  page?: number | null;
+  kind: string;
+  region: string;
+  excerpt?: string;
+  page_evidence?: {
+    status: string;
+    method?: string | null;
+    reason?: string | null;
+  } | null;
+}
+
+export interface V15SideMetrics {
+  analysis_binding?: AnalysisBinding | null;
+  page_binding?: PageBindingInfo | null;
+  regions: {
+    main_body: RegionCounts;
+    references: RegionCounts;
+    appendix: RegionCounts;
+  };
+  drilldown?: MetricsDrilldownItem[];
+  status?: string;
+  uncertainties?: Array<Record<string, unknown> | string>;
+  tokenization?: Record<string, unknown> | string;
+}
+
+export interface V15ProjectMetricsPayload {
+  mode: 'preview' | 'accepted';
+  original: V15SideMetrics;
+  revised: V15SideMetrics;
+}
+
+export interface ProjectInvalidationInfo {
+  changed_files?: string[];
+  affected_proposal_ids?: string[];
+  removed_proposal_ids?: string[];
+  invalidated_signoff_ids?: string[];
+  reason?: string;
+}
+
 export interface Proposal {
   id: string;
   kind: ProposalKind;
@@ -103,6 +172,11 @@ export interface Proposal {
   move_position?: string | null;
   reading_status?: ReadingStatus;
   match_confidence?: 'exact' | 'approximate' | 'unmatched' | null;
+  preview_status?: 'included' | 'excluded';
+  author_decision?: 'pending' | 'accepted' | 'rejected';
+  verification_status?: string;
+  dependency_kind?: 'typographic_only' | 'scientific' | 'unresolved';
+  evidence_paths?: string[];
   category: string;
   severity: string;
   evidence_source: 'computed' | 'model' | 'author' | 'human';
@@ -193,6 +267,10 @@ export interface ProjectState {
   revised_pdf_stale?: boolean;
   rendered_proposal_ids?: string[];
   rendered_compile_mode?: 'preview' | 'accepted' | null;
+  analysis_binding?: AnalysisBinding | null;
+  signoffs_top?: number;
+  invalidation?: ProjectInvalidationInfo | null;
+  companion_assessment?: Record<string, unknown> | null;
 }
 
 export interface SweepSegment {

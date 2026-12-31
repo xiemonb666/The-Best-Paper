@@ -15,7 +15,19 @@ without hardcoding paper-specific keywords, numbers, or templates:
 
 from .expression_track import (
     analyze_expression_and_coherence,
+    build_research_bundle,
+    clear_persisted_evidence_freezes,
+    get_frozen_anchor_node_ids,
     propagate_evidence_change,
+)
+from .five_pass import (
+    CommitmentPayoffCheck,
+    DeliveredArtifactCheck,
+    FivePassReconstructionLedger,
+    NarrativeRouteCandidate,
+    ObjectionTransitionStep,
+    RefutableScientificClaim,
+    audit_five_pass_ledger,
 )
 from .models import (
     AssumptionCheck,
@@ -37,17 +49,27 @@ from .science_track import (
 
 __all__ = [
     "AssumptionCheck",
+    "CommitmentPayoffCheck",
     "DecisionReconstruction",
+    "DeliveredArtifactCheck",
     "DownstreamImpactReport",
     "EditorialInterventionRecord",
     "ExpressionTrace",
     "FalsificationVerdict",
+    "FivePassReconstructionLedger",
+    "NarrativeRouteCandidate",
+    "ObjectionTransitionStep",
     "ProvenanceTag",
     "ReaderStateCheckpoint",
+    "RefutableScientificClaim",
     "ResearchAnalysisBundle",
     "WholePaperCoherenceLink",
     "analyze_expression_and_coherence",
+    "audit_five_pass_ledger",
+    "build_research_bundle",
     "check_scientific_sufficiency",
+    "clear_persisted_evidence_freezes",
+    "get_frozen_anchor_node_ids",
     "propagate_evidence_change",
     "reconstruct_scientific_decision",
     "run_independent_falsification",
