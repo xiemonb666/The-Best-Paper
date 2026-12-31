@@ -285,6 +285,16 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
     console.print(table)
 
 
+def _root_nodes_only(st: Any) -> list[Any]:
+    """Return only primary-manuscript nodes, excluding read-only comparison/ files."""
+    from paperstudio.patch.engine import is_comparison
+
+    comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+    if not comp_ids:
+        return list(st.nodes)
+    return [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+
+
 @app.command("open")
 @_cli_errors()
 def open_paper(
@@ -299,9 +309,7 @@ def open_paper(
     svc = PaperStudioService()
     proj = svc.open_project(source, project_dir=pdir, compare_path=compare, name=name)
     st = svc.get_state(proj.id)
-    from paperstudio.patch.engine import is_comparison
-    comp_ids = {f.id for f in st.files if is_comparison(f.path)}
-    root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+    root_nodes = _root_nodes_only(st)
     metrics = compute_document_metrics(root_nodes)
     res = {
         "project": proj.model_dump(mode="json"),
@@ -619,7 +627,13 @@ def batch_decide(
     svc, pid = _load_service_and_project(project_dir)
     state = svc.get_state(pid)
     gate3 = PaperAnalysisPipeline.load_per_edit_scores(state.project.project_dir)
-    decisions, skipped = select_safe_pass_proposals(state, gate3_report=gate3, require_binding=True)
+    allowed_hashes = svc.valid_gate3_candidate_hashes(pid, mode="preview")
+    decisions, skipped = select_safe_pass_proposals(
+        state,
+        gate3_report=gate3,
+        allowed_candidate_hashes=allowed_hashes,
+        require_binding=True,
+    )
     result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version,
                                         actor="auto_pass")
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")
@@ -1140,9 +1154,10 @@ def blind_probe_cmd(
     """为当前项目生成隔离的 11 项盲读探针材料与主持人私有对照表。"""
     svc, pid = _load_service_and_project(project_dir)
     st = svc.get_state(pid)
+    root_nodes = _root_nodes_only(st)
     bundle = BlindEvaluator.probe(
         st.project.name,
-        [n.model_dump(mode="json") for n in st.nodes],
+        [n.model_dump(mode="json") for n in root_nodes],
         target_node_id=target_node_id,
         out_dir=out_dir,
     )
@@ -1326,8 +1341,13 @@ def v9_audit_cmd(
         rev = svc.materialize_and_reingest(pid, mode=mode, compile_pdf=False)  # type: ignore[arg-type]
         if rev.project_revision_id != st.project_revision_id:
             raise ValueError("project_revision_changed")
-        b0, original = audit_snapshot(st, originals, st.nodes)
-        b1, revised = audit_snapshot(st, rev.files_by_path, rev.nodes)
+        from paperstudio.patch.engine import is_comparison
+
+        comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+        orig_root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+        rev_root_nodes = [n for n in rev.nodes if n.anchor.source_file_id not in comp_ids]
+        b0, original = audit_snapshot(st, originals, orig_root_nodes)
+        b1, revised = audit_snapshot(st, rev.files_by_path, rev_root_nodes)
         chash = rev.fingerprint.candidate_hash
     except Exception as exc:
         if json_out:

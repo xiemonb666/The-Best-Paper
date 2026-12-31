@@ -214,6 +214,94 @@ def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp
     }
     assert select_safe_pass_proposals(st, gate3_report=valid, require_binding=True)[0] == {"P1": "accept"}
 
+    # Strict mode omitting gate3_report completely MUST NEVER auto-accept!
+    assert select_safe_pass_proposals(st, require_binding=True)[0] == {}
+    assert select_safe_pass_proposals(st, require_binding=True, require_gate3=False)[0] == {}
+
+    # Native _save_score_report: untouched passes, but tampering ONLY candidate_hash to 64 zeros
+    # MUST be rejected across direct selector, CLI batch-decide, and Web batch-decide!
+    from paperstudio.editorial.pipeline import LLMPerEditScoreBatch, LLMPerEditScoreItem
+    from typer.testing import CliRunner
+    from paperstudio.cli import app as cli_app
+
+    batch = LLMPerEditScoreBatch(
+        summary_zh="ok",
+        summary_en="ok",
+        items=[
+            LLMPerEditScoreItem(
+                proposal_id="P1",
+                scientific_fidelity_pass=True,
+                scientific_fidelity_score=5.0,
+                curiosity_and_pull_score=4.5,
+                coherence_fit_score=4.5,
+                voice_naturalness_score=4.5,
+                verdict="strong_upgrade",
+                evidence_status="verified",
+                rationale_zh="ok",
+                rationale_en="ok",
+            )
+        ],
+    )
+    native_report = PaperAnalysisPipeline._save_score_report(st, [("h1::native", batch)], required_harness_count=1)
+    assert select_safe_pass_proposals(st, gate3_report=native_report, require_binding=True)[0] == {"P1": "accept"}
+
+    tampered = dict(native_report)
+    tampered["candidate_hash"] = "0" * 64
+    assert select_safe_pass_proposals(st, gate3_report=tampered, require_binding=True)[0] == {}
+
+    # Persist tampered report and verify BOTH CLI and Web reject it!
+    score_path = Path(st.project.project_dir) / "artifacts" / "analysis" / "per_edit_scores.json"
+    score_path.parent.mkdir(parents=True, exist_ok=True)
+    score_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+
+    runner = CliRunner()
+    cli_tampered = runner.invoke(cli_app, ["batch-decide", str(st.project.project_dir), "--accept-pass"])
+    assert cli_tampered.exit_code == 0
+    assert "已采纳 0 处修改" in cli_tampered.stdout
+
+    client = TestClient(create_app(svc))
+    web_tampered = client.post(
+        f"/api/projects/{proj.id}/proposals/batch-decide",
+        json={"accept_all_pass": True, "decisions": {}},
+    )
+    assert web_tampered.status_code == 200
+    assert web_tampered.json()["updated_count"] == 0
+
+    # Untouched genuine native report passes Web batch-decide!
+    score_path.write_text(json.dumps(native_report, ensure_ascii=False), encoding="utf-8")
+    web_valid = client.post(
+        f"/api/projects/{proj.id}/proposals/batch-decide",
+        json={"accept_all_pass": True, "decisions": {}},
+    )
+    assert web_valid.status_code == 200
+    assert web_valid.json()["updated_count"] == 1
+
+
+def test_human_reader_mixed_simulation_and_flag_types_blocked() -> None:
+    stats = {"transfer_total": 1, "transfer_accuracy": 1.0}
+    mech = MechanicalCheckSummary()
+    for hr in (
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", by_reader_role={"INTERNAL_SIMULATION_ONLY": stats}),
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", by_reader_role={"A": stats}, delayed_recall_notes=["INTERNAL_SIMULATION_ONLY"]),
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", delayed_recall_notes=["INTERNAL_SIMULATION_ONLY", "Remembered main theorem"]),
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", by_reader_role={"A": {**stats, "is_simulated": 1}}),
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", by_reader_role={"A": {**stats, "is_simulated": "true"}}),
+        HumanReaderEvidence(enrolled_human_readers=1, outcome="PARTIAL_WIN", by_reader_role={"A": {**stats, "human_verified": "false"}}),
+    ):
+        board = evaluate_four_channel_board(original_sha256="a" * 64, candidate_sha256="b" * 64, mechanical=mech, human_reader=hr)
+        assert board.human_effect_status == "HUMAN_UNVERIFIED"
+        assert board.axes.reader_outcomes == "HUMAN_UNVERIFIED"
+    # Clean real human evidence with benign is_simulated=False still verifies!
+    clean_hr = HumanReaderEvidence(
+        enrolled_human_readers=1,
+        outcome="PARTIAL_WIN",
+        by_reader_role={"A": {**stats, "is_simulated": False, "human_verified": True}},
+        delayed_recall_notes=["Reader independently recalled the swap intuition after 48h."],
+    )
+    clean_board = evaluate_four_channel_board(original_sha256="a" * 64, candidate_sha256="b" * 64, mechanical=mech, human_reader=clean_hr)
+    assert clean_board.human_effect_status == "HUMAN_VERIFIED"
+    assert clean_board.axes.reader_outcomes == "PARTIAL_WIN"
+
 
 def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_path: Path) -> None:
     import pymupdf as fitz
@@ -260,3 +348,31 @@ def test_comparison_pdf_is_isolated_from_root_diagnostics_and_rendered_ids(tmp_p
     assert digests["before"] != digests["after"]
     assert digests["after_role"] == "comparison_reference"
     assert json.dumps(digests)  # JSON-serializable
+
+    # CLI blind probe AND Web blind probe MUST BOTH exclude comparison PDF text!
+    from typer.testing import CliRunner
+    from paperstudio.cli import app as cli_app
+
+    cli_probe_dir = tmp_path / "cli_probes"
+    cli_res = CliRunner().invoke(cli_app, ["blind", "probe", str(st.project.project_dir), str(cli_probe_dir)])
+    assert cli_res.exit_code == 0, cli_res.stdout
+    cli_p01 = (cli_probe_dir / "inputs" / "P01_30s.txt").read_text(encoding="utf-8")
+    assert "4.2e-1" in cli_p01
+    assert "5e-2" not in cli_p01
+
+    web_probe_resp = client.post(f"/api/projects/{proj.id}/probe", json={})
+    assert web_probe_resp.status_code == 200
+    web_p01 = web_probe_resp.json()["probes"]["P01_30s.txt"]
+    assert "4.2e-1" in web_p01
+    assert "5e-2" not in web_p01
+
+    # Comparison PDF macro overrides MUST NOT overwrite primary manuscript LaTeX macros!
+    from paperstudio.server.app import _extract_latex_macros
+
+    orig_macro_pdf = tmp_path / "orig_macro.pdf"
+    comp_macro_pdf = tmp_path / "comp_macro.pdf"
+    _make_pdf(orig_macro_pdf, r"1. Intro. We work over $\R^d$.")
+    _make_pdf(comp_macro_pdf, r"\renewcommand{\R}{FAKE} 1. Intro.")
+    proj_m = svc.open_project(orig_macro_pdf, project_dir=tmp_path / "cmp_macro.paperproject", compare_path=comp_macro_pdf)
+    macros = _extract_latex_macros(svc.get_state(proj_m.id))
+    assert macros["\\R"] == "\\mathbb{R}"

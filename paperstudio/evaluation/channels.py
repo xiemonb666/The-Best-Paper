@@ -30,15 +30,54 @@ NON_HUMAN_EVIDENCE_MARKERS: tuple[str, ...] = (
 )
 
 
+_SIM_TRUE_KEYS: frozenset[str] = frozenset({
+    "is_simulated",
+    "simulated",
+    "simulation_only",
+    "model_only",
+    "llm_only",
+    "synthetic",
+})
+_HUMAN_VERIFIED_KEYS: frozenset[str] = frozenset({
+    "human_verified",
+    "is_human",
+    "real_human",
+})
+
+
+def _is_benign_non_simulated_flag(val: Any) -> bool:
+    if val is False or val is None:
+        return True
+    if type(val) is int and val == 0:
+        return True
+    if isinstance(val, str):
+        return val.strip().casefold() in {"", "false", "0", "no", "n", "off", "none"}
+    return False
+
+
+def _is_strict_human_verified_flag(val: Any) -> bool:
+    if val is True:
+        return True
+    if isinstance(val, str):
+        return val.strip().casefold() in {"true", "1", "yes", "y"}
+    return False
+
+
 def has_non_human_evidence_marker(value: Any) -> bool:
-    """Recursively detect any simulation, LLM-only, or unverified provenance marker."""
+    """Recursively detect any simulation, LLM-only, or unverified provenance marker across keys, values, and flags."""
     if isinstance(value, str):
         low = value.casefold()
         return any(marker in low for marker in NON_HUMAN_EVIDENCE_MARKERS)
     if isinstance(value, dict):
-        if value.get("is_simulated") is True or value.get("human_verified") is False:
-            return True
-        return any(has_non_human_evidence_marker(k) or has_non_human_evidence_marker(v) for k, v in value.items())
+        for k, v in value.items():
+            k_norm = k.strip().casefold() if isinstance(k, str) else ""
+            if k_norm in _SIM_TRUE_KEYS and not _is_benign_non_simulated_flag(v):
+                return True
+            if k_norm in _HUMAN_VERIFIED_KEYS and not _is_strict_human_verified_flag(v):
+                return True
+            if has_non_human_evidence_marker(k) or has_non_human_evidence_marker(v):
+                return True
+        return False
     if isinstance(value, (list, tuple, set)):
         return any(has_non_human_evidence_marker(item) for item in value)
     return False
@@ -268,24 +307,33 @@ def evaluate_four_channel_board(
         else:
             sim_status = "TIE_OR_INSUFFICIENT_EVIDENCE"
 
-    # E03: Enrollment count or bare transfer_total/completed_retellings counters NEVER establish HUMAN_VERIFIED —
-    # require real measured human transfer accuracy (paired with transfer_total >= 1) or genuine verbatim human notes,
-    # and reject ANY simulation/LLM-only/unverified marker anywhere in notes or by_reader_role records!
-    def _is_real_human_note(text: str) -> bool:
-        return bool(text.strip()) and not has_non_human_evidence_marker(text)
-
-    has_measured_human_outcomes = any(
-        _is_real_human_note(text)
-        for text in hr.spontaneous_questions_sample + hr.belief_revisions_sample + hr.delayed_recall_notes
-    ) or any(
-        type(stats.get("transfer_accuracy")) in (int, float)
-        and 0 <= stats["transfer_accuracy"] <= 1
-        and (
-            "transfer_total" not in stats
-            or (type(stats.get("transfer_total")) is int and stats["transfer_total"] >= 1)
+    # E03: Enrollment count or bare transfer_total/completed_retellings counters NEVER establish HUMAN_VERIFIED.
+    # First scan the ENTIRE HumanReaderEvidence payload (all role keys + nested values + all 3 note lists +
+    # strict boolean/int/string provenance flags) for ANY simulation or non-human marker; if ANY marker or
+    # simulated flag appears anywhere, reject the entire evidence block as HUMAN_UNVERIFIED before checking metrics.
+    has_non_human_contamination = has_non_human_evidence_marker(
+        {
+            "by_reader_role": hr.by_reader_role,
+            "spontaneous_questions_sample": hr.spontaneous_questions_sample,
+            "belief_revisions_sample": hr.belief_revisions_sample,
+            "delayed_recall_notes": hr.delayed_recall_notes,
+        }
+    )
+    has_measured_human_outcomes = (not has_non_human_contamination) and (
+        any(
+            bool(text.strip())
+            for text in hr.spontaneous_questions_sample + hr.belief_revisions_sample + hr.delayed_recall_notes
         )
-        and not has_non_human_evidence_marker(stats)
-        for stats in hr.by_reader_role.values()
+        or any(
+            isinstance(stats, dict)
+            and type(stats.get("transfer_accuracy")) in (int, float)
+            and 0 <= stats["transfer_accuracy"] <= 1
+            and (
+                "transfer_total" not in stats
+                or (type(stats.get("transfer_total")) is int and stats["transfer_total"] >= 1)
+            )
+            for stats in hr.by_reader_role.values()
+        )
     )
     human_status: Literal["HUMAN_VERIFIED", "HUMAN_UNVERIFIED"] = (
         "HUMAN_VERIFIED" if (hr.enrolled_human_readers >= 1 and has_measured_human_outcomes) else "HUMAN_UNVERIFIED"

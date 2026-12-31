@@ -188,7 +188,7 @@ def _extract_latex_macros(state: Any) -> dict[str, str]:
 
     newcmd_re = re.compile(r"\\(?:re)?newcommand\*?\s*\{?(\\[A-Za-z]+)\}?\s*(?:\[0\])?\s*\{([^{}]+(?:\{[^{}]*\}[^{}]*)*)\}")
     math_op_re = re.compile(r"\\DeclareMathOperator\*?\s*\{(\\[A-Za-z]+)\}\s*\{([^{}]+)\}")
-    for n in state.nodes[:80]:
+    for n in _root_nodes_only(state)[:80]:
         txt = n.text
         if "\\" not in txt:
             continue
@@ -1450,7 +1450,8 @@ def create_app(
                 if st.proposals:
                     try:
                         mat_rev = svc.materialize_and_reingest(project_id, mode="preview")
-                        revised_nodes = list(mat_rev.nodes)
+                        comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+                        revised_nodes = [n for n in mat_rev.nodes if n.anchor.source_file_id not in comp_ids]
                         v8_mat_edges = [e.model_dump(mode="json") for e in mat_rev.alignment_edges]
                         v8_mat_fp = mat_rev.fingerprint.model_dump(mode="json")
                         v8_mat_claim_cert = bool(mat_rev.claim_audit.certified)
@@ -1967,7 +1968,13 @@ def create_app(
         skipped: list[dict[str, Any]] = []
         if req.accept_all_pass:
             gate3 = PaperAnalysisPipeline.load_per_edit_scores(st.project.project_dir)
-            safe_decisions, skipped = select_safe_pass_proposals(st, gate3_report=gate3, require_binding=True)
+            allowed_hashes = svc.valid_gate3_candidate_hashes(project_id, mode="preview")
+            safe_decisions, skipped = select_safe_pass_proposals(
+                st,
+                gate3_report=gate3,
+                allowed_candidate_hashes=allowed_hashes,
+                require_binding=True,
+            )
             decisions = dict(safe_decisions)
         if not decisions:
             return {"state": st.model_dump(mode="json"), "updated_count": 0, "skipped": skipped}
@@ -2536,16 +2543,19 @@ def create_app(
         candidate_hash = rev.fingerprint.candidate_hash
 
         proj_root = Path(st.project.project_dir)
+        comp_ids = {f.id for f in st.files if is_comparison(f.path)}
+        orig_root_nodes = [n for n in st.nodes if n.anchor.source_file_id not in comp_ids]
+        rev_root_nodes = [n for n in rev.nodes if n.anchor.source_file_id not in comp_ids]
         base_audit_orig = audit_manuscript_baseline(
             orig_tex,
-            nodes=st.nodes,
+            nodes=orig_root_nodes,
             source_files=orig_files_map,
             entrypoint=entry_file.path,
             project_root=proj_root,
         )
         base_audit_rev = audit_manuscript_baseline(
             rev_tex,
-            nodes=rev.nodes,
+            nodes=rev_root_nodes,
             source_files=rev_files_map,
             entrypoint=entry_file.path,
             project_root=proj_root,

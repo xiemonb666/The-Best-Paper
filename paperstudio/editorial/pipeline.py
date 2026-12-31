@@ -1693,7 +1693,8 @@ class PaperAnalysisPipeline:
             pairs = _edit_pairs(state, state.proposals)
             mv = service.get_merged_view(project_id, mode="preview")
             proj_root = Path(state.project.project_dir).resolve()
-            fig_images = _collect_figure_images(state, _body_nodes(state.nodes, True))
+            root_nodes_score = _root_nodes(state)
+            fig_images = _collect_figure_images(state, _body_nodes(root_nodes_score, True))
             rel_images = []
             for img in fig_images:
                 try:
@@ -1723,7 +1724,7 @@ class PaperAnalysisPipeline:
             packet["proposal_set_hash"] = proposal_set_hash
             packet["proposal_hashes"] = prop_hashes
             packet["figure_image_paths"] = rel_images
-            packet["merged_manuscript_context"] = _score_context(mv, pairs=pairs, nodes=state.nodes)
+            packet["merged_manuscript_context"] = _score_context(mv, pairs=pairs, nodes=root_nodes_score)
             # Persist issued Gate 3 manifest so ingest_native_scores detects ANY post-export tampering!
             art_dir = proj_root / "artifacts" / "analysis"
             art_dir.mkdir(parents=True, exist_ok=True)

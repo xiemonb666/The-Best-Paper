@@ -107,6 +107,7 @@ def _gate3_statuses(
     report: dict[str, Any] | None,
     *,
     candidate_hash: str | None = None,
+    allowed_candidate_hashes: Iterable[str] | None = None,
     require_binding: bool = False,
 ) -> dict[str, str]:
     """An aggregate cannot overrule an omitted or dissenting judge."""
@@ -133,19 +134,41 @@ def _gate3_statuses(
     expected = max(report.get("harness_count", 0), report.get("required_harness_count", 0),
                    len(report.get("harnesses", [])))
     declared = {h["harness_label"] for h in report.get("harnesses", []) if "harness_label" in h}
-    # Native Gate 3 packets bind original/revised edit pairs. ALWAYS recompute when
-    # either report["proposal_hashes"] OR any row["proposal_hash"] is present!
-    pair_hashes = {}
+    # Native Gate 3 packets bind original/revised edit pairs and candidate hashes.
+    # ALWAYS recompute pair_hashes and proposal_set_hash whenever pair hashes or candidate_hash appear!
+    pair_hashes: dict[str, str] = {}
     has_any_pair_hash = "proposal_hashes" in report or any(
         isinstance(r, dict) and "proposal_hash" in r for r in rows.values()
     )
-    if has_any_pair_hash:
+    has_any_candidate_hash = ("candidate_hash" in report and report["candidate_hash"] is not None) or any(
+        isinstance(r, dict) and (
+            ("candidate_hash" in r and r["candidate_hash"] is not None)
+            or (
+                isinstance(r.get("scores_by_harness"), dict)
+                and any(
+                    isinstance(v, dict) and "candidate_hash" in v and v["candidate_hash"] is not None
+                    for v in r["scores_by_harness"].values()
+                )
+            )
+        )
+        for r in rows.values()
+    )
+    proposal_set_hash = ""
+    if has_any_pair_hash or has_any_candidate_hash or require_binding:
         from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
 
         pair_hashes = {item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
                        for item in _edit_pairs(state, state.proposals)}
+        proposal_set_hash = sha256(
+            json.dumps({"manuscript_sha256": manuscript, "proposal_hashes": pair_hashes}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
         if "proposal_hashes" in report and report["proposal_hashes"] != pair_hashes:
             stale = True
+    valid_candidate_hashes = (
+        {candidate_hash}
+        if candidate_hash
+        else ({h for h in (allowed_candidate_hashes or ()) if h} | ({proposal_set_hash} if proposal_set_hash else set()))
+    )
     statuses = {}
     for p in state.proposals:
         row = rows.get(p.id)
@@ -161,8 +184,22 @@ def _gate3_statuses(
         hashes = [rec[k] for rec in records[1:] for k in (
             "revised_text_sha256", "after_text_sha256", "after_sha256", "text_sha256"
         ) if k in rec]
-        binding = row.get("candidate_hash") or report.get("candidate_hash")
-        # Verified edit binding requires recomputed hash verification (NEVER an unchecked candidate_hash string!).
+        supplied_cand_hashes = [
+            rec["candidate_hash"]
+            for rec in records
+            if isinstance(rec, dict) and "candidate_hash" in rec and rec["candidate_hash"] is not None
+        ]
+        if candidate_hash:
+            candidate_hash_invalid = (not supplied_cand_hashes) or any(h != candidate_hash for h in supplied_cand_hashes)
+        elif supplied_cand_hashes:
+            candidate_hash_invalid = (
+                len(set(supplied_cand_hashes)) != 1
+                or any(not isinstance(h, str) or not h.strip() or h not in valid_candidate_hashes for h in supplied_cand_hashes)
+            )
+        else:
+            candidate_hash_invalid = False
+        # Verified edit binding requires recomputed hash verification; an invalid/unverifiable
+        # candidate_hash ALWAYS rejects even if text or pair hashes match!
         row_pair_hash = row.get("proposal_hash")
         pair_hash_mismatch = (
             (row_pair_hash is not None and (p.id not in pair_hashes or row_pair_hash != pair_hashes[p.id]))
@@ -174,14 +211,13 @@ def _gate3_statuses(
             and (row_pair_hash == pair_hashes[p.id] or (report.get("proposal_hashes") or {}).get(p.id) == pair_hashes[p.id])
         )
         verified_text_binding = bool(hashes) and all(h == digest for h in hashes)
-        verified_candidate_binding = bool(candidate_hash and binding == candidate_hash)
+        verified_candidate_binding = bool(supplied_cand_hashes) and not candidate_hash_invalid
         has_verified_edit_binding = verified_text_binding or verified_pair_binding or verified_candidate_binding
         if (stale or p.id in (report.get("stale_proposal_ids") or ())
                 or pair_hash_mismatch
+                or candidate_hash_invalid
                 or (require_binding and not has_verified_edit_binding)
-                or any(rec.get("project_revision_id") not in (None, state.project_revision_id)
-                       or rec.get("candidate_hash") not in (None, binding) for rec in records)
-                or (candidate_hash and binding != candidate_hash)
+                or any(rec.get("project_revision_id") not in (None, state.project_revision_id) for rec in records)
                 or any(h != digest for h in hashes) or (p.status == "custom" and not hashes and not verified_candidate_binding)):
             statuses[p.id] = "stale"
             continue
@@ -246,14 +282,20 @@ def select_safe_pass_proposals(
     scores: dict[str, Any] | None = None, verdicts: dict[str, str] | None = None,
     require_gate3: bool | None = None,
     require_binding: bool = False,
+    candidate_hash: str | None = None,
+    allowed_candidate_hashes: Iterable[str] | None = None,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Explicit gate3_report=None (including CLI --accept-pass) means no votes."""
-    if require_gate3 is None:
+    """Explicit gate3_report=None (including CLI --accept-pass) or require_binding=True requires valid bound votes."""
+    if require_binding:
+        require_gate3 = True
+    elif require_gate3 is None:
         require_gate3 = gate3_report is not _UNSET or scores is not None or verdicts is not None
     try:
         statuses = _gate3_statuses(
             state,
             None if gate3_report is _UNSET else gate3_report,
+            candidate_hash=candidate_hash,
+            allowed_candidate_hashes=allowed_candidate_hashes,
             require_binding=require_binding,
         )
     except (ValueError, TypeError, AttributeError, KeyError):
@@ -266,6 +308,8 @@ def select_safe_pass_proposals(
                 status = _gate3_statuses(
                     state,
                     {"by_proposal_id": {pid: score}},
+                    candidate_hash=candidate_hash,
+                    allowed_candidate_hashes=allowed_candidate_hashes,
                     require_binding=require_binding,
                 ).get(pid)
             except (ValueError, TypeError, AttributeError, KeyError):
@@ -1530,6 +1574,31 @@ class PaperStudioService:
         if decision == "pending" or (decision == "accept" and revert_to_suggested):
             proposal.custom_ops.clear()
             proposal.author_signoff = None
+
+    def valid_gate3_candidate_hashes(
+        self, project_id: str, *, mode: Literal["preview", "accepted"] = "preview",
+    ) -> set[str]:
+        """Independently compute valid candidate hashes for the current project state and mode."""
+        state = self.get_state(project_id)
+        files = sorted((f.path, f.sha256) for f in state.files)
+        manuscript = sha256(json.dumps(files, ensure_ascii=False).encode()).hexdigest()
+        from .editorial.pipeline import _edit_pairs, _proposal_pair_hash
+
+        pair_hashes = {
+            item["proposal_id"]: _proposal_pair_hash(item["original"], item["revised"])
+            for item in _edit_pairs(state, state.proposals)
+        }
+        proposal_set_hash = sha256(
+            json.dumps({"manuscript_sha256": manuscript, "proposal_hashes": pair_hashes}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        valid = {proposal_set_hash}
+        try:
+            mat = self.materialize_and_reingest(project_id, mode=mode, compile_pdf=False)
+            if mat.fingerprint.candidate_hash:
+                valid.add(mat.fingerprint.candidate_hash)
+        except Exception:
+            pass
+        return valid
 
     def batch_decide_proposals(
         self, project_id: str, decisions: dict[str, str], *, expected_version: int | None = None,
