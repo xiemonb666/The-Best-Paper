@@ -184,6 +184,24 @@ export const V15AuditAndMetricsPanel: React.FC<Props> = ({
             </table>
           </div>
 
+          {rev.page_binding && (
+            <div
+              data-testid="v15-page-binding"
+              style={{
+                fontSize: 11.5,
+                marginBottom: 8,
+                color: rev.page_binding.status === 'VERIFIED' ? 'var(--emerald)' : 'var(--amber)',
+              }}
+            >
+              <ShieldCheck size={12} style={{ verticalAlign: 'middle' }} />{' '}
+              {isEn ? 'PDF Page Binding:' : 'PDF 页码绑定：'}{' '}
+              <strong>{rev.page_binding.status}</strong>
+              {` (${rev.page_binding.resolved}/${rev.page_binding.resolved + rev.page_binding.unresolved})`}
+              {rev.page_binding.pdf_sha256 ? ` · pdf ${rev.page_binding.pdf_sha256.slice(0, 10)}` : ''}
+              {rev.page_binding.reason ? ` · ${rev.page_binding.reason}` : ''}
+            </div>
+          )}
+
           {rev.uncertainties && rev.uncertainties.length > 0 && (
             <div style={{ fontSize: 11.5, color: 'var(--amber)', marginBottom: 8 }}>
               <AlertTriangle size={12} style={{ verticalAlign: 'middle' }} />{' '}

@@ -107,6 +107,16 @@ export interface RegionCounts {
   sections: number;
 }
 
+export interface PageBindingInfo {
+  status: 'VERIFIED' | 'REVIEW_REQUIRED' | string;
+  pdf_sha256?: string | null;
+  page_count?: number | null;
+  resolved: number;
+  unresolved: number;
+  reason?: string | null;
+  method?: string | null;
+}
+
 export interface MetricsDrilldownItem {
   file: string;
   line: number;
@@ -114,10 +124,16 @@ export interface MetricsDrilldownItem {
   kind: string;
   region: string;
   excerpt?: string;
+  page_evidence?: {
+    status: string;
+    method?: string | null;
+    reason?: string | null;
+  } | null;
 }
 
 export interface V15SideMetrics {
   analysis_binding?: AnalysisBinding | null;
+  page_binding?: PageBindingInfo | null;
   regions: {
     main_body: RegionCounts;
     references: RegionCounts;
@@ -126,7 +142,7 @@ export interface V15SideMetrics {
   drilldown?: MetricsDrilldownItem[];
   status?: string;
   uncertainties?: Array<Record<string, unknown> | string>;
-  tokenization?: Record<string, unknown>;
+  tokenization?: Record<string, unknown> | string;
 }
 
 export interface V15ProjectMetricsPayload {

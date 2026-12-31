@@ -461,6 +461,7 @@ class AnalysisOutcome(BaseModel):
     pipeline_trace: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     analysis_binding: dict[str, Any] = Field(default_factory=dict)
+    project_revision_id: str | None = None
 
 
 def _build_analysis_binding(state: ProjectState) -> dict[str, str]:
@@ -1999,6 +2000,7 @@ class PaperAnalysisPipeline:
                             "awaiting_user_approval": diagnosing,
                             "internal_contradictions_count": len(contradictions)},
             analysis_binding=_build_analysis_binding(state),
+            project_revision_id=getattr(state, "project_revision_id", None),
         ))
         return validation
 
@@ -3660,6 +3662,7 @@ class PaperAnalysisPipeline:
             },
             warnings=warnings,
             analysis_binding=_build_analysis_binding(state),
+            project_revision_id=getattr(state, "project_revision_id", None),
         )
         self._save_analysis_artifact(state.project.project_dir, outcome)
         emit("done", "全流程分析与科学核验完成", 100)
