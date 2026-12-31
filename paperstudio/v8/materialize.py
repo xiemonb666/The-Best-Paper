@@ -14,7 +14,7 @@ import re
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal
 
-from paperstudio.guard import guard_change
+from paperstudio.guard import compare_edit, guard_change
 from paperstudio.guard._syntax import visible
 from paperstudio.ingest import SourceMap, ingest
 from paperstudio.ingest.latex import (
@@ -31,6 +31,7 @@ from paperstudio.patch.engine import Mode, SharedPolicy, effective_ops, validate
 from paperstudio.patch.export import _check_links, compile_latex_to_pdf, validated_source_paths
 from .compiler import _INSERT, _MOVES, _destination, _move_span
 from .fingerprint import compute_candidate_fingerprint
+from .support import reference_checks
 
 if TYPE_CHECKING:
     from paperstudio.service import PaperStudioService
@@ -525,6 +526,47 @@ def _joined(nodes):
     return _norm(" ".join(n.text for n in nodes))
 
 
+_FORMAL_KINDS = {"theorem", "lemma", "corollary", "proposition", "assumption", "definition", "proof", "equation"}
+_FORMAL_TEXT = re.compile(
+    r"\\(?:begin\s*\{(?:theorem|lemma|corollary|proposition|proof|equation)\*?\}|[([])|"
+    r"(?<!\\)\$|^\s*[*_]*(?:theorem|lemma|proposition|corollary|proof)\b", re.I | re.M,
+)
+_FORMAL_SHELL = re.compile(r"\\(?:begin|end|label)\s*\{[^{}]+\}")
+
+
+def _formal(node: StructuralNode) -> bool:
+    return node.type in _FORMAL_KINDS or bool(_FORMAL_TEXT.search(node.text))
+
+
+def _formal_equivalent(old, new) -> bool:
+    """Separate preserved TeX structure from evidence about its mathematical body."""
+    if len(old) != len(new):
+        return False
+    for left, right in zip(old, new):
+        if left.type != right.type or _FORMAL_SHELL.findall(left.text) != _FORMAL_SHELL.findall(right.text):
+            return False
+        a, b = (_FORMAL_SHELL.sub(" ", n.text).strip() for n in (left, right))
+        if compare_edit(left.id, a, b)["status"] != "PASS":
+            return False
+    return True
+
+
+def _formal_integrity(nodes, files, *, revised=False):
+    """Do not trust identical source/revision strings if either lost its byte binding."""
+    for n in nodes:
+        if not _formal(n):
+            continue
+        a, data = n.anchor, n.text.encode()
+        if (sha256(data).hexdigest() != a.original_span_sha256 or
+                (files is not None and files.get(a.source_file_id, b"")[a.byte_start:a.byte_end] != data)):
+            yield ClaimDisposition(
+                claim_id=f"formal:{'output' if revised else 'source'}:{n.order_index}",
+                disposition="UNVERIFIABLE", source_anchors=[] if revised else [a],
+                revised_anchors=[a] if revised else [],
+                note="Formal statement or proof does not match the recorded source span.",
+            )
+
+
 _MEASUREMENT_VERB = re.compile(
     r"\b(achieve[ds]?|reach(?:ed|es)?|attain(?:ed|s)?)\b(?=\s+(?:(?:an?|the)\s+)?"
     r"(?:(?:\$|\\\()?[+-]?\d|accuracy\b|precision\b|recall\b|F1\b))"
@@ -575,6 +617,9 @@ def audit_bidirectional_claims(
     graph = _lineage or _Lineage(state, revised_nodes, patch, edges, originals)
     latex = state.project.format == "latex"
     before, after = [], []
+    if latex or state.project.format == "markdown":
+        before.extend(_formal_integrity(state.nodes, originals))
+        after.extend(_formal_integrity(revised_nodes, patch.merged if patch else None, revised=True))
     accounted, corrections = set(), {}
     by_id = {n.id: n for n in state.nodes}
     rev_by_site = {_site(n.anchor): n for n in revised_nodes}
@@ -647,6 +692,13 @@ def audit_bidirectional_claims(
                     matched_new.append(node)
                 if not valid_disp:
                     continue
+                # Author approval can record a structural rewrite, but it cannot
+                # establish a changed mathematical result. In particular, editing
+                # its proof in the same transaction supplies no independent source.
+                # Formal paraphrases still go through equivalent() below, which
+                # checks the original statement at each site without any waivers.
+                if any(_formal(n) for n in (*matched_old, *matched_new)):
+                    continue
                 pair_key = (tuple(_site(n.anchor) for n in matched_old), tuple(_site(n.anchor) for n in matched_new))
                 accepted[pair_key] = d
                 rev_anchors = [n.anchor for n in matched_new]
@@ -667,11 +719,15 @@ def audit_bidirectional_claims(
         if source.rstrip(".。") == revised.rstrip(".。"):
             return True
         pair = tuple(_site(n.anchor) for n in old), tuple(_site(n.anchor) for n in new)
-        if _surface_form(source) == _surface_form(revised):
+        formal = any(_formal(n) for n in (*old, *new))
+        surface = _surface_form(source) == _surface_form(revised)
+        if formal and not surface and not _formal_equivalent(old, new):
+            return False
+        if surface or formal:
             accepted.setdefault(pair, SemanticParaphraseDisposition(
                 claim_id=claim_id, source_anchors=[n.anchor for n in old], revised_anchors=[n.anchor for n in new],
                 verified=True, verification_status="PROVED_BY_DETERMINISTIC_CHECK",
-                evidence_ids=["guard_change", "surface_form_equivalence"],
+                evidence_ids=["guard_change", "surface_form_equivalence" if surface else "compare_edit"],
             ))
             return True
         # Independent adjudication cannot license added assertions, stale
@@ -683,7 +739,7 @@ def audit_bidirectional_claims(
             return False
         for d in submitted:
             if not (d.verified and any(e.strip() for e in d.evidence_ids) and d.verification_status in {
-                "MISSING", "AUTHOR_CONFIRMED", "SUPPORTED_BY_INDEPENDENT_REVIEW", "SUPPORTED_BY_SOURCE",
+                "AUTHOR_CONFIRMED", "SUPPORTED_BY_INDEPENDENT_REVIEW", "SUPPORTED_BY_SOURCE",
             }):
                 continue
             if d.claim_id and (d.claim_id != claim_id if claim_id else not any(
@@ -705,11 +761,25 @@ def audit_bidirectional_claims(
                     found[node.id] = node
         return sorted(found.values(), key=lambda n: n.order_index)
 
+    evidence_maps = {}
+
     def evidence_text(a):
-        if originals is not None and a.source_file_id in originals:
-            raw = originals[a.source_file_id][a.byte_start:a.byte_end]
-            return _norm(raw.decode("utf-8", errors="replace"))
-        return _joined(owners([a]))
+        if originals is not None:
+            if a.source_file_id not in originals:
+                return ""
+            try:
+                if a.source_file_id not in evidence_maps:
+                    evidence_maps[a.source_file_id] = SourceMap(originals[a.source_file_id])
+                source = evidence_maps[a.source_file_id]
+                validate_span(source, a)
+            except (PatchError, UnicodeDecodeError):
+                return ""
+            return _norm(source.text[a.char_start:a.char_end])
+        # Without source bytes an enclosing node cannot attest a subspan.
+        node = orig_by_site.get(_site(a))
+        if node and sha256(node.text.encode()).hexdigest() == a.original_span_sha256:
+            return _norm(node.text)
+        return ""
 
     def supported_copy(node):
         """An inserted preview must cite a retained, exact source at its actual output location."""
@@ -1045,6 +1115,8 @@ def _materialize_snapshot(
                         if key in old.metadata:
                             target.metadata[key] = old.metadata[key]
     checks.extend(_context_checks(state, revised, graph))
+    if state.project.format in {"latex", "markdown"}:
+        checks.extend(reference_checks(revised, latex=state.project.format == "latex"))
     if plan:
         checks.extend(_plan_checks(plan, edges, state, revised, graph, patch, originals))
     audit = audit_bidirectional_claims(state, revised, patch=patch, originals=originals,

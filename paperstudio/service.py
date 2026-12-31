@@ -50,6 +50,58 @@ SharedPolicy = Literal["reject", "all_occurrences"]
 DecisionInput = Literal["accept", "reject", "pending", "deferred"]
 
 
+def analysis_execution_status(outcome: Any) -> str:
+    """Read the terminal state, including stop gates from older pipelines."""
+    trace = getattr(outcome, "pipeline_trace", None) or {}
+    status = getattr(outcome, "execution_status", None) or trace.get("execution_status", "complete")
+    if status == "complete" and trace.get("halted_by_stop_gate"):
+        return "halted_stop_gate"
+    return status
+
+
+def _research_audit(state: ProjectState, manuscript_sha256: str, ledger: Any) -> dict[str, Any]:
+    """Check independent project bindings alongside the five-pass structural audit."""
+    from .research.five_pass import FivePassReconstructionLedger, audit_five_pass_ledger
+
+    record = (FivePassReconstructionLedger(manuscript_sha256=manuscript_sha256) if ledger is None
+              else FivePassReconstructionLedger.model_validate(ledger, strict=True))
+    audit = audit_five_pass_ledger(record)
+    issues = audit["issues"]
+    delivery = record.pass5_delivery
+    if ledger is None:
+        issues.append("No five-pass ledger was supplied.")
+        audit.update(reason="MISSING_LEDGER", at="ledger")
+    elif record.manuscript_sha256 != manuscript_sha256:
+        issues.append("The ledger belongs to a different manuscript snapshot.")
+        audit.update(reason="STALE_MANUSCRIPT", at="manuscript_sha256")
+    elif delivery and not delivery.passed:
+        if audit.get("status") != "BLOCK":
+            issues.append("Delivered artifact inspection failed.")
+        audit.update(status="BLOCK", reason="FAILED_DELIVERY", at="delivery")
+    elif "status" not in audit and (record.pass1_scientific_gaps or not record.pass3_objection_steps
+                                    or not record.pass4_commitments or not delivery):
+        # The legacy checker only validated steps present in the ledger.
+        issues.append("Unresolved gaps or missing objection, commitment or delivery evidence.")
+    elif not issues and delivery:
+        digest = state.revised_pdf_sha256
+        if not digest and state.project.format == "pdf":
+            digest = next((f.sha256 for f in state.files if f.path == state.project.entrypoint), None)
+        elif not digest and state.companion_assessment.get("causal_attribution"):
+            digest = state.companion_pdf_sha256
+        if not digest or state.revised_pdf_stale or not getattr(delivery, "inspected", False):
+            issues.append("No current inspected delivery is bound to this manuscript.")
+            audit.update(reason="UNVERIFIED_ARTIFACT", at="delivery")
+        elif getattr(delivery, "artifact_sha256", "") != digest:
+            issues.append("The delivered artifact digest does not match the current rendering.")
+            audit.update(reason="STALE_ARTIFACT", at="delivery")
+    audit["passed"] = not issues and audit["passed"] and audit.get("status", "PASS") == "PASS"
+    if audit.get("status") != "BLOCK":
+        audit["status"] = "PASS" if audit["passed"] else "HOLD"
+    if not audit["passed"] and audit.get("reason") in {None, "COMPLETE"}:
+        audit["reason"] = "INCOMPLETE"
+    return audit
+
+
 def _rendered_ids(result: PatchResult) -> list[str]:
     # A selected diagnostic or verbatim annotation contributes no PDF text.
     return sorted({e.proposal_id for edits in result.edits.values() for e in edits
@@ -874,8 +926,8 @@ def _assess_manuscript(review: _CandidateReview) -> None:
         verify_assets_and_citations=True,
     )
     a.evidence_digests["baseline"] = _hash(baseline)
-    inherited = [c for c in revision.validation.checks if c.details.get("pre_existing")
-                 and c.code not in {"symbol_before_definition", "undefined_symbol"}]
+    inherited = [c for c in revision.validation.checks if c.details.get("release_blocker")
+                 or (c.details.get("pre_existing") and c.code not in {"symbol_before_definition", "undefined_symbol"})]
     a.baseline_clean = baseline.deliverable_clean and not inherited and complete
     for defect in baseline.defects:
         if defect.severity == "BLOCK":
@@ -900,6 +952,10 @@ def _assess_manuscript(review: _CandidateReview) -> None:
     from .research.expression_track import get_frozen_anchor_node_ids, load_persisted_evidence_freezes
     from .research.science_track import check_scientific_sufficiency
 
+    if state.project.format == "latex":
+        from .ingest._visibility import visible_tex_nodes
+
+        root_rev_nodes = visible_tex_nodes(root_rev_nodes)
     sufficiency_gate = check_scientific_sufficiency(state, root_nodes=root_rev_nodes)
     if sufficiency_gate.should_halt_polishing:
         a.blocking_reasons.append(
@@ -1088,8 +1144,29 @@ class PaperStudioService:
     def get_state(self, project_id: str) -> ProjectState:
         return self._with_ledger(self._store(project_id).load())
 
+    def research_analysis(self, project_id: str, *, ledger: dict[str, Any] | None = None) -> dict[str, Any]:
+        """One snapshot and one evidence audit for both CLI and HTTP clients."""
+        from .research.expression_track import build_research_bundle
+
+        state = self.get_state(project_id)
+        if state.project.format == "latex":
+            from .ingest._visibility import visible_tex_nodes
+
+            state = state.model_copy(update={"nodes": visible_tex_nodes(state.nodes)})
+        bundle = build_research_bundle(state)
+        payload = bundle.model_dump(mode="json")
+        source = payload.get("execution_source", payload["science_track"].get("execution_source"))
+        # A provider invocation alone cannot establish verification.
+        payload["execution_source"] = (
+            "deterministic_offline_rules" if source in (None, "offline_rules_only") else source
+        )
+        if ledger is None:
+            ledger = payload.get("five_pass_ledger")
+        payload["five_pass_audit"] = _research_audit(state, bundle.manuscript_sha256, ledger)
+        return payload
+
     def bind_analysis_result(self, project_id: str, binding: dict[str, str], outcome) -> dict[str, Any]:
-        """Bind the actual completed analysis, refusing a concurrent source or result change."""
+        """Bind a terminal analysis, refusing a concurrent source or result change."""
         store = self._store(project_id)
         path = store.project_dir / "artifacts" / "analysis" / "latest.json"
         _check_artifact_path(path)
@@ -1101,7 +1178,8 @@ class PaperStudioService:
                 raise ValueError("Analysis belongs to a different project")
             if path.is_file() and json.loads(path.read_bytes()) != payload:
                 raise ValueError("Another analysis replaced this result")
-            payload.update(analysis_binding=binding, project_revision_id=state.project_revision_id)
+            payload.update(analysis_binding=binding, project_revision_id=state.project_revision_id,
+                           execution_status=analysis_execution_status(outcome))
             path.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp) / "analysis.json"

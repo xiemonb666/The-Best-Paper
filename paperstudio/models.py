@@ -525,6 +525,14 @@ class ProviderConsent(Entity):
 
 
 class ModelRun(Entity):
+    """Provider ledger event, including requests rejected before dispatch.
+
+    In usage, metered_tokens is null unless the provider reported a total or
+    both directions. reserved_tokens is the initial budget estimate. The
+    legacy total_tokens field is the amount charged against the budget,
+    which can be an estimate (estimated=1).
+    """
+
     evaluation_run_id: str | None = None
     bypass_cache: bool = False
     provider: str
@@ -534,8 +542,9 @@ class ModelRun(Entity):
     input_sha256: Digest
     prompt_version: str
     consent: str | None = None
-    usage: dict[str, int | float] = Field(default_factory=dict)
-    status: Literal["pending", "success", "cached", "failed", "cancelled"] = "pending"
+    usage: dict[str, int | float | None] = Field(default_factory=dict)
+    status: Literal["pending", "success", "cached", "failed", "cancelled",
+                    "rejected_before_dispatch"] = "pending"
     error: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
 

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .resolution import _canonical, _split_name, resolve_venue_against_registry
 from .policy import (
     AppendixBudgetGuidance,
     ComplianceFinding,
@@ -642,33 +643,15 @@ VENUE_POLICIES: dict[str, VenuePolicy] = {
     ),
 }
 
-_ALIASES: dict[str, str] = {
-    "icml": "icml_2026_initial",
-    "icml2026": "icml_2026_initial",
-    "icml2027": "icml_2027_initial",
-    "colt": "colt_2027_initial",
-    "colt2027": "colt_2027_initial",
-    "neurips": "neurips_2026_initial",
-    "nips": "neurips_2026_initial",
-    "iclr": "iclr_2026_initial",
-    "iclr2026": "iclr_2026_initial",
-    "iclr2027": "iclr_2027_initial",
-    "cvpr": "cvpr_2026_initial",
-    "cvpr2026": "cvpr_2026_initial",
-    "cvpr2027": "cvpr_2027_initial",
-    "iccv": "iccv_2025_initial",
-    "acl": "acl_2026_long_initial",
-    "emnlp": "emnlp_2026_long_initial",
-    "nature": "nature_article",
-    "science": "science_research_article",
-    "nature_mi": "nature_mi_article",
-    "natmachintell": "nature_mi_article",
-    "nature_comms": "nature_comms_article",
-    "ncomms": "nature_comms_article",
-    "jmlr": "jmlr_article",
-    "aos": "annals_of_statistics",
-    "annals_of_statistics": "annals_of_statistics",
-    "ieee_tit": "ieee_tit_initial",
+# An abbreviation denotes a venue only. It cannot imply a year, type or phase.
+_ALIASES = {
+    "nips": "NeurIPS",
+    "nature mi": "Nature Machine Intelligence",
+    "natmachintell": "Nature Machine Intelligence",
+    "nature comms": "Nature Communications",
+    "ncomms": "Nature Communications",
+    "aos": "Annals of Statistics",
+    "ieee tit": "IEEE Transactions on Information Theory",
 }
 
 
@@ -680,41 +663,26 @@ def resolve_venue_policy(
     venue: str,
     *,
     year: int | None = None,
-    phase: SubmissionPhase = "initial",
+    phase: SubmissionPhase | None = None,
     article_type: str | None = None,
+    track: str | None = None,
 ) -> VenuePolicy | None:
-    """Resolve an explicit versioned VenuePolicy. Returns None if venue/year is unverified (never fakes PASS)."""
-    raw = venue.strip()
-    if raw in VENUE_POLICIES:
-        return VENUE_POLICIES[raw]
-    norm = re.sub(r"[\s\-]+", "_", raw.lower())
-    if norm in VENUE_POLICIES:
-        return VENUE_POLICIES[norm]
-
-    candidates: list[VenuePolicy] = []
-    for pol in VENUE_POLICIES.values():
-        vnorm = re.sub(r"[\s\-]+", "_", pol.venue.lower())
-        if vnorm == norm or norm.startswith(vnorm):
-            if year is not None and pol.year != year:
-                continue
-            if pol.submission_phase != phase and pol.track != "journal":
-                continue
-            if article_type and pol.article_type != article_type:
-                continue
-            candidates.append(pol)
-    if candidates:
-        candidates.sort(key=lambda p: p.year, reverse=True)
-        return candidates[0]
-    if year is None and norm in _ALIASES:
-        base = VENUE_POLICIES[_ALIASES[norm]]
-        if phase == base.submission_phase and (article_type is None or article_type == base.article_type):
-            return base
-        # Try matching phase on the same venue/year
-        for pol in VENUE_POLICIES.values():
-            if pol.venue == base.venue and pol.year == base.year and pol.submission_phase == phase:
-                if article_type is None or pol.article_type == article_type:
-                    return pol
-    return None
+    """Return the unique policy matching a venue name or ID and all supplied qualifiers."""
+    rows = [
+        dict(key=key, venue=p.venue, year=p.year, track=p.track,
+             article_type=p.article_type, phase=p.submission_phase)
+        for key, p in VENUE_POLICIES.items()
+    ]
+    query = {"year": year, "phase": phase, "article_type": article_type, "track": track}
+    key = venue.casefold().strip()
+    if key in VENUE_POLICIES:
+        query["key"] = key
+    else:
+        name = _canonical(venue)
+        alias, suffix = _split_name(name, set(_ALIASES))
+        query["name"] = f"{_ALIASES[alias]} {suffix}" if alias else name
+    result = resolve_venue_against_registry(query, rows)
+    return VENUE_POLICIES.get(result["key"])
 
 
 def _extract_section_body(text: str, pattern: str) -> tuple[bool, int, str, int]:

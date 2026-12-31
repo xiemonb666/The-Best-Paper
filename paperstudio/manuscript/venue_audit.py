@@ -8,10 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from paperstudio.ingest import latex
+from paperstudio.ingest.tex_metrics import _Metrics
 from paperstudio.manuscript.binding import bind_state
-from paperstudio.models import ProjectState
+from paperstudio.manuscript.regions import _HEADINGS, RegionKind, iter_node_regions
+from paperstudio.models import ProjectState, StructuralNode
 from paperstudio.patch.export import _check_links
 from paperstudio.release.evidence import canonical_json
 from paperstudio.storage import VersionConflict
@@ -24,10 +27,127 @@ class V11AuditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     venue: str = Field(default="ICML", min_length=1)
-    year: int = Field(default=2026, ge=1, le=9999)
-    phase: Literal["initial", "rebuttal", "camera_ready", "preprint"] = "initial"
-    track: str = Field(default="theory", min_length=1)
+    year: int | None = Field(default=None, ge=1, le=9999)
+    phase: Literal["initial", "rebuttal", "camera_ready", "preprint"] | None = None
+    track: str = Field(default="theory", min_length=1, description="Paper genre for appendix guidance")
+    submission_track: str | None = Field(default=None, min_length=1, description="Track in the venue registry")
+    article_type: str | None = Field(default=None, min_length=1)
     save_snapshot: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_profile(cls, data: Any) -> Any:
+        # Keep the default audit profile without narrowing an explicit venue.
+        if isinstance(data, dict) and "venue" not in data:
+            return {"year": 2026, "phase": "initial", **data}
+        return data
+
+
+def _heading_region(title: str) -> str:
+    name = title.strip().casefold().rstrip(":：")
+    if name in {"abstract", "摘要"}:
+        return "ABSTRACT"
+    return _HEADINGS.get(name, RegionKind.MAIN_PROSE).name
+
+
+class _VenueMetrics(_Metrics):
+    """Visit the active TeX stream, retaining abstracts separately from body prose."""
+
+    def __init__(self, files: dict[str, bytes], exempt: set[str]):
+        self.exempt = exempt
+        self.abstract_words = 0
+        self.abstract_group = None
+        super().__init__(Path("."), files)
+
+    def _start(self):
+        super()._start()
+        self.section_region = "MAIN_PROSE"
+        self.main_body_words = 0
+        self.display_items_count = 0
+
+    def _in_abstract(self):
+        return (self.abstract_group is not None or self.section_region == "ABSTRACT"
+                or any(env.rstrip("*") == "abstract" for env, _ in self.envs))
+
+    def _record(self, kind, at, count=1, **extra):
+        if kind == "prose_words" and self.region == "main_body":
+            if self._in_abstract():
+                self.abstract_words += count
+            elif self.section_region not in self.exempt:
+                self.main_body_words += count
+
+    def _heading(self, cmd, text, pos, at):
+        if cmd in {"part", "chapter", "section"} and (arg := latex._argument(text, pos)):
+            self.section_region = _heading_region(arg[0])
+        pos = super()._heading(cmd, text, pos, at)
+        # The ordinary metrics pass skips abstract sections altogether.
+        self.abstract_heading = False
+        return pos
+
+    def _environment(self, cmd, env, text, pos, at):
+        name = env.rstrip("*")
+        if (cmd == "begin" and not self.preamble and not self.ignored
+                and self.region == "main_body" and self.section_region not in self.exempt
+                and not self._in_abstract() and latex._ENV.get(name) in {"figure", "table"}):
+            self.display_items_count += 1
+        ignored = self.ignored
+        pos = super()._environment(cmd, env, text, pos, at)
+        if name == "abstract":
+            # Keep the environment stack for validation and nested includes.
+            self.ignored = ignored
+        return pos
+
+    def consume(self, cmd, literal, text, pos, at):
+        # Some journal classes declare \abstract{...} before \begin{document}.
+        # Walk the group normally so macro expansions and includes count too.
+        if cmd == "abstract" and not self.math and not self.ignored and not self._in_abstract():
+            if latex._group(text, pos):
+                self.abstract_group = (len(self.scopes) + 1, self.preamble)
+                self.preamble = False
+                return pos
+            self.issue(at, "missing_argument", cmd)
+        return super().consume(cmd, literal, text, pos, at)
+
+    def _pop_scope(self, at):
+        if self.abstract_group and len(self.scopes) == self.abstract_group[0]:
+            _, self.preamble = self.abstract_group
+            self.abstract_group = None
+        super()._pop_scope(at)
+
+
+def _measure_project(
+    state: ProjectState, sources: dict[str, bytes], nodes: list[StructuralNode], exempt: set[str],
+) -> dict[str, Any]:
+    if state.project.format == "latex":
+        meter = _VenueMetrics(sources, exempt)
+        report = meter.analyze(state.project.entrypoint)
+        return {
+            "abstract_words": meter.abstract_words,
+            "main_body_words": meter.main_body_words,
+            "display_items_count": meter.display_items_count,
+            "status": report["status"],
+            "uncertainties": report["uncertainties"],
+        }
+
+    from paperstudio.editorial.diagnostics import compute_document_metrics
+
+    # Classify Markdown headings as sections but preserve original node types
+    # for the editorial metrics pass.
+    regions = iter_node_regions(
+        node.model_copy(update={"type": "section"}) if node.type == "heading" else node
+        for node in nodes
+    )
+    metrics = compute_document_metrics([
+        node for node, (_, region) in zip(nodes, regions, strict=True)
+        if region == RegionKind.ABSTRACT or region.name not in exempt
+    ])
+    return {
+        "abstract_words": metrics["abstract_words"],
+        "main_body_words": metrics["main_body_words"],
+        "display_items_count": metrics["figure_count"] + metrics["table_count"],
+        "status": "REVIEW_REQUIRED" if state.project.format.startswith("pdf") else "VERIFIED",
+        "uncertainties": [{"code": "pdf_reconstruction"}] if state.project.format.startswith("pdf") else [],
+    }
 
 
 def _snapshot_path(state: ProjectState) -> Path:
@@ -57,6 +177,7 @@ def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> di
         if (
             not isinstance(snapshot, dict)
             or snapshot.get("schema_version") != "11.0"
+            or not isinstance(snapshot.get("measurements"), dict)
             or snapshot.get("project_revision_id") != state.project_revision_id
             or snapshot.get("analysis_binding") != bind_state(state)
             or snapshot.get("snapshot_sha256") != _snapshot_digest(snapshot)
@@ -91,6 +212,7 @@ def audit_project_venue(
         extract_title_bundle,
     )
     from paperstudio.venue import (
+        ComplianceFinding,
         audit_double_blind_anonymity,
         audit_pdf_typography,
         audit_venue_compliance,
@@ -116,7 +238,16 @@ def audit_project_venue(
             b.text for b in mv.blocks if b.anchor.source_file_id not in comparison_ids
         )
     merged_tex = "\n\n".join(source_texts.values())
-    policy = resolve_venue_policy(venue, year=year, phase=phase)
+    policy = resolve_venue_policy(
+        venue, year=year, phase=phase, track=options.submission_track, article_type=options.article_type,
+    )
+    # The preview omits files without editable blocks, including inputs reached
+    # only in preamble macros. Measure against the sealed candidate bytes.
+    measurements = _measure_project(
+        st, {f.path: revision.merged[f.id] for f in st.files if f.id not in comparison_ids},
+        [n for n in revision.nodes if n.anchor.source_file_id not in comparison_ids],
+        set(policy.exempt_regions) if policy else set(),
+    )
 
     # Never infer provenance from a mutable filename left by a prior compilation.
     cached_pdf = Path(st.project.project_dir) / "artifacts" / "pdf" / "revised.pdf"
@@ -135,7 +266,7 @@ def audit_project_venue(
 
     pdf_sha = sha256(resolved_pdf.read_bytes()).hexdigest() if resolved_pdf else None
     budget = measure_compiled_page_budget(resolved_pdf, policy) if resolved_pdf else None
-    app_guidance = resolve_appendix_budget_ceiling(venue, track=track)
+    app_guidance = resolve_appendix_budget_ceiling(policy.venue if policy else venue, track=track)
     compliance = audit_venue_compliance(
         policy,
         merged_tex,
@@ -143,8 +274,21 @@ def audit_project_venue(
         has_appendix_in_main_pdf=bool(budget and budget.appendix_pages),
         appendix_pages=len(budget.appendix_pages) if budget else None,
         paper_track=track,
+        abstract_words=measurements["abstract_words"],
+        main_body_words=measurements["main_body_words"],
+        display_items_count=measurements["display_items_count"],
         total_pdf_pages=budget.total_pages if budget else None,
     )
+    if (policy and measurements["status"] != "VERIFIED"
+            and any(limit is not None for limit in (
+                policy.abstract_word_limit, policy.main_word_limit, policy.display_item_limit,
+            ))):
+        if compliance.status == "PASS":
+            compliance.status = "UNKNOWN"
+        compliance.findings.append(ComplianceFinding(
+            code="VENUE_MEASUREMENT_INCOMPLETE", severity="WARN", rule_strength="UNRESOLVED",
+            message="Source counts are partial. Review measurement uncertainties before relying on the limits.",
+        ))
     bundle = extract_title_bundle(merged_tex)
     title_lab = build_title_candidate_lab(bundle)
     app_nav = build_appendix_navigation_map(merged_tex)
@@ -166,7 +310,8 @@ def audit_project_venue(
         "schema_version": "11.0",
         "project_revision_id": st.project_revision_id,
         "analysis_binding": binding,
-        "settings": options.model_dump(mode="json", exclude={"save_snapshot"}),
+        "settings": options.model_dump(mode="json", exclude={"save_snapshot"}, exclude_none=True),
+        "measurements": measurements,
         "candidate_hash": revision.fingerprint.candidate_hash,
         "pdf_origin": pdf_origin,
         "pdf_sha256": pdf_sha,

@@ -116,9 +116,15 @@ class AcknowledgeReq(BaseModel):
     accept_dependencies: list[str] = Field(default_factory=list)
 
 
+class AnalysisRequest(AnalysisConfig):
+    """The HTTP API leaves reading uncapped unless the caller supplies a limit."""
+
+    max_requests: int | None = Field(default=None, ge=0, strict=True)
+
+
 class RegenerateReq(BaseModel):
     instruction: str = ""
-    config: AnalysisConfig
+    config: AnalysisRequest
 
 
 class VersionedReq(BaseModel):
@@ -1671,11 +1677,13 @@ def create_app(
             "endpoint": provider.endpoint,
         }
 
-    def _enforce_offline_privacy(cfg: AnalysisConfig) -> AnalysisConfig:
-        """Hard privacy boundary: offline mode can NEVER invoke an external peer harness."""
+    def _prepare_analysis_config(cfg: AnalysisRequest) -> AnalysisConfig:
+        # Mark even an omitted cap as explicit. Older exhaustive pipelines otherwise
+        # derive a finite limit based on the number of waves.
+        updates: dict[str, Any] = {"max_requests": cfg.max_requests}
         if cfg.provider == "offline":
-            return cfg.model_copy(update={"peer_provider": "none", "peer_model": "", "review_harness_mode": "single_harness"})
-        return cfg
+            updates.update(peer_provider="none", peer_model="", review_harness_mode="single_harness")
+        return cfg.model_copy(update=updates)
 
     def run_bound_analysis(project_id, config, **kwargs):
         from paperstudio.manuscript.binding import bind_state
@@ -1684,10 +1692,13 @@ def create_app(
         outcome = pipeline.run(svc, project_id, config, **kwargs)
         return svc.bind_analysis_result(project_id, binding, outcome)
 
+    def _provider_failure(exc: ProviderError) -> dict[str, str]:
+        return {"code": "provider_error", "provider_code": exc.code, "message": str(exc)}
+
     @app.post("/api/projects/{project_id}/analyze")
-    def analyze_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+    def analyze_project(project_id: str, cfg: AnalysisRequest) -> dict[str, Any]:
         _ensure_loaded(project_id)
-        safe_cfg = _enforce_offline_privacy(cfg)
+        safe_cfg = _prepare_analysis_config(cfg)
         try:
             return run_bound_analysis(project_id, safe_cfg)
         except ConsentRequired as exc:
@@ -1696,24 +1707,21 @@ def create_app(
                 detail={"code": "consent_required", "disclosure": str(exc)},
             )
         except ProviderError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail={"code": "provider_error", "message": str(exc)},
-            )
+            raise HTTPException(status_code=502, detail=_provider_failure(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/projects/{project_id}/diagnose")
-    def diagnose_project(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+    def diagnose_project(project_id: str, cfg: AnalysisRequest) -> dict[str, Any]:
         """Explicit Gate-1 Diagnosis-Only endpoint (lists macro + micro issues for approval BEFORE editing)."""
         _ensure_loaded(project_id)
-        safe_cfg = _enforce_offline_privacy(cfg).model_copy(update={"workflow_stage": "diagnose_only"})
+        safe_cfg = _prepare_analysis_config(cfg).model_copy(update={"workflow_stage": "diagnose_only"})
         try:
             return run_bound_analysis(project_id, safe_cfg)
         except ConsentRequired as exc:
             raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)})
         except ProviderError as exc:
-            raise HTTPException(status_code=502, detail={"code": "provider_error", "message": str(exc)})
+            raise HTTPException(status_code=502, detail=_provider_failure(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1775,10 +1783,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"Invalid approval plan JSON: {exc}")
 
     @app.post("/api/projects/{project_id}/score-edits")
-    def score_edits_route(project_id: str, cfg: AnalysisConfig) -> dict[str, Any]:
+    def score_edits_route(project_id: str, cfg: AnalysisRequest) -> dict[str, Any]:
         """Trigger Gate-3 independent per-edit scoring (1 or 2 harnesses) directly from Web Studio."""
         _ensure_loaded(project_id)
-        safe_cfg = _enforce_offline_privacy(cfg)
+        safe_cfg = _prepare_analysis_config(cfg)
         if safe_cfg.provider == "offline":
             raise HTTPException(status_code=400, detail="Independent per-edit scoring requires an LLM provider (not offline).")
         dual = safe_cfg.peer_provider != "none" and safe_cfg.review_harness_mode != "single_harness"
@@ -1793,13 +1801,17 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/projects/{project_id}/analyze/stream")
-    async def analyze_project_stream(project_id: str, cfg: AnalysisConfig, request: Request) -> StreamingResponse:
+    async def analyze_project_stream(project_id: str, cfg: AnalysisRequest, request: Request) -> StreamingResponse:
         _ensure_loaded(project_id)
-        safe_cfg = _enforce_offline_privacy(cfg)
+        safe_cfg = _prepare_analysis_config(cfg)
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
         def on_prog(stage: str, message: str, pct: int) -> None:
+            # The pipeline may announce "done" even after a scientific stop.
+            # Only the bound outcome can authorize a terminal event.
+            if stage in {"done", "complete", "halted_stop_gate"}:
+                return
             if not loop.is_closed():
                 loop.call_soon_threadsafe(
                     queue.put_nowait, {"event": "progress", "stage": stage, "message": message, "percent": pct}
@@ -1810,7 +1822,7 @@ def create_app(
                 outcome = run_bound_analysis(project_id, safe_cfg, on_progress=on_prog)
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(
-                        queue.put_nowait, {"event": "complete", "outcome": outcome}
+                        queue.put_nowait, {"event": outcome["execution_status"], "outcome": outcome}
                     )
             except ConsentRequired as exc:
                 if not loop.is_closed():
@@ -1818,6 +1830,9 @@ def create_app(
                         queue.put_nowait,
                         {"event": "error", "code": "consent_required", "message": str(exc)},
                     )
+            except ProviderError as exc:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(queue.put_nowait, {"event": "error", **_provider_failure(exc)})
             except Exception as exc:
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(
@@ -2041,7 +2056,7 @@ def create_app(
     @app.post("/api/projects/{project_id}/proposals/{proposal_id}/regenerate")
     def regenerate_proposal(project_id: str, proposal_id: str, req: RegenerateReq) -> dict[str, Any]:
         _ensure_loaded(project_id)
-        safe_cfg = _enforce_offline_privacy(req.config)
+        safe_cfg = _prepare_analysis_config(req.config)
         try:
             st = pipeline.regenerate_single(svc, project_id, proposal_id, req.instruction, safe_cfg)
             return {"state": st.model_dump(mode="json")}
@@ -2583,12 +2598,18 @@ def create_app(
 
     @app.get("/api/projects/{project_id}/research-analysis")
     def project_research_analysis(project_id: str) -> dict[str, Any]:
-        """Run v14 Science Track + Expression Track + Whole-Paper Coherence on the primary manuscript."""
-        from paperstudio.research.expression_track import build_research_bundle
-
+        """Return research findings, execution provenance and the five-pass audit."""
         _ensure_loaded(project_id)
-        st = svc.get_state(project_id)
-        return build_research_bundle(st).model_dump(mode="json")
+        return svc.research_analysis(project_id)
+
+    @app.post("/api/projects/{project_id}/research-analysis")
+    def audit_research_analysis(project_id: str, ledger: dict[str, Any]) -> dict[str, Any]:
+        """Audit a supplied five-pass ledger against the current manuscript."""
+        _ensure_loaded(project_id)
+        try:
+            return svc.research_analysis(project_id, ledger=ledger)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/projects/{project_id}/research-propagation")
     def project_research_propagation(

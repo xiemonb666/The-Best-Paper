@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from pathlib import Path
 
 from paperstudio.models import IngestResult
@@ -395,6 +396,8 @@ def _collect_inputs(doc: _LatexProject, path: Path, text: str, ancestors: tuple[
 
 def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
            container_id: str | None = None):
+    from ._visibility import mask_inactive_tex
+
     if path in ancestors or len(ancestors) >= 64:
         doc.result.warnings.append(f"Cyclic or excessively deep include: {path.name}")
         return
@@ -404,12 +407,21 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
         raise ValueError("LaTeX include expansion exceeds 4096 file occurrences")
     file, source, occurrence = doc.occurrence(path)
     text = _OPAQUE.sub(_mask, source.text)
+    inactive: list[tuple[int, int]] = []
+    visible = mask_inactive_tex(source.text, inactive=inactive)
     containers = []
+    comments: list[tuple[int, int]] = []
 
     def emit(start, end, kind, *, read_only=False, title=None, level=None, **metadata):
         environment = metadata.get("environment", "").rstrip("*")
+        reading = visible[start:end]
+        if kind == "comment" or environment == "comment":
+            kind, read_only = "comment", True
+            reading = ""
+        if reading != source.text[start:end]:
+            metadata["visible_text"] = reading
         if kind not in {"comment", "code", "other"} or environment in _METADATA_WRAPPERS:
-            _metadata(doc, path, text[start:end], metadata)
+            _metadata(doc, path, reading, metadata)
         if level is not None:
             metadata["level"] = level
         if kind in {"title", "running_title"}:
@@ -426,12 +438,23 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
         return node
 
     def paragraph(start, end):
+        # Trailing comments have no continuation. Keep their exact, protected
+        # spans separate so they never turn the preceding prose read-only.
+        trailing = len(comments)
+        while trailing and not _NONSPACE.search(text, comments[trailing - 1][1], end):
+            trailing -= 1
+            end = comments[trailing][0]
         while start < end and text[start].isspace():
             start += 1
         while end > start and text[end - 1].isspace():
             end -= 1
         if end > start:
-            emit(start, end, "paragraph")
+            # A comment embedded in a sentence belongs to its source span.
+            # Protect that span from whole-node rewrites that would drop it.
+            emit(start, end, "paragraph", read_only=visible[start:end] != source.text[start:end])
+        for left, right in comments[trailing:]:
+            emit(left, right, "comment", read_only=True)
+        comments.clear()
 
     pos = pending = int(text.startswith("\ufeff"))
     while token := _TOKEN.search(text, pos):
@@ -446,6 +469,11 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
         include = None
         open_container = None
         if token[0].startswith("%"):
+            if _NONSPACE.search(text, pending, start):
+                # Preserve a single paragraph across inline or consecutive
+                # comment lines. A real blank line is still a paragraph break.
+                comments.append((start, pos))
+                continue
             kind = "comment"
         elif token[0] == "$$" or cmd == "[":
             kind = "equation"
@@ -487,6 +515,22 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                 pos = close.end()
             info["conditional"] = cmd
             info["read_only_reason"] = "Review the active conditional branch in the TeX source."
+            if cmd in {"iftrue", "iffalse"}:
+                # Keep disabled sides out of raw body-node scans even if
+                # they occur inside the active branch of an outer test.
+                lo = bisect_left(inactive, (start,))
+                hi = bisect_left(inactive, (pos,))
+                if lo < hi:
+                    paragraph(pending, start)
+                    for left, right in inactive[lo:hi]:
+                        if start < left:
+                            emit(start, left, "other", read_only=True, **info)
+                        start = min(right, pos)
+                        emit(left, start, "comment", read_only=True, **info)
+                    if start < pos:
+                        emit(start, pos, "other", read_only=True, **info)
+                    pending = pos
+                    continue
         elif cmd in _STRUCTURE:
             arg = _structure_arg(text, pos, cmd)
             if not arg:
@@ -532,20 +576,21 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
                     readonly = kind in {"other", "code"}
                     depth = 1
                     pairs = re.compile(r"\\(begin|end)\s*\{" + re.escape(name) + r"\}")
-                    for close in pairs.finditer(text, pos):
+                    scan = source.text if kind == "code" or name == "comment" else visible
+                    for close in pairs.finditer(scan, pos):
                         depth += 1 if close[1] == "begin" else -1
                         if not depth:
                             break
                     if depth:
                         readonly, pos = True, len(text)
                         doc.result.warnings.append(f"{file.path}: unclosed environment {name}")
-                    elif not readonly and (_INCLUDE.search(text, pos, close.start()) or
+                    elif not readonly and (_INCLUDE.search(visible, pos, close.start()) or
                                            (kind in {"figure", "table"} and
-                                            _DRAWING.search(text, pos, close.start()))):
+                                            _DRAWING.search(visible, pos, close.start()))):
                         # Keep include order and non-overlapping spans even for tables
                         # and other environments split across physical files.
                         open_container, readonly = close.start(), True
-                        _metadata(doc, path, text[pos:close.start()], info)
+                        _metadata(doc, path, visible[pos:close.start()], info)
                         if kind in {"figure", "table"} and (placement := _group(text, pos, "[")):
                             pos = placement[1]
                     else:
@@ -647,12 +692,17 @@ def _parse(doc: _LatexProject, path: Path, ancestors: tuple[Path, ...] = (),
 
 
 def _entrypoint(directory: Path) -> Path:
-    main = directory / "main.tex"
-    if main.is_file():
-        return main
     candidates = [p for p in directory.iterdir() if p.suffix.lower() in {".tex", ".ltx"}
                   and not p.name.startswith(".") and p.is_file()
                   and p.resolve().is_relative_to(directory)]
+    # A case-insensitive filesystem accepts main.tex for MAIN.tex. Keep the
+    # on-disk spelling so the sealed bundle also opens on case-sensitive hosts.
+    for candidate in candidates:
+        if candidate.name == "main.tex":
+            return candidate
+    mains = [p for p in candidates if p.name.casefold() == "main.tex"]
+    if len(mains) == 1:
+        return mains[0]
     if len(candidates) == 1:
         return candidates[0]
     ranked = {}

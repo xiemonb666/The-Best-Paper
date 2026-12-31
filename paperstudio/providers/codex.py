@@ -19,7 +19,8 @@ _PROXY_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
 _CERT_VARS = {"SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
               "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE"}
 _STDERR_CAP = 16 * 1024
-_STDOUT_CAP = 8 * 1024 * 1024
+# Optional process safety override. Successful structured output is uncapped.
+_STDOUT_CAP: int | None = None
 _CLEANUP_TIMEOUT = 1.0
 _DIAGNOSTIC_CAP = 768
 
@@ -48,7 +49,7 @@ async def _stderr_tail(stream: asyncio.StreamReader) -> bytes:
 async def _stdout(stream: asyncio.StreamReader) -> bytes:
     output = bytearray()
     while chunk := await stream.read(64 * 1024):
-        if len(output) + len(chunk) > _STDOUT_CAP:
+        if _STDOUT_CAP is not None and len(output) + len(chunk) > _STDOUT_CAP:
             raise ProviderError("invalid_output")
         output.extend(chunk)
     return bytes(output)
@@ -92,7 +93,7 @@ async def _communicate(proc: asyncio.subprocess.Process, data: bytes) -> tuple[b
     try:
         if getattr(proc, "stderr", None) is None:
             output, stderr = await proc.communicate(data)
-            if len(output) > _STDOUT_CAP:
+            if _STDOUT_CAP is not None and len(output) > _STDOUT_CAP:
                 raise ProviderError("invalid_output")
             return output, stderr
         jobs = [asyncio.create_task(work) for work in (_stdout(proc.stdout), _stderr_tail(proc.stderr), feed())]
