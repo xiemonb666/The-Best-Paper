@@ -466,3 +466,97 @@ def test_v16_universal_field_guide_covers_8_contributions_22_domains_and_multido
     guided_ids = {g["id"] for g in rec.domain_review_guidance}
     assert {"vision_video_3d", "architectures_dynamic_compute", "learning_theory_stats", "ml_systems_hw"} <= guided_ids
 
+
+def test_v16_v11_audit_expands_nested_tex_inputs_before_appendix(tmp_path: Path) -> None:
+    from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue
+
+    (tmp_path / "sec").mkdir()
+    (tmp_path / "app").mkdir()
+    (tmp_path / "sec" / "intro.tex").write_text(
+        "\\section{Introduction}\\label{sec:intro}\n"
+        "We establish a sharp sampling rate bound for stratified estimators across finite grids. "
+        "The full proof appears in Appendix~\\ref{app:proofs}, and every hypothesis is verified directly.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "body.tex").write_text("\\input{sec/intro.tex}\n", encoding="utf-8")
+    (tmp_path / "app" / "proofs.tex").write_text(
+        "\\section{Proof Details}\\label{app:proofs}\n"
+        "\\begin{proof}By induction on sample size $n$, the variance bound holds.\\end{proof}\n",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.tex"
+    main.write_text(
+        "\\documentclass{article}\n\\title{Stratified Rates}\n\\begin{document}\n\\maketitle\n"
+        "\\input{body.tex}\n\\appendix\n\\input{app/proofs.tex}\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    svc = PaperStudioService()
+    proj = svc.open_project(main, project_dir=tmp_path / "nested.paperproject")
+    snap = audit_project_venue(svc, proj.id, V11AuditRequest(venue="ICML", year=2026, phase="initial", save_snapshot=False))
+    app_secs = snap["appendix_nav"]["appendix_sections"]
+    assert len(app_secs) == 1
+    assert app_secs[0]["title"] == "Proof Details"
+    assert app_secs[0]["referenced_from_main"] is True
+
+
+def test_v16_anonymous_export_has_no_builtin_private_phrases_and_blocks_real_leaks() -> None:
+    from paperstudio.release import public_leaks
+    from paperstudio.release.anonymity import scan_export_bytes
+
+    assert public_leaks._SIGNATURES == {}
+    clean = b"\\section{Rates}\nOur randomized scheme averages 3721/5 evaluations on uniform grids.\n"
+    assert scan_export_bytes("draft.tex", clean)["status"] == "PASS"
+    dirty = b"\\section{Rates}\nLoaded from " + b"V:" + b"/" + b"Us" + b"ers/alice/secret/data.csv.\n"
+    assert scan_export_bytes("draft.tex", dirty)["status"] == "BLOCK"
+
+
+def test_v16_tex_metrics_accepts_section_sign_and_macro_includegraphics(tmp_path: Path) -> None:
+    from paperstudio.ingest.tex_metrics import analyze_tex_tree
+    from paperstudio.v9.baseline_audit import audit_manuscript_baseline
+
+    tex = (
+        "\\documentclass{article}\n"
+        "\\newcommand{\\FigWrap}[1]{\\includegraphics{figs/#1.pdf}}\n"
+        "\\begin{document}\n"
+        "\\section{Overview}\\label{sec:ov}\n"
+        "See \\S\\ref{sec:ov} for details.\n"
+        "\\end{document}\n"
+    )
+    main = tmp_path / "main.tex"
+    main.write_text(tex, encoding="utf-8")
+    metrics = analyze_tex_tree(tmp_path, "main.tex")
+    unknowns = [u for u in metrics["uncertainties"] if u["code"] == "unknown_command" and u["detail"] == "S"]
+    assert not unknowns
+
+    clean_audit = audit_manuscript_baseline(tex, source_files={"main.tex": tex})
+    assert not any(d.code == "missing_graphic_asset" for d in clean_audit.defects)
+
+    missing_tex = tex.replace("See \\S\\ref{sec:ov}", "\\includegraphics{figs/missing_real.pdf}")
+    bad_audit = audit_manuscript_baseline(missing_tex, source_files={"main.tex": missing_tex})
+    assert any(d.code == "missing_graphic_asset" for d in bad_audit.defects)
+
+
+def test_v16_reference_checks_resolves_paragraph_labels_and_blocks_missing(tmp_path: Path) -> None:
+    from paperstudio.v8.support import reference_checks
+
+    tex = tmp_path / "para_ref.tex"
+    tex.write_text(
+        "\\documentclass{article}\\begin{document}\n"
+        "\\section{Main}\n"
+        "We prove the claim in \\S\\ref{app:detail}.\n"
+        "We also cite nonexistent \\S\\ref{app:ghost}.\n"
+        "\\appendix\n"
+        "\\section{Proofs}\n"
+        "\\paragraph{Detail.}\\label{app:detail}\n"
+        "\\begin{proof}Direct algebra establishes the claim.\\end{proof}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    svc = PaperStudioService()
+    proj = svc.open_project(tex, project_dir=tmp_path / "para.paperproject")
+    checks = list(reference_checks(svc.get_state(proj.id).nodes, latex=True))
+    targets = {c.details["target"] for c in checks}
+    assert "app:detail" not in targets
+    assert "app:ghost" in targets
+
+

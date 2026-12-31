@@ -69,6 +69,12 @@ def _targets(nodes: list[StructuralNode]):
         if target.type in _HEADINGS or target.type == "table":
             for key in _LABEL.findall(n.text):
                 labels[key.strip()].append(target)
+        elif n.type in {"paragraph", "other"} and stack:
+            enclosing = stack[-1][1]
+            for key in _LABEL.findall(n.text):
+                cleaned_key = key.strip()
+                if cleaned_key and not re.match(r"^(?:fig|eq|alg|tab):", cleaned_key, re.I):
+                    labels[cleaned_key].append(enclosing)
     return numbered, labels, contents
 
 

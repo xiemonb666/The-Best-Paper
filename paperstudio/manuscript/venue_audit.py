@@ -5,6 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -200,6 +201,66 @@ def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> di
         return None
 
 
+_TEX_INPUT_CMD_RE = re.compile(r"\\(?:input|include)\s*(?:\{([^{}]+)\}|([^\s%{}]+))")
+
+
+def _resolve_tex_input_key(raw_target: str, current_path: str, source_texts: dict[str, str]) -> str | None:
+    target = raw_target.strip().strip('"').strip("'").replace("\\", "/")
+    if not target:
+        return None
+    norm_keys = {k.replace("\\", "/"): k for k in source_texts}
+    lower_keys = {k.casefold(): orig for k, orig in norm_keys.items()}
+    cur_dir = str(Path(current_path.replace("\\", "/")).parent).replace("\\", "/")
+    candidates: list[str] = []
+    for base in (target, f"{target}.tex" if not target.lower().endswith(".tex") else target):
+        candidates.append(base.lstrip("./"))
+        if cur_dir and cur_dir != ".":
+            candidates.append(f"{cur_dir}/{base}".lstrip("./"))
+    for cand in candidates:
+        if cand in norm_keys:
+            return norm_keys[cand]
+        if cand.casefold() in lower_keys:
+            return lower_keys[cand.casefold()]
+    return None
+
+
+def _inline_tex_inputs(entrypoint: str, source_texts: dict[str, str]) -> str:
+    """Expand nested \\input/\\include directives from entrypoint so main/appendix order is exact."""
+    if entrypoint not in source_texts:
+        return "\n\n".join(source_texts.values())
+
+    expanded_files: set[str] = set()
+
+    def expand(path: str, stack: set[str]) -> str:
+        expanded_files.add(path)
+        text = source_texts[path]
+        out_lines: list[str] = []
+        for line in text.splitlines(keepends=True):
+            # Split off unescaped comments before scanning for \input/\include.
+            comment_m = re.search(r"(?<!\\)%", line)
+            active = line[: comment_m.start()] if comment_m else line
+            comment_tail = line[comment_m.start() :] if comment_m else ""
+            if not _TEX_INPUT_CMD_RE.search(active):
+                out_lines.append(line)
+                continue
+
+            def _repl(match: re.Match[str]) -> str:
+                raw_target = (match.group(1) or match.group(2) or "").strip()
+                resolved = _resolve_tex_input_key(raw_target, path, source_texts)
+                if resolved and resolved not in stack:
+                    return "\n" + expand(resolved, stack | {resolved}) + "\n"
+                return match.group(0)
+
+            out_lines.append(_TEX_INPUT_CMD_RE.sub(_repl, active) + comment_tail)
+        return "".join(out_lines)
+
+    merged = expand(entrypoint, {entrypoint})
+    leftovers = [text for path, text in source_texts.items() if path not in expanded_files]
+    if leftovers:
+        merged = merged + "\n\n" + "\n\n".join(leftovers)
+    return merged
+
+
 def audit_project_venue(
     svc: PaperStudioService, pid: str, options: V11AuditRequest, *, pdf_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -237,7 +298,7 @@ def audit_project_venue(
         source_texts[st.project.entrypoint] = "\n\n".join(
             b.text for b in mv.blocks if b.anchor.source_file_id not in comparison_ids
         )
-    merged_tex = "\n\n".join(source_texts.values())
+    merged_tex = _inline_tex_inputs(st.project.entrypoint, source_texts)
     policy = resolve_venue_policy(
         venue, year=year, phase=phase, track=options.submission_track, article_type=options.article_type,
     )

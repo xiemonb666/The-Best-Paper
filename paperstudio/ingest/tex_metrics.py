@@ -61,6 +61,7 @@ _STYLE = set((
     "small tiny normalsize large Large footnotesize scriptsize noindent indent par quad qquad "
     "hfill vfill medskip smallskip bigskip linebreak newline newpage pagebreak clearpage "
     "cleardoublepage maketitle tableofcontents protect relax xspace ldots dots LaTeX TeX "
+    "S P dag ddag textsection copyright pounds textregistered texttrademark enspace thinspace "
     "begingroup endgroup makeatletter makeatother appendixpage phantomsection onecolumn twocolumn"
 ).split())
 

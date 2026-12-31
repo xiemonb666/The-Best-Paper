@@ -412,7 +412,11 @@ def audit_manuscript_baseline(
         known_paths.update(_norm_rel(k) for k in asset_paths)
 
     referenced_graphics = sorted(
-        {m.group(1).strip() for m in _INCLUDEGRAPHICS_RE.finditer(cleaned) if m.group(1).strip()}
+        {
+            m.group(1).strip()
+            for m in _INCLUDEGRAPHICS_RE.finditer(cleaned)
+            if m.group(1).strip() and "#" not in m.group(1)
+        }
     )
     missing_graphics: list[str] = []
     if referenced_graphics and (should_verify_assets or verify_assets_and_citations is not False):
