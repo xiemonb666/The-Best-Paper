@@ -1892,6 +1892,13 @@ class PaperAnalysisPipeline:
         state = service.get_state(project_id)
         request = _NativeProposals.model_validate(payload, strict=True)
         self._check_native_hash(state, request)
+        from paperstudio.research.science_track import check_scientific_sufficiency
+
+        sufficiency_gate = check_scientific_sufficiency(state, root_nodes=_root_nodes(state))
+        if sufficiency_gate.should_halt_polishing and any(
+            item.kind not in ("keep", "scientific_gap") for item in request.proposals
+        ):
+            raise ValueError(f"STOP_EVIDENCE_GAP: {sufficiency_gate.guidance}")
         hints = [item.id_hint for item in request.proposals if item.id_hint]
         if len(hints) != len(set(hints)):
             raise ValueError("Duplicate native id_hint")
@@ -2092,6 +2099,9 @@ class PaperAnalysisPipeline:
         dropped_bundles: set[str] = set()
         dropped_ids: set[str] = set()
         skipped_hints: set[str] = set()
+        from paperstudio.research.expression_track import get_frozen_anchor_node_ids
+
+        frozen_node_ids, frozen_iv_ids = get_frozen_anchor_node_ids(state)
 
         def reject(item, reason):
             message = f"{item.id_hint}: {reason}"
@@ -2143,6 +2153,9 @@ class PaperAnalysisPipeline:
             effective_kind = item.kind
             ops: list[PatchOp] = []
             if effective_kind not in ("keep", "scientific_gap"):
+                if node.id in frozen_node_ids:
+                    reject(item, f"Blocked by upstream evidence freeze ({', '.join(frozen_iv_ids[:4])})")
+                    continue
                 if node.read_only:
                     reject(item, "Cannot edit a read-only node")
                     continue
@@ -2353,14 +2366,18 @@ class PaperAnalysisPipeline:
         diagnosing = config.workflow_stage == "diagnose_only"
 
         # v14 Science Track hard stop-gate & persisted upstream-evidence freeze enforcement
-        from paperstudio.research.expression_track import load_persisted_evidence_freezes
+        from paperstudio.research.expression_track import (
+            get_frozen_anchor_node_ids,
+            load_persisted_evidence_freezes,
+        )
         from paperstudio.research.science_track import check_scientific_sufficiency
 
         sufficiency_gate = check_scientific_sufficiency(state, root_nodes=nodes)
         persisted_freezes = load_persisted_evidence_freezes(state.project.project_dir)
+        frozen_node_ids, frozen_iv_ids = get_frozen_anchor_node_ids(state) if persisted_freezes else (set(), [])
         if persisted_freezes:
             frozen_ev = sorted({eid for fr in persisted_freezes for eid in (fr.get("changed_evidence_ids") or [])})
-            warnings.append(f"Upstream evidence freeze active ({', '.join(frozen_ev[:6])}); dependent rewrite proposals are blocked until resolved.")
+            warnings.append(f"Upstream evidence freeze active ({', '.join(frozen_ev[:6])}); dependent rewrite proposals on {len(frozen_node_ids)} anchor(s) are blocked until resolved.")
         if sufficiency_gate.should_halt_polishing and not diagnosing:
             warnings.append(f"STOP_EVIDENCE_GAP: {sufficiency_gate.guidance}")
             for gap in sufficiency_gate.blocking_gaps:
@@ -2607,11 +2624,14 @@ class PaperAnalysisPipeline:
                         "proposed_direction_zh": f["suggestion_hint"], "guard_conditions": [f["guard_hint"]],
                         "approved": True, "status": "awaiting_user_approval",
                     })
-                if not diagnosing and not node.read_only and f["issue_dimension"] not in ("figure_visual", "curiosity_tension", "citation_rigor", "scientific_rigor"):
+                anchor_frozen = node.id in frozen_node_ids
+                if anchor_frozen:
+                    warnings.append(f"Blocked offline replacement at frozen anchor {node.id} ({', '.join(frozen_iv_ids[:4])}).")
+                if not diagnosing and not anchor_frozen and not node.read_only and f["issue_dimension"] not in ("figure_visual", "curiosity_tension", "citation_rigor", "scientific_rigor"):
                     ops.append(PatchOp(op="replace", anchor=anchor, new_text=orig_span))
                 proposals.append(
                     Proposal(
-                        kind="scientific_gap" if diagnosing or node.read_only or f["issue_dimension"] in ("citation_rigor", "scientific_rigor") else "replace",
+                        kind="keep" if anchor_frozen else ("scientific_gap" if diagnosing or node.read_only or f["issue_dimension"] in ("citation_rigor", "scientific_rigor") else "replace"),
                         category=f["category"],
                         issue_dimension=f["issue_dimension"],
                         scientific_charm_hook=f.get("scientific_charm_hook", ""),

@@ -882,6 +882,36 @@ def _assess_manuscript(review: _CandidateReview) -> None:
     a.claim_audit_certified = revision.claim_audit.certified
     if not a.claim_audit_certified:
         a.blocking_reasons.append(BlockingReason(code="claim_audit_uncertified"))
+    # v14 Science Track hard stop-gate & upstream-evidence freeze verification enforcement
+    from .research.expression_track import get_frozen_anchor_node_ids, load_persisted_evidence_freezes
+    from .research.science_track import check_scientific_sufficiency
+
+    sufficiency_gate = check_scientific_sufficiency(state, root_nodes=root_rev_nodes)
+    if sufficiency_gate.should_halt_polishing:
+        a.blocking_reasons.append(
+            BlockingReason(
+                code="stop_evidence_gap",
+                message=sufficiency_gate.guidance,
+                details={"blocking_gaps": sufficiency_gate.blocking_gaps},
+            )
+        )
+    if load_persisted_evidence_freezes(state.project.project_dir):
+        frozen_nodes, frozen_ivs = get_frozen_anchor_node_ids(state)
+        hit_nodes = sorted({
+            anc.node_id
+            for p in state.proposals
+            if p.status in {"accept", "custom"} and p.kind not in ("keep", "scientific_gap")
+            for anc in p.source_anchors
+            if anc.node_id in frozen_nodes
+        })
+        if hit_nodes:
+            a.blocking_reasons.append(
+                BlockingReason(
+                    code="upstream_evidence_frozen",
+                    message=f"Accepted edit touches anchor frozen by upstream evidence conflict ({', '.join(frozen_ivs[:6])}).",
+                    details={"frozen_node_ids": hit_nodes, "frozen_intervention_ids": frozen_ivs},
+                )
+            )
     if a.compilation_requested:
         a.compilation_status = "COMPLETE" if (
             revision.compiler_status == "compiled" and revision.compiled_pdf

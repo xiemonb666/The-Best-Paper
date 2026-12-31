@@ -147,7 +147,7 @@ def analyze_expression_and_coherence(
         len(nodes) // 2 if nodes else None,
     )
     # Strictly BEFORE the core result node itself (Pass 1 must NEVER peek at core result content or its own symbols!)
-    pre_core_node = nodes[max(0, core_idx - 1)] if (core_idx is not None and nodes) else None
+    pre_core_node = nodes[core_idx - 1] if (core_idx is not None and core_idx > 0 and nodes) else None
     end_node = nodes[-1] if nodes else None
 
     def _prefix_defined_and_undefined(prefix_nodes: list[StructuralNode], target_node: StructuralNode) -> tuple[list[str], list[str]]:
@@ -164,9 +164,14 @@ def analyze_expression_and_coherence(
 
     def _mk_checkpoint(stage: Any, node: StructuralNode | None, misread: str, question: str) -> ReaderStateCheckpoint:
         if node is None:
+            msg = (
+                "Core result appears at the first manuscript node; no strictly preceding pre-core context exists."
+                if stage == "pre_core_result" and core_idx == 0
+                else "Milestone not present in manuscript."
+            )
             return ReaderStateCheckpoint(
                 stage=stage,
-                inferable_now="Milestone not present in manuscript.",
+                inferable_now=msg,
                 likely_misconception=misread,
                 open_question=question,
             )
@@ -468,6 +473,22 @@ def save_persisted_evidence_freeze(
         })
     fpath.write_text(json.dumps({"schema_version": "14.0", "freezes": freezes}, indent=2) + "\n", encoding="utf-8")
     return freezes
+
+
+def get_frozen_anchor_node_ids(state: ProjectState) -> tuple[set[str], list[str]]:
+    """Return (frozen_anchor_node_ids, frozen_intervention_ids) from persisted upstream evidence freezes."""
+    if not load_persisted_evidence_freezes(state.project.project_dir):
+        return set(), []
+    bundle = build_research_bundle(state, apply_persisted_freezes=True)
+    frozen_nodes: set[str] = set()
+    frozen_ivs: list[str] = []
+    for iv in bundle.expression_track.interventions:
+        if iv.frozen_by_upstream_conflict:
+            frozen_ivs.append(iv.intervention_id)
+            if iv.anchor_node_id:
+                frozen_nodes.add(iv.anchor_node_id)
+            frozen_nodes.update(nid for nid in iv.downstream_ripple_node_ids if nid)
+    return frozen_nodes, frozen_ivs
 
 
 def build_research_bundle(

@@ -2660,16 +2660,31 @@ def create_app(
         freeze_flag = bool(req.get("freeze_on_conflict", True))
         if bool(req.get("clear", False)):
             save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=[], clear=True)
-        elif freeze_flag and changed_ids:
-            save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=changed_ids)
-        bundle = build_research_bundle(st, apply_persisted_freezes=False)
+            base_bundle = build_research_bundle(st, apply_persisted_freezes=False)
+        else:
+            # Preserve prior cumulative persisted freezes BEFORE applying this new propagation delta
+            base_bundle = build_research_bundle(st, apply_persisted_freezes=True)
+            if freeze_flag and changed_ids:
+                save_persisted_evidence_freeze(st.project.project_dir, trigger_table=trigger_table, changed_evidence_ids=changed_ids)
         updated, impact = propagate_evidence_change(
-            bundle,
+            base_bundle,
             trigger_table=trigger_table,
             changed_evidence_ids=changed_ids,
             freeze_on_conflict=freeze_flag,
             before_values=req.get("before_values") if isinstance(req.get("before_values"), dict) else None,
             after_values=req.get("after_values") if isinstance(req.get("after_values"), dict) else None,
+        )
+        cum_frozen = [iv.intervention_id for iv in updated.expression_track.interventions if iv.frozen_by_upstream_conflict]
+        impact = impact.model_copy(
+            update={
+                "frozen_intervention_ids": cum_frozen,
+                "before_after_summary": {
+                    **impact.before_after_summary,
+                    "newly_frozen_ids": list(impact.frozen_intervention_ids),
+                    "cumulative_frozen_ids": cum_frozen,
+                    "frozen_count": len(cum_frozen),
+                },
+            }
         )
         return {"bundle": updated.model_dump(mode="json"), "impact": impact.model_dump(mode="json")}
 

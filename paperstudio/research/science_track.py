@@ -215,7 +215,8 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
     blocking_gaps: list[str] = []
     missing_controls: list[str] = []
 
-    clean_text = _TEX_MACRO_DEF_RE.sub("", _TEX_COMMENT_RE.sub("", full_text))
+    is_latex = state.project.format == "latex"
+    clean_text = _TEX_MACRO_DEF_RE.sub("", _TEX_COMMENT_RE.sub("", full_text)) if is_latex else full_text
     placeholder_hits = _MISSING_EVIDENCE_STRICT_CASE_RE.findall(clean_text) + _MISSING_EVIDENCE_PHRASE_RE.findall(clean_text)
     if placeholder_hits:
         uniq = sorted({h.strip() for h in placeholder_hits})[:6]

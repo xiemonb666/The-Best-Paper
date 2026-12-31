@@ -261,16 +261,167 @@ def test_v14_science_and_expression_tracks_stop_gate_quarantine_and_propagation(
     assert after_get.status_code == 200
     assert any(iv["frozen_by_upstream_conflict"] for iv in after_get.json()["expression_track"]["interventions"])
 
-    # Pass-1 causality check: pre_core_result checkpoint MUST strictly precede core theorem/proposition node!
-    pre_cp = next(c for c in bundle.expression_track.forward_checkpoints if c.stage == "pre_core_result")
-    core_node = next((n for n in st.nodes if n.type in ("theorem", "proposition", "algorithm", "table")), None)
-    if core_node is not None:
-        assert pre_cp.node_id != core_node.id
+    # Pass-1 causality check: real core theorem at idx > 0 AND table at idx == 0 (NEVER peeks!)
+    tex_core = tmp_path / "core_causal.tex"
+    tex_core.write_text(
+        "\\documentclass{article}\n\\begin{document}\n"
+        "\\title{Causal Test Paper}\n"
+        "\\begin{abstract}We study adaptive allocation compared against a non-adaptive baseline.\\end{abstract}\n"
+        "\\section{Introduction}\nLet $B_{\\text{pre}} := 10$ denote the pilot budget.\n"
+        "\\begin{theorem}For $R_{\\text{core}} := B_{\\text{pre}}^{-3/2}$, the bound holds.\\end{theorem}\n"
+        "\\section{Discussion}\nSee Appendix for details.\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    proj_core = svc.open_project(tex_core, project_dir=tmp_path / "core_causal.paperproject")
+    st_core = svc.get_state(proj_core.id)
+    core_node = next(n for n in st_core.nodes if n.type in ("theorem", "proposition", "algorithm", "table"))
+    bundle_core = build_research_bundle(st_core)
+    pre_cp = next(c for c in bundle_core.expression_track.forward_checkpoints if c.stage == "pre_core_result")
+    assert pre_cp.node_id is not None and pre_cp.node_id != core_node.id
+    assert "R_{\\text{core}}" not in pre_cp.defined_symbols_so_far
+    assert "B_{\\text{pre}}^{-3/2}" not in pre_cp.inferable_now
 
-    # Single source of truth: get_reusable_writing_standard craft_codex_12d MUST match v14 live (178, n=130), NOT 182.5!
+    # Table-at-index-0 causality check: pre_core_result MUST NOT read nodes[0]!
+    table_first_md = tmp_path / "table_first.md"
+    table_first_md.write_text(
+        "| Method | Score |\n|---|---|\n| SecretResult99 | 99.9 |\n\n# Discussion\nCompared against baseline.\n",
+        encoding="utf-8",
+    )
+    proj_tbl = svc.open_project(table_first_md, project_dir=tmp_path / "table_first.paperproject")
+    st_tbl = svc.get_state(proj_tbl.id)
+    assert st_tbl.nodes[0].type == "table"
+    bundle_tbl = build_research_bundle(st_tbl)
+    pre_tbl = next(c for c in bundle_tbl.expression_track.forward_checkpoints if c.stage == "pre_core_result")
+    assert pre_tbl.node_id is None
+    assert "SecretResult99" not in pre_tbl.inferable_now
+
+    # Markdown `%` percentage MUST NOT swallow trailing TODO markers!
+    md_pct = tmp_path / "pct_todo.md"
+    md_pct.write_text(
+        "# Draft\nAccuracy improved by 35% over baseline; TODO: insert table before submission.\n",
+        encoding="utf-8",
+    )
+    proj_pct = svc.open_project(md_pct, project_dir=tmp_path / "pct_todo.paperproject")
+    gate_pct = build_research_bundle(svc.get_state(proj_pct.id)).science_track.sufficiency_gate
+    assert gate_pct.status == "STOP_EVIDENCE_GAP" and gate_pct.should_halt_polishing is True
+
+    # Native proposal ingestion MUST be refused on STOP_EVIDENCE_GAP!
+    st_bad = svc.get_state(proj_bad.id)
+    bad_node = st_bad.nodes[-1]
+    with pytest.raises(ValueError, match="STOP_EVIDENCE_GAP"):
+        pipe.ingest_native_proposals(
+            svc,
+            proj_bad.id,
+            {
+                "manuscript_sha256": svc.manuscript_sha256(proj_bad.id) if hasattr(svc, "manuscript_sha256") else __import__("paperstudio.editorial.pipeline", fromlist=["manuscript_sha256"]).manuscript_sha256(st_bad),
+                "proposals": [
+                    {
+                        "id_hint": "NAT-1",
+                        "node_id": bad_node.id,
+                        "kind": "replace",
+                        "category": "prose_clarity",
+                        "issue_dimension": "prose_clarity",
+                        "severity": "medium",
+                        "title": "Polish broken draft",
+                        "target_quote": bad_node.text[:40],
+                        "revised_text": "Polished text hiding missing proof.",
+                        "why_hard_to_read": "test",
+                        "how_revised": "test",
+                    }
+                ],
+            },
+        )
+
+    # Export preflight MUST return can_export_verified=False on STOP_EVIDENCE_GAP even with a passing Gate-3 fixture!
+    preflight_bad = svc.get_export_preflight(
+        proj_bad.id,
+        export_kind="verified",
+        gate3_report={"status": "PASS", "scores": {}, "verdict": "PASS"},
+    )
+    assert preflight_bad["can_export_verified"] is False
+    assert any(r["code"] == "stop_evidence_gap" for r in preflight_bad["blocking_reasons"])
+
+    # Cumulative POST /research-propagation A then B MUST keep BOTH A and B frozen in POST response AND GET!
+    distinct_ivs: list[tuple[str, str]] = []
+    seen_ev: set[str] = set()
+    for iv in bundle.expression_track.interventions:
+        ev_id = iv.evidence_source_ids[0]
+        if ev_id not in seen_ev:
+            seen_ev.add(ev_id)
+            distinct_ivs.append((iv.intervention_id, ev_id))
+        if len(distinct_ivs) == 2:
+            break
+    assert len(distinct_ivs) == 2
+    client.post(f"/api/projects/{proj.id}/research-propagation", json={"clear": True})
+    r_a = client.post(
+        f"/api/projects/{proj.id}/research-propagation",
+        json={"trigger_table": "manuscript_self_audit", "changed_evidence_ids": [distinct_ivs[0][1]], "freeze_on_conflict": True},
+    )
+    assert r_a.status_code == 200
+    r_b = client.post(
+        f"/api/projects/{proj.id}/research-propagation",
+        json={"trigger_table": "manuscript_self_audit", "changed_evidence_ids": [distinct_ivs[1][1]], "freeze_on_conflict": True},
+    )
+    assert r_b.status_code == 200
+    post_frozen = sorted(iv["intervention_id"] for iv in r_b.json()["bundle"]["expression_track"]["interventions"] if iv["frozen_by_upstream_conflict"])
+    get_frozen = sorted(iv["intervention_id"] for iv in client.get(f"/api/projects/{proj.id}/research-analysis").json()["expression_track"]["interventions"] if iv["frozen_by_upstream_conflict"])
+    assert post_frozen == get_frozen
+    assert {distinct_ivs[0][0], distinct_ivs[1][0]} <= set(post_frozen)
+
+    # Frozen anchor enforcement in pipeline.run(): freezing INT-END-01 blocks replacement ops on its anchor!
+    end_iv = next(iv for iv in bundle.expression_track.interventions if iv.intervention_id == "INT-END-01")
+    assert end_iv.anchor_node_id
+    client.post(
+        f"/api/projects/{proj.id}/research-propagation",
+        json={"trigger_table": "manuscript_self_audit", "changed_evidence_ids": list(end_iv.evidence_source_ids), "freeze_on_conflict": True},
+    )
+    pipe.run(svc, proj.id, AnalysisConfig(provider="offline", workflow_stage="full_optimize"))
+    st_after_run = svc.get_state(proj.id)
+    frozen_targets = {end_iv.anchor_node_id, *end_iv.downstream_ripple_node_ids}
+    for prop in st_after_run.proposals:
+        if any(anc.node_id in frozen_targets for anc in prop.source_anchors):
+            assert prop.kind in ("keep", "scientific_gap") and not prop.suggested_ops
+    # Also verify native proposal submission targeting the frozen anchor is rejected!
+    end_node = next(n for n in st_after_run.nodes if n.id == end_iv.anchor_node_id)
+    with pytest.raises(ValueError, match="Blocked by upstream evidence freeze"):
+        pipe.ingest_native_proposals(
+            svc,
+            proj.id,
+            {
+                "manuscript_sha256": __import__("paperstudio.editorial.pipeline", fromlist=["manuscript_sha256"]).manuscript_sha256(st_after_run),
+                "proposals": [
+                    {
+                        "id_hint": "NAT-FROZEN-1",
+                        "node_id": end_node.id,
+                        "kind": "replace",
+                        "category": "prose_clarity",
+                        "issue_dimension": "prose_clarity",
+                        "severity": "medium",
+                        "title": "Touch frozen anchor",
+                        "target_quote": end_node.text[:40],
+                        "revised_text": "Should be blocked by upstream freeze.",
+                        "why_hard_to_read": "test",
+                        "how_revised": "test",
+                    }
+                ],
+            },
+        )
+
+    # Single source of truth: get_reusable_writing_standard craft_codex_12d AND craft_laws MUST match v14 live (178, n=130), NOT 182.5!
     from paperstudio.corpus.benchmarks import get_reusable_writing_standard
 
     std = get_reusable_writing_standard("overall")
     assert "182.5" not in std["craft_codex_12d"][1]["rule_en"]
     assert "178 words" in std["craft_codex_12d"][1]["rule_en"]
     assert "n=130" in std["craft_codex_12d"][1]["rule_en"]
+    assert std["craft_laws"]["abstract_words"]["median"] == 178.0
+    assert std["craft_laws"]["abstract_words"]["n"] == 130
+    assert std["craft_laws"]["intro_total_words"]["median"] == 680.0
+    assert std["craft_laws"]["intro_total_words"]["n"] == 117
+    assert std["intro_architecture_standard"]["intro_paragraph_count"]["median"] == 8.0
+
+    # Packaged resources handbooks MUST stay byte-identical to root handbooks!
+    repo_root = Path(__file__).resolve().parents[1]
+    assert (repo_root / "BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_bytes() == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.zh-CN.md").read_bytes()
+    assert (repo_root / "BEST_PAPER_WRITING_STANDARD.md").read_bytes() == (repo_root / "paperstudio/resources/BEST_PAPER_WRITING_STANDARD.md").read_bytes()

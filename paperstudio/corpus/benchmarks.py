@@ -657,8 +657,55 @@ def get_structural_blueprint(group: str = "overall", domain: str = "") -> Record
     return deepcopy(_data()["structural_laws"][map_paper_type_to_group(group, domain)])
 
 
+def _live_v14_metric_blocks() -> dict[str, dict[str, Any]]:
+    """Pull full live classics_134 quantile dicts from descriptive_style_stats.json (single source of truth)."""
+    try:
+        from paperstudio.corpus.knowledge import load_knowledge_tables
+
+        tables = load_knowledge_tables()
+        out: dict[str, dict[str, Any]] = {}
+        for row in tables.descriptive_style_stats.rows:
+            if row.cohort != "classics_134" or row.value is None:
+                continue
+            det = row.details or {}
+            block: dict[str, Any] = {
+                "n": int(row.measurable_n),
+                "median": float(det.get("median", row.value)),
+                "source": "v14_live_descriptive_style_stats",
+            }
+            for src_k, dst_k in (("p10", "q10"), ("p25", "q25"), ("p75", "q75"), ("p90", "q90"), ("iqr", "iqr"), ("mean", "mean")):
+                if det.get(src_k) is not None:
+                    block[dst_k] = float(det[src_k])
+            out[row.metric] = block
+        return out
+    except Exception:
+        return {}
+
+
+def _overlay_live_v14_metric(existing: Record, live_block: dict[str, Any]) -> Record:
+    merged = deepcopy(existing)
+    for k in ("n", "q10", "q25", "median", "q75", "q90", "iqr", "mean", "source"):
+        if k in live_block:
+            merged[k] = live_block[k]
+    return merged
+
+
 def get_360_craft_laws(group: str = "overall", domain: str = "") -> Record:
-    return deepcopy(_data()["craft_laws"][map_paper_type_to_group(group, domain)])
+    key = map_paper_type_to_group(group, domain)
+    craft = deepcopy(_data()["craft_laws"][key])
+    if key == "overall":
+        live = _live_v14_metric_blocks()
+        mapping = {
+            "abstract_words": "abstract_words",
+            "intro_total_words": "intro_total_words",
+            "intro_paragraph_count": "intro_paragraph_count",
+            "intro_avg_para_words": "intro_avg_para_words",
+            "caption_words_median": "caption_alpha_words_median",
+        }
+        for dst_key, live_key in mapping.items():
+            if dst_key in craft and isinstance(craft[dst_key], dict) and live_key in live:
+                craft[dst_key] = _overlay_live_v14_metric(craft[dst_key], live[live_key])
+    return craft
 
 
 def _number(x: float | None, lang: str = "en") -> str:
@@ -861,8 +908,22 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
     g = groups[key]
     m = g["metrics"]
 
+    live_blocks = _live_v14_metric_blocks() if key == "overall" else {}
+
     def subset(keys: tuple[str, ...]) -> Record:
-        return {k: m[k] for k in keys if k in m}
+        out = {k: deepcopy(m[k]) for k in keys if k in m}
+        if live_blocks:
+            overlay_map = {
+                "abstract_words": "abstract_words",
+                "intro_total_words": "intro_total_words",
+                "intro_paragraph_count": "intro_paragraph_count",
+                "intro_avg_para_words": "intro_avg_para_words",
+                "caption_words_median": "caption_alpha_words_median",
+            }
+            for k, lk in overlay_map.items():
+                if k in out and lk in live_blocks:
+                    out[k] = _overlay_live_v14_metric(out[k], live_blocks[lk])
+        return out
 
     return {
         "sample_summary": {
@@ -906,7 +967,7 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
         "scientific_craft_codex": deepcopy(SCIENTIFIC_CRAFT_CODEX),
         "craft_codex_12d": _enrich_codex(data),
         "structural_laws": data["structural_laws"][key],
-        "craft_laws": data["craft_laws"][key],
+        "craft_laws": get_360_craft_laws(key),
         "format_strata": data.get("format_strata", {}),
         "layout_column_strata": data.get("layout_column_strata", {}),
         "control_group": data.get("control_group", {}),
