@@ -123,7 +123,6 @@ def download_and_validate_pdf(entry: dict, dst: pathlib.Path) -> tuple[bool, str
         sha = hashlib.sha256(data).hexdigest()
         doc = fitz.open(dst)
         pages = len(doc)
-        p1_txt = doc[0].get_text("text") if pages >= 1 else ""
         total_words_p1_4 = sum(len(doc[i].get_text("text").split()) for i in range(min(4, pages)))
         doc.close()
         # Eligibility checks (pre-registered): research paper >= 6 pages, <= 80 pages, extractable native text (>800 words in first 4 pages), not withdrawn/erratum/survey-only

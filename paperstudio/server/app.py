@@ -2553,6 +2553,16 @@ def create_app(
             empirical = None
         return {"index": corpus.stats(), "empirical_pdf_stats": empirical}
 
+    @app.get("/api/v13/knowledge-tables")
+    def v13_knowledge_tables() -> dict[str, Any]:
+        """Return all 4 strictly separated Paper Studio v13 knowledge tables."""
+        from paperstudio.corpus.knowledge import load_knowledge_tables
+
+        tables = load_knowledge_tables()
+        payload = tables.model_dump(mode="json")
+        payload["schema_version"] = "13.0"
+        return payload
+
     @app.get("/api/corpus/search")
     def corpus_search(
         q: str = "",

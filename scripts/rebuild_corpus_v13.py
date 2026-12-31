@@ -14,9 +14,7 @@ Strictly implements Paper-Studio-v13.zh-CN.md §§1, 2.3, 3.1, 3.2, 3.4:
 """
 from __future__ import annotations
 
-import hashlib
 import json
-import math
 import pathlib
 import random
 import re
