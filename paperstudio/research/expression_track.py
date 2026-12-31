@@ -240,11 +240,23 @@ def analyze_expression_and_coherence(
                 break
 
     redundancies = _find_redundant_passages(nodes)
+    # Inspect ending relative to main body (stopping before References / Bibliography / Appendix)
+    backmatter_re = re.compile(r"^\s*(?:references|bibliography|appendix|appendices|supplementary\s+material)\b", re.I)
+    main_cutoff = len(nodes)
+    for idx_n, n in enumerate(nodes):
+        if idx_n >= 4 and (
+            n.type in ("bibliography",)
+            or (n.type in ("section", "heading") and backmatter_re.search(n.text or n.title or ""))
+            or backmatter_re.match((n.text or "").strip())
+        ):
+            main_cutoff = idx_n
+            break
+    main_tail = nodes[max(0, main_cutoff - max(6, main_cutoff // 4)):main_cutoff]
     has_conclusion = any(
         _CONCLUSION_HEAD_RE.search(n.text or "") or _CONCLUSION_HEAD_RE.search(n.title or "")
-        for n in nodes[-max(5, len(nodes) // 4):]
+        for n in main_tail
     )
-    abrupt_ending = (len(nodes) >= 6) and (not has_conclusion)
+    abrupt_ending = (main_cutoff >= 6) and (not has_conclusion)
 
     # Whole-Paper Coherence Links & Falsifiable Interventions
     coherence_links: list[WholePaperCoherenceLink] = []

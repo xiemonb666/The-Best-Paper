@@ -68,6 +68,7 @@ _MISSING_EVIDENCE_PHRASE_RE = re.compile(
     re.I,
 )
 _TEX_COMMENT_RE = re.compile(r"(?<!\\)%[^\n]*")
+_TEX_MACRO_DEF_RE = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\[A-Za-z@]+\}?[^\n]*")
 _CLAIM_STRONG_RE = re.compile(
     r"\b(?:we\s+(?:prove|establish|show|demonstrate|guarantee)|theorem\s+\d|proposition\s+\d|"
     r"achieves?\s+state-of-the-art|strictly\s+outperforms?|always\s+beats?)\b",
@@ -214,7 +215,7 @@ def check_scientific_sufficiency(state: ProjectState, root_nodes: list[Structura
     blocking_gaps: list[str] = []
     missing_controls: list[str] = []
 
-    clean_text = _TEX_COMMENT_RE.sub("", full_text)
+    clean_text = _TEX_MACRO_DEF_RE.sub("", _TEX_COMMENT_RE.sub("", full_text))
     placeholder_hits = _MISSING_EVIDENCE_STRICT_CASE_RE.findall(clean_text) + _MISSING_EVIDENCE_PHRASE_RE.findall(clean_text)
     if placeholder_hits:
         uniq = sorted({h.strip() for h in placeholder_hits})[:6]
