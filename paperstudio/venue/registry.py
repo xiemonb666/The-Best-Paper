@@ -802,7 +802,8 @@ def _mask_non_prose(text: str) -> str:
         return re.sub(r"[^\n]", " ", match.group(0))
 
     masked = re.sub(
-        r"\\begin\s*\{(verbatim\*?|Verbatim|lstlisting|minted|comment|filecontents\*?)\}.*?\\end\s*\{\1\}",
+        r"\\begin\s*\{(verbatim\*?|(?:Save|B|L)?Verbatim\*?|VerbatimOut|alltt|lstlisting|minted|comment|filecontents\*?)\}"
+        r".*?\\end\s*\{\1\}",
         _blank,
         text,
         flags=re.S,

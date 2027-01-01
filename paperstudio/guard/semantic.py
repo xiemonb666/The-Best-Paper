@@ -41,6 +41,11 @@ _IMPERATIVE_START = re.compile(
     r"insert|move|copy|rename|extract|parse|render|strip|mask|trim|crop|clamp|invert)\b",
     re.I,
 )
+_PASSIVE_ACTION = re.compile(
+    r"\b(?:is|are|was|were|be|been)\s+(?:being\s+)?[a-z]+(?:ed|en|wn)\b",
+    re.I,
+)
+_ASSIGN_LHS = re.compile(r"^\s*([A-Za-z_][\w]*)\s*=(?!=)")
 _ARTICLE_CLAUSE = re.compile(
     r"a (?!(?:is|was|does|has|can|will|must|may)\b)[a-z][\w-]+(?: [\w-]+){0,4} "
     r"(?:[a-z]+s|was|can|will|must|may)\b"
@@ -299,9 +304,11 @@ def compare_edit(node_id: str, before: str, after: str, context: str = "") -> di
     old, new = _unmatched(left, right), _unmatched(right, left)
     if not old and not new:
         if left != right and len(left) > 1:
-            if any(
+            assigned_vars = [m.group(1) for s in left if (m := _ASSIGN_LHS.match(s))]
+            if len(assigned_vars) != len(set(assigned_vars)) or any(
                 _DEPENDENT.search(s)
                 or _IMPERATIVE_START.search(s)
+                or _PASSIVE_ACTION.search(s)
                 or not _DECLARATIVE_VERB.search(s)
                 for s in left
             ):

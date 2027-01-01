@@ -45,7 +45,7 @@ _ABSOLUTE = re.compile(
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
-    r"|(?P<unix>(?<![\w./\\<\]\)\}])/(?:[\w.~@+-]+/[\w.~@+-]+|"
+    r"|(?P<unix>(?<![\w./\\<])/(?:[\w.~@+-]+(?:/[\w.~@+-]+)+|"
     r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$)))"
     r"|(?:^|[\s'\"=])~[/\\]"
     r"|\.paperproject\b",
@@ -58,20 +58,24 @@ _UNIX_ROOT_DIRS = {
 }
 _MATH_UNICODE = re.compile(r"[\u0370-\u03ff\u2200-\u22ff\U0001d400-\U0001d7ff]")
 _LATEX_SPACE_CMD = re.compile(
-    r"~|\\(?:[,;:! \-]|quad\b|qquad\b|enspace\b|thinspace\b|allowbreak\b|hspace\*?\{[^{}]*\})"
+    r"~|\\(?:[,;:! \-]|space\b|quad\b|qquad\b|enspace\b|thinspace\b|allowbreak\b|hspace\*?\{[^{}]*\})"
 )
 _LATEX_STYLE_CMD = re.compile(
     r"\\(?:text(?:bf|it|rm|sf|tt|sc|normal)?|emph|mbox|hbox|underline|mathrm|mathbf|mathit)\s*\{([^{}]*)\}"
+)
+_LATEX_SWITCH_CMD = re.compile(
+    r"\\(?:itshape|bfseries|rmfamily|sffamily|ttfamily|scshape|mdseries|upshape|slshape|normalfont|em|bf|it|rm|sf|tt|sc)\b"
 )
 _LATEX_COLOR_CMD = re.compile(r"\\textcolor\s*\{[^{}]*\}\s*\{([^{}]*)\}")
 _MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
 _NEXT_CONTROL = re.compile(r"\\([A-Za-z]+)")
 _IDENTIFIER = re.compile(
-    r"\b(?:user(?:[ _-]?name)?|host(?:[ _-]?name)?|computer[ _-]?name|machine(?:[ _-]?name)?|"
+    r"\b(?P<key>user(?:[ _-]?name)?|host(?:[ _-]?name)?|computer[ _-]?name|machine(?:[ _-]?name)?|"
     r"project[ _-]?dir(?:ectory)?|userprofile|home_dir|working_directory)\s*['\"]?\s*[:=>]\s*"
     r"['\"]?[^\s'\"},]+"
     r"|\b(?:desktop|laptop)-[a-z0-9]{5,}\b", re.I,
 )
+_GLUED_MATH_KEY = re.compile(r"^[a-z]+[A-Z]$")
 _PRIVATE_KEYS = {
     "username", "user", "hostname", "host", "computername", "machinename", "machine",
     "projectdir", "projectdirectory", "projectpath", "privatedir", "userprofile",
@@ -116,13 +120,13 @@ def _math_commands(text: str) -> set[int]:
 
 
 def _is_math_slash_fraction(token: str) -> bool:
-    """Exclude PDF-flattened math fractions such as '/2J/σ' without exempting real paths."""
+    """Exclude only compact PDF-flattened 2-segment math fractions like '/2J/σ'."""
     parts = [p for p in token.split("/") if p]
-    if len(parts) < 2 or parts[0].casefold() in _UNIX_ROOT_DIRS:
+    if len(parts) != 2 or parts[0].casefold() in _UNIX_ROOT_DIRS:
         return False
     if any("." in p for p in parts):
         return False
-    return any(_MATH_UNICODE.search(p) and len(p) <= 3 for p in parts) and all(len(p) <= 4 for p in parts)
+    return any(_MATH_UNICODE.search(p) and len(p) <= 2 for p in parts) and all(len(p) <= 3 for p in parts)
 
 
 def _has_local_path(text: str) -> bool:
@@ -186,16 +190,29 @@ def _normalized(text: str) -> str:
 
 
 def _identity_text(text: str) -> str:
-    """Normalize LaTeX formatting and invisible characters for sensitive-term matching."""
+    """Normalize LaTeX formatting, inline braces, and invisible chars for sensitive-term matching."""
     cleaned = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
     cleaned = _LATEX_SPACE_CMD.sub(" ", cleaned)
-    for _ in range(4):
+    cleaned = _LATEX_SWITCH_CMD.sub("", cleaned)
+    for _ in range(5):
         unwrapped = _LATEX_COLOR_CMD.sub(r"\1", cleaned)
         unwrapped = _LATEX_STYLE_CMD.sub(r"\1", unwrapped)
         if unwrapped == cleaned:
             break
         cleaned = unwrapped
+    # Replace remaining LaTeX command wrappers like \author{...} with a space, then drop plain grouping braces.
+    cleaned = re.sub(r"\\[A-Za-z]+\*?\s*\{", " ", cleaned)
+    cleaned = re.sub(r"(?<!\\)[{}]", "", cleaned)
     return re.sub(r"\s+", " ", cleaned)
+
+
+def _has_identifier(text: str) -> bool:
+    for m in _IDENTIFIER.finditer(text):
+        key = m.group("key")
+        if key and _GLUED_MATH_KEY.fullmatch(key):
+            continue
+        return True
+    return False
 
 
 def _leak(text: str, identities: re.Pattern | None) -> str | None:
@@ -204,7 +221,7 @@ def _leak(text: str, identities: re.Pattern | None) -> str | None:
     normalized = _normalized(text)
     if _has_local_path(normalized) or (text != normalized and _has_local_path(text)):
         return "local path"
-    if _IDENTIFIER.search(normalized) or (
+    if _has_identifier(normalized) or (
         identities and (identities.search(normalized) or identities.search(_identity_text(normalized)))
     ):
         return "local identity"

@@ -573,57 +573,75 @@ def test_v16_0_1_remediation_d1_to_d6_counterexamples(tmp_path: Path) -> None:
     from paperstudio.release.anonymity import scan_export_bytes
     from paperstudio.venue import audit_venue_compliance, resolve_venue_policy
 
-    # D1: Imperative / procedural step reordering must NEVER receive PASS PRESERVED
+    # D1: Imperative, passive-voice, and variable-reassignment step reordering must NEVER receive PASS PRESERVED
     for left, right in [
         ("Freeze the model. Score the test set.", "Score the test set. Freeze the model."),
         ("Divide by two. Add one.", "Add one. Divide by two."),
         ("Randomize the cohorts. Measure the response.", "Measure the response. Randomize the cohorts."),
+        ("The input is doubled. One is added to the input.", "One is added to the input. The input is doubled."),
+        ("The model is frozen. The test set is scored.", "The test set is scored. The model is frozen."),
+        ("The mean is computed. Outliers are removed.", "Outliers are removed. The mean is computed."),
+        ("x = x + 1. x = 2*x.", "x = 2*x. x = x + 1."),
     ]:
         res = compare_edit("step_swap", left, right)
         assert res["status"] == "HOLD", (left, res)
 
-    # D2: LaTeX spacing, styling, and zero-width chars cannot bypass sensitive_terms
+    # D2: LaTeX spacing, styling, switches, inline braces, and zero-width chars cannot bypass sensitive_terms
     for payload in [
         br"\author{Jane~Doe}",
         br"\author{Jane\ Doe}",
         br"\author{Jane \textbf{Doe}}",
+        br"\author{Jane{} Doe}",
+        br"\author{Ja{ne} Doe}",
+        br"\author{Jane\space Doe}",
+        br"\author{Jane {\itshape Doe}}",
         "Jane\u200b Doe".encode("utf-8"),
     ]:
         res = scan_export_bytes("x.tex", payload, sensitive_terms=["Jane Doe"])
         assert res["status"] == "BLOCK" and res["reason"] == "LOCAL_IDENTITY", (payload, res)
 
-    # D3: Valid TeX math spacing ($P:\, x$) and PDF-flattened math fractions (/2J/σ) must NOT trigger LOCAL_PATH
+    # D3: Valid TeX math spacing ($P:\, x$) and compact PDF math fractions (/2J/σ) PASS, while real paths BLOCK
     assert scan_export_bytes("m.tex", br"$P:\, x$")["status"] == "PASS"
     assert scan_export_bytes("m.tex", "/2J/σ".encode("utf-8"))["status"] == "PASS"
-    # Real Unix and Windows paths still strictly block
     assert scan_export_bytes("m.tex", b"/" + b"ho" + b"me/alice/data")["status"] == "BLOCK"
     assert scan_export_bytes("m.tex", b"/" + b"ho" + b"me/\xcf\x83")["status"] == "BLOCK"
+    assert scan_export_bytes("m.tex", b"[source]" + b"/" + b"ho" + b"me/Alice/private.pdf")["status"] == "BLOCK"
+    assert scan_export_bytes("m.tex", b"/" + b"la" + b"b/\xce\xb1/Alice/private.tex")["status"] == "BLOCK"
     assert scan_export_bytes("m.tex", b"P:" + b"\\" + b"Us" + b"ers\\alice")["status"] == "BLOCK"
 
-    # D4: Impact Statement inside verbatim/comment must NOT pass venue compliance
+    # D4: Impact Statement inside verbatim / SaveVerbatim / BVerbatim / LVerbatim must NOT pass venue compliance
     pol = resolve_venue_policy("ICML", year=2026, phase="initial")
     stmt = (
         r"\section*{Impact Statement}"
         "Our approach may reduce costs but requires independent human review before any deployment in safety critical settings."
     )
-    in_verb = audit_venue_compliance(
-        pol,
-        r"\begin{document}Main." + "\n\\begin{verbatim}\n" + stmt + "\n\\end{verbatim}\n" + r"\end{document}",
-    )
-    assert in_verb.status == "FAIL" and in_verb.checked_mandatory_sections["Impact Statement"] == "MISSING"
+    for env_name, arg in [("verbatim", ""), ("SaveVerbatim", "{saved}"), ("BVerbatim", ""), ("LVerbatim", "")]:
+        in_verb = audit_venue_compliance(
+            pol,
+            r"\begin{document}Main."
+            + f"\n\\begin{{{env_name}}}{arg}\n"
+            + stmt
+            + f"\n\\end{{{env_name}}}\n"
+            + r"\end{document}",
+        )
+        assert in_verb.status == "FAIL" and in_verb.checked_mandatory_sections["Impact Statement"] == "MISSING", env_name
     in_prose = audit_venue_compliance(
         pol,
         r"\begin{document}Main." + "\n" + stmt + "\n" + r"\end{document}",
     )
     assert in_prose.status == "PASS" and in_prose.checked_mandatory_sections["Impact Statement"] == "PASS"
 
-    # D5: Macro-loaded figure asset byte changes MUST revoke author signoff
+    # D5: Macro-loaded figure (\providecommand + dead \iffalse override) byte changes MUST revoke author signoff
     fig_dir = tmp_path / "figs"
     fig_dir.mkdir()
     (fig_dir / "curve-narrow.pdf").write_bytes(b"%PDF-1.4 original curve")
+    (fig_dir / "other.pdf").write_bytes(b"%PDF-1.4 other figure")
     (tmp_path / "macros.tex").write_text(
-        r"\newcommand{\FigVariant}{narrow}" "\n"
-        r"\newcommand{\LoadFig}[1]{\includegraphics[width=\linewidth]{figs/#1-\FigVariant.pdf}}" "\n",
+        r"\providecommand{\FigVariant}{narrow}" "\n"
+        r"\providecommand{\LoadFig}[1]{\includegraphics[width=\linewidth]{figs/#1-\FigVariant.pdf}}" "\n"
+        r"\iffalse" "\n"
+        r"\renewcommand{\LoadFig}[1]{\includegraphics{figs/other.pdf}}" "\n"
+        r"\fi" "\n",
         encoding="utf-8",
     )
     (tmp_path / "main.tex").write_text(
@@ -667,7 +685,7 @@ def test_v16_0_1_remediation_d1_to_d6_counterexamples(tmp_path: Path) -> None:
     assert st_b.proposals[0].status == "pending"
     assert st_b.proposals[0].verification_status == "STALE"
 
-    # D6: Mismatched edition (999pp M02_WRONG_EDITION) must NEVER grant PRIMARY_PAGE_VERIFIED_4TESTS to 11pp M02
+    # D6: Mismatched pages, missing SHA prefix spoofing, or missing 4-test fields must NEVER grant PRIMARY_PAGE_VERIFIED_4TESTS
     corpus_dir = tmp_path / "corpus_d6"
     shutil.copytree(ExemplarCorpus().data_dir, corpus_dir)
     (corpus_dir / "primary_deep_reads_v15.json").write_text(
@@ -676,17 +694,43 @@ def test_v16_0_1_remediation_d1_to_d6_counterexamples(tmp_path: Path) -> None:
                 "schema_version": "15.0",
                 "records": [
                     {
-                        "paper_id": "M02_WRONG_EDITION",
+                        "paper_id": "M01_WRONG_EDITION",
+                        "pdf_pages": 9,
+                        "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+                        "artifact_ablation": {"x": 1},
+                        "assumption_perturbation": {"x": 1},
+                        "key_object_locators": ["p.1"],
+                        "pivotal_evidence": "p.1",
+                    },
+                    {
+                        "paper_id": "M02_Transformer",
+                        "pdf_sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
                         "pdf_pages": 999,
                         "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
-                    }
+                        "artifact_ablation": {"x": 1},
+                        "assumption_perturbation": {"x": 1},
+                        "key_object_locators": ["p.1"],
+                        "pivotal_evidence": "p.1",
+                    },
+                    {
+                        "paper_id": "M03_GAN",
+                        "pdf_sha256": "331961622a2f6588c48a34ecddc6a3d052ffe8fcfba333f233d5f27b2da5565d",
+                        "pdf_pages": 9,
+                        "deep_read_status": "PRIMARY_PAGE_VERIFIED_4TESTS",
+                        "artifact_ablation": None,
+                        "assumption_perturbation": {"x": 1},
+                        "key_object_locators": ["p.1"],
+                        "pivotal_evidence": "p.1",
+                    },
                 ],
             }
         ),
         encoding="utf-8",
     )
     c_d6 = ExemplarCorpus(data_dir=corpus_dir)
+    assert c_d6.get("M01").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"
     assert c_d6.get("M02").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"
+    assert c_d6.get("M03").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"
     assert c_d6.stats()["primary_4test_catalog_matched_count"] == 0
 
 

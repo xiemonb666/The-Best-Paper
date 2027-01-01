@@ -231,15 +231,22 @@ class ExemplarCorpus:
         v15_primary_by_prefix: dict[str, list[dict[str, Any]]] = {}
         v15_primary_path = self.data_dir / "primary_deep_reads_v15.json"
         self._primary_4test_registry_present = v15_primary_path.is_file()
+        def _valid_4test_record(rec15: dict[str, Any]) -> bool:
+            return (
+                isinstance(rec15, dict)
+                and bool(rec15.get("paper_id"))
+                and rec15.get("deep_read_status") == "PRIMARY_PAGE_VERIFIED_4TESTS"
+                and isinstance(rec15.get("artifact_ablation"), dict)
+                and isinstance(rec15.get("assumption_perturbation"), dict)
+                and bool(rec15.get("key_object_locators"))
+                and bool(rec15.get("pivotal_evidence"))
+            )
+
         if v15_primary_path.is_file():
             try:
                 p15_raw = json.loads(v15_primary_path.read_text(encoding="utf-8"))
                 for rec15 in p15_raw.get("records", []) if isinstance(p15_raw, dict) else []:
-                    if (
-                        isinstance(rec15, dict)
-                        and rec15.get("paper_id")
-                        and rec15.get("deep_read_status") == "PRIMARY_PAGE_VERIFIED_4TESTS"
-                    ):
+                    if _valid_4test_record(rec15):
                         v15_primary_records.append(rec15)
                         pid15 = str(rec15["paper_id"])
                         v15_primary_by_id[pid15] = rec15
@@ -260,22 +267,22 @@ class ExemplarCorpus:
         def _match_v15_edition(eid_key: str, item_sha: str, item_pages: int | None) -> dict[str, Any] | None:
             sha_norm = (item_sha or "").strip().lower()
             if sha_norm and sha_norm in v15_primary_by_sha:
-                return v15_primary_by_sha[sha_norm]
-            cand = v15_primary_by_id.get(eid_key)
-            candidates = [cand] if cand is not None else list(v15_primary_by_prefix.get(eid_key, ()))
-            for rec15 in candidates:
-                rec_sha = str(rec15.get("pdf_sha256") or "").strip().lower()
-                if sha_norm and rec_sha and sha_norm != rec_sha:
-                    continue
+                rec15 = v15_primary_by_sha[sha_norm]
                 rec_pages = _parse_int(rec15.get("pdf_pages"))
                 if rec_pages is not None and item_pages is not None and rec_pages != item_pages:
-                    continue
-                if cand is None and rec_pages is None and not rec_sha:
-                    continue
-                if cand is None and item_pages is None and not sha_norm:
-                    continue
+                    return None
                 return rec15
-            return None
+            # Exact ID match requires compatible page count and no SHA conflict; never match by prefix without SHA!
+            cand = v15_primary_by_id.get(eid_key)
+            if cand is None:
+                return None
+            rec_sha = str(cand.get("pdf_sha256") or "").strip().lower()
+            if sha_norm and rec_sha and sha_norm != rec_sha:
+                return None
+            rec_pages = _parse_int(cand.get("pdf_pages"))
+            if rec_pages is not None and item_pages is not None and rec_pages != item_pages:
+                return None
+            return cand
 
         for fname in (
             "exemplars_v4.json",

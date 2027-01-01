@@ -26,7 +26,7 @@ from paperstudio.venue.registry import resolve_venue_policy
 
 
 def test_version_is_v16() -> None:
-    assert __version__ == "16.0.1"
+    assert __version__.startswith("16.")
 
 
 def test_shipped_v13_four_knowledge_tables_validate_strictly() -> None:

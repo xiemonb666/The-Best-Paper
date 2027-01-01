@@ -142,7 +142,7 @@ class _Sources:
             return None, pos
 
         cmd_pat = re.compile(
-            r"\\(?:re|provide)?newcommand\*?\s*\{?\s*\\([A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?(?:\[[^\]]*\])?\s*(?=\{)"
+            r"\\(?:(?:re)?newcommand|providecommand)\*?\s*\{?\s*\\([A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?(?:\[[^\]]*\])?\s*(?=\{)"
             r"|\\def\s*\\([A-Za-z@]+)\s*(#1)?\s*(?=\{)"
         )
         for f in sorted(self.files.values(), key=lambda x: x.path):
@@ -150,6 +150,7 @@ class _Sources:
                 continue
             raw = self.originals[f.id].decode("utf-8-sig", errors="replace")
             raw = re.sub(r"(?<!\\)%[^\n]*", "", raw)
+            raw = re.sub(r"\\iffalse\b.*?\\fi\b", "", raw, flags=re.S)
             for m in cmd_pat.finditer(raw):
                 name = m.group(1) or m.group(3)
                 nargs = int(m.group(2)) if m.group(2) else (1 if m.group(4) else 0)
