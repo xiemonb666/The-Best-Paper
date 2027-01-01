@@ -35,6 +35,7 @@ from .patch.export import _check_links as _check_artifact_path
 from .patch.export import _destination, _pdf_path, _publish, _write
 from .patch.export import compile_latex_to_pdf, export_files, restore_export, validated_source_paths
 from .patch.preview import project_merged_view
+from .providers.base import is_truncated
 from .storage import ProjectStore, VersionConflict
 from .storage.snapshot import (
     by_path, capture_original, complete_bundle, layout_digests, layout_transition, prewarm_layout, read_original_bundle,
@@ -57,8 +58,11 @@ def analysis_execution_status(outcome: Any) -> str:
     status = getattr(outcome, "execution_status", None) or "complete"
     if status in {"complete", "partial"} and trace.get("execution_status") not in (None, "complete"):
         status = trace["execution_status"]
-    if status in {"complete", "partial"} and (trace.get("truncation_occurred")
-            or getattr(outcome, "finish_reason", None) == "length" or getattr(outcome, "truncated_stages", None)):
+    if status in {"complete", "partial"} and (
+        getattr(outcome, "truncation_occurred", False) or trace.get("truncation_occurred")
+        or is_truncated(getattr(outcome, "finish_reason", None)) or is_truncated(trace.get("finish_reason"))
+        or getattr(outcome, "truncated_stages", None) or trace.get("truncated_stages")
+    ):
         return "incomplete_truncated"
     if status == "complete" and trace.get("halted_by_stop_gate"):
         return "halted_stop_gate"
@@ -1324,10 +1328,16 @@ class PaperStudioService:
                            execution_status=analysis_execution_status(outcome))
             run_ids = set(payload.get("model_run_ids", []))
             runs = [r for r in self._with_ledger(state).model_runs if r.id in run_ids]
-            if any(r.finish_reason == "length" or r.error == "TRUNCATED_LENGTH" for r in runs):
-                payload.update(execution_status="incomplete_truncated", execution_source="partial_incomplete")
+            if payload["execution_status"] == "incomplete_truncated" or any(
+                is_truncated(r.finish_reason, r.error) for r in runs
+            ):
+                payload.update(execution_status="incomplete_truncated", execution_source="partial_incomplete",
+                               truncation_occurred=True, finish_reason="length")
             if payload.get("pipeline_trace") is not None:
                 payload["pipeline_trace"]["execution_status"] = payload["execution_status"]
+                if payload.get("truncation_occurred"):
+                    payload["pipeline_trace"].update(truncation_occurred=True, finish_reason="length",
+                                                     execution_source=payload["execution_source"])
             path.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp) / "analysis.json"

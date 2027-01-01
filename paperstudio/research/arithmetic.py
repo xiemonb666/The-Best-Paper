@@ -11,6 +11,7 @@ import operator
 import re
 from fractions import Fraction
 
+_LIST_MARKER = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+", re.MULTILINE)
 _DECIMAL = r"(?:\d+(?:\.\d+)?|\.\d+)"
 _NUMBER = rf"[+-]?{_DECIMAL}(?:\s*/\s*[+-]?\d+)?"
 _SYMBOL = r"[A-Za-z]\w*"
@@ -33,6 +34,12 @@ _GAIN = re.compile(
     r"\b(?:(?:throughput|speed|rate)\s+(?:gain|increase[ds]?|improvement)|faster|"
     r"(?:higher|greater|increased?|increases|improved?)\s+(?:throughput|speed|rate))\b", re.I,
 )
+
+
+def strip_markdown_list_markers(text: str) -> str:
+    """Treat list items as separate paragraphs, preserving signs attached to numbers."""
+    # An adjacent item can start with a sign or contain a competing speedup.
+    return _LIST_MARKER.sub(lambda marker: "\n" if marker.start() else "", text)
 
 
 def _normalize(text: str) -> str:
@@ -160,7 +167,7 @@ def _percentages(text: str) -> list[dict[str, str]]:
 def check_arithmetic(text: str) -> list[dict[str, str]]:
     """Check each paragraph independently so local symbol definitions cannot leak."""
     checks = []
-    for paragraph in re.split(r"\n\s*\n", _normalize(text)):
+    for paragraph in re.split(r"\n\s*\n", _normalize(strip_markdown_list_markers(text))):
         checks.extend(_equations(paragraph))
         checks.extend(_percentages(paragraph))
     return checks

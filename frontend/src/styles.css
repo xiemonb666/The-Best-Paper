@@ -269,12 +269,13 @@ html, body, #root {
 .num-col, .col-num { text-align: right !important; }
 .table-scroll-x, .table-scroll-wrap { overflow-x: auto; max-width: 100%; }
 
-/* ---------------- Single Calm 46px Editorial Header ---------------- */
+/* Keep actions together on a second row when the navigation fills the first. */
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  height: 46px;
+  gap: 0 6px;
+  min-height: 46px;
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -282,6 +283,16 @@ html, body, #root {
   position: relative;
   flex-shrink: 0;
   overflow: visible;
+}
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+  padding-block: 5px;
+  min-width: 0;
 }
 .brand {
   display: flex;
@@ -320,17 +331,16 @@ html, body, #root {
 
 .nav-inline {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-self: stretch;
   gap: 1px;
-  height: 100%;
   margin-left: 2px;
-  flex-shrink: 0;
 }
 .nav-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 100%;
+  min-height: 32px;
   padding: 0 7px;
   border: none;
   background: transparent;
@@ -468,6 +478,9 @@ html, body, #root {
   top: calc(100% + 6px);
   right: 0;
   width: 244px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 120px);
+  overflow-y: auto;
   z-index: 90;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -557,7 +570,10 @@ html, body, #root {
   border-radius: 7px;
   box-shadow: var(--shadow-float);
   font-size: 12.5px;
-  max-width: 460px;
+  max-width: min(460px, calc(100vw - 40px));
+  max-height: calc(100dvh - 54px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .toast-bar.error { background: #881337; }
 
@@ -588,7 +604,7 @@ html, body, #root {
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
 }
-.reading-group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.reading-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
 .seg-control {
   display: inline-flex;
@@ -685,7 +701,7 @@ html, body, #root {
 /* ---------------- UNIFIED PAGE-ROW BOOK SPREAD ---------------- */
 .dual-headers-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
   background: var(--desk-soft);
@@ -694,17 +710,18 @@ html, body, #root {
 
 .sheet-caption-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
+  align-content: center;
+  gap: 3px 6px;
+  min-height: 28px;
+  padding: 3px 12px;
   font-size: 11.5px;
-  white-space: nowrap;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
-.sheet-caption-title { font-weight: 600; color: var(--ink); letter-spacing: 0.01em; flex-shrink: 0; }
-.sheet-caption-meta { color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sheet-caption-title { font-weight: 600; color: var(--ink); letter-spacing: 0.01em; }
+.sheet-caption-meta { color: var(--ink-muted); }
 .caption-inline-select {
   margin-left: auto;
   flex-shrink: 0;
@@ -1648,13 +1665,15 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 12.4px; }
 table.data-table th, table.data-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 table.data-table th { position: sticky; top: 0; background: var(--surface-subtle); font-weight: 600; color: var(--ink-muted); font-size: 11.4px; z-index: 2; }
 
-/* Minimal 26px Archival Footer */
+/* Let long manuscript names wrap without clipping the status or report link. */
 .footerbar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 26px;
-  padding: 0 14px;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  min-height: 26px;
+  padding: 3px 14px;
+  overflow-wrap: anywhere;
   background: var(--surface);
   border-top: 1px solid var(--border);
   font-size: 11px;
@@ -1939,11 +1958,17 @@ table.data-table th { position: sticky; top: 0; background: var(--surface-subtle
 
 /* ---------------- Responsive Breakpoints (1280px / 1366px / 125% DPI) ---------------- */
 @media (max-width: 1360px) {
-  .topbar { gap: 4px; padding: 0 8px; }
+  .topbar { column-gap: 4px; padding: 0 8px; }
   .brand { font-size: 14px; }
   .nav-link { padding: 0 6px; font-size: 11.8px; }
   .btn-sm { padding: 3px 7px; font-size: 11.5px; }
   .project-select { max-width: 130px; }
+}
+
+@media (max-width: 680px) {
+  /* An action can now wrap to the left edge. Anchor its menu to the header. */
+  .topbar-actions .more-menu-wrap { position: static; }
+  .topbar-actions .more-dropdown { right: 12px; max-height: calc(100dvh - 200px); }
 }
 
 @media print {

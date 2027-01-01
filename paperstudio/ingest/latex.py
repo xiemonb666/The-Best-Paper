@@ -34,6 +34,10 @@ _BRANCH = re.compile(r"\\\\|\\(if[A-Za-z@]*|fi|else|newif)(?![A-Za-z@])")
 _OPERAND = re.compile(r"(?:\s|%[^\r\n]*)*(?:\\[A-Za-z@]+|\\.|.)")
 _CLASS = re.compile(r"\\documentclass(?![A-Za-z@])")
 _DOCUMENT = re.compile(r"\\begin\s*\{document\}")
+_TITLES = ("icmltitle", "title")
+_RUNNING_TITLES = ("icmltitlerunning", "titlerunning", "runningtitle", "shorttitle")
+_TITLE_COMMANDS = {*_TITLES, *_RUNNING_TITLES}
+_COLUMN_COMMANDS = _TITLE_COMMANDS | {"input", "include"}
 _REGISTERS = set((
     "looseness clubpenalty widowpenalty displaywidowpenalty brokenpenalty interlinepenalty "
     "pdfoutput tolerance pretolerance linepenalty hyphenpenalty exhyphenpenalty binoppenalty "
@@ -132,7 +136,7 @@ def _mask(match: re.Match) -> str:
     return token
 
 
-def _group(text: str, pos: int, opening="{") -> tuple[str, int] | None:
+def _group(text: str, pos: int, opening="{", *, nested_options=False) -> tuple[str, int] | None:
     """Read a balanced argument, including nested groups and escaped delimiters."""
     while pos < len(text) and text[pos].isspace():
         pos += 1
@@ -148,6 +152,8 @@ def _group(text: str, pos: int, opening="{") -> tuple[str, int] | None:
             continue
         if ch == "{":
             stack.append("}")
+        elif nested_options and ch == "[" and stack[-1] == "]":
+            stack.append("]")
         elif ch == stack[-1]:
             stack.pop()
             if not stack:
@@ -160,6 +166,14 @@ def _argument(text: str, pos: int) -> tuple[str, int] | None:
     while optional := _group(text, pos, "["):
         pos = optional[1]
     return _group(text, pos)
+
+
+def _title_args(text: str, pos: int) -> tuple[str, str | None, int] | None:
+    short = _group(text, pos, "[")
+    main = _group(text, short[1] if short else pos)
+    if main:
+        return main[0], short[0] if short else None, main[1]
+    return None
 
 
 def _args_end(text: str, pos: int) -> int:
@@ -299,7 +313,8 @@ def _include_target(doc: _LatexProject, path: Path, name: str) -> Path | None:
     return doc.resolve(path, name, ("",) if suffix else (".tex", ""))
 
 
-def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | None = None):
+def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | None = None,
+           *, in_columns: bool = False):
     """Build physical blocks without trying to execute TeX a second time."""
     file, source, occurrence = doc.occurrence(path, number=number)
     text = _OPAQUE.sub(_mask, source.text)
@@ -354,7 +369,22 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
         comments.clear()
 
     pos = pending = int(text.startswith("\ufeff"))
-    while token := _TOKEN.search(text, pos):
+    columns_end = len(text) if in_columns else 0
+    while pos < len(text):
+        if pos < columns_end:
+            # Only expose title commands and executed inputs inside the layout
+            # argument. Keep brackets, authors and affiliations in protected spans.
+            token = next((t for t in _TOKEN.finditer(visible, pos, columns_end)
+                          if t[1] in _COLUMN_COMMANDS), None)
+            stop = token.start() if token else columns_end
+            if pending < stop:
+                emit(pending, stop, "other", read_only=True, command="twocolumn", zone="frontmatter")
+            pending = stop
+            if token is None:
+                pos = stop
+                continue
+        elif not (token := _TOKEN.search(text, pos)):
+            break
         start, pos = token.span()
         cmd = (token[1] or "").rstrip("*")
         if token[0].isspace() or cmd == "par":
@@ -519,30 +549,20 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
             pos = arg[1]
             kind, readonly = "abstract", False
             info["command"] = cmd
-        elif cmd in {"title", "icmltitle"}:
-            opt = _group(text, pos, "[")
-            arg_pos = opt[1] if opt else pos
-            arg = _group(text, arg_pos)
-            if arg:
-                pos = arg[1]
-                kind, readonly = "title", False
-                title = arg[0].strip()
-                info["command"] = cmd
-                info["title_arg"] = arg[0]
-                if opt:
-                    info["short_title_arg"] = opt[0]
-            else:
-                info["command"] = cmd
-        elif cmd in {"icmltitlerunning", "titlerunning", "runningtitle", "shorttitle"}:
-            arg = _argument(text, pos)
-            if arg:
-                pos = arg[1]
-                kind, readonly = "running_title", False
-                title = arg[0].strip()
-                info["command"] = cmd
-                info["running_title_arg"] = arg[0]
-            else:
-                info["command"] = cmd
+        elif cmd == "twocolumn" and (columns := _group(visible, pos, "[", nested_options=True)):
+            paragraph(pending, start)
+            pending, columns_end = start, columns[1]
+            continue
+        elif cmd in _TITLE_COMMANDS:
+            info["command"] = cmd
+            if args := _title_args(visible, pos):
+                value, short, pos = args
+                kind = "title" if cmd in _TITLES else "running_title"
+                readonly = visible[start:pos] != source.text[start:pos]
+                title = value.strip()
+                info[f"{kind}_arg"] = value
+                if short is not None and kind == "title":
+                    info["short_title_arg"] = short
         elif cmd in {"endinput", "EndOfMain"}:
             info["command"] = cmd
         elif cmd == "appendix":
@@ -579,7 +599,7 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
         pending = pos
         if include:
             _parse(doc, doc.root / include.path, include.target_occurrence,
-                   containers[-1][1] if containers else container_id)
+                   containers[-1][1] if containers else container_id, in_columns=start < columns_end)
         if doc.finished or cmd == "endinput":
             if _NONSPACE.search(text, pending):
                 emit(pending, len(text), "other", read_only=True, kind_detail="after_document")

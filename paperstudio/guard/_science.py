@@ -10,7 +10,7 @@ from functools import lru_cache
 from paperstudio.models import Claim, Proposal, ValidationCheck, ValidationReport
 
 from ._checks import finding, report
-from ._effects import fenced_algorithms
+from ._effects import fenced_algorithms, reordered_steps
 from ._math_edit import compare_math
 from ._measurements import percentage_changes, plot_changes
 from ._semantics import semantic_changes
@@ -643,6 +643,10 @@ def _reordered_statements(before: str, after: str) -> bool:
     old, new = _statements(before), _statements(after)
     if len(old) > 1 and old != new and Counter(old) == Counter(new):
         return True
+    # The caller has already checked read/write dependencies. Keep numeric
+    # literals with their operations instead of treating them as metrics.
+    if reordered_steps(before, after):
+        return True
     # A semicolon or conjunction may join independent assertions. Require
     # a predicate on each side so swapping nested quantifiers never passes.
     for separator in (";", " and "):
@@ -957,6 +961,7 @@ _EDIT_RISKS = {
     "STRICTER_BOUND": ("operator_drift", "The revised bound is stricter than the original."),
     "LOOSER_BOUND": ("operator_drift", "The revised bound is weaker than the original."),
     "QUANTIFIER_ORDER": ("quantifier_order", "The order of dependent quantifiers changed."),
+    "QUANTIFIER_SCOPE": ("quantifier_drift", "A claim in the theorem or proof was extended beyond its original scope."),
     "MATH_SCOPE": ("math_symbol_drift", "A formula moved between mathematical scopes."),
     "CHANGED_QUANTITY": ("math_symbol_drift", "A quantity or its mathematical role changed."),
 }

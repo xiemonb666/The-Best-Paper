@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from paperstudio.models import Claim, ClaimRelation, StructuralNode
+from paperstudio.providers.base import is_truncated
 
 
 def anchored_claims(items, nodes: dict[str, StructuralNode], *, boundary: str):
@@ -68,7 +69,7 @@ class AnalysisProgress:
     def failure(self, task: str, exc: Exception) -> None:
         reason = getattr(exc, "finish_reason", None)
         code = getattr(exc, "code", None) or str(exc)
-        truncated = reason == "length" or code == "TRUNCATED_LENGTH"
+        truncated = is_truncated(reason, code)
         self.failures.append({
             "stage": task, "status": "incomplete_truncated" if truncated else "partial",
             "finish_reason": "length" if truncated else reason,
@@ -83,8 +84,17 @@ class AnalysisProgress:
         outcome.evaluated_units = [n for n in self.eligible if n in evaluated]
         outcome.uncovered_units = [n for n in self.eligible if n not in evaluated]
         outcome.quarantined_claims = self.quarantine
-        outcome.truncated_stages = [f["stage"] for f in self.failures if f["status"] == "incomplete_truncated"]
-        if outcome.truncated_stages:
+        # A handled provider failure may only be visible in the gateway ledger.
+        stages = [f["stage"] for f in self.failures if f["status"] == "incomplete_truncated"]
+        stages.extend(r.task for r in runs if is_truncated(r.finish_reason, r.error))
+        outcome.truncated_stages = list(dict.fromkeys([*outcome.truncated_stages, *stages]))
+        trace = outcome.pipeline_trace
+        outcome.truncation_occurred = bool(
+            outcome.truncated_stages or outcome.truncation_occurred or trace.get("truncation_occurred")
+            or "incomplete_truncated" in (outcome.execution_status, trace.get("execution_status"))
+            or is_truncated(outcome.finish_reason) or is_truncated(trace.get("finish_reason"))
+        )
+        if outcome.truncation_occurred:
             outcome.execution_status = "incomplete_truncated"
             outcome.finish_reason = "length"
         elif outcome.execution_status == "complete" and (outcome.uncovered_units or self.failures or self.quarantine):
@@ -103,14 +113,13 @@ class AnalysisProgress:
             # A caller-provided gateway may have no event ledger. Do not invent live calls.
             outcome.execution_source = "partial_incomplete"
 
-        trace = outcome.pipeline_trace
         trace.update(
             run_id=outcome.run_id, model_run_ids=outcome.model_run_ids,
             execution_status=outcome.execution_status, execution_source=outcome.execution_source,
             submitted_units=outcome.submitted_units, evaluated_units=outcome.evaluated_units,
             uncovered_units=outcome.uncovered_units, quarantined_claims=self.quarantine,
             truncated_stages=outcome.truncated_stages, finish_reason=outcome.finish_reason,
-            truncation_occurred=bool(outcome.truncated_stages), incomplete_stages=self.failures,
+            truncation_occurred=outcome.truncation_occurred, incomplete_stages=self.failures,
         )
         for failure in self.failures:
             trace.setdefault("stages", []).append(dict(failure))

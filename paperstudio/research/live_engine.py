@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal
@@ -14,6 +15,7 @@ from pydantic import ConfigDict, Field, StringConstraints
 from paperstudio.models import Schema
 from paperstudio.patch.export import _check_links
 from paperstudio.providers import Budget, BudgetExceeded, ConsentRequired, ProviderError
+from paperstudio.providers.base import is_truncated
 from paperstudio.storage import VersionConflict
 
 from .live_evidence import Inventory, build_inventory
@@ -166,7 +168,7 @@ def _dispatch(gateway, provider, inventory: Inventory, gate: VerificationGate) -
                 break
             except ProviderError as exc:
                 outcome["submitted_units"].extend(ids)
-                outcome["errors"].append(exc.code)
+                outcome["errors"].append("TRUNCATED_LENGTH" if is_truncated(exc.finish_reason, exc.code) else exc.code)
                 # A later checkpoint with a missing prior belief is not a valid
                 # forward run. Other roles have their own independent contexts.
                 break
@@ -188,19 +190,22 @@ def _dispatch(gateway, provider, inventory: Inventory, gate: VerificationGate) -
                 break
     ids = {eid for outcome in roles.values() for eid in outcome["evaluation_run_ids"]}
     runs = [event for event in gateway.events() if event.evaluation_run_id in ids]
-    by_id = {event.evaluation_run_id: event for event in runs}
+    by_id = defaultdict(list)
+    for event in runs:
+        by_id[event.evaluation_run_id].append(event)
     for outcome in roles.values():
-        events = [by_id[eid] for eid in outcome["evaluation_run_ids"] if eid in by_id]
-        if len(events) != len(outcome["evaluation_run_ids"]):
+        evaluation_ids = outcome["evaluation_run_ids"]
+        if any(eid not in by_id for eid in evaluation_ids):
             outcome["errors"].append("missing_gateway_receipt")
+        events = [event for eid in evaluation_ids for event in by_id[eid]]
         truncated = "TRUNCATED_LENGTH" in outcome["errors"] or any(
-            event.error == "TRUNCATED_LENGTH" or getattr(event, "finish_reason", None) == "length"
-            for event in events
+            is_truncated(getattr(event, "finish_reason", None), event.error) for event in events
         )
         evaluated = set(outcome["evaluated_units"])
         uncovered = [uid for uid in units if uid not in evaluated]
         status = _status(bool(uncovered or outcome["errors"] or not events), truncated)
-        outcome.update(uncovered_units=uncovered, status=status, execution_source=_source(events, status))
+        outcome.update(uncovered_units=uncovered, status=status, execution_source=_source(events, status),
+                       truncation_occurred=truncated)
     return roles, runs
 
 
@@ -217,7 +222,7 @@ def _live(service, state, request, store) -> dict:
     submitted = set.union(*(set(r["submitted_units"]) for r in roles.values()))
     evaluated = set.intersection(*(set(r["evaluated_units"]) for r in roles.values()))
     uncovered = [uid for uid in inventory.units if uid not in evaluated] + list(inventory.gaps)
-    truncated = any(r["status"] == "incomplete_truncated" for r in roles.values())
+    truncated = any(r["truncation_occurred"] for r in roles.values())
     status = _status(bool(uncovered or any(r["errors"] for r in roles.values())), truncated)
     source = _source(runs, status)
     coverage = dict(

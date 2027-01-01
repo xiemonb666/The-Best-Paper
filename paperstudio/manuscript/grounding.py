@@ -10,6 +10,7 @@ import posixpath
 import re
 from collections import Counter, defaultdict
 from hashlib import sha256
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from paperstudio.citation.verifier import _bib_parts, _parse_sources
@@ -21,7 +22,7 @@ from paperstudio.models import (
 )
 from paperstudio.patch.engine import PatchError, effective_ops, is_annotation, is_comparison, validate_span
 
-from .asset_scope import TexEvidence, asset_blockers
+from .asset_scope import AssetBinding, TexEvidence, asset_blockers
 from .regions import EdgeKind, build_manuscript_graph_from_nodes
 
 
@@ -62,6 +63,13 @@ def source_provenance(state: ProjectState) -> dict[str, str]:
 def _edit_anchors(proposal: Proposal) -> list[Anchor]:
     return [*proposal.source_anchors, *(a for op in effective_ops(proposal)
                                         for a in (op.anchor, op.target_anchor) if a)]
+
+
+class _Evidence(NamedTuple):
+    nodes: set[str]
+    paths: set[str]
+    cites: set[str]
+    asset_bindings: tuple[tuple[AssetBinding, ...], ...]
 
 
 class _Sources:
@@ -175,13 +183,31 @@ class _Sources:
                             posixpath.splitext(path)[0].endswith("/" + name)):
                         yield path
 
-    def evidence(self, anchors, extra=()):
+    def node_context(self, key):
+        n = self.nodes[key]
+        path = self.files[n.anchor.source_file_id].path
+        # Two styled plots can move while their data sources are swapped. The
+        # overall path sequence then stays constant, but each plot is different.
+        bindings = ()
+        if self.tex:
+            bindings = tuple(self.tex.bindings[i] for i in self.tex.asset_indices(n))
+        elif self.markdown:
+            # Reference-style image URLs can change outside the reviewed node.
+            bindings = tuple(AssetBinding(path, "image", p, self.paths[p].sha256)
+                             for p in self._markdown_images("", path, n.metadata.get("links", ()))
+                             if not self.paths[p].encoding)
+        return (path, n.type, n.anchor.original_span_sha256, self.scope[key], n.metadata.get("zone"),
+                self.tex.text[key] if self.tex else None, bindings)
+
+    def evidence(self, anchors, extra=()) -> _Evidence:
         """Traverse explicit source references, including figures inside split floats."""
         nodes = {n.id for a in anchors for n in self.owners(a)}
         paths = {self.files[a.source_file_id].path for a in anchors if a.source_file_id in self.files}
         cites = set()
         todo = list(nodes)
         seen = set()
+        asset_indices = set()
+        edits = []
 
         def collect(text, path, links=()):
             if self.markdown:
@@ -197,8 +223,8 @@ class _Sources:
             if op.new_text and a.source_file_id in self.files:
                 text = op.new_text
                 if self.tex:
-                    text, assets = self.tex.replacement(op, self.owners(a))
-                    paths.update(assets)
+                    text, bindings = self.tex.replacement(op, self.owners(a))
+                    edits.append(bindings)
                 collect(text, self.files[a.source_file_id].path)
         while todo:
             key = todo.pop()
@@ -210,10 +236,17 @@ class _Sources:
             paths.add(path)
             todo.extend(self.links[key])
             if self.tex:
-                paths.update(self.tex.assets(n))
+                asset_indices.update(self.tex.asset_indices(n))
                 collect(self.tex.text[key], path)
             else:
                 collect(n.text, path, n.metadata.get("links", ()))
+        # A split float and its input may reach the same call. Deduplicate only
+        # execution indices, then compare the selected uses in relative order.
+        # Absolute offsets and global ordinals can shift after unrelated edits.
+        uses = ()
+        if self.tex:
+            uses = (tuple(self.tex.bindings[i] for i in sorted(asset_indices)), *edits)
+            paths.update(b.path for group in uses for b in group if b.path)
         # BibTeX/Biber children may inherit values from a separately edited
         # parent or one or more xdata records in another bibliography.
         pending = list(cites)
@@ -227,7 +260,7 @@ class _Sources:
                         if parent and parent not in cites:
                             cites.add(parent)
                             pending.append(parent)
-        return seen, paths, cites
+        return _Evidence(seen, paths, cites, uses)
 
 
 def _needs_claim(p, pairs):
@@ -269,7 +302,7 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
     valid = set()
 
     def source_relations(node):
-        evidence, _, _ = src.evidence([node.anchor])
+        evidence = src.evidence([node.anchor]).nodes
         return [ClaimRelation(evidence_anchor=src.nodes[k].anchor)
                 for k in sorted(evidence - {node.id})]
 
@@ -328,8 +361,8 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
             supplied = by_node[n.id] - computed
             linked.update(supplied or by_node[n.id])
         p.claim_ids = list(dict.fromkeys([*(k for k in p.claim_ids if k not in computed), *sorted(linked)]))
-        _, paths, _ = src.evidence([*anchors, *(a for k in linked for a in _claim_anchors(claims[k]))], ops)
-        p.evidence_paths = sorted(paths)
+        evidence = src.evidence([*anchors, *(a for k in linked for a in _claim_anchors(claims[k]))], ops)
+        p.evidence_paths = sorted(evidence.paths)
         if linked:
             p.dependency_kind = "scientific"
         for key in sorted(linked):
@@ -403,7 +436,7 @@ def grounding_blockers(state: ProjectState, originals: dict[str, bytes], rendere
             missing.add(p.id)
             continue
         evidence = [a for key in linked for a in _claim_anchors(claims[key])]
-        _, paths, _ = src.evidence([*anchors, *evidence], ops)
+        paths = src.evidence([*anchors, *evidence], ops).paths
         covered = {n.id for key in linked for a in claims[key].anchors for n in src.owners(a)}
         if not touched or not touched <= covered or not paths or paths != set(p.evidence_paths):
             missing.add(p.id)
@@ -563,29 +596,25 @@ class _Rebase:
 
     def impacted(self, before, after, old_ops=(), new_ops=()):
         old, new = self.before, self.after
-        origin, paths, cites = old.evidence(before, old_ops)
-        current, fresh, keys = new.evidence(after, new_ops)
-        if paths != fresh or cites != keys:
+        prior = old.evidence(before, old_ops)
+        fresh = new.evidence(after, new_ops)
+        if (prior.paths != fresh.paths or prior.cites != fresh.cites
+                or prior.asset_bindings != fresh.asset_bindings):
             return True
         if any(p in self.changed and not p.lower().endswith(".bib")
-               and (not old.paths[p].encoding or old.paths[p].read_only
-                    or (old.tex and p in old.tex.asset_paths) or (new.tex and p in new.tex.asset_paths))
-               for p in paths):
+               and (not old.paths[p].encoding or old.paths[p].read_only)
+               for p in prior.paths):
             return True
-        if self.bib_changed and cites and (
-                old.bib_warnings or new.bib_warnings or any(old.entries[k] != new.entries[k] for k in cites)):
+        if self.bib_changed and prior.cites and (
+                old.bib_warnings or new.bib_warnings or any(old.entries[k] != new.entries[k] for k in prior.cites)):
             return True
-        for key in origin:
+        for key in prior.nodes:
             scope = old.scope[key]
             if any(scope[:i] in self.moved for i in range(1, len(scope) + 1)):
                 return True
 
-        def context(src, ids):
-            return Counter((src.files[n.anchor.source_file_id].path, n.type, n.anchor.original_span_sha256,
-                            src.scope[key], n.metadata.get("zone"), src.tex.text[key] if src.tex else None)
-                           for key in ids if (n := src.nodes[key]))
-
-        return context(old, origin) != context(new, current)
+        return (Counter(old.node_context(key) for key in prior.nodes)
+                != Counter(new.node_context(key) for key in fresh.nodes))
 
 
 def reconcile_sources(previous: ProjectState, state: ProjectState,

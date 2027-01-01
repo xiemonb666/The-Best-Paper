@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from .models import ModelRun, ProjectState
 from .patch.engine import is_comparison
 from .patch.export import _check_links
+from .providers.base import is_truncated
 from .storage._sqlite import BUSY_TIMEOUT_MS, read_snapshot
 
 
@@ -267,8 +268,21 @@ def _initial(state, run_id, kind, digests, *, model_runs=(), status="complete", 
              request=None, response=None, selection=None, storage=None, preview=None, export=None):
     requests, responses = _model_evidence(model_runs)
     outcomes = {r.get("status") for r in responses}
-    if any(r.get("finish_reason") == "length" or r.get("error") == "TRUNCATED_LENGTH" for r in responses):
+    response_receipt, storage_receipt = _receipt(response), _receipt(storage)
+    if (status == "incomplete_truncated" or any(is_truncated(r.get("finish_reason"), r.get("error")) for r in responses)
+            or response_receipt.get("truncation_occurred") or storage_receipt.get("truncation_occurred")):
         status = "incomplete_truncated"
+        if requests:
+            execution_source = "partial_incomplete"
+        # Keep artifact hashes intact even if an older producer omitted or contradicted the ledger.
+        for receipt in (response_receipt, storage_receipt):
+            receipt["truncation_occurred"] = True
+            if "execution_status" in receipt:
+                receipt["execution_status"] = status
+            if "status" in receipt:
+                receipt["status"] = status
+            if requests and "execution_source" in receipt:
+                receipt["execution_source"] = execution_source
     if not execution_source:
         if not requests or all(r.get("tier") == "LOCAL_OFFLINE" for r in requests):
             execution_source = "offline_rules_only"
@@ -289,9 +303,9 @@ def _initial(state, run_id, kind, digests, *, model_runs=(), status="complete", 
     records = {
         "ingest": ("recorded", _ingest(state, storage)),
         "request": (evaluation, {**_receipt(request), "model_runs": requests}),
-        "response": (status if requests else evaluation, {**_receipt(response), "model_runs": responses}),
+        "response": (status if requests else evaluation, {**response_receipt, "model_runs": responses}),
         "selection": ("recorded", _selection(state, selection)),
-        "storage": ("recorded", {**_receipt(storage), "project_revision_id": state.project_revision_id,
+        "storage": ("recorded", {**storage_receipt, "project_revision_id": state.project_revision_id,
                                  "project_version": state.project.version}),
         "preview": _activity(state, preview, digests) if preview is not None else ("not_requested", {}),
         "export": _activity(state, export, digests) if export is not None else ("not_requested", {}),

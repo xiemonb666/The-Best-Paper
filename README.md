@@ -7,7 +7,7 @@
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v17.0.0-0f172a?style=flat-square" alt="Version v17.0.0">
+  <img src="https://img.shields.io/badge/Version-v17.0.1-0f172a?style=flat-square" alt="Version v17.0.1">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Corpus-3%20edition--bound%20records-7c3aed?style=flat-square" alt="3 edition-bound four-test records">
   <img src="https://img.shields.io/badge/Export-Anonymous%20or%20private-047857?style=flat-square" alt="Anonymous or private export">
@@ -108,7 +108,7 @@ The MCP command serves newline-delimited JSON-RPC over standard input and output
 
 - **No Score Gaming**: Descriptive corpus quantiles are never optimization targets; composite averages and accuracy-to-subjective-score conversions are banned.
 - **No Unverified Human Claims**: Model blind evaluations are explicitly labeled `INTERNAL_SIMULATION_ONLY`; human reader evaluation tables remain `HUMAN_UNVERIFIED` until real author-collected responses are recorded.
-- **Public/Private Isolation**: Third-party papers in the empirical corpus are referenced strictly by public metadata, URLs, and SHA-256 digests (no copyrighted PDFs redistributed). All tests use synthetic or publicly licensed fixtures only.
+- **Bundled benchmark corpus** includes bibliographic records, source links, SHA-256 digests, derived measurements, editorial annotations and short excerpts from open-access papers. The package omits the source PDFs. The papers and excerpts remain subject to their respective rights and licenses.
 
 ## License
 

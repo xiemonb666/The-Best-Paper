@@ -23,9 +23,10 @@ import tempfile
 import threading
 import uuid
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -49,6 +50,7 @@ from paperstudio.eval.blind_lab import BlindEvaluator
 from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue, read_current_venue_audit
 from paperstudio.models import ProjectState
 from paperstudio.patch.engine import is_comparison
+from paperstudio.patch.export import compile_log_tail
 from paperstudio.providers import ConsentRequired, ProviderError
 from paperstudio.release.anonymity import ExportMode
 from paperstudio.release.review import build_diagnosis_bundle_bytes, build_review_bundle_bytes
@@ -212,8 +214,7 @@ class CitationVerifyReq(BaseModel):
     max_online: int = 50
 
 
-def _find_companion_pdf(source_path: Path) -> Path | None:
-    """Only an unreferenced, same-stem PDF beside the entrypoint is a candidate."""
+def _source_entrypoint(source_path: Path) -> Path:
     if source_path.is_dir():
         from paperstudio.ingest.latex import _entrypoint
 
@@ -221,6 +222,39 @@ def _find_companion_pdf(source_path: Path) -> Path | None:
         source_path = _entrypoint(root)
         if not source_path.resolve(strict=True).is_relative_to(root):
             raise ValueError("LaTeX entrypoint outside project directory")
+    return source_path
+
+
+def _resume_source_digests(src: Path, state: ProjectState) -> tuple[str, str]:
+    """Compare the input against the current saved revision, never the original import."""
+    entry = _source_entrypoint(src)
+    if state.project.format in {"pdf", "pdf_compare"}:
+        # The editable entrypoint is reconstruction.md, not the supplied PDF.
+        stored = next(f for f in state.files if f.media_type == "application/pdf" and not is_comparison(f.path))
+    else:
+        stored = next(f for f in state.files if f.path == state.project.entrypoint)
+    if Path(stored.path).name != entry.name:
+        raise ValueError("Project already exists with a different entrypoint")
+    with entry.open("rb") as stream:
+        incoming = hashlib.file_digest(stream, "sha256").hexdigest()
+    if stored.sha256 != incoming or state.project.format != "latex":
+        return stored.sha256, incoming
+
+    # A chapter can change while main.tex stays byte-identical. Compare only
+    # executed TeX inputs, excluding neighboring drafts and generated PDFs.
+    if any(f.occurrence_ids and f.id != stored.id for f in state.files) or state.ingest_metadata.get("tex_path_issues"):
+        from paperstudio.ingest import ingest_latex
+        from paperstudio.manuscript.binding import bind_digests
+
+        current = bind_digests((f.path, f.sha256) for f in state.files if f.occurrence_ids)
+        pending = bind_digests((f.path, f.sha256) for f in ingest_latex(entry).files if f.occurrence_ids)
+        return current["manuscript_sha256"], pending["manuscript_sha256"]
+    return stored.sha256, incoming
+
+
+def _find_companion_pdf(source_path: Path) -> Path | None:
+    """Only an unreferenced, same-stem PDF beside the entrypoint is a candidate."""
+    source_path = _source_entrypoint(source_path)
     if source_path.suffix.lower() not in {".tex", ".ltx", ".md", ".markdown"}:
         return None
     candidate = source_path.with_suffix(".pdf")
@@ -266,6 +300,42 @@ def _extract_latex_macros(state: Any) -> dict[str, str]:
     return macros
 
 
+class _FrontendScripts(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "script":
+            attributes = dict(attrs)
+            kind = (attributes.get("type") or "").strip().lower()
+            if "src" in attributes and kind in {"", "module", "text/javascript", "application/javascript"}:
+                self.sources.append(attributes["src"] or "")
+
+
+def _offline_frontend_ready() -> bool:
+    """Check actual entry scripts, including Vite's content-hashed filenames."""
+    try:
+        root = STATIC_DIR.resolve(strict=True)
+        index = (root / "index.html").resolve(strict=True)
+        if not index.is_relative_to(root) or not index.is_file():
+            return False
+        parser = _FrontendScripts()
+        parser.feed(index.read_text(encoding="utf-8"))
+        parser.close()
+        for source in parser.sources:
+            url = urlsplit(source)
+            path = unquote(url.path)
+            if url.scheme or url.netloc or path.startswith("//") or "\\" in path or ":" in path:
+                return False
+            script = (root / path.removeprefix("/")).resolve(strict=True)
+            if not script.is_relative_to(root) or script.suffix.lower() not in {".js", ".mjs"} or not script.is_file():
+                return False
+        return bool(parser.sources)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def _detect_environment() -> dict[str, Any]:
     """Report actual local capabilities honestly (compilers, PyMuPDF/fitz, Codex CLI, Ollama)."""
     pymupdf_version = None
@@ -308,7 +378,7 @@ def _detect_environment() -> dict[str, Any]:
             "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
         },
-        "offline_frontend_ready": (STATIC_DIR / "index.html").is_file(),
+        "offline_frontend_ready": _offline_frontend_ready(),
     }
 
 
@@ -1296,25 +1366,33 @@ def create_app(
             src_hash = hashlib.sha256(str(src.resolve()).encode("utf-8")).hexdigest()[:10]
             pdir = work_dir / f"{_safe_project_slug(src.stem)}_{src_hash}.paperproject"
         try:
-            if (pdir / "project.sqlite3").is_file():
+            resumed = (pdir / "project.sqlite3").is_file()
+            if resumed:
                 proj = svc.load_project(pdir)
-                primary_name = Path(proj.entrypoint).name
-                if proj.format in {"pdf", "pdf_compare"}:
-                    primary_name = next(Path(f.path).name for f in svc.get_state(proj.id).files
-                                        if f.media_type == "application/pdf" and not is_comparison(f.path))
-                if src.is_file() and primary_name != src.name:
-                    raise ValueError("Project already exists with a different entrypoint")
             else:
                 comp_pdf = Path(req.companion_pdf).expanduser() if req.companion_pdf else _find_companion_pdf(src)
                 proj = svc.open_project(
                     src, project_dir=pdir, compare_path=req.compare_path, name=req.name, companion_pdf=comp_pdf,
                 )
-            _register_project(proj.id, proj.project_dir)
             st = svc.get_state(proj.id)
+            notice: dict[str, Any] = {"resumed_existing_project": resumed}
+            warnings = list(st.warnings)
+            if resumed and not src.samefile(pdir):
+                existing, incoming = _resume_source_digests(src, st)
+                if existing != incoming:
+                    warning = (
+                        "Resumed the existing project. The incoming manuscript differs from the saved source "
+                        "and was not imported. To import it separately, upload the manuscript or choose "
+                        "a new project directory."
+                    )
+                    notice.update(existing_source_sha256=existing, incoming_source_sha256=incoming, warning=warning)
+                    warnings.append(warning)
+            _register_project(proj.id, proj.project_dir)
             return {
                 "project": proj.model_dump(mode="json"),
                 "metrics": _source_metrics(svc, st),
-                "warnings": st.warnings,
+                "warnings": warnings,
+                **notice,
             }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1784,7 +1862,7 @@ def create_app(
             )
             return {
                 "status": status,
-                "log": log[-2000:] if log else "",
+                "log": compile_log_tail(log or "", 2000),
                 "state": st.model_dump(mode="json"),
             }
         except Exception as exc:
@@ -2964,7 +3042,7 @@ def create_app(
     # Static Bundled Offline Frontend (React + Vite + local KaTeX)
     # ------------------------------------------------------------------
 
-    if STATIC_DIR.is_dir() and (STATIC_DIR / "index.html").is_file():
+    if _offline_frontend_ready():
         static_root = STATIC_DIR.resolve()
         assets_dir = STATIC_DIR / "assets"
         if assets_dir.is_dir():

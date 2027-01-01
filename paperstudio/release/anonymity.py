@@ -45,19 +45,21 @@ _ABSOLUTE = re.compile(
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
-    r"|(?P<unix>(?<![\w./\\])/(?:[\w.~@+-]+(?:/[\w.~@+-]+)+|"
+    r"|(?P<unix>(?<![\w./\\])/(?:[\w.~@+-]+(?:[ \t]+[\w.~@][\w.~@+-]*)*(?:/[\w.~@+-]+)+|"
     r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$)))"
     r"|(?:^|[\s'\"=])~[/\\]"
     r"|\.paperproject\b",
     re.I,
 )
-_MATH_CONTROL = re.compile(r"[A-Za-z]:\\([A-Za-z]+|[,;:! ])")
+_VERB = re.compile(r"\\verb\*?(?P<sep>[^\sA-Za-z])(?P<body>[^\r\n]*?)(?P=sep)")
+_MATH_CONTROL = re.compile(r"[A-Za-z]:\\([A-Za-z]+|[,;:! ]|\|(?=[^|\r\n]+\\\|))")
 _UNIX_ROOT_DIRS = {
     "users", "home", "tmp", "root", "private", "var", "opt", "srv",
     "mnt", "volumes", "etc", "usr", "media", "bin", "dev", "lib", "proc", "sys",
 }
 _MATH_UNICODE = re.compile(r"[\u0370-\u03ff\u2200-\u22ff\U0001d400-\U0001d7ff]")
-_DIVISION = re.compile(r"(?<=[\w)\]}])\s*(?P<slash>/[^\W_]/[^\W_])(?![\w./\\])")
+_RATIO = r"/[^\W_]/[^\W_]\.?"
+_DIVISION = re.compile(r"(?<=[\w)\]}|])\s*(?P<slash>" + _RATIO + r")(?![\w./])")
 _COMMENT_JOIN = re.compile(r"(?<!\\)%[^\r\n]*(?:\r\n?|\n)[ \t]*")
 _DIMENSION = r"[+-]?\s*(?:\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:true\s*)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu)"
 _LATEX_SPACE_CMD = re.compile(
@@ -81,15 +83,26 @@ _TEX_CHAR = re.compile(
     r"\x60\\?(?P<literal>.))|\^\^(?P<hex>[0-9a-fA-F]{2})"
 )
 _EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[^\W\d_]{2,}\b")
-_AUTHOR = re.compile(
-    r"(?:\\(?:author|pdfauthor|authorname|icmlauthor|IEEEauthorblockN|email)\*?\s*"
-    r"(?:\[[^\]]*\]\s*)?|\bpdfauthor\s*=\s*)\{"
-    r"|^[ \t]*(?:authors?|email)[ \t]*:[ \t]*(?P<yaml>[^\r\n]*)", re.I | re.M,
+_BYLINE_MACROS = (
+    r"@?authors?|byline|pdfauthor|authorname|authorrunning|runningauthor|shortauthors?|icmlauthor|"
+    r"icmlcorrespondingauthor|IEEEauthorblock[NA]|email|affil(?:iations?)?|institute|institution|"
+    r"icmlaffiliation"
 )
-_BRACE = re.compile(r"\\.|[{}]")
-_ANONYMOUS = re.compile(r"anonymous(?:\s+(?:authors?|submission))?", re.I)
+_AUTHOR = re.compile(
+    r"\\(?P<command>" + _BYLINE_MACROS + r")\*?\s*(?=[{\[])"
+    # A zero-argument definition may itself store the author or affiliation.
+    r"|\\(?:newcommand|renewcommand|providecommand)\*?\s*\{\s*\\(?:" + _BYLINE_MACROS + r")\s*\}\s*"
+    r"(?:\[0\]\s*)?(?=\{)"
+    r"|(?P<metadata>\bpdfauthor\s*=\s*)"
+    r"|^[ \t]*(?:%+[ \t]*)?(?:authors?|affiliations?|byline|email)[ \t]*:[ \t]*(?P<yaml>[^\r\n]*)", re.I | re.M,
+)
+_ARGUMENT_GAP = re.compile(r"(?:\s|%[^\r\n]*(?:\r\n?|\n))*")
+_PDF_AUTHOR_TOKENS = re.compile(r"\\.|[,{}\]%]")
+_ANONYMOUS = re.compile(r"anonymous(?:\s+(?:authors?|submission|affiliation|institut(?:e|ion)))?", re.I)
+_AFFILIATION_INDICES = re.compile(r"\d+(?:\s*,\s*\d+)*")
+_BYLINE_SOURCES = {".tex", ".ltx", ".sty", ".cls", ".md", ".markdown", ".txt"}
 _MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
-_NEXT_CONTROL = re.compile(r"\\([A-Za-z]+)")
+_NEXT_CONTROL = re.compile(r"\\([A-Za-z]+|.)")
 _IDENTIFIER = re.compile(
     r"\b(?P<key>user(?:[ _-]?name)?|host(?:[ _-]?name)?|computer[ _-]?name|machine(?:[ _-]?name)?|"
     r"project[ _-]?dir(?:ectory)?|userprofile|home_dir|working_directory)\s*['\"]?\s*[:=>]\s*"
@@ -116,24 +129,32 @@ def _math_commands(text: str) -> set[int]:
     from paperstudio.guard._syntax import scan, visible
 
     masked, _ = visible(text, markdown=False)
+
+    def path_continues(end: int, stop: int) -> bool:
+        # An unknown control or a filename extension can signal the next
+        # component of a path, even after something that resembles math.
+        op = _NEXT_CONTROL.match(masked, end, stop)
+        if not op:
+            return False
+        return masked.startswith(".", op.end()) or (
+            op[1] not in _SYMBOL and op[1] not in _STYLE and not op[1].endswith("arrow")
+        )
+
     positions = set()
     for start, stop in scan(masked).math_spans:
-        positions.update(m.start("slash") for m in _DIVISION.finditer(masked, start, stop))
+        for division in _DIVISION.finditer(masked, start, stop):
+            if not path_continues(division.end(), stop):
+                positions.add(division.start("slash"))
         for cmd in _MATH_CONTROL.finditer(masked, start, stop):
-            if cmd[1] in (",", ";", ":", "!", " "):
+            if cmd[1] in (",", ";", ":", "!", " ", "|"):
                 positions.add(cmd.start())
                 continue
             argument = _MATH_ARGUMENT.match(masked, cmd.end(), stop)
             if not argument and cmd[1] not in _SYMBOL and cmd[1] not in _STYLE:
                 continue
             end = argument.end() if argument else cmd.end()
-            # Distinguish a following math operator from another path
-            # component, including directories with spaces or parentheses.
             if end < stop and masked[end] == "\\":
-                op = _NEXT_CONTROL.match(masked, end, stop)
-                if op and op[1] not in _SYMBOL and op[1] not in _STYLE and not op[1].endswith("arrow"):
-                    continue
-                if op and masked.startswith(".", op.end()):
+                if path_continues(end, stop):
                     continue
             elif end < stop and masked[end] not in " \t\r\n{}()[]<>=^_+-*,;:|&":
                 continue
@@ -146,18 +167,22 @@ def _is_math_slash_fraction(token: str) -> bool:
     parts = [p for p in token.split("/") if p]
     if len(parts) != 2 or parts[0].casefold() in _UNIX_ROOT_DIRS:
         return False
-    if any("." in p for p in parts):
+    if "." in token or " " in token or "\t" in token:
         return False
     return any(_MATH_UNICODE.search(p) and len(p) <= 2 for p in parts) and all(len(p) <= 3 for p in parts)
 
 
 def _has_local_path(text: str) -> bool:
+    # A verbatim delimiter such as "_" or "." can obscure the token boundary.
+    # Its literal contents never qualify for the visible-math exceptions.
+    if any(_ABSOLUTE.search(m["body"]) for m in _VERB.finditer(text)):
+        return True
     math_commands = None
     for match in _ABSOLUTE.finditer(text):
         if match["unix"]:
             if _is_math_slash_fraction(match["unix"]):
                 continue
-            if not re.fullmatch(r"/[^\W_]/[^\W_]", match["unix"]):
+            if not re.fullmatch(_RATIO, match["unix"]):
                 return True
         elif not (match["drive"] and _MATH_CONTROL.match(text, match.start())):
             return True
@@ -251,24 +276,53 @@ def _email(text: str) -> bool:
     return bool(_EMAIL.search(re.sub(r"(?<![ \t])[ \t]+(?=[@.])|(?<=[@.])[ \t]+", "", text)))
 
 
+def _pdf_author_value(source: str, pos: int) -> str | None:
+    """Read one hyperref key value without mistaking nested groups for its end."""
+    depth = 0
+    for token in _PDF_AUTHOR_TOKENS.finditer(source, pos):
+        if token[0] == "{":
+            depth += 1
+        elif token[0] == "}" and depth:
+            depth -= 1
+        elif not depth and token[0] in (",", "}", "]", "%"):
+            return source[pos:token.start()]
+    return None if depth else source[pos:]
+
+
 def _has_byline(text: str) -> bool:
+    from paperstudio.ingest.latex import _group
+
     # Inspect comments too. A prior byline in a commented-out section is
     # just as recoverable from the source as the rendered byline.
     normalized = _normalized(text)
     for source in (normalized, _COMMENT_JOIN.sub("", text)) if "%" in text else (normalized,):
         for match in _AUTHOR.finditer(source):
             value = match["yaml"]
-            if value is None:
-                depth = 1
-                for token in _BRACE.finditer(source, match.end()):
-                    depth += (token[0] == "{") - (token[0] == "}")
-                    if depth == 0:
-                        value = source[match.end():token.start()]
-                        break
-                else:
+            pos = match.end()
+            if value is not None:
+                if not value and re.match(r"\r?\n(?:[ \t]+\S|-[ \t])", source[pos:]):
                     return True
-            elif not value and re.match(r"\r?\n(?:[ \t]+\S|-[ \t])", source[match.end():]):
-                return True
+            elif match["metadata"]:
+                value = _pdf_author_value(source, pos)
+                if value is None:
+                    return True
+            else:
+                if source.startswith("[", pos):
+                    optional = _group(source, pos, "[")
+                    if not optional:
+                        return True
+                    short, pos = optional
+                    short = _identity_text(short).strip(" \t'\"")
+                    # Some author packages use this slot for affiliation numbers.
+                    if short and not (_AFFILIATION_INDICES.fullmatch(short) or _ANONYMOUS.fullmatch(short)):
+                        return True
+                group = _group(source, _ARGUMENT_GAP.match(source, pos).end())
+                if not group:
+                    return True
+                if (match["command"] or "").casefold() == "icmlaffiliation":
+                    # ICML uses the first argument as a cross-reference label.
+                    group = _group(source, _ARGUMENT_GAP.match(source, group[1]).end()) or group
+                value = group[0]
             name = _identity_text(value).strip(" \t'\"")
             if name and not _ANONYMOUS.fullmatch(name):
                 return True
@@ -523,7 +577,7 @@ class _Scanner:
                 leaf = unicodedata.normalize("NFKC", Path(name).name).casefold()
                 if leaf == "reverse.json" or leaf.endswith((".diff", ".patch", ".htm", ".html")):
                     raise ExportLeak("Anonymous export contains a private member", reason="UNSAFE_MEMBER")
-                if suffix in {".tex", ".ltx", ".md", ".markdown", ".txt"} and _has_byline(_decode_text(data)):
+                if suffix in _BYLINE_SOURCES and _has_byline(_decode_text(data)):
                     raise ExportLeak("Anonymous export contains an author byline", reason="LOCAL_IDENTITY")
             if suffix == ".pdf" or (data.startswith(b"%PDF-") and suffix not in _ARCHIVES):
                 self.pdf(data, depth)

@@ -58,6 +58,8 @@ interface DualPdfCompareStudioProps {
   beforePages: PdfPageRender[];
   afterPages: PdfPageRender[];
   proposals: Proposal[];
+  /** Unfiltered proposals keep the PDF state independent of annotation filters. */
+  projectProposals?: Proposal[];
   activeProposalId: string | null;
   proposalIndexMap: Map<string, number>;
   nodeMap: Map<string, MergedBlock>;
@@ -111,6 +113,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
   beforePages,
   afterPages,
   proposals,
+  projectProposals = proposals,
   activeProposalId,
   proposalIndexMap,
   nodeMap,
@@ -241,6 +244,10 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     [renderedProposalIds],
   );
   const noEditsApplied = renderedIdSet?.size === 0 && renderedCompileMode !== null;
+  const hasRevisedEdits = projectProposals.some(
+    (p) => p.kind !== 'keep' && p.kind !== 'scientific_gap'
+      && p.status !== 'reject' && p.status !== 'deferred' && p.preview_status !== 'excluded',
+  );
   const afterPageLabel = renderedCompileMode === null
     ? (isEn ? 'Comparison Ref' : '对照参考')
     : noEditsApplied ? (isEn ? 'Not Applied' : '未应用') : (isEn ? 'Revised' : '改后');
@@ -568,17 +575,25 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           <div className="dual-pdf-empty-page" style={{ aspectRatio: emptyAspect }}>
             {side === 'after' && afterPages.length === 0 ? (
               <div className="dual-pdf-compile-cta">
-                <h3>{isEn ? 'Revised 1:1 PDF Not Yet Compiled' : '右侧 1:1 改后对照 PDF 尚未编译'}</h3>
+                <h3>
+                  {hasRevisedEdits
+                    ? (isEn ? 'Revised 1:1 PDF Not Yet Compiled' : '右侧 1:1 改后对照 PDF 尚未编译')
+                    : (isEn ? 'No Revised Edits Yet' : '尚无改后编辑')}
+                </h3>
                 <p>
-                  {hasCompiler
+                  {!hasRevisedEdits
                     ? isEn
-                      ? 'Local LaTeX compiler is ready. Click below to compile the side-by-side revised PDF.'
-                      : '本机已就绪 LaTeX 编译引擎，点击下方即可在数秒内编译出右侧 1:1 对照版 PDF。'
-                    : isEn
-                      ? 'No local LaTeX compiler detected. You can still inspect every issue on the original PDF and copy refinement prompts.'
-                      : '未检测到本地 LaTeX 编译器。您仍可在左侧原稿 PDF 上查看全维度诊断并一键复制 Agent 改稿指令。'}
+                      ? 'Once you have edits, you can compare the revised PDF with the original here.'
+                      : '有修改建议后，即可在这里对照改后 PDF 与原稿。'
+                    : hasCompiler
+                      ? isEn
+                        ? 'Local LaTeX compiler is ready. Click below to compile the side-by-side revised PDF.'
+                        : '本机已就绪 LaTeX 编译引擎，点击下方即可在数秒内编译出右侧 1:1 对照版 PDF。'
+                      : isEn
+                        ? 'No local LaTeX compiler detected. You can still inspect every issue on the original PDF and copy refinement prompts.'
+                        : '未检测到本地 LaTeX 编译器。您仍可在左侧原稿 PDF 上查看全维度诊断并一键复制 Agent 改稿指令。'}
                 </p>
-                {isLatex && hasCompiler && (
+                {hasRevisedEdits && isLatex && hasCompiler && (
                   <button className="btn btn-ink" disabled={compilingPdf} onClick={() => onCompilePdf(compileMode)}>
                     <RefreshCw size={13} className={compilingPdf ? 'spin-icon' : ''} />
                     {compilingPdf ? (isEn ? 'Compiling…' : '正在编译右侧 PDF…') : isEn ? 'Compile Revised PDF' : '编译右侧 1:1 PDF'}
@@ -1007,7 +1022,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
 
       {/* STICKY DUAL HEADERS WITH EXPLICIT FILE ROLE + SHA-256 & INDEPENDENT RIGHT-PAGE SHIFT OFFSET */}
       <div className="dual-headers-row">
-        <div className="sheet-caption-bar" data-testid="dual-before-role-sha" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <div className="sheet-caption-bar" data-testid="dual-before-role-sha">
           <span className="sheet-caption-title">
             {beforeFileRole || (isEn ? 'Original Source PDF' : '原稿 PDF')}
           </span>
@@ -1020,7 +1035,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
             {beforePages.length} {isEn ? 'pages' : '页'} · p.{clampedPage}
           </span>
         </div>
-        <div className="sheet-caption-bar dual-header-right" data-testid="dual-after-role-sha" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <div className="sheet-caption-bar dual-header-right" data-testid="dual-after-role-sha">
           <span className="sheet-caption-title" style={{ color: 'var(--ok)' }}>
             {afterFileRole ||
               (compileMode === 'accepted'
@@ -1042,9 +1057,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
           <span className="sheet-caption-meta num-tabular">
             {afterPages.length > 0
               ? `${afterPages.length} ${isEn ? 'pages' : '页'} · p.${rightClampedPage}`
-              : isEn
-                ? 'Not compiled'
-                : '尚未编译'}
+              : hasRevisedEdits
+                ? (isEn ? 'Not compiled' : '尚未编译')
+                : (isEn ? '0 edits' : '0 处修改')}
           </span>
           {afterPages.length > 0 && (
             <div className="offset-stepper" title={isEn ? 'Shift right page offset when edits change pagination (supports 45-100p papers)' : '改稿导致换页偏移时可独立微调右页页码（支持 45–100 页长稿）'}>

@@ -23,8 +23,8 @@ from paperstudio.storage import VersionConflict
 if TYPE_CHECKING:
     from paperstudio.service import PaperStudioService
 
-# Earlier audits could credit unused declarations or unreachable source files.
-_SECTION_EVALUATOR_VERSION = 2
+# Recompute saved audits when mandatory-section evaluation changes.
+_SECTION_EVALUATOR_VERSION = 3
 
 
 class V11AuditRequest(BaseModel):
@@ -173,6 +173,15 @@ def _snapshot_digest(snapshot: dict[str, Any]) -> str:
     return sha256(canonical_json({k: v for k, v in snapshot.items() if k != "snapshot_sha256"})).hexdigest()
 
 
+def _project_pdf(state: ProjectState) -> tuple[str, str | None]:
+    """A stored original has a known digest but may not match the accepted manuscript."""
+    if state.revised_pdf_sha256 and state.rendered_compile_mode == "accepted" and not state.revised_pdf_stale:
+        return "accepted", state.revised_pdf_sha256
+    if state.companion_pdf_sha256:
+        return "external_unverified", state.companion_pdf_sha256
+    return "unavailable", None
+
+
 def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> dict[str, Any] | None:
     """Ignore stale, malformed or unbound files. Never open a path supplied by a snapshot."""
     try:
@@ -194,13 +203,16 @@ def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> di
         _check_revision(state, current)
         if snapshot.get("candidate_hash") != revision.fingerprint.candidate_hash:
             return None
-        if snapshot.get("pdf_origin") == "accepted":
-            if (not current.revised_pdf_sha256 or current.rendered_compile_mode != "accepted"
-                    or current.revised_pdf_stale or current.revised_pdf_sha256 != snapshot.get("pdf_sha256")):
+        # Only reuse measurements for the current project PDF, never an unrelated CLI override.
+        origin, digest = _project_pdf(current)
+        if (snapshot.get("pdf_origin"), snapshot.get("pdf_sha256")) != (origin, digest):
+            return None
+        budget = snapshot.get("page_budget")
+        if digest:
+            if not isinstance(budget, dict) or budget.get("pdf_sha256") != digest:
                 return None
-            svc._store(state.project.id).read_object(current.revised_pdf_sha256)
-        elif snapshot.get("pdf_origin") != "unavailable" or snapshot.get("pdf_sha256") is not None:
-            # External PDFs selected at the CLI have no independently verified project binding.
+            svc._store(state.project.id).read_object(digest)
+        elif budget is not None:
             return None
         return snapshot
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError):
@@ -261,21 +273,22 @@ def audit_project_venue(
 
     # Never infer provenance from a mutable filename left by a prior compilation.
     cached_pdf = Path(st.project.project_dir) / "artifacts" / "pdf" / "revised.pdf"
+    pdf_origin, pdf_sha = _project_pdf(st)
     resolved_pdf = None
-    pdf_origin = "unavailable"
     if pdf_path is not None and pdf_path.resolve() != cached_pdf.resolve():
         resolved_pdf = pdf_path
         pdf_origin = "external_unverified"
-    elif st.revised_pdf_sha256 and st.rendered_compile_mode == "accepted" and not st.revised_pdf_stale:
-        store = svc._store(pid)
-        store.read_object(st.revised_pdf_sha256)  # Verify the content-addressed object.
-        resolved_pdf = store._object_path(st.revised_pdf_sha256)
-        pdf_origin = "accepted"
-    elif pdf_path is not None:
+        pdf_sha = sha256(pdf_path.read_bytes()).hexdigest()
+    elif pdf_path is not None and pdf_origin != "accepted":
         raise ValueError("No current accepted PDF. Re-run compile-pdf --mode accepted.")
+    elif pdf_sha:
+        store = svc._store(pid)
+        store.read_object(pdf_sha)  # Verify the content-addressed object.
+        resolved_pdf = store._object_path(pdf_sha)
 
-    pdf_sha = sha256(resolved_pdf.read_bytes()).hexdigest() if resolved_pdf else None
     budget = measure_compiled_page_budget(resolved_pdf, policy) if resolved_pdf else None
+    if budget and budget.pdf_sha256 != pdf_sha:
+        raise ValueError("The PDF changed during the venue audit.")
     app_guidance = resolve_appendix_budget_ceiling(policy.venue if policy else venue, track=track)
     compliance = audit_venue_compliance(
         policy,

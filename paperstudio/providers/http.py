@@ -71,36 +71,47 @@ def _text(value) -> str:
     return value
 
 
-def _check_completion(data: dict, protocol: str | None = None) -> str | None:
-    """Require the transport's own terminal signal on every candidate."""
+def _envelopes(data: dict):
+    """Walk transport objects only. Never parse generated text as metadata."""
     envelopes = [data]
-    reasons = set()
-    invalid = False
     for item in envelopes:
-        # Only traverse transport envelopes. Never interpret generated JSON as metadata.
-        for key in ("choices", "candidates", "message", "content", "parts", "output", "delta"):
+        yield item
+        for key in ("choices", "candidates", "message", "content", "parts", "output", "delta",
+                    "incomplete_details", "error", "usage", "usageMetadata"):
             child = item.get(key)
             if isinstance(child, dict):
                 envelopes.append(child)
             elif isinstance(child, list):
                 envelopes.extend(x for x in child if isinstance(x, dict))
-        for key in ("incomplete_details", "error"):
-            details = item.get(key)
-            if isinstance(details, dict) and any(
-                finish_code(details.get(k)) == "length" for k in ("reason", "code", "type")
-            ):
-                raise ProviderError("TRUNCATED_LENGTH")
-        for key in ("finish_reason", "finishReason", "done_reason", "stop_reason", "native_finish_reason"):
+
+
+_STOP_FIELDS = ("finish_reason", "finishReason", "done_reason", "stop_reason", "native_finish_reason")
+
+
+def _truncated(item: dict, *, failed_request: bool = False) -> bool:
+    if item.get("truncated") is True or any(finish_code(item.get(k)) == "length" for k in _STOP_FIELDS):
+        return True
+    # A rejected input can exceed the context window before generation even starts.
+    # On an HTTP failure require an explicit truncation code or completion signal.
+    codes = (item.get(k) for k in ("reason", "code", "type", "error", "status", "incomplete_details"))
+    return any(code == "TRUNCATED_LENGTH" or (not failed_request and finish_code(code) == "length") for code in codes)
+
+
+def _check_completion(data: dict, protocol: str | None = None) -> str | None:
+    """Require the transport's own terminal signal on every candidate."""
+    reasons = set()
+    invalid = False
+    for item in _envelopes(data):
+        if _truncated(item):
+            raise ProviderError("TRUNCATED_LENGTH")
+        for key in _STOP_FIELDS:
             if key not in item:
                 continue
             value = item[key]
             if key == "stop_reason" and "finish_reason" in item and (value is None or type(value) is int):
                 # Some compatible servers additionally report a matched token id.
                 continue
-            reason = finish_code(value)
-            if reason == "length":
-                raise ProviderError("TRUNCATED_LENGTH")
-            reasons.add(reason)
+            reasons.add(finish_code(value))
         status = item.get("status", "completed")
         if (not isinstance(status, str)
                 or status.strip().casefold() not in {"completed", "complete", "success", "succeeded", "ok", "done"}
@@ -171,23 +182,24 @@ def _metered(data: dict, partial: bool, protocol: str, usage, input_key: str, ou
 
 async def _post(client: httpx.AsyncClient, path: str, body: dict, headers=None) -> tuple[dict, bool]:
     response = await client.post(path, json=body, headers=headers)
+    try:
+        payload = response.json(object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        payload = None
+    if not response.is_success and isinstance(payload, dict) and any(
+        _truncated(item, failed_request=True) for item in _envelopes(payload)
+    ):
+        # Preserve metering through the protocol parser. Never retry or accept a truncated output.
+        return payload, True
     if response.status_code in (408, 429, 500, 502, 503, 504):
         raise RetryableError("temporarily_unavailable", retry_after=_retry_after(response.headers.get("Retry-After")))
     if not response.is_success:
         if path == "/messages" and "max_tokens" not in body and response.status_code in (400, 422):
-            try:
-                error = response.json()
-            except (ValueError, RecursionError):
-                error = None
-            if isinstance(error, dict) and isinstance(error.get("error"), dict):
-                message = str(error["error"].get("message", "")).casefold()
+            if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                message = str(payload["error"].get("message", "")).casefold()
                 if "max_tokens" in message and ("required" in message or "missing" in message):
                     raise ProviderError("output_limit_required")
         raise ProviderError("request_rejected")
-    try:
-        payload = response.json(object_pairs_hook=unique_object)
-    except (ValueError, RecursionError):
-        raise ProviderError("invalid_response") from None
     if not isinstance(payload, dict):
         raise ProviderError("invalid_response")
     return payload, response.status_code == 206 or "Content-Range" in response.headers
@@ -229,9 +241,9 @@ class OllamaProvider(ModelProvider):
             raise ProviderError("ollama_cloud_not_disabled", stderr=self.disclosure)
         async with _client(self.base_url, timeout) as client:
             metadata, partial = await _post(client, "/api/show", {"model": self.model})
+            _check_completion(metadata)
             if partial:
                 raise ProviderError("invalid_response")
-            _check_completion(metadata)
             if (not isinstance(metadata.get("model_info"), dict) or not metadata["model_info"]
                     or metadata.get("remote_model")
                     or metadata.get("remote_host") or metadata.get("remote")):

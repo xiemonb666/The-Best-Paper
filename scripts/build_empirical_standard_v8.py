@@ -251,7 +251,8 @@ def main() -> None:
     for cat_name in ("exemplars_batch100_v6", "exemplars_v8_awards_nature"):
         cpath = DATA / f"{cat_name}.json"
         if cpath.is_file():
-            provenance["catalog_sha256"][cat_name] = hashlib.sha256(cpath.read_bytes()).hexdigest()
+            catalog_lf = cpath.read_bytes().replace(b"\r\n", b"\n")
+            provenance["catalog_sha256"][cat_name] = hashlib.sha256(catalog_lf).hexdigest()
 
     for pid, pinfo in papers.items():
         if pid in RECLASSIFY:

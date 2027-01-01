@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
-from ._syntax import scan
+from ._syntax import _HTML_COMMENT, _INLINE_CODE, scan
 
 
 _ID = r"(?:\\[A-Za-z]+|[^\W\d]\w*)"
@@ -15,6 +15,8 @@ _INDEX = r"(?:\s*\[[^\[\];\n]+\])*"
 _OP = r"(?::=|←|≔|<-|\\(?:gets|leftarrow|coloneqq)\b|[-+*/]?=(?!=))"
 _ASSIGN = re.compile(rf"(?P<var>{_ID})(?P<index>{_INDEX})\s*(?P<op>{_OP})\s*(?P<rhs>.+)")
 _NAME = re.compile(_ID)
+_REFERENCE = re.compile(rf"({_ID})({_INDEX})")
+_LITERAL_INDEX = re.compile(r"\s*\[\s*(0|[1-9][0-9]*)\s*\]")
 _CODE = re.compile(rf"(?m)^[ \t]*[$\x60]*{_ID}{_INDEX}[ \t]*{_OP}|\\State\b", re.I)
 _STEP = re.compile(r"\\(?:Statex?|STATE|item)\b")
 _CAPTION = re.compile(r"(\\(?:sub)?caption\*?(?:\[[^\]]*\])?\s*\{)")
@@ -25,7 +27,7 @@ _SCOPE = re.compile(
     r"\\(?:begin|end)\s*\{(?:theorem|thm|lemma|corollary|proposition|proof|definition|claim)\*?\}"
     r"|(?:^|(?<=[.!?])\s+)[ \t]*(?:\#{1,6}\s*|\*{1,2}|\\(?:textbf|paragraph)\s*\{)?"
     r"(?:theorem|lemma|proposition|corollary|proof|claim|definition)\b"
-    r"(?:\s+(?:\d+(?:\.\d+)*|[A-Z]))?\s*(?:[.:]|\*{1,2}|\}|$)", re.I | re.M,
+    r"(?:[ \t]+(?:\d+(?:\.\d+)*|[A-Z]))?(?:[ \t]*\([^()\n]*\))?[ \t]*(?:[.:]|\*{1,2}|\}|$)", re.I | re.M,
 )
 
 
@@ -41,10 +43,49 @@ def statements(text: str) -> list[str]:
     return _BOUNDARY.split(text)
 
 
+def _body(statement: str) -> str:
+    body = _STEP.sub("", statement).strip().strip("$\x60").strip()
+    if body.startswith(r"\(") and body.endswith(r"\)"):
+        return body[2:-2].strip()
+    return body
+
+
+def is_assignment(statement: str) -> bool:
+    """Assignment names are case-sensitive, including at sentence boundaries."""
+    return _ASSIGN.fullmatch(_body(statement)) is not None
+
+
+def reordered_steps(before: str, after: str) -> bool:
+    """Recognize intact operations in captions and code after dependency checks."""
+    if not (_CODE.search(before) or _CAPTION.search(before) or ";" in before):
+        return False
+
+    def steps(text: str) -> list[str]:
+        return [s.strip().removesuffix(";") for s in statements(text) if s.strip()]
+
+    left, right = steps(before), steps(after)
+    return (left != right and Counter(left) == Counter(right)
+            and all(a == b or is_assignment(a) or _local_passive(a.removesuffix("."))
+                    for a, b in zip(left, right)))
+
+
 def fenced_algorithms(text: str) -> list[str]:
-    """Review computational steps separately from prose and literal examples."""
-    return [m[2] for m in _FENCED.finditer(text)
-            if _CODE.search(m[2]) or any(_ACTION.match(s.strip()) for s in m[2].splitlines())]
+    """Review steps masked by Markdown code fences or inline backticks."""
+    def inline(fragment: str):
+        for match in _INLINE_CODE.finditer(_HTML_COMMENT.sub("", fragment)):
+            code = match[0].strip("\x60").strip()
+            if _CODE.search(code):
+                yield code
+
+    steps = []
+    end = 0
+    for match in _FENCED.finditer(text):
+        steps.extend(inline(text[end:match.start()]))
+        if _CODE.search(match[2]) or any(_ACTION.match(s.strip()) for s in match[2].splitlines()):
+            steps.append(match[2])
+        end = match.end()
+    steps.extend(inline(text[end:]))
+    return steps
 
 
 def scoped_math_changed(before: str, after: str) -> bool:
@@ -74,8 +115,17 @@ def scoped_math_changed(before: str, after: str) -> bool:
 
 _SEQUENCE = re.compile(
     r"^(?:then|therefore|thus|hence|consequently|this|these|it|they|otherwise|"
-    r"first|second|third|next|finally|afterwards?|subsequently|before|after|step)\b"
-    r"|\b(?:followed by|previous(?:ly)?|afterwards?|subsequently|then)\b", re.I,
+    r"first|second|third|next|finally|now|afterwards?|subsequently|before|after|step)\b"
+    r"|\b(?:followed by|previous(?:ly)?|afterwards?|subsequently|then|before|after|"
+    r"(?:must|shall|should|needs? to) (?:now|first|next)|in sequence|sequentially|"
+    r"depends? on|relies? on|preceding (?:step|result|output))\b", re.I,
+)
+_LOCAL_PASSIVE = re.compile(
+    r"(?:the )?(?P<subject>[\w-]+(?: [\w-]+){0,3}) "
+    r"(?:is|are|was|were|gets?|got|(?:has|have|had) been) "
+    r"(?:(?:independently|separately|also) )?(?:set|cut|split|cast|reset)"
+    r"(?: (?P<argument>(?:to|at|in|into|by|as|from|using|with) [\w .%/+*-]+|independently|separately))?",
+    re.I,
 )
 _PASSIVE = re.compile(
     r"\b(?:is|are|was|were|be|been|being|gets?|got|has|have|had)\s+"
@@ -115,37 +165,88 @@ _NAVIGATION = re.compile(
 )
 
 
+# Variable bindings and mutable contents are separate resources. A fresh
+# binding gets its statement number as identity. Direct aliases share it.
+_Object = str | int
+_Resource = str | tuple[_Object, str | None]
+
+
 @dataclass(frozen=True)
 class Effect:
-    reads: frozenset[str] = frozenset()
-    writes: frozenset[str] = frozenset()
+    reads: frozenset[_Resource] = frozenset()
+    writes: frozenset[_Resource] = frozenset()
     barrier: bool = False
     scale: str = ""
 
 
-def _effect(statement: str) -> Effect:
-    body = _STEP.sub("", statement).strip().strip("$\x60").strip()
+def _cell(name: str, index: str, aliases: dict[str, _Object]) -> _Resource:
+    # Only distinct non-negative literal offsets prove disjointness. A slice,
+    # negative offset, symbolic index or whole-list use can touch every cell.
+    literal = _LITERAL_INDEX.fullmatch(index)
+    return aliases.get(name, name), literal[1] if literal else None
+
+
+def _references(text: str, aliases: dict[str, _Object]) -> set[_Resource]:
+    reads: set[_Resource] = set()
+    for name, index in _REFERENCE.findall(text):
+        reads.add(name)
+        reads.add(_cell(name, index, aliases))
+        reads.update(_NAME.findall(index))
+    return reads
+
+
+def _assignment(match: re.Match, aliases: dict[str, _Object], origin: int) -> Effect:
+    name, index, op, rhs = match.group("var", "index", "op", "rhs")
+    reads = _references(rhs, aliases)
+    writes: set[_Resource] = set()
+    augmented = op in {"+=", "-=", "*=", "/="}
+    if index:
+        # Indexing looks up the binding but mutates only the referenced cell.
+        reads.add(name)
+        reads.update(_references(index, aliases))
+        writes.add(_cell(name, index, aliases))
+        if augmented:
+            reads.update(writes)
+    else:
+        writes.add(name)
+        if augmented:
+            # In-place list operations can be visible through another name.
+            reads.add(name)
+            writes.add(_cell(name, "", aliases))
+        else:
+            aliases[name] = aliases.get(rhs, rhs) if _NAME.fullmatch(rhs) else origin
+    opaque = bool(re.search(r"\w\s*\(|[:=;]|\\(?:gets|leftarrow)|←", rhs))
+    return Effect(frozenset(reads), frozenset(writes), opaque)
+
+
+def _local_passive(body: str) -> re.Match | None:
+    return _LOCAL_PASSIVE.fullmatch(body.replace("$", "").replace("\x60", "").casefold())
+
+
+def _effect(statement: str, aliases: dict[str, _Object], origin: int) -> Effect:
+    body = _body(statement)
     if re.fullmatch(r"\\(?:sub)*section\*?\{[^{}]+\}|#{1,6} [^#]+", body):
         # Moving a self-contained description across an ordinary heading
         # does not exchange two steps. Theorem/proof scope is checked first.
         return Effect()
-    if body.startswith(r"\(") and body.endswith(r"\)"):
-        body = body[2:-2].strip()
     if match := _ASSIGN.fullmatch(body):
-        name = match["var"]
-        # Symbolic indices may alias. Record both the base write and the
-        # index reads, so changing i also conflicts with a write to a[i].
-        rhs = match["rhs"]
-        reads = set(_NAME.findall(match["index"] + " " + rhs))
-        if match["op"] in {"+=", "-=", "*=", "/="}:
-            reads.add(name)
-        opaque = bool(re.search(r"\w\s*\(|[:=;]|\\(?:gets|leftarrow)|←", rhs))
-        return Effect(frozenset(reads), frozenset({name}), opaque)
+        return _assignment(match, aliases, origin)
     if match := _SCALE.fullmatch(body):
         name = match["subject"].casefold().removeprefix("the ")
         return Effect(frozenset({name}), frozenset({name}), scale=name)
     if _SEQUENCE.search(body) or _STEP.search(statement) or _SCOPE.search(body):
         return Effect(barrier=True)
+    if match := _local_passive(body):
+        subject, argument = match["subject"], match["argument"] or ""
+        if (re.search(r"\b(?:and|or|it|they|this|that|these|those|its|their|if|unless|when)\b",
+                      subject + " " + argument) or _PREDICATE.search(argument)):
+            return Effect(barrier=True)
+        # Keep the full target ("left buffer" vs "right buffer"). A source
+        # named in the complement is a read, including multiword targets.
+        words = _NAME.findall(argument)
+        reads = {" ".join(words[i:i+n]) for i in range(len(words)) for n in range(1, 5)}
+        reads.update(subject.split())
+        return Effect(frozenset(reads), frozenset({subject}))
     # A passive construction can express a property. Do not infer mutation
     # from the suffix of an adjective, or independence from an auxiliary.
     if any(m["verb"].casefold() not in _PROPERTY for m in _PASSIVE.finditer(body)):
@@ -160,7 +261,29 @@ def _effect(statement: str) -> Effect:
     # Active verbs can precede an auxiliary in a relative clause.
     if re.match(r"^(?:we|you|they|i)\b", body, re.I) and _ACTION.search(body):
         return Effect(barrier=True)
-    return Effect(frozenset(_NAME.findall(body)))
+    return Effect(frozenset(_references(body, aliases)))
+
+
+class _AccessLog:
+    """Latest destinations for exact accesses and all accesses per object."""
+
+    def __init__(self) -> None:
+        self.exact: dict[_Resource, int] = {}
+        self.any_cell: dict[_Object, int] = {}
+
+    def latest(self, resource: _Resource) -> int:
+        if isinstance(resource, str):
+            return self.exact.get(resource, -1)
+        obj, index = resource
+        if index is None:
+            return self.any_cell.get(obj, -1)
+        return max(self.exact.get(resource, -1), self.exact.get((obj, None), -1))
+
+    def record(self, resource: _Resource, index: int) -> None:
+        self.exact[resource] = max(index, self.exact.get(resource, -1))
+        if not isinstance(resource, str):
+            obj, _ = resource
+            self.any_cell[obj] = max(index, self.any_cell.get(obj, -1))
 
 
 def order_conflict(left: list[str], right: list[str], key: Callable[[str], Hashable]) -> bool:
@@ -170,12 +293,19 @@ def order_conflict(left: list[str], right: list[str], key: Callable[[str], Hasha
     reader suffices to detect RAW, WAR or WAW inversions in one linear pass.
     An operation with unknown side effects is an ordering barrier.
     """
+    def step_key(sentence: str) -> Hashable:
+        # Spaces around an assignment operator cannot erase an alias or hide
+        # an inversion. The separate semantic checks still compare the text.
+        if match := _ASSIGN.fullmatch(_body(sentence)):
+            return "assignment", match.group("var", "index", "op", "rhs")
+        return key(sentence)
+
     destinations = defaultdict(deque)
     for i, sentence in enumerate(right):
-        destinations[key(sentence)].append(i)
+        destinations[step_key(sentence)].append(i)
     latest = barrier = -1
-    writes: dict[str, int] = {}
-    reads: dict[str, int] = {}
+    writes, reads = _AccessLog(), _AccessLog()
+    aliases: dict[str, _Object] = {}
     scales: dict[str, int] = {}
     def repeats_heading(sentences: list[str], index: int) -> bool:
         if not index or not sentences[index - 1].startswith("#"):
@@ -184,7 +314,7 @@ def order_conflict(left: list[str], right: list[str], key: Callable[[str], Hasha
         return heading == sentences[index].casefold() and not _ACTION.match(heading)
 
     for origin, sentence in enumerate(left):
-        candidates = destinations[key(sentence)]
+        candidates = destinations[step_key(sentence)]
         if not candidates:
             continue
         index = candidates.popleft()
@@ -196,20 +326,20 @@ def order_conflict(left: list[str], right: list[str], key: Callable[[str], Hasha
         if repeats_heading(left, origin) and repeats_heading(right, index):
             effect = Effect()
         else:
-            effect = _effect(sentence)
+            effect = _effect(sentence, aliases, origin)
         if index < barrier or effect.barrier and index < latest:
             return True
         for name in effect.reads | effect.writes:
-            if index < writes.get(name, -1) or not effect.scale and index < scales.get(name, -1):
+            if index < writes.latest(name) or not effect.scale and index < scales.get(name, -1):
                 return True
-            if name in effect.writes and index < reads.get(name, -1):
+            if name in effect.writes and index < reads.latest(name):
                 return True
         if effect.scale:
             scales[effect.scale] = max(index, scales.get(effect.scale, -1))
         else:
             for resources, seen in ((effect.reads, reads), (effect.writes, writes)):
                 for name in resources:
-                    seen[name] = max(index, seen.get(name, -1))
+                    seen.record(name, index)
         if effect.barrier:
             barrier = index
         latest = max(latest, index)

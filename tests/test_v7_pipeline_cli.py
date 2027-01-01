@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from paperstudio.citation.verifier import CitationAuditReport, CitationEntryAudit
 from paperstudio.cli import app
 from paperstudio.editorial import pipeline as pl
-from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway
+from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway, codex
 from paperstudio.service import PaperStudioService
 
 TEXT = """# Introduction
@@ -75,17 +75,22 @@ def cli(*args, code=0):
     return result.output
 
 
-def test_codex_uses_configured_model_and_keeps_sandbox():
-    with patch.object(pl.codex, "_launcher", return_value=("codex",)):
-        provider = pl.build_provider_from_config(pl.AnalysisConfig(provider="codex_cli"))
+@pytest.mark.parametrize("closed_book", [False, True])
+def test_codex_uses_configured_model_and_keeps_sandbox(closed_book):
+    with patch.object(codex, "_launcher", return_value=("codex",)):
+        provider = pl.build_provider_from_config(pl.AnalysisConfig(provider="codex_cli", disable_web_search=closed_book))
         explicit = pl.build_provider_from_config(pl.AnalysisConfig(provider="codex_cli", model="chosen"))
     assert provider.model == "configured-default" and explicit.model == "chosen"
     with patch.object(asyncio, "create_subprocess_exec", AsyncMock(return_value=SimpleNamespace(returncode=0))) as proc, \
-            patch.object(pl.codex, "_communicate", AsyncMock(return_value=(b"{}", b""))) as send:
+            patch.object(codex, "_communicate", AsyncMock(return_value=(b"{}", b""))) as send:
         asyncio.run(provider._generate("private", {}, 10))
         args = proc.call_args.args
         assert "--model" not in args and "--ignore-user-config" not in args and "private" not in args
         assert "read-only" in args and "--ephemeral" in args and send.call_args.args[1] == b"private"
+        overrides = [args[i + 1] for i, arg in enumerate(args) if arg == "-c"]
+        assert "--web-search" not in args and 'approval_policy="never"' in overrides
+        assert ('web_search="disabled"' in overrides) == closed_book
+        assert ("features.shell_tool=false" in overrides) == closed_book
 
 
 def test_offline_gate_empty_selection_and_stale_binding(tmp_path):

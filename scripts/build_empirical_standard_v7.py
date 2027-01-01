@@ -507,7 +507,7 @@ def main() -> None:
 
     # Verify catalog hashes without ever mutating source files
     batch_path = DATA / "exemplars_batch100_v6.json"
-    batch_sha = hashlib.sha256(batch_path.read_bytes()).hexdigest()
+    batch_sha = hashlib.sha256(batch_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     provenance["catalog_sha256"]["exemplars_batch100_v6"] = batch_sha
 
     for pid, pinfo in papers.items():

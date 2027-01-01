@@ -37,7 +37,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api, reviewDownloadUrl } from './api';
+import { api, downloadReviewFile, reviewDownloadUrl, type OpenProjectResponse, type ReviewDownloadFile } from './api';
 import { RollbackDialog, type RollbackRequest } from './components/RollbackDialog';
 import { analysisStatus, analysisWarning } from './utils/analysisStatus';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
@@ -132,6 +132,15 @@ function localizeStageProgress(raw: string, isEn: boolean): string {
 type TabKey = 'workbench' | 'claims' | 'citations' | 'overview' | 'corpus' | 'blind';
 type WorkbenchLayout = 'dual_pdf' | 'pdf' | 'split';
 
+function compileErrorSummary(log: string): string {
+  const lines = log.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean);
+  // Compiler banners and routine missing .aux notices often precede the actual error.
+  return lines.find((line) => /^!|\berror:/i.test(line))
+    ?? lines.find((line) => /\bno such file\b/i.test(line))
+    ?? lines.find((line) => !/^(tectonic|pdflatex|latexmk) \(\w+\)$/.test(line))
+    ?? lines[0] ?? '';
+}
+
 function cleanNarrativeDisplay(raw: string): string {
   return raw
     .replace(/\s*\([0-9a-f]{24,40}\)/gi, '')
@@ -203,6 +212,12 @@ export default function App() {
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<{
+    projectId: string;
+    existing: string;
+    incoming: string;
+    warning?: string;
+  } | null>(null);
   const [loadedPayload, setPayload] = useState<FullProjectPayload | null>(null);
   const payload = loadedPayload?.state.project.id === activeId ? loadedPayload : null;
   const activeIdRef = useRef(activeId);
@@ -480,7 +495,9 @@ export default function App() {
     setExportPreflight(null);
     setExportResult(null);
     setExportMode('anonymous');
+    setDownloadMode('anonymous');
     setExportMenuOpen(false);
+    setResumeNotice((notice) => notice?.projectId === activeId ? notice : null);
     setRollbackRequest(null);
     setV14ResearchBundle(null);
     setV14PropagationSummary(null);
@@ -1425,7 +1442,8 @@ export default function App() {
         setLayoutMode('dual_pdf');
         notify(L('1:1 Dual PDF compiled cleanly!', '1:1 双 PDF 编译完成！左右两侧已同步呈现原版与新版 PDF。'));
       } else {
-        notify(`LaTeX compile (${res.status}): ${res.log.slice(0, 160)}`, true);
+        const summary = compileErrorSummary(res.log);
+        notify(`${L('LaTeX compile', 'LaTeX 编译')} (${res.status}) ${summary}`.trim(), true);
       }
     } catch (e: unknown) {
       notify(L(`Compile failed: ${(e as Error).message}`, `编译 1:1 PDF 失败: ${(e as Error).message}`), true);
@@ -1460,9 +1478,19 @@ export default function App() {
     }
   }
 
+  async function handleReviewDownload(file: ReviewDownloadFile) {
+    if (!activeId) return;
+    setExportMenuOpen(false);
+    try {
+      await downloadReviewFile(activeId, file, lang, compileMode, downloadMode);
+    } catch (e: unknown) {
+      notify(`${L('Download failed', '下载失败')} · ${(e as Error).message}`, true);
+    }
+  }
+
   async function handleImport() {
     try {
-      let res: { project: { id: string } };
+      let res: OpenProjectResponse;
       if (importMode === 'upload') {
         if (!uploadFile) {
           notify(L('Select a manuscript file (.tex / .zip / .md / .pdf).', '请先选择论文文件 (.tex / .zip / .md / .pdf)'), true);
@@ -1496,7 +1524,16 @@ export default function App() {
       setImportEntrypoint('');
       await refreshProjects();
       setActiveId(res.project.id);
-      notify(L('Manuscript imported! Click "Analyze" to start diagnosis.', '论文导入成功！现在可点击「分析」启动科学诊断。'));
+      const { existing_source_sha256: existing, incoming_source_sha256: incoming } = res;
+      if (res.resumed_existing_project && existing && incoming && existing !== incoming) {
+        setToast(null);
+        setResumeNotice({ projectId: res.project.id, existing, incoming, warning: res.warning });
+      } else {
+        setResumeNotice(null);
+        notify(res.resumed_existing_project
+          ? L('Reopened the existing project.', '已重新打开现有项目。')
+          : L('Manuscript imported! Click "Analyze" to start diagnosis.', '论文导入成功！现在可点击「分析」启动科学诊断。'));
+      }
     } catch (e: unknown) {
       notify((e as Error).message, true);
     }
@@ -2780,7 +2817,7 @@ export default function App() {
           if (exportMenuOpen) setExportMenuOpen(false);
         }}
       >
-        {/* SINGLE 46px CALM EDITORIAL TOP BAR */}
+        {/* Project navigation and responsive actions */}
         <header className="topbar">
           <div className="brand">
             <span>Paper Studio</span>
@@ -2864,351 +2901,368 @@ export default function App() {
             }}
           />
 
-          {/* Compact Search, Theme & EN/中文 Toggle */}
-          <div className="lang-theme-pills">
-            {activeId && (
-              <button
-                type="button"
-                className={`quiet-icon-btn ${searchOpen ? 'btn-soft-active' : ''}`}
-                title={L('Search manuscript & annotations (Ctrl+F)', '全文与批注搜索 (Ctrl+F)')}
-                onClick={() => {
-                  setSearchOpen((v) => !v);
-                  window.setTimeout(() => searchInputRef.current?.focus(), 30);
-                }}
-              >
-                <Search size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="quiet-icon-btn"
-              title={L(`Theme: ${theme} (click to cycle Paper / Warm / Dark)`, `切换阅读主题（当前：${theme}）`)}
-              onClick={() => setTheme(nextTheme())}
-            >
-              {theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
-            </button>
-            <button
-              type="button"
-              className="lang-toggle-btn"
-              onClick={() => setLang(isEn ? 'zh' : 'en')}
-              title={L('Switch UI language (EN / 中文)', '切换界面语言（EN / 中文）')}
-            >
-              {isEn ? 'EN / 中' : '中 / EN'}
-            </button>
-          </div>
-
-          <button className="btn btn-ghost btn-sm" onClick={() => setShowImport(true)}>
-            <FolderOpen size={13} /> {L('Import', '导入')}
-          </button>
-
-          {activeId && !hasPdfPages && (
-            <button
-              className="btn btn-ghost btn-sm"
-              disabled={attachingPdf}
-              onClick={() => quickPdfInputRef.current?.click()}
-            >
-              <FileUp size={13} /> {attachingPdf ? L('Attaching…', '绑定中…') : L('PDF', '绑定 PDF')}
-            </button>
-          )}
-
-          <button className="btn btn-ghost btn-sm" disabled={!activeId || analyzing} onClick={() => setShowAnalyze(true)}>
-            <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? L('Running…', '分析中…') : L('Analyze', '分析')}
-          </button>
-
-          {activeId && payload && (
-            <>
-              <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
+          <div className="topbar-actions">
+            {/* Compact Search, Theme & EN/中文 Toggle */}
+            <div className="lang-theme-pills">
+              {activeId && (
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`quiet-icon-btn ${searchOpen ? 'btn-soft-active' : ''}`}
+                  title={L('Search manuscript & annotations (Ctrl+F)', '全文与批注搜索 (Ctrl+F)')}
                   onClick={() => {
-                    setDownloadMode('anonymous');
-                    setExportMenuOpen((v) => !v);
-                    setMoreMenuOpen(false);
+                    setSearchOpen((v) => !v);
+                    window.setTimeout(() => searchInputRef.current?.focus(), 30);
                   }}
                 >
-                  <Download size={13} />
-                  <span>{L('Bundles', '审阅包')}</span>
+                  <Search size={14} />
                 </button>
-                {exportMenuOpen && (
-                  <div className="more-dropdown" style={{ width: 288 }}>
-                    <div className="field" style={{ margin: '6px 10px' }}>
-                      <label htmlFor="bundle-privacy">{L('Download privacy', '下载隐私模式')}</label>
-                      <select id="bundle-privacy" value={downloadMode} onChange={(e) => setDownloadMode(e.target.value === 'private_audit' ? 'private_audit' : 'anonymous')}>
-                        <option value="anonymous">{L('Anonymous', '匿名分享')}</option>
-                        <option value="private_audit">{L('Private audit', '私有审计')}</option>
-                      </select>
-                      {downloadMode === 'private_audit' && (
-                        <div role="alert" className="disclosure-box">{L('Private files may identify authors and reveal deleted text. Keep them local.', '私有文件可能包含作者身份与已删除内容，请仅在本地使用。')}</div>
-                      )}
-                    </div>
-                    <div className="more-section-label">{L('Gate 1 · Pre-Edit Diagnosis Approval', 'Gate 1 · 修改前问题清单审批')}</div>
-                    <button
-                      className="more-item"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        setApprovalDraftIssues(payload?.diagnosis_plan?.issues ?? []);
-                        setShowApprovalModal(true);
-                      }}
-                    >
-                      <ClipboardCheck size={13} /> {L('Open Gate 1 Approval Checklist', '打开问题审批清单 (Gate 1)')}
-                    </button>
-                    <a
-                      href={reviewDownloadUrl(activeId, 'diagnosis-bundle.zip', lang, compileMode, downloadMode)}
-                      download
-                      className="more-item"
-                      style={{ textDecoration: 'none' }}
-                      onClick={() => setExportMenuOpen(false)}
-                    >
-                      <Download size={13} /> {L('Diagnosis Approval Bundle (.zip)', '问题审批包 (.zip)')}
-                    </a>
-                    <div className="more-divider" />
-                    <div className="more-section-label">{L('Gate 2/3 · Review files', 'Gate 2/3 · 审阅文件')}</div>
-                    <a
-                      href={reviewDownloadUrl(activeId, 'review-bundle.zip', lang, compileMode, downloadMode)}
-                      download
-                      className="more-item"
-                      style={{ textDecoration: 'none' }}
-                      onClick={() => setExportMenuOpen(false)}
-                    >
-                      <Download size={13} /> {downloadMode === 'anonymous' ? L('Anonymous review bundle (.zip)', '匿名审阅包 (.zip)') : L('Private review bundle (.zip)', '私有审阅包 (.zip)')}
-                    </a>
-                    <a
-                      href={reviewDownloadUrl(activeId, 'review-brief.md', lang, compileMode, downloadMode)}
-                      download
-                      className="more-item"
-                      style={{ textDecoration: 'none' }}
-                      onClick={() => setExportMenuOpen(false)}
-                    >
-                      <FileText size={13} /> {L('Single-File Markdown Brief (.md)', '单文件 Markdown 审阅稿 (.md)')}
-                    </a>
-                    <a
-                      href={reviewDownloadUrl(activeId, 'report.html', lang, compileMode, downloadMode)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="more-item"
-                      style={{ textDecoration: 'none' }}
-                      onClick={() => setExportMenuOpen(false)}
-                    >
-                      <BookOpen size={13} /> {L('Offline HTML Report ↗', '离线 HTML 审阅报告 ↗')}
-                    </a>
-                    <div className="more-divider" />
-                    <button
-                      className="more-item"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        openExportModal();
-                      }}
-                    >
-                      <FolderOpen size={13} /> {L('Lossless Export to Local Directory…', '无损导出 LaTeX 源码到本地目录…')}
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
+              <button
+                type="button"
+                className="quiet-icon-btn"
+                title={L(`Theme: ${theme} (click to cycle Paper / Warm / Dark)`, `切换阅读主题（当前：${theme}）`)}
+                onClick={() => setTheme(nextTheme())}
+              >
+                {theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
+              </button>
+              <button
+                type="button"
+                className="lang-toggle-btn"
+                onClick={() => setLang(isEn ? 'zh' : 'en')}
+                title={L('Switch UI language (EN / 中文)', '切换界面语言（EN / 中文）')}
+              >
+                {isEn ? 'EN / 中' : '中 / EN'}
+              </button>
+            </div>
 
-              {selectedRefineIds.size > 0 ? (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${copiedMulti ? 'btn-ok' : 'btn-ink'}`}
-                    style={{ background: copiedMulti ? undefined : 'var(--emerald)', borderColor: 'var(--emerald)', color: '#fff' }}
-                    onClick={handleCopyMultiRefinePrompt}
-                  >
-                    {copiedMulti ? <Check size={13} /> : <Copy size={13} />}
-                    <span>
-                      {copiedMulti
-                        ? L('Copied Multi', '已复制多选')
-                        : L(`Refine ${selectedRefineIds.size}`, `精修已选 ${selectedRefineIds.size} 处`)}
-                    </span>
-                  </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => setShowImport(true)}>
+              <FolderOpen size={13} /> {L('Import', '导入')}
+            </button>
+
+            {activeId && !hasPdfPages && (
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={attachingPdf}
+                onClick={() => quickPdfInputRef.current?.click()}
+              >
+                <FileUp size={13} /> {attachingPdf ? L('Attaching…', '绑定中…') : L('PDF', '绑定 PDF')}
+              </button>
+            )}
+
+            <button className="btn btn-ghost btn-sm" disabled={!activeId || analyzing} onClick={() => setShowAnalyze(true)}>
+              <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? L('Running…', '分析中…') : L('Analyze', '分析')}
+            </button>
+
+            {activeId && payload && (
+              <>
+                <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={rollingBack || !payload}
-                    onClick={() => previewRollback('group')}
+                    onClick={() => {
+                      setExportMenuOpen((v) => !v);
+                      setMoreMenuOpen(false);
+                    }}
                   >
-                    <RotateCcw size={13} /> {L('Roll back group…', '整组回退…')}
+                    <Download size={13} />
+                    <span>{L('Bundles', '审阅包')}</span>
                   </button>
+                  {exportMenuOpen && (
+                    <div className="more-dropdown" style={{ width: 288 }}>
+                      <div className="field" style={{ margin: '6px 10px' }}>
+                        <label htmlFor="bundle-privacy">{L('Download privacy', '下载隐私模式')}</label>
+                        <select id="bundle-privacy" value={downloadMode} onChange={(e) => setDownloadMode(e.target.value === 'private_audit' ? 'private_audit' : 'anonymous')}>
+                          <option value="anonymous">{L('Anonymous', '匿名分享')}</option>
+                          <option value="private_audit">{L('Private audit', '私有审计')}</option>
+                        </select>
+                        {downloadMode === 'private_audit' && (
+                          <div role="alert" className="disclosure-box">{L('Private files may identify authors and reveal deleted text. Keep them local.', '私有文件可能包含作者身份与已删除内容，请仅在本地使用。')}</div>
+                        )}
+                      </div>
+                      <div className="more-section-label">{L('Gate 1 · Pre-Edit Diagnosis Approval', 'Gate 1 · 修改前问题清单审批')}</div>
+                      <button
+                        className="more-item"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          setApprovalDraftIssues(payload?.diagnosis_plan?.issues ?? []);
+                          setShowApprovalModal(true);
+                        }}
+                      >
+                        <ClipboardCheck size={13} /> {L('Open Gate 1 Approval Checklist', '打开问题审批清单 (Gate 1)')}
+                      </button>
+                      <button
+                        type="button"
+                        className="more-item"
+                        onClick={() => handleReviewDownload('diagnosis-bundle.zip')}
+                      >
+                        <Download size={13} /> {L('Diagnosis Approval Bundle (.zip)', '问题审批包 (.zip)')}
+                      </button>
+                      <div className="more-divider" />
+                      <div className="more-section-label">{L('Gate 2/3 · Review files', 'Gate 2/3 · 审阅文件')}</div>
+                      <button
+                        type="button"
+                        className="more-item"
+                        onClick={() => handleReviewDownload('review-bundle.zip')}
+                      >
+                        <Download size={13} /> {downloadMode === 'anonymous' ? L('Anonymous review bundle (.zip)', '匿名审阅包 (.zip)') : L('Private review bundle (.zip)', '私有审阅包 (.zip)')}
+                      </button>
+                      <button
+                        type="button"
+                        className="more-item"
+                        onClick={() => handleReviewDownload('review-brief.md')}
+                      >
+                        <FileText size={13} /> {L('Single-File Markdown Brief (.md)', '单文件 Markdown 审阅稿 (.md)')}
+                      </button>
+                      <a
+                        href={reviewDownloadUrl(activeId, 'report.html', lang, compileMode, downloadMode)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="more-item"
+                        style={{ textDecoration: 'none' }}
+                        onClick={() => setExportMenuOpen(false)}
+                      >
+                        <BookOpen size={13} /> {L('Offline HTML Report ↗', '离线 HTML 审阅报告 ↗')}
+                      </a>
+                      <div className="more-divider" />
+                      <button
+                        className="more-item"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          openExportModal();
+                        }}
+                      >
+                        <FolderOpen size={13} /> {L('Lossless Export to Local Directory…', '无损导出 LaTeX 源码到本地目录…')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {selectedRefineIds.size > 0 ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${copiedMulti ? 'btn-ok' : 'btn-ink'}`}
+                      style={{ background: copiedMulti ? undefined : 'var(--emerald)', borderColor: 'var(--emerald)', color: '#fff' }}
+                      onClick={handleCopyMultiRefinePrompt}
+                    >
+                      {copiedMulti ? <Check size={13} /> : <Copy size={13} />}
+                      <span>
+                        {copiedMulti
+                          ? L('Copied Multi', '已复制多选')
+                          : L(`Refine ${selectedRefineIds.size}`, `精修已选 ${selectedRefineIds.size} 处`)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={rollingBack || !payload}
+                      onClick={() => previewRollback('group')}
+                    >
+                      <RotateCcw size={13} /> {L('Roll back group…', '整组回退…')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '0 4px' }}
+                      title={L('Clear selection', '清空多选')}
+                      onClick={() => setSelectedRefineIds(new Set())}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '0 4px' }}
-                    title={L('Clear selection', '清空多选')}
-                    onClick={() => setSelectedRefineIds(new Set())}
+                    className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
+                    onClick={handleCopyWholePaperPrompt}
                   >
-                    <X size={12} />
+                    {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedWhole ? L('Copied', '已复制') : L('Copy Agent', '复制指令')}</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="quiet-icon-btn"
+                title={L('Views, Scoring, Sync & History', '更多视图、独立打分、源码同步与历史')}
+                onClick={() => {
+                  setMoreMenuOpen((v) => !v);
+                  setExportMenuOpen(false);
+                }}
+              >
+                <MoreHorizontal size={16} />
+              </button>
+              {moreMenuOpen && (
+                <div className="more-dropdown">
+                  <div className="more-section-label">{L('Reading Layouts', '阅读视图')}</div>
+                  <button
+                    className={`more-item ${layoutMode === 'dual_pdf' ? 'is-active' : ''}`}
+                    disabled={!hasPdfPages}
+                    onClick={() => {
+                      setTab('workbench');
+                      setLayoutMode('dual_pdf');
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    <BookOpen size={13} /> {L('1:1 Dual-PDF Spread', '1:1 双 PDF 对照')}
+                  </button>
+                  <button
+                    className={`more-item ${layoutMode === 'pdf' ? 'is-active' : ''}`}
+                    disabled={!hasPdfPages}
+                    onClick={() => {
+                      setTab('workbench');
+                      setLayoutMode('pdf');
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    <FileText size={13} /> {L('Margin Proof PDF', '单页页边批注')}
+                  </button>
+                  <button
+                    className={`more-item ${layoutMode === 'split' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setTab('workbench');
+                      setLayoutMode('split');
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    <Columns size={13} /> {L('Typeset 3-Pane Split', '源码排版三栏对照')}
+                  </button>
+                  <div className="more-divider" />
+                  <div className="more-section-label">{L('Closed-Loop Actions', '闭环工具')}</div>
+                  <button
+                    className="more-item"
+                    disabled={!activeId || scoringEdits || proposals.length === 0}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleScoreEdits();
+                    }}
+                  >
+                    <Sparkles size={13} /> {scoringEdits ? L('Scoring…', '打分中…') : L('Run Gate 3 Per-Edit Scoring', '运行 Gate 3 独立逐条打分')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!activeId || syncingSource}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      syncSourceInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={13} /> {syncingSource ? L('Syncing…', '同步中…') : L('Sync source or figure', '同步源码或配图')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!activeId || proposals.length === 0}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleBatchAcceptPass();
+                    }}
+                  >
+                    <CheckCircle2 size={13} /> {L('Batch Accept All PASS Edits', '一键采纳全部通过守卫的修改')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!activeId}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      openExportModal();
+                    }}
+                  >
+                    <Download size={13} /> {L('Verify & Export Source…', '核验并导出无损源码…')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!payload || rollingBack}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      previewRollback('tree');
+                    }}
+                  >
+                    <RotateCcw size={13} /> {rollingBack ? L('Rolling back…', '全树回退中…') : L('Preview full rollback and file hashes…', '预览全量回退与文件哈希…')}
+                  </button>
+                  <div className="more-divider" />
+                  <div className="more-section-label">{L('History', '历史记录')}</div>
+                  <button
+                    className="more-item"
+                    disabled={!payload?.state.can_undo}
+                    onClick={async () => {
+                      if (!activeId) return;
+                      setMoreMenuOpen(false);
+                      try {
+                        await api.undo(activeId);
+                        await refreshActive(activeId);
+                        notify(L('Undid last change.', '已撤销上一步'));
+                      } catch (e: unknown) {
+                        notify((e as Error).message, true);
+                      }
+                    }}
+                  >
+                    <Undo2 size={13} /> {L('Undo (Ctrl+Z)', '撤销 (Ctrl+Z)')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!payload?.state.can_redo}
+                    onClick={async () => {
+                      if (!activeId) return;
+                      setMoreMenuOpen(false);
+                      try {
+                        await api.redo(activeId);
+                        await refreshActive(activeId);
+                        notify(L('Redid change.', '已重做'));
+                      } catch (e: unknown) {
+                        notify((e as Error).message, true);
+                      }
+                    }}
+                  >
+                    <Redo2 size={13} /> {L('Redo (Ctrl+Y)', '重做 (Ctrl+Y)')}
+                  </button>
+                  <button
+                    className="more-item"
+                    disabled={!activeId}
+                    onClick={async () => {
+                      if (!activeId) return;
+                      setMoreMenuOpen(false);
+                      if (!window.confirm(L('Reset all decisions back to original manuscript? (Undoable)', '确认重置本地全部标记并回到原稿吗？（可通过撤销恢复）'))) return;
+                      try {
+                        await api.restore(activeId);
+                        await refreshActive(activeId);
+                        notify(L('Restored to original state.', '已恢复至原稿状态'));
+                      } catch (e: unknown) {
+                        notify((e as Error).message, true);
+                      }
+                    }}
+                  >
+                    <RotateCcw size={13} /> {L('Restore Original', '恢复原稿状态')}
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  className={`btn btn-ink btn-sm ${copiedWhole ? 'is-copied' : ''}`}
-                  onClick={handleCopyWholePaperPrompt}
-                >
-                  {copiedWhole ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedWhole ? L('Copied', '已复制') : L('Copy Agent', '复制指令')}</span>
-                </button>
               )}
-            </>
-          )}
+            </div>
+          </div>
+        </header>
 
-          <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
+        {resumeNotice && resumeNotice.projectId === activeId && (
+          <div className="progress-strip" role="alert" style={{ color: 'var(--warn)', background: 'var(--warn-bg)' }}>
+            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+            <span style={{ flex: 1, overflowWrap: 'anywhere' }}>
+              {L(
+                resumeNotice.warning || 'The selected manuscript differs from the saved source. Paper Studio reopened the existing project without importing the selected file. Upload the manuscript to import it separately.',
+                '所选稿件与已保存的原稿不同。已恢复现有项目，未导入所选文件。如需单独导入，请选择「上传文件 / 多文件 ZIP」。',
+              )}{' '}
+              {L('Saved', '已保存')} <code title={resumeNotice.existing}>{resumeNotice.existing.slice(0, 12)}</code>
+              {' · '}{L('Selected', '所选文件')} <code title={resumeNotice.incoming}>{resumeNotice.incoming.slice(0, 12)}</code>
+            </span>
             <button
               type="button"
               className="quiet-icon-btn"
-              title={L('Views, Scoring, Sync & History', '更多视图、独立打分、源码同步与历史')}
-              onClick={() => {
-                setMoreMenuOpen((v) => !v);
-                setExportMenuOpen(false);
-              }}
+              aria-label={L('Dismiss notice', '关闭提示')}
+              onClick={() => setResumeNotice(null)}
             >
-              <MoreHorizontal size={16} />
+              <X size={14} />
             </button>
-            {moreMenuOpen && (
-              <div className="more-dropdown">
-                <div className="more-section-label">{L('Reading Layouts', '阅读视图')}</div>
-                <button
-                  className={`more-item ${layoutMode === 'dual_pdf' ? 'is-active' : ''}`}
-                  disabled={!hasPdfPages}
-                  onClick={() => {
-                    setTab('workbench');
-                    setLayoutMode('dual_pdf');
-                    setMoreMenuOpen(false);
-                  }}
-                >
-                  <BookOpen size={13} /> {L('1:1 Dual-PDF Spread', '1:1 双 PDF 对照')}
-                </button>
-                <button
-                  className={`more-item ${layoutMode === 'pdf' ? 'is-active' : ''}`}
-                  disabled={!hasPdfPages}
-                  onClick={() => {
-                    setTab('workbench');
-                    setLayoutMode('pdf');
-                    setMoreMenuOpen(false);
-                  }}
-                >
-                  <FileText size={13} /> {L('Margin Proof PDF', '单页页边批注')}
-                </button>
-                <button
-                  className={`more-item ${layoutMode === 'split' ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setTab('workbench');
-                    setLayoutMode('split');
-                    setMoreMenuOpen(false);
-                  }}
-                >
-                  <Columns size={13} /> {L('Typeset 3-Pane Split', '源码排版三栏对照')}
-                </button>
-                <div className="more-divider" />
-                <div className="more-section-label">{L('Closed-Loop Actions', '闭环工具')}</div>
-                <button
-                  className="more-item"
-                  disabled={!activeId || scoringEdits || proposals.length === 0}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    handleScoreEdits();
-                  }}
-                >
-                  <Sparkles size={13} /> {scoringEdits ? L('Scoring…', '打分中…') : L('Run Gate 3 Per-Edit Scoring', '运行 Gate 3 独立逐条打分')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!activeId || syncingSource}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    syncSourceInputRef.current?.click();
-                  }}
-                >
-                  <Upload size={13} /> {syncingSource ? L('Syncing…', '同步中…') : L('Sync source or figure', '同步源码或配图')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!activeId || proposals.length === 0}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    handleBatchAcceptPass();
-                  }}
-                >
-                  <CheckCircle2 size={13} /> {L('Batch Accept All PASS Edits', '一键采纳全部通过守卫的修改')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!activeId}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    openExportModal();
-                  }}
-                >
-                  <Download size={13} /> {L('Verify & Export Source…', '核验并导出无损源码…')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!payload || rollingBack}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    previewRollback('tree');
-                  }}
-                >
-                  <RotateCcw size={13} /> {rollingBack ? L('Rolling back…', '全树回退中…') : L('Preview full rollback and file hashes…', '预览全量回退与文件哈希…')}
-                </button>
-                <div className="more-divider" />
-                <div className="more-section-label">{L('History', '历史记录')}</div>
-                <button
-                  className="more-item"
-                  disabled={!payload?.state.can_undo}
-                  onClick={async () => {
-                    if (!activeId) return;
-                    setMoreMenuOpen(false);
-                    try {
-                      await api.undo(activeId);
-                      await refreshActive(activeId);
-                      notify(L('Undid last change.', '已撤销上一步'));
-                    } catch (e: unknown) {
-                      notify((e as Error).message, true);
-                    }
-                  }}
-                >
-                  <Undo2 size={13} /> {L('Undo (Ctrl+Z)', '撤销 (Ctrl+Z)')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!payload?.state.can_redo}
-                  onClick={async () => {
-                    if (!activeId) return;
-                    setMoreMenuOpen(false);
-                    try {
-                      await api.redo(activeId);
-                      await refreshActive(activeId);
-                      notify(L('Redid change.', '已重做'));
-                    } catch (e: unknown) {
-                      notify((e as Error).message, true);
-                    }
-                  }}
-                >
-                  <Redo2 size={13} /> {L('Redo (Ctrl+Y)', '重做 (Ctrl+Y)')}
-                </button>
-                <button
-                  className="more-item"
-                  disabled={!activeId}
-                  onClick={async () => {
-                    if (!activeId) return;
-                    setMoreMenuOpen(false);
-                    if (!window.confirm(L('Reset all decisions back to original manuscript? (Undoable)', '确认重置本地全部标记并回到原稿吗？（可通过撤销恢复）'))) return;
-                    try {
-                      await api.restore(activeId);
-                      await refreshActive(activeId);
-                      notify(L('Restored to original state.', '已恢复至原稿状态'));
-                    } catch (e: unknown) {
-                      notify((e as Error).message, true);
-                    }
-                  }}
-                >
-                  <RotateCcw size={13} /> {L('Restore Original', '恢复原稿状态')}
-                </button>
-              </div>
-            )}
           </div>
-        </header>
+        )}
 
         {/* In-App Full-Text Search Bar */}
         {searchOpen && activeId && (
@@ -3320,6 +3374,7 @@ export default function App() {
               }
               afterSha256={payload.pdf_digests?.after ?? null}
               proposals={statusFilteredProposals}
+              projectProposals={proposals}
               activeProposalId={activeProposal?.id ?? null}
               proposalIndexMap={proposalIndexMap}
               nodeMap={nodeMap}
@@ -4385,7 +4440,7 @@ export default function App() {
               </div>
 
               {importMode === 'upload' ? (
-                <>
+                <React.Fragment key="upload">
                   <div className="field">
                     <label>{L('Primary Manuscript (.tex / multi-file .zip / .md / .pdf)', '主论文文件 (.tex / 多文件 .zip / .md / .pdf)')}</label>
                     <input type="file" accept=".tex,.zip,.md,.txt,.pdf" onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} />
@@ -4402,9 +4457,9 @@ export default function App() {
                     <label>{L('Optional: Second Comparison PDF', '可选：第二份对照 PDF')}</label>
                     <input type="file" accept=".pdf" onChange={(e) => setCompareFile(e.target.files?.[0] ?? null)} />
                   </div>
-                </>
+                </React.Fragment>
               ) : (
-                <>
+                <React.Fragment key="path">
                   <div className="field">
                     <label>{L('Local Entrypoint Path (.tex / .md / .pdf)', '本机主文件路径（支持包含 \\input 的 .tex 工程或 .pdf）')}</label>
                     <input type="text" value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="./paper/main.tex" />
@@ -4413,7 +4468,7 @@ export default function App() {
                     <label>{L('Optional: Companion Original PDF Path', '可选：配套原版 PDF 路径（留空自动探测同名 PDF）')}</label>
                     <input type="text" value={importCompanionPdfPath} onChange={(e) => setImportCompanionPdfPath(e.target.value)} placeholder="./paper/main.pdf" />
                   </div>
-                </>
+                </React.Fragment>
               )}
 
               <div className="action-row" style={{ justifyContent: 'flex-end' }}>
@@ -4896,7 +4951,7 @@ export default function App() {
           </div>
         )}
 
-        {toast && <div className={`toast-bar ${toast.error ? 'error' : ''}`}>{toast.text}</div>}
+        {toast && <div role={toast.error ? 'alert' : 'status'} className={`toast-bar ${toast.error ? 'error' : ''}`}>{toast.text}</div>}
       </div>
     </LatexMacroContext.Provider>
   );

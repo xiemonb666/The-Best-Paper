@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from fractions import Fraction
 from typing import Literal
 
 from paperstudio.models import Schema
 
+from .arithmetic import check_arithmetic, strip_markdown_list_markers
 from .live_evidence import Inventory, digest
 
 
@@ -24,12 +26,29 @@ _QUANTITY = rf"({_NUMBER})\s*([A-Za-zµμ%]+(?:/[A-Za-z]+)?)?"
 _EQUATION = re.compile(
     rf"(?<![\w./+-]){_QUANTITY}\s*([+\-−])\s*{_QUANTITY}\s*=\s*{_QUANTITY}(?![\w/]|\.\d|\s*[-+*/^=])"
 )
+_TOKEN_INTERIOR = re.compile(r"(?<=\w)(?=\w)|(?<=\d[./])(?=\d)|(?<=\d)(?=[./]\d)")
+
+
+def _contains_quote(text: str, quote: str) -> bool:
+    """Accept any exact occurrence that does not cut through a numeric token."""
+    start = text.find(quote)
+    if start < 0 or text == quote or not re.search(r"\d", quote):
+        return start >= 0
+    while start >= 0:
+        if not (_TOKEN_INTERIOR.match(text, start) or _TOKEN_INTERIOR.match(text, start + len(quote))):
+            return True
+        start = text.find(quote, start + 1)
+    return False
 
 
 def _numeric_checks(text: str) -> list[dict]:
-    from .arithmetic import check_arithmetic
-
     checks = check_arithmetic(text)
+    for paragraph in re.split(r"\n\s*\n", strip_markdown_list_markers(text)):
+        checks.extend(_quantity_checks(paragraph))
+    return checks
+
+
+def _quantity_checks(text: str) -> Iterator[dict[str, str]]:
     for match in _EQUATION.finditer(text):
         a, ua, op, b, ub, c, uc = match.groups()
         # A word following a unitless result can simply start the next clause.
@@ -43,8 +62,7 @@ def _numeric_checks(text: str) -> list[dict]:
                 code = "ARITHMETIC_CONSISTENT" if result == Fraction(c) else "ARITHMETIC_CONTRADICTION"
             except (ZeroDivisionError, ValueError):
                 code = "ARITHMETIC_UNVERIFIABLE"
-        checks.append({"code": code, "expression": match[0], "kind": "additive_quantities"})
-    return checks
+        yield {"code": code, "expression": match[0], "kind": "additive_quantities"}
 
 
 class VerificationGate:
@@ -65,7 +83,7 @@ class VerificationGate:
         if uid not in available or uid not in self.inventory.units:
             return "missing_or_out_of_scope_anchor"
         unit = self.inventory.units[uid]
-        if not unit["active_scope"] or not quote.strip() or quote not in unit["text"]:
+        if not unit["active_scope"] or not quote.strip() or not _contains_quote(unit["text"], quote):
             return "quote_not_in_active_evidence"
         if digest(quote) != finding.quote_sha256:
             return "quote_hash_mismatch"
@@ -78,7 +96,7 @@ class VerificationGate:
         if uid in self.disputed:
             return "arithmetic_or_unit_conflict"
         if finding.provenance == "author_verbatim":
-            if finding.statement != quote or quote not in self.inventory.originals[uid]:
+            if finding.statement != quote or not _contains_quote(self.inventory.originals[uid], quote):
                 return "not_author_verbatim"
             return ""
         # An unrelated true equation in a quote cannot authenticate an
@@ -86,13 +104,19 @@ class VerificationGate:
         statement = finding.statement.strip()
         # For a derived sum/difference the author need only have written the
         # operands and operation. A bare pair of values is ambiguous.
-        if statement not in quote:
+        if not _contains_quote(quote, statement):
             equation = _EQUATION.fullmatch(statement)
             if not equation or statement.partition("=")[0].strip() != quote.strip():
                 return "ungrounded_calculation"
             quote = statement
-        if not any(check["code"] == "ARITHMETIC_CONSISTENT" and check["expression"].strip() == statement
-                   for check in _numeric_checks(quote)):
+        # Percentage checks preserve the surrounding prose for diagnostics.
+        # Only equation checks consume exactly the expression they prove.
+        if not any(
+            check["kind"] in {"rational_equality", "additive_quantities"}
+            and check["code"] == "ARITHMETIC_CONSISTENT"
+            and check["expression"].strip() == statement
+            for check in _numeric_checks(quote)
+        ):
             return "calculation_not_reproduced"
         return ""
 

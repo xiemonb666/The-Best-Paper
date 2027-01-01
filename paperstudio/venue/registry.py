@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 
 from paperstudio.ingest import latex
 from paperstudio.ingest._tex_scope import ScopeResult, project_tex
+from paperstudio.ingest.markdown import iter_markdown_blocks
 from paperstudio.ingest.tex_metrics import count_tex_prose_words
 
 from .resolution import _canonical, _split_name, resolve_venue_against_registry
@@ -689,10 +690,19 @@ def resolve_venue_policy(
     return VENUE_POLICIES.get(result["key"])
 
 
-class _TexSection(NamedTuple):
+class _Section(NamedTuple):
     heading: str
     body: str
     start: int
+    level: int
+    has_float: bool = False
+
+
+class _SectionMatch(NamedTuple):
+    words: int
+    body: str
+    start: int
+    has_float: bool
 
 
 _DIVISION = re.compile(
@@ -700,7 +710,12 @@ _DIVISION = re.compile(
     r"(?P<metadata>author|thanks|title|icmltitle|caption|subcaption|footnote|footnotetext|"
     r"label|phantom|typeout)(?![a-zA-Z@])\*?|"
     r"(?:bibliography(?:style)?|printbibliography|appendix)(?![a-zA-Z@])|"
-    r"begin\s*\{thebibliography\}|end\s*\{document\})"
+    r"begin\s*\{(?:thebibliography|appendices)\}|end\s*\{document\})"
+)
+_FLOAT = re.compile(r"\\begin\s*\{(?:figure|table)\*?\}", re.I)
+_PLAIN_BOUNDARY = re.compile(
+    r"^[ \t]*(?:\d+\.?[ \t]+)?(?:References|Bibliography|Appendix|Appendices|Acknowledgements?)[ \t]*:?[ \t]*\r?$",
+    re.I | re.M,
 )
 _HEADING_STYLE = re.compile(
     r"\\(?:text(?:bf|it|sc|sf|rm|tt|sl|up|normal)|emph|protect|bfseries|itshape|scshape)(?![a-zA-Z@])"
@@ -712,7 +727,7 @@ def _heading_text(title: str) -> str:
     return " ".join(title.replace("{", "").replace("}", "").split())
 
 
-def _tex_sections(text: str) -> list[_TexSection]:
+def _tex_sections(text: str) -> list[_Section]:
     """Index active headings and references, including inline macro expansions."""
     document = latex._DOCUMENT.search(text)
     cursor = document.end() if document else 0
@@ -728,37 +743,88 @@ def _tex_sections(text: str) -> list[_TexSection]:
                 cursor = arg[1]
             continue
         heading = match[0]
+        level = 0  # Bibliography, appendix and document boundaries close all sections.
         if match["heading"]:
             if not (arg := latex._argument(text, cursor)):
                 continue
             title, cursor = arg
+            level = {"part": 1, "chapter": 2}.get(match["heading"], 3 + match["heading"].count("sub"))
             # Optional short titles and the long title itself are not prose.
             star = "*" if heading.endswith("*") else ""
             heading = "\\" + match["heading"] + star + "{" + _heading_text(title) + "}"
         if previous is not None:
-            name, start, body_start = previous
-            sections.append(_TexSection(name, text[body_start:match.start()], start))
-        previous = heading, match.start(), cursor
+            name, start, body_start, depth = previous
+            sections.append(_Section(name, text[body_start:match.start()], start, depth))
+        previous = heading, match.start(), cursor, level
     if previous is not None:
-        name, start, body_start = previous
-        sections.append(_TexSection(name, text[body_start:], start))
+        name, start, body_start, depth = previous
+        sections.append(_Section(name, text[body_start:], start, depth))
     return sections
 
 
+def _markdown_sections(text: str) -> tuple[str, list[_Section] | None]:
+    """Use the same ATX/Setext levels, opaque blocks and display items as ingestion."""
+    sections = []
+    heading = None
+    prose = []
+    has_float = False
+
+    def finish() -> None:
+        if heading is not None:
+            name, start, level = heading
+            sections.append(_Section(name, "\n".join(prose), start, level, has_float))
+
+    for block in iter_markdown_blocks(text):
+        if block.kind == "heading":
+            finish()
+            heading = ("#" * block.level + " " + block.title, block.start, block.level)
+            prose, has_float = [], False
+        elif block.kind in {"table", "figure"}:
+            has_float = True
+        elif block.kind in {"paragraph", "list"}:
+            start = block.start
+            # Some manuscripts switch to unmarked back matter after Markdown sections.
+            if heading is not None:
+                for marker in _PLAIN_BOUNDARY.finditer(text, start, block.end):
+                    prose.append(text[start:marker.start()])
+                    finish()
+                    heading = (marker[0].strip(), marker.start(), 0)
+                    prose, has_float = [], False
+                    start = marker.end()
+            prose.append(text[start:block.end])
+    if heading is None:
+        # Preserve the plain-text/PDF heading fallback, excluding code and metadata.
+        return "\n".join(prose), None
+    finish()
+    return text, sections
+
+
+def _subtree_has_float(sections: list[_Section], index: int) -> bool:
+    """Content restrictions extend to every child, stopping at a sibling or ancestor."""
+    for i in range(index, len(sections)):
+        section = sections[i]
+        if i > index and section.level <= sections[index].level:
+            break
+        if section.has_float or _FLOAT.search(section.body):
+            return True
+    return False
+
+
 def _extract_section_body(
-    text: str, pattern: str, sections: list[_TexSection] | None,
-) -> tuple[bool, int, str, int]:
-    """Count substantive words in a matching section before the next boundary."""
+    text: str, pattern: str, sections: list[_Section] | None,
+) -> _SectionMatch | None:
+    """A statement must have its own prose, even when restrictions cover its subtree."""
     if sections is not None:
-        for section in sections:
+        for i, section in enumerate(sections):
             if re.search(pattern, section.heading, re.I):
                 body = section.body.strip()
-                return True, count_tex_prose_words(body), body, section.start
-        return False, 0, "", -1
+                words = count_tex_prose_words(body) if section.heading.startswith("\\") else _plain_words(body)
+                return _SectionMatch(words, body, section.start, _subtree_has_float(sections, i))
+        return None
 
     m = re.search(pattern, text, re.I)
     if not m:
-        return False, 0, "", -1
+        return None
     start = m.end()
     tail = text[start:]
     next_heading = re.search(
@@ -768,13 +834,17 @@ def _extract_section_body(
         tail,
         re.I,
     )
-    body = tail[: next_heading.start()] if next_heading else tail
+    body = (tail[: next_heading.start()] if next_heading else tail).strip()
+    return _SectionMatch(_plain_words(body), body, m.start(), bool(_FLOAT.search(body)))
+
+
+def _plain_words(body: str) -> int:
     # Strip LaTeX commands & comments for honest word counting
     no_comments = re.sub(r"(?<!\\)%[^\n]*", " ", body)
     plain = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", " ", no_comments)
     plain = re.sub(r"[{}~]", " ", plain)
     words = re.findall(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*", plain)
-    return True, len(words), body.strip(), m.start()
+    return len(words)
 
 
 @lru_cache(maxsize=1)
@@ -865,15 +935,17 @@ def resolve_appendix_budget_ceiling(
     )
 
 
-def _section_source(source: str | ScopeResult) -> tuple[str, list[_TexSection] | None]:
+def _section_source(source: str | ScopeResult) -> tuple[str, list[_Section] | None]:
     if isinstance(source, str):
+        if "\\" not in source:
+            return _markdown_sections(source)
         # Fenced examples cannot define macros or open conditionals in the paper.
         text = re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*\r?$|\Z)", "\n", source)
         if "\\" not in text:
-            return text, None
+            return _markdown_sections(source)
         text = project_tex(text)
         if not (latex._DOCUMENT.search(text) or _DIVISION.search(text)):
-            return text, None
+            return _markdown_sections(text)
     else:
         # Project audits already resolved the entrypoint and all active inputs.
         text = source.projection
@@ -933,15 +1005,11 @@ def audit_venue_compliance(
     )
 
     for spec in policy.required_sections:
-        found = False
-        wc = 0
-        body = ""
-        pos = -1
+        match = None
         for pat in spec.section_patterns:
-            found, wc, body, pos = _extract_section_body(visible_text, pat, sections)
-            if found:
+            if match := _extract_section_body(visible_text, pat, sections):
                 break
-        if not found:
+        if match is None:
             checked_sections[spec.name] = "MISSING"
             findings.append(
                 ComplianceFinding(
@@ -954,6 +1022,18 @@ def audit_venue_compliance(
             )
             continue
 
+        wc, body, pos, has_float = match
+        forbidden_float = spec.name.casefold() == "limitations" and has_float
+        if forbidden_float:
+            findings.append(
+                ComplianceFinding(
+                    code="LIMITATIONS_CONTAINS_FLOATS",
+                    severity="BLOCK",
+                    rule_strength="HARD",
+                    message="ACL/EMNLP Limitations section must not smuggle new figures or tables.",
+                    remediation="Move figures/tables back into the counted main body or Appendix.",
+                )
+            )
         if wc < spec.min_words:
             checked_sections[spec.name] = f"EMPTY_OR_STUB ({wc}w < {spec.min_words}w)"
             findings.append(
@@ -992,18 +1072,9 @@ def audit_venue_compliance(
                     remediation=f"Place '{spec.name}' after Conclusion and before References.",
                 )
             )
-        # Guard ACL Limitations against smuggling figures/tables
-        if spec.name.lower() == "limitations" and re.search(r"\\begin\s*\{(?:figure|table)\*?\}", body, re.I):
-            findings.append(
-                ComplianceFinding(
-                    code="LIMITATIONS_CONTAINS_FLOATS",
-                    severity="BLOCK",
-                    rule_strength="HARD",
-                    message="ACL/EMNLP Limitations section must not smuggle new figures or tables.",
-                    remediation="Move figures/tables back into the counted main body or Appendix.",
-                )
-            )
         checked_sections[spec.name] = "PASS" if order_ok else "ORDER_VIOLATION"
+        if forbidden_float:
+            checked_sections[spec.name] = "CONTAINS_FLOATS"
 
     # Separate supplement enforcement (CVPR / ICCV)
     if policy.supplement_delivery == "separate_zip_or_pdf" and has_appendix_in_main_pdf:

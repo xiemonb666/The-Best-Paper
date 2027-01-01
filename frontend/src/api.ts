@@ -17,9 +17,19 @@ import type {
   ValidationReport,
 } from './types';
 
+export interface OpenProjectResponse {
+  project: { id: string };
+  resumed_existing_project?: boolean;
+  existing_source_sha256?: string;
+  incoming_source_sha256?: string;
+  warning?: string;
+}
+
+export type ReviewDownloadFile = 'diagnosis-bundle.zip' | 'review-bundle.zip' | 'review-brief.md';
+
 export function reviewDownloadUrl(
   id: string,
-  file: 'diagnosis-bundle.zip' | 'review-bundle.zip' | 'review-brief.md' | 'report.html',
+  file: ReviewDownloadFile | 'report.html',
   language: UiLang,
   mode: 'accepted' | 'preview',
   exportMode: 'anonymous' | 'private_audit' = 'anonymous',
@@ -47,6 +57,46 @@ function extractErrorMessage(rawText: string, status: number): string {
   }
 }
 
+function downloadFilename(res: Response, fallback: string): string {
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  let name = /filename\s*=\s*"?([^";]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try {
+      name = decodeURIComponent(encoded);
+    } catch {
+      // Use the plain filename if the encoded parameter is malformed.
+    }
+  }
+  return name?.split(/[\\/]/).pop()?.trim() || fallback;
+}
+
+export async function downloadReviewFile(
+  id: string,
+  file: ReviewDownloadFile,
+  language: UiLang,
+  mode: 'accepted' | 'preview',
+  exportMode: 'anonymous' | 'private_audit',
+): Promise<void> {
+  const url = reviewDownloadUrl(id, file, language, mode, exportMode);
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(extractErrorMessage(await res.text(), res.status));
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+
+  const link = document.createElement('a');
+  link.download = downloadFilename(res, file);
+  const objectUrl = URL.createObjectURL(await res.blob());
+  try {
+    link.href = objectUrl;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    // Let the browser start the download before releasing its backing data.
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const rawText = await res.text();
@@ -67,7 +117,7 @@ export const api = {
     companion_pdf?: string;
     name?: string;
   }) =>
-    apiFetch<{ project: { id: string } }>('/api/projects/open', {
+    apiFetch<OpenProjectResponse>('/api/projects/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

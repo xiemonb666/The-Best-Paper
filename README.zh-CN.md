@@ -7,7 +7,7 @@
 <p>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-English-18181b?style=flat-square" alt="English"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v17.0.0-0f172a?style=flat-square" alt="Version v17.0.0">
+  <img src="https://img.shields.io/badge/Version-v17.0.1-0f172a?style=flat-square" alt="Version v17.0.1">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Corpus-3%20edition--bound%20records-7c3aed?style=flat-square" alt="3 edition-bound four-test records">
   <img src="https://img.shields.io/badge/Export-Anonymous%20or%20private-047857?style=flat-square" alt="Anonymous or private export">
@@ -108,7 +108,7 @@ MCP 以标准输入输出收发逐行 JSON-RPC 消息。超出预算、响应截
 
 - **反刷分底线**：语料分位数仅作描述先验而非优化目标；系统底层禁用单一总分放行及正确率换算主观分。
 - **诚实区分模拟与真人**：全部大模型盲审一律标注 `INTERNAL_SIMULATION_ONLY`；在获得真实作者回收的人类盲读数据前，真人证据表永久保持 `HUMAN_UNVERIFIED`。
-- **公私严格隔离**：语料库仅保存公开元数据、链接与 SHA-256（不分发任何第三方版权 PDF）；全部公开测试仅使用原创合成或合法公开样例。
+- **随包提供的基准语料**取自开放获取论文，包含书目信息、来源链接、SHA-256 摘要、测量结果、编辑批注及少量原文摘录。安装包不包含这些论文的 PDF。原论文及摘录的权利和许可条件以各自来源为准。
 
 ## 开源许可
 

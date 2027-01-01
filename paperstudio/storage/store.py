@@ -19,6 +19,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from paperstudio.models import DecisionEvent, ProjectState, SourceFile
+from paperstudio.patch.export import _check_links
 
 from . import _publication
 from ._sqlite import BUSY_TIMEOUT_MS, configure_checkpoints, enable_wal, read_snapshot
@@ -253,9 +254,15 @@ class ProjectStore:
             if not db.in_transaction:
                 raise RuntimeError("Project transaction has been rolled back")
 
-    def _object_path(self, digest: str) -> Path:
+    def _object_path(self, digest: str, *, create_parent: bool = False) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise ValueError("Invalid SHA-256 digest")
+        if create_parent and not self.objects.is_dir():
+            # On Windows, resolving a missing file while another creator makes
+            # its parents can return a transient extended-length path. Check for
+            # links before mkdir so even a missing child cannot be created outside.
+            _check_links(self.objects)
+            self.objects.mkdir(parents=True, exist_ok=True)
         path = self.objects / digest
         if path.resolve() != path or path.is_symlink():
             raise ValueError("Object path must be inside the project without symlinks")
@@ -269,12 +276,11 @@ class ProjectStore:
 
     @contextmanager
     def _stage_object(self, digest: str, data: bytes) -> Iterator[Path | None]:
-        path = self._object_path(digest)
+        path = self._object_path(digest, create_parent=True)
         if path.exists():
             self.read_object(digest)
             yield None
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
         # Keep a private, durable copy on the target filesystem. No writer lock
         # is needed for copying, verifying existing bytes, or syncing the file.
         stream = NamedTemporaryFile(dir=path.parent, delete=False)

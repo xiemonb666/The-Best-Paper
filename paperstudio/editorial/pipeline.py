@@ -17,15 +17,13 @@ configured peer can audit that review through the same consent and budget gatewa
 
 from __future__ import annotations
 
-import asyncio
 import bisect
+from collections import Counter
 from functools import lru_cache
 import hashlib
 import json
 import os
 import re
-import shutil
-import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -45,6 +43,7 @@ from paperstudio.corpus.dossiers import retrieve_anonymized_operators
 from paperstudio.corpus.profiles import get_editorial_brief
 from paperstudio.corpus.store import ExemplarCorpus, RetrievalQuery, get_default_corpus
 from paperstudio.corpus.synthesis import ISSUE_TAGS, synthesize_corpus_principles
+from paperstudio.editorial import candidate_tree
 from paperstudio.editorial.pipeline_v17 import AnalysisProgress, anchored_claims, save_claims
 from paperstudio.editorial.best_paper_audit import audit_against_best_paper_standard
 from paperstudio.editorial.coherence import (
@@ -73,7 +72,6 @@ from paperstudio.models import (
     canonical_issue_dimension,
 )
 from paperstudio.patch.engine import effective_ops
-from paperstudio.providers import codex
 from paperstudio.providers import (
     AnthropicProvider,
     Budget,
@@ -382,6 +380,25 @@ class LLMDiagnosisPeerReview(_StrictModel):
     key_disagreements_zh: list[str] = Field(default_factory=list)
 
 
+def _diagnosis_verdicts(issues: list[LLMDiagnosisPlanItem], review: LLMDiagnosisPeerReview):
+    """Only a unique verdict on an original issue can resolve that issue."""
+    submitted = {issue.issue_id for issue in issues}
+    counts = Counter(item.issue_id for item in review.issue_reviews)
+    verdicts = {
+        item.issue_id: item.model_dump() for item in review.issue_reviews
+        if item.issue_id in submitted and counts[item.issue_id] == 1
+    }
+    errors = []
+    for label, ids in (
+        ("missing", submitted - counts.keys()),
+        ("unknown", counts.keys() - submitted),
+        ("duplicate", {key for key, count in counts.items() if count > 1}),
+    ):
+        if ids:
+            errors.append(f"{label} issue IDs {sorted(ids)}")
+    return verdicts, errors
+
+
 # ---------------------------------------------------------------------------
 # Public Pipeline Config & Result Models
 # ---------------------------------------------------------------------------
@@ -462,6 +479,7 @@ class AnalysisOutcome(BaseModel):
     execution_source: str = "offline_rules_only"
     finish_reason: str | None = None
     truncated_stages: list[str] = Field(default_factory=list)
+    truncation_occurred: bool = False
     submitted_units: list[str] = Field(default_factory=list)
     evaluated_units: list[str] = Field(default_factory=list)
     uncovered_units: list[str] = Field(default_factory=list)
@@ -526,27 +544,8 @@ class _ConfiguredCodex(CodexCLIProvider):
             disable_web_search=disable_web_search,
         )
 
-    async def _generate(self, prompt, schema, timeout, *, images=()):
-        if not self._command:
-            raise codex.ProviderError("codex_unavailable")
-        with tempfile.TemporaryDirectory(prefix="paperstudio-") as directory:
-            path = Path(directory) / "schema.json"
-            path.write_text(json.dumps(schema), encoding="utf-8")
-            args = ["exec", "--json", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"]
-            if self.disable_web_search:
-                args.extend(("--web-search", "disabled"))
-            for i, image in enumerate(images):
-                if image.suffix.lower() in codex.IMAGE_MIME and image.is_file():
-                    target = path.with_name(f"img_{i}{image.suffix.lower()}")
-                    shutil.copyfile(image, target)
-                    args.extend(("--image", target.name))
-            env = codex._environment(trust_env=self.trust_env)
-            proc = await asyncio.create_subprocess_exec(
-                *self._command, *args, "--output-schema", path.name, "-", cwd=directory, env=env,
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            )
-            output, stderr = await codex._communicate(proc, prompt.encode("utf-8"))
-            return codex._cli_reply(output, stderr, proc.returncode, prompt, env)
+    def _model_args(self) -> tuple[str, ...]:
+        return ()
 
 
 def _resolve_provider_max_output_tokens(cfg: AnalysisConfig) -> int | None:
@@ -1876,12 +1875,10 @@ class PaperAnalysisPipeline:
             warnings.append(f"Stage 2 quarantined {len(quarantine)} invalid native claim(s).")
         if accepted:
             state, _ = save_claims(service, state, accepted, preserve=bool(quarantine))
-            base_version = state.project.version
         elif not plan.claims and not state.claims:
             offline = _extract_offline_claims(list(eligible.values()))
             if offline:
                 state = service.add_claims(project_id, offline, replace=True, expected_version=base_version)
-                base_version = state.project.version
 
         unreviewed_count = 0
         proposals = []
@@ -1910,10 +1907,7 @@ class PaperAnalysisPipeline:
             )
         else:
             peer_status = "reviewed"
-        from paperstudio.editorial.candidate_tree import record_diagnostics
-
-        record_diagnostics(state, proposals)
-        saved = service.add_proposals(project_id, proposals, replace=True, expected_version=base_version)
+        saved = candidate_tree.ProposalBatch().commit(service, state, proposals)
         result = _write_plan(saved, {
             **plan.model_dump(),
             "claims": [item.model_dump() for item, _ in accepted],
@@ -1950,14 +1944,13 @@ class PaperAnalysisPipeline:
         auto_pt, auto_dom = _guess_paper_type_and_domain(_root_nodes(state))
         ptype = (plan or {}).get("override_paper_type") or auto_pt
         domain = (plan or {}).get("override_domain") or auto_dom
+        batch = candidate_tree.ProposalBatch()
         proposals, dependencies, _ = self._build_proposals(
             service, state, [(1, item) for item in request.proposals], gate, warnings,
-            ptype, domain, claims_by_node, strict=True,
+            ptype, domain, claims_by_node, strict=True, batch=batch,
         )
         _link_bundles(proposals, dependencies)
-        saved = service.add_proposals(
-            project_id, proposals, dependencies, replace=True, expected_version=state.project.version,
-        )
+        saved = batch.commit(service, state, proposals, dependencies)
         if plan and plan.get("manuscript_sha256") != manuscript_sha256(state):
             plan = None
         saved.validation = self._save_native_analysis(
@@ -1983,7 +1976,7 @@ class PaperAnalysisPipeline:
             override_paper_type=override_pt,
             override_domain=override_dom,
         )
-        narrative.evidence_source = "model"
+        # Native import runs no model. Keep the locally computed narrative's provenance.
         if plan and plan.get("epistemic_model"):
             narrative.epistemic_model = PaperEpistemicModel.model_validate(plan["epistemic_model"])
             narrative.core_scientific_question = narrative.epistemic_model.core_question
@@ -2131,13 +2124,11 @@ class PaperAnalysisPipeline:
 
     def _build_proposals(
         self, service, state, items, gate, warnings, ptype, domain, claims_by_node_ai,
-        citation_findings=(), *, strict=False, prior_hints=None, occupied=(),
+        citation_findings=(), *, strict=False, prior_hints=None, occupied=(), batch=None,
     ):
-        from paperstudio.editorial.candidate_tree import build_proposals
-
-        return build_proposals(
+        return candidate_tree.build_proposals(
             self, service, state, items, gate, warnings, ptype, domain, claims_by_node_ai,
-            citation_findings, strict=strict, prior_hints=prior_hints, occupied=occupied,
+            citation_findings, strict=strict, prior_hints=prior_hints, occupied=occupied, batch=batch,
         )
 
     def _materialize_proposals(
@@ -2336,7 +2327,6 @@ class PaperAnalysisPipeline:
         nodes = _root_nodes(state)
         english = config.language_for_explanations == "en"
         expl_lang = _explanation_language(config)
-        from paperstudio.editorial import candidate_tree
 
         use_peer = _peer_enabled(config) and config.run_semantic_audit
         if config.provider == "offline" and use_peer and config.peer_provider != "ollama":
@@ -2661,10 +2651,7 @@ class PaperAnalysisPipeline:
 
             if offline_claims:
                 state = service.add_claims(project_id, offline_claims, replace=True, expected_version=base_version)
-                base_version = state.project.version
-            candidate_tree.record_diagnostics(state, proposals)
-            saved = service.add_proposals(project_id, proposals, replace=True, expected_version=base_version)
-            base_version = saved.project.version
+            saved = candidate_tree.ProposalBatch().commit(service, state, proposals)
             if diagnosing:
                 _write_plan(saved, {
                     "executive_summary_zh": f"{len(offline_issues)} deterministic findings.",
@@ -2829,7 +2816,6 @@ class PaperAnalysisPipeline:
         state, accepted = save_claims(
             service, state, accepted, preserve=bool(progress.quarantine) or len(review_body) != len(body),
         )
-        base_version = state.project.version
         claims = state.claims
         # The generated ID is attached to the original accepted item, never to a
         # positional neighbour from an unfiltered response.
@@ -3011,6 +2997,7 @@ class PaperAnalysisPipeline:
             diag_reviewer = peer if peer is not None else provider
             diag_collab_mode = "dual_harness_two_model" if peer is not None else "single_harness_two_session"
             peer_rev_dict: dict[str, Any] | None = None
+            peer_status = "unreviewed"
             peer_by_issue: dict[str, dict[str, Any]] = {}
             merged_issues = list(plan_res.issues)
             if config.run_semantic_audit:
@@ -3022,7 +3009,8 @@ class PaperAnalysisPipeline:
                 peer_plan_prompt = (
                     "You are an INDEPENDENT PEER REVIEWER in a BRAND-NEW ISOLATED CONVERSATION collaborating on Gate 1 Diagnosis.\n"
                     "You did NOT write Session 1's diagnosis plan. Cross-examine BOTH the original manuscript AND Session 1's proposed issue list:\n"
-                    "1. For each issue in Session 1's list, output `peer_verdict`: `agree` (real problem, worth fixing), "
+                    "1. Return exactly one issue_reviews entry per original issue_id and no other IDs. "
+                    "For each issue output `peer_verdict`: `agree` (real problem, worth fixing), "
                     "`refine` (real problem, sharper direction in `refined_direction_zh`), or `drop` (false positive / over-editing / would hurt author voice!).\n"
                     "2. Add any genuine `missed_issues` Session 1 overlooked (structure, curiosity drop-off, figure/caption/data veracity, formula intuition, citations, scientific gaps).\n"
                     "3. List concrete `key_disagreements_zh` if you disagree with Session 1 so the user can decide cleanly.\n"
@@ -3043,8 +3031,15 @@ class PaperAnalysisPipeline:
                         retries=0,
                     )
                     peer_rev_dict = peer_plan.model_dump()
-                    for pr in peer_plan.issue_reviews:
-                        peer_by_issue[pr.issue_id] = pr.model_dump()
+                    peer_by_issue, review_errors = _diagnosis_verdicts(plan_res.issues, peer_plan)
+                    if review_errors:
+                        peer_status = "partial" if peer_by_issue else "unreviewed"
+                        message = "Stage 4c peer review incomplete. " + ", ".join(review_errors)
+                        progress.failure("stage4c_diagnosis_peer_review", ValueError(message))
+                        warnings.append(message)
+                    else:
+                        peer_status = "reviewed"
+                        stages_done.append("stage4c_diagnosis_peer_review")
                     existing_ids = {it.issue_id for it in merged_issues}
                     for mi in peer_plan.missed_issues:
                         if mi.issue_id not in existing_ids:
@@ -3056,7 +3051,6 @@ class PaperAnalysisPipeline:
                                 "peer_comment_zh": "Added by the independent reviewer." if english else "独立复核会话补充检出。",
                                 "refined_direction_zh": "",
                             }
-                    stages_done.append("stage4c_diagnosis_peer_review")
                 except Exception as exc:
                     progress.failure("stage4c_diagnosis_peer_review", exc)
                     warnings.append(f"诊断清单独立交叉复核未完成（保留首轮清单）: {exc}")
@@ -3102,14 +3096,12 @@ class PaperAnalysisPipeline:
                         suggested_ops=[],  # ZERO edits applied before user approval!
                     )
                 )
-            candidate_tree.record_diagnostics(state, plan_proposals)
-            saved = service.add_proposals(project_id, plan_proposals, replace=True, expected_version=base_version)
-            base_version = saved.project.version
+            saved = candidate_tree.ProposalBatch().commit(service, state, plan_proposals)
             plan_payload = {
                 "workflow_stage": "diagnose_only",
                 "approval_status": "pending_user_approval",
                 "collaboration_mode": diag_collab_mode if peer_rev_dict is not None else "solo",
-                "peer_review_status": "reviewed" if peer_rev_dict is not None else "unreviewed",
+                "peer_review_status": peer_status,
                 "diagnostician_harness": f"{provider.name}/{provider.model}",
                 "peer_reviewer_harness": f"{diag_reviewer.name}/{diag_reviewer.model}" if peer_rev_dict is not None else "",
                 "executive_summary_zh": plan_res.executive_summary_zh,
@@ -3178,6 +3170,7 @@ class PaperAnalysisPipeline:
                 pipeline_trace={
                     "workflow_stage": "diagnose_only",
                     "awaiting_user_approval": True,
+                    "peer_review_status": peer_status,
                     "figure_images_inspected": len(stage3_images),
                     "total_duration_sec": round(time.monotonic() - t0, 2),
                     "stages": stage_trace,
@@ -3361,14 +3354,13 @@ class PaperAnalysisPipeline:
                              f"{len(wave)} 个节点，{len(images)} 张图像，{len(result.proposals)} 条候选建议", started)
         stages_done.append("stage5_micro_proposals")
 
+        batch = candidate_tree.ProposalBatch()
         proposals, dependencies, global_hints = self._build_proposals(
             service, state, items, gate, warnings, ptype, domain, claims_by_node_ai, citation_findings,
+            batch=batch,
         )
         _link_bundles(proposals, dependencies)
-        saved_s5 = service.add_proposals(
-            project_id, proposals, dependencies=dependencies, replace=True, expected_version=base_version,
-        )
-        base_version = saved_s5.project.version
+        saved_s5 = batch.commit(service, state, proposals, dependencies)
         record_stage(
             "stage5_proposals",
             "阶段 5 · 逐段连贯诊断、改写建议与跨段依赖",
@@ -3465,10 +3457,11 @@ class PaperAnalysisPipeline:
                 gate.submitted_by_wave[0] = {n.id for n in merged_nodes_for_stitch}
                 repair_ids = {it.supersedes_proposal_id for it in raw_stitches} & gate.repair_spans.keys()
                 prior = {hint: ids - repair_ids for hint, ids in global_hints.items()}
+                stitch_batch = candidate_tree.ProposalBatch()
                 stitches, new_edges, _ = self._build_proposals(
                     service, saved_s5, [(0, it) for it in raw_stitches],
                     gate, warnings, ptype, domain, claims_by_node_ai,
-                    prior_hints=prior, occupied=[span for _, span in occupied_pairs],
+                    prior_hints=prior, occupied=[span for _, span in occupied_pairs], batch=stitch_batch,
                 )
                 stitch_added = len(stitches)
                 if stitch_added:
@@ -3477,10 +3470,7 @@ class PaperAnalysisPipeline:
                     proposals.extend(stitches)
                     dependencies.extend(new_edges)
                     _link_bundles(proposals, dependencies)
-                    saved_s5b = service.add_proposals(
-                        project_id, proposals, dependencies=dependencies, replace=True, expected_version=base_version,
-                    )
-                    base_version = saved_s5b.project.version
+                    stitch_batch.commit(service, saved_s5, proposals, dependencies)
                     merged_preview_ai = service.get_merged_view(project_id, mode="preview")
                     refreshed = audit_merged_manuscript_coherence(
                         nodes, merged_preview_ai, proposals, dependencies,

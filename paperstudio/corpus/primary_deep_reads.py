@@ -28,6 +28,7 @@ from paperstudio.models import Schema
 REGISTRY_FILENAME = "primary_deep_reads_v15.json"
 EditionKey = tuple[str, int]
 EvidenceText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
+EvidenceList = Annotated[list[EvidenceText], Field(strict=True, min_length=1)]
 
 
 def edition_key(pdf_sha256: object, pdf_pages: object) -> EditionKey | None:
@@ -64,7 +65,7 @@ class AblationRecord(Schema):
 class PrimaryDeepReadRecord(Schema):
     paper_id: EvidenceText
     role: Literal["landmark_classic", "confounder_matched_control"]
-    matched_peer_id: str
+    matched_peer_id: EvidenceText
     citation: str
     edition_verified: str
     pdf_sha256: str = ""
@@ -72,7 +73,7 @@ class PrimaryDeepReadRecord(Schema):
     printed_page_map: str
     deep_read_status: Literal["PRIMARY_PAGE_VERIFIED_4TESTS", "COLLECTED_STATS_ONLY"] = "COLLECTED_STATS_ONLY"
     # Test A
-    key_object_locators: list[EvidenceText] = Field(strict=True, min_length=1)
+    key_object_locators: EvidenceList
     verified_extraction_traps: list[str] = Field(default_factory=list)
     verified_original_defects: list[str] = Field(default_factory=list)
     # Test B (strictly separated provenance layers)
@@ -86,16 +87,16 @@ class PrimaryDeepReadRecord(Schema):
     editorial_transplant_hazards: list[str] = Field(default_factory=list)
     # Test C
     assumption_perturbation: PerturbationRecord
-    binding_swap_cascade: list[str] = Field(default_factory=list)
+    binding_swap_cascade: EvidenceList
     artifact_ablation: AblationRecord
     # Test D
-    confounder_control_notes: str = ""
-    transferable_without_novelty: list[str] = Field(default_factory=list)
+    confounder_control_notes: EvidenceText
+    transferable_without_novelty: EvidenceList
 
     @model_validator(mode="after")
-    def require_edition(self) -> Self:
-        # Preserve historical notes even when the recorded edition cannot be verified.
-        if edition_key(self.pdf_sha256, self.pdf_pages) is None:
+    def require_edition_and_distinct_peer(self) -> Self:
+        # Preserve historical notes, but self-comparison cannot establish a matched control.
+        if self.matched_peer_id == self.paper_id or edition_key(self.pdf_sha256, self.pdf_pages) is None:
             self.deep_read_status = "COLLECTED_STATS_ONLY"
         return self
 

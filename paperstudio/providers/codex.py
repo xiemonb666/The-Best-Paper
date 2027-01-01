@@ -24,6 +24,22 @@ _STDERR_CAP = 16 * 1024
 _STDOUT_CAP: int | None = None
 _CLEANUP_TIMEOUT = 1.0
 _DIAGNOSTIC_CAP = 768
+# Use TOML overrides supported by codex exec 0.174.0. Keep the temporary
+# working directory and the supplied evidence independent of local tooling.
+_CLOSED_BOOK_ARGS = (
+    "-c", 'web_search="disabled"',
+    "-c", "features.shell_tool=false",
+    "-c", "features.shell_snapshot=false",
+    "-c", "features.hooks=false",
+    "-c", "features.multi_agent=false",
+    "-c", "features.plugins=false",
+    "-c", "features.apps=false",
+    "-c", "features.memories=false",
+    "-c", "skills.include_instructions=false",
+    "-c", "skills.bundled.enabled=false",
+    "-c", "project_doc_max_bytes=0",
+    "-c", "mcp_servers={}",
+)
 
 
 def _environment(*, trust_env: bool = False) -> dict[str, str]:
@@ -152,7 +168,7 @@ def _diagnostic(stderr: bytes, prompt: str, env: dict[str, str]) -> str:
     if escaped is None or len(escaped) > _STDERR_CAP:
         # The transcript may contain an arbitrary clipped or escaped substring
         # of the manuscript. Only publish known, fixed diagnostic phrases.
-        phrases = ("model unavailable", "unexpected argument --web-search", "authentication failed",
+        phrases = ("model unavailable", "invalid value for web_search", "authentication failed",
                    "access denied", "rate limit", "quota exceeded", "connection refused", "timed out",
                    "certificate verify failed", "permission denied", "invalid api key")
         lower = text.lower()
@@ -177,12 +193,30 @@ def _diagnostic(stderr: bytes, prompt: str, env: dict[str, str]) -> str:
     return "".join(char for char in text if char.isprintable())[-_DIAGNOSTIC_CAP:]
 
 
-def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: dict[str, str]) -> Reply:
+def _bind_identifiers(envelope: dict, active: dict[str, str]) -> bool:
+    """Every supplied thread/turn ID must agree, including IDs nested in an item."""
+    for name in ("thread", "turn"):
+        nested = envelope.get(name)
+        values = [envelope[key] for key in (f"{name}_id", f"{name}Id") if key in envelope]
+        if isinstance(nested, dict) and "id" in nested:
+            values.append(nested["id"])
+        if "id" in envelope and envelope.get("type") in (f"{name}.started", f"{name}.completed"):
+            values.append(envelope["id"])
+        for value in values:
+            if not isinstance(value, str) or not value.strip() or active.setdefault(name, value) != value:
+                return False
+    return True
+
+
+def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: dict[str, str],
+               *, closed_book: bool = False) -> Reply:
     """Read a single Codex turn. A failed or unfinished event stream is never raw JSON."""
     stderr = stderr or b""
     truncated = _truncation(stderr)
     invalid = False
     completed = False
+    active: dict[str, str] = {}
+    thread_seen = turn_seen = crossed_turn = False
     reasons = set()
     model = text = None
     usage = {}
@@ -203,6 +237,9 @@ def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: 
     )
     if legacy:
         text = raw
+        truncated |= single.get("truncated") is True or any(
+            single.get(key) == "TRUNCATED_LENGTH" for key in ("code", "error", "type", "status", "finish_reason")
+        )
     else:
         for line in raw.split("\n"):
             if not line.strip():
@@ -218,7 +255,20 @@ def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: 
             kind = event["type"]
             if completed or kind in {"error", "turn.failed", "response.failed", "response.incomplete"}:
                 invalid = True
+            # Native exec may omit turn IDs. Starts still delimit turns, even
+            # when an unfinished turn or its successor has no identifier.
+            if kind == "thread.started":
+                crossed_turn |= thread_seen or turn_seen
+                thread_seen = True
+            if kind == "turn.started":
+                crossed_turn |= turn_seen
+            if kind.startswith(("turn.", "item.", "response.")):
+                turn_seen = True
             item = event.get("item")
+            if closed_book and kind.startswith("item.") and (
+                not isinstance(item, dict) or item.get("type") not in ("agent_message", "reasoning", "todo_list")
+            ):
+                invalid = True
             if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
                 text = item.get("text")
                 if not isinstance(text, str) or not text.strip():
@@ -230,22 +280,27 @@ def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: 
                     invalid = True
             envelopes = [event]
             for obj in envelopes:
-                for key in ("item", "turn", "response", "error", "incomplete_details"):
+                for key in ("item", "thread", "turn", "response", "error", "incomplete_details", "usage"):
                     if isinstance(obj.get(key), dict):
                         envelopes.append(obj[key])
+                crossed_turn |= not _bind_identifiers(obj, active)
                 model = model_id(obj.get("model")) or model
+                truncated |= obj.get("truncated") is True
                 if obj.get("incomplete_details") is not None or obj.get("truncated"):
                     invalid = True
-                for key in ("finish_reason", "finishReason", "stop_reason", "done_reason"):
+                for key in ("finish_reason", "finishReason", "stop_reason", "done_reason", "native_finish_reason"):
                     if key in obj:
                         reason = finish_code(obj[key])
                         truncated |= reason == "length"
                         reasons.add(reason)
                         invalid |= reason not in COMPLETE_STOPS
-                if any(finish_code(obj.get(key)) == "length" for key in ("code", "reason")):
+                if any(finish_code(obj.get(key)) == "length" for key in ("code", "reason", "type", "error", "status")):
                     truncated = True
-                if kind in {"turn.failed", "error", "response.incomplete"}:
+                if kind in {"turn.failed", "error", "response.failed", "response.incomplete"}:
                     truncated |= _truncation(str(obj.get("message", "")).encode("utf-8", "replace"))
+            if crossed_turn:
+                invalid = True
+                text = None
 
     inputs, outputs, total, invalid_usage = token_counts(usage)
     invalid |= invalid_usage or len(reasons) > 1
@@ -309,7 +364,7 @@ def _launcher(executable: str) -> tuple[str, ...]:
 class CodexCLIProvider(ModelProvider):
     """Disable built-in search for closed-book judging. Model inference is still external.
 
-    A CLI lacking --web-search fails the request instead of retrying with search enabled.
+    A rejected configuration fails the request without an unrestricted retry.
     """
 
     executable: str = "codex"
@@ -331,6 +386,9 @@ class CodexCLIProvider(ModelProvider):
     def endpoint(self) -> str:
         return self._command[-1] if self._command else self.executable
 
+    def _model_args(self) -> tuple[str, ...]:
+        return "--ignore-user-config", "--model", self.model
+
     async def _generate(self, prompt: str, schema: dict, timeout: float, *,
                         images: tuple[Path, ...] = ()) -> Reply:
         if not self._command:
@@ -347,13 +405,13 @@ class CodexCLIProvider(ModelProvider):
                 shutil.copyfile(image, target)
                 image_args.extend(("--image", target.name))
             env = _environment(trust_env=self.trust_env)
-            search_args = ("--web-search", "disabled") if self.disable_web_search else ()
+            search_args = _CLOSED_BOOK_ARGS if self.disable_web_search else ()
             payload = prompt.encode("utf-8")
             proc = await asyncio.create_subprocess_exec(
                 *self._command, "exec", "--sandbox", "read-only", "--ephemeral",
-                "--skip-git-repo-check", "--ignore-user-config", "--json", *search_args, "--model", self.model,
+                "--skip-git-repo-check", "--json", "-c", 'approval_policy="never"', *search_args, *self._model_args(),
                 *image_args, "--output-schema", path.name, "-", cwd=directory, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
             )
             output, stderr = await _communicate(proc, payload)
-            return _cli_reply(output, stderr, proc.returncode, prompt, env)
+            return _cli_reply(output, stderr, proc.returncode, prompt, env, closed_book=self.disable_web_search)

@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from ._effects import order_conflict, scoped_math_changed, statements
+from ._effects import _SCOPE as _MATH_BOUNDARY
+from ._effects import is_assignment, order_conflict, scoped_math_changed, statements
 from ._math_edit import compare_math
 from ._paraphrase import recognized_edit
+from ._semantics import _EXISTENTIAL, _UNIVERSAL, _changed_pairs, _positive
 from ._trust import is_typographic_only
 
 
@@ -42,7 +44,7 @@ def _statements(text: str) -> list[str]:
             # subjects such as "a is bounded" must remain case-sensitive.
             if raw != clean and _ARTICLE_CLAUSE.match(part):
                 part = "A" + part[1:]
-            elif re.match(r"[A-Z][a-z]+\b", part) and (
+            elif re.match(r"[A-Z][a-z]+\b", part) and not is_assignment(part) and (
                     not _RELATION.search(part) or part.startswith(("The ", "An "))):
                 part = part[0].lower() + part[1:]
             part = _COMPLEMENT.sub(r"\1 ", part)
@@ -100,6 +102,70 @@ def _unmatched(source: list[str], target: list[str]) -> list[str]:
         else:
             result.append(sentence)
     return result
+
+
+_SECTION_BREAK = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]|\\(?:chapter|(?:sub)*section)\*?\s*\{")
+_UNIVERSAL_CASE = re.compile(
+    rf"(?<![-‐‑])(?:{_UNIVERSAL.pattern})(?![-‐‑])|\bfor (?:an? )?arbitrary\b", re.I,
+)
+_SINGLETON_SET = re.compile(
+    r"(?:(?:\\in\b|∈|\bin\b)\s*(?:\\left\s*)?\\?|\\)\{"
+    r"\s*(?:[+−-]?\d+(?:\.\d+)?|\\?[^\W\d]\w*)\s*(?:\\right\s*)?\\?\}"
+)
+_POINT = re.compile(
+    r"\b(?:single(?:ton)?|witness|particular|specific|fixed)\b|"
+    r"(?:(?<![<>!])=|\(|\b(?:at|for|on)\s+\$?)\s*[+−-]?\d+\b", re.I,
+)
+
+
+def _scope_bodies(text: str):
+    """Keep each theorem and proof distinct, including repeated unnumbered headings."""
+    markers = list(_MATH_BOUNDARY.finditer(text))
+    occurrences = Counter()
+    for i, marker in enumerate(markers):
+        label = marker[0].strip().casefold()
+        if label.startswith(r"\end"):
+            continue
+        stop = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        if section := _SECTION_BREAK.search(text, marker.end(), stop):
+            stop = section.start()
+        occurrences[label] += 1
+        yield (label, occurrences[label]), text[marker.end():stop]
+
+
+def _universal_assertions(text: str) -> Counter:
+    return Counter(_UNIVERSAL_CASE.sub("∀", s) for s in _statements(text) if _positive(_UNIVERSAL_CASE, s))
+
+
+def _quantifier_scope_widened(before: str, after: str) -> bool:
+    # Cancel intact sentences only within a scope. Otherwise a proof and its
+    # theorem can exchange their quantifiers without changing a single formula.
+    original = dict(_scope_bodies(before))
+    if not original:
+        return False
+    lost, gained = set(), set()
+    for key, revision in _scope_bodies(after):
+        source = original.get(key)
+        if source is None or revision == source:
+            continue
+        # A transferred universal assertion is itself evidence of a change
+        # of scope, even if the prior case was implicit (e.g. "at the origin").
+        old, new = _universal_assertions(source), _universal_assertions(revision)
+        if old == new:
+            continue
+        lost.update(old - new)
+        gained.update(new - old)
+        if not new:
+            continue
+        for a, b in _changed_pairs(source, revision, r"(?<=[.!?;。；])\s+|\n\s*\n"):
+            if not _positive(_UNIVERSAL_CASE, b):
+                continue
+            if _SINGLETON_SET.search(a) and not _SINGLETON_SET.search(b):
+                return True
+            if ((_EXISTENTIAL.search(a) or _POINT.search(a))
+                    and len(_UNIVERSAL_CASE.findall(b)) > len(_UNIVERSAL_CASE.findall(a))):
+                return True
+    return not lost.isdisjoint(gained)
 
 
 _WIN = r"beats?|defeats?|outperform(?:s|ed)?|surpass(?:es|ed)?|wins?(?: against)?|is better than"
@@ -164,6 +230,7 @@ _ATOM = re.compile(
     r"[\w\\]+\([^()]*\)|\$[^$]+\$)", re.I,
 )
 _PREMISE_END = re.compile(r"\$[^$]*\$|\([^()]*\)|(?P<end>,|\bthen\b)", re.I)
+_EVERY = re.compile(r"^((?:for )?)every (?=[^\W\d_]|\$|\\\()", re.I)
 
 
 def _condition_parts(text: str, marker: re.Match) -> tuple[str, str, str]:
@@ -172,6 +239,8 @@ def _condition_parts(text: str, marker: re.Match) -> tuple[str, str, str]:
 
 
 def _assertion(text: str) -> str | tuple:
+    # Keep synonymous quantifiers aligned before testing for order inversions.
+    text = _EVERY.sub(r"\1each ", text)
     if marker := _PREMISE.search(text):
         prefix, payload, suffix = _condition_parts(text, marker)
         # Only complete predicates commute. Keep grammatical roles, variables,
@@ -276,6 +345,8 @@ def compare_edit(node_id: str, before: str, after: str, context: str = "") -> di
         return result("PASS", "PRESERVED")
     if scoped_math_changed(before, after):
         return result("BLOCK", "MATH_SCOPE")
+    if _quantifier_scope_widened(before, after):
+        return result("BLOCK", "QUANTIFIER_SCOPE")
     left, right = _statements(before), _statements(after)
     if left != right and order_conflict(left, right, _assertion):
         return result("HOLD", "UNVERIFIED")

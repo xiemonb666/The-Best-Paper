@@ -94,6 +94,10 @@ def compensate(project: Path, jobs: list[Path]) -> None:
                 _rollback_layout(project, directory, record)
             elif record["kind"] == "sidecars":
                 _rollback_sidecars(project, directory, record)
+            elif record["kind"] == "candidate_tree":
+                from paperstudio.editorial.candidate_tree import _rollback_tree
+
+                _rollback_tree(project, directory, record)
             else:
                 raise ValueError("Unknown artifact recovery record")
             # The restoration is idempotent until this durable disarm.

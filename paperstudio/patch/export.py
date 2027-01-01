@@ -386,6 +386,22 @@ def _reference_warning(log: BinaryIO) -> str:
     return ""
 
 
+def compile_log_tail(log: str, limit: int) -> str:
+    """Keep diagnostic line starts, allowing one short overlap at the cutoff."""
+    if len(log) <= limit:
+        return log
+    cut = len(log) - limit
+    start = log.rfind("\n", 0, cut) + 1
+    if cut - start <= 256:
+        return log[start:]
+    # Avoid returning an arbitrarily large line. Prefer subsequent complete
+    # lines, or show the beginning of an oversized final diagnostic.
+    end = log.find("\n", cut)
+    if end >= 0 and log[end + 1:].strip():
+        return log[end + 1:]
+    return log[start:start + limit - 1] + "…"
+
+
 def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
              allow_network_bundle: bool = False, allow_latexmk: bool = True) -> tuple[str, str]:
     """Opt-in verification for trusted manuscripts only. This is not an OS sandbox."""
@@ -406,7 +422,7 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
         status, log = _compile_with(
             tree, entrypoint, name, engine, out_pdf, allow_network_bundle,
         )
-        attempts.append(f"{name} ({status})\n{log[-8000:]}")
+        attempts.append(f"{name} ({status})\n{compile_log_tail(log, 8000)}")
         if status == "compiled":
             break
     return status, "\n".join(attempts) or "No local Tectonic, pdflatex or latexmk found."
@@ -493,8 +509,13 @@ def _compile_with(tree: Path, entrypoint: Path, name: str, engine: str,
                     argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     cwd=workdir, env=environ, timeout=60, shell=False,
                 )
-                log.seek(max(0, log.tell() - 16384))
-                return result.returncode, log.read().decode("utf-8", "replace")
+                size = log.tell()
+                log.seek(max(0, size - 16385))
+                if size > 16384:
+                    log.readline()  # Discard a partial UTF-8 line, including its newline.
+                    if log.tell() == size:
+                        log.seek(0)  # A single very long line still has a useful start.
+                return result.returncode, log.read(16384).decode("utf-8", "replace")
 
             pdf = out / entrypoint.with_suffix(".pdf").name
             tex_log = pdf.with_suffix(".log")

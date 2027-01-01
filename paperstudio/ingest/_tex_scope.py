@@ -20,9 +20,13 @@ _OPAQUE = re.compile(
     r"\\(?:[BL]?VerbatimInput|inputminted)(?![A-Za-z@])\*?"
 )
 _TOKEN = re.compile(
-    r"\\(?:[a-zA-Z@]+|.)|##|#[1-9]|\s+|[a-zA-Z@]+|[0-9]+|"
-    r"[^\\#\s{}\[\]*+<=>;a-zA-Z@0-9-]+|.", re.S
+    r"\\(?:[a-zA-Z@]+|.)|\$\$|##|#[1-9]|\s+|[a-zA-Z@]+|[0-9]+|"
+    r"[^\\#%\s{}\[\]()*+$<=>;a-zA-Z@0-9-]+|.", re.S
 )
+_OPAQUE_ARGUMENT = re.compile(r"%[^\r\n]*(?:\r\n?|\n)?|" + _TOKEN.pattern, re.S)
+_PARAGRAPH = re.compile(r"(?>\r\n?|\n)[ \t]*(?:\r\n?|\n)")
+_OPTION_MATH = {"$": "$", "$$": "$$", r"\(": r"\)", r"\[": r"\]"}
+_OPTION_TOKEN_LIMIT = 4096
 _NEW = set((
     "newcommand renewcommand providecommand DeclareRobustCommand newenvironment "
     "renewenvironment newtheorem DeclareMathOperator NewDocumentCommand RenewDocumentCommand "
@@ -39,7 +43,8 @@ _CONTENT = set((
     "textnormal text underline mbox makebox hbox vbox fbox parbox colorbox textcolor "
     "resizebox scalebox rotatebox raisebox reflectbox framebox adjustbox subfigure subfloat "
     "caption subcaption captionof section subsection subsubsection chapter part paragraph "
-    "subparagraph title author thanks abstract href tikz node item ensuremath centering "
+    "subparagraph title twocolumn icmltitle icmltitlerunning author thanks abstract href "
+    "tikz node item ensuremath centering "
     "noindent begin end begingroup endgroup bgroup egroup label ref eqref cite bibliography "
     "usepackage documentclass addbibresource bibliographystyle"
 ).split())
@@ -47,6 +52,7 @@ _GRAPHICS = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg", ".webp", ".gif")
 _DRAWINGS = {".tikz", ".pgf"}
 _INPUTS = {"", ".tex", ".ltx", ".bbl"} | _DRAWINGS
 _DATA = {".csv", ".dat", ".tsv", ".txt", ".table", ".data"}
+_INLINE_TABLE = object()
 _RESOURCES = {
     "bibliography": (".bib",),
     "addbibresource": (".bib",),
@@ -62,22 +68,14 @@ _BUILTINS = _CONTENT | _NEW | _DYNAMIC | {
 
 
 def _option_end(text, pos):
-    stack = ["]" if text[pos] == "[" else "}"]
-    pos += 1
-    while stack and pos < len(text):
-        c = text[pos]
-        pos += 1
-        if c == "\\":
-            pos += 1
-        elif c == "%":
-            pos = re.compile(r"[^\r\n]*").match(text, pos).end()
-        elif c == "{":
-            stack.append("}")
-        elif c == "[" and stack[-1] == "]":
-            stack.append("]")
-        elif c == stack[-1]:
-            stack.pop()
-    return min(pos, len(text))
+    # This pass precedes normal lexing, so discard comments in the option here.
+    tokens = (_Token(m[0], *m.span()) for m in _OPAQUE_ARGUMENT.finditer(text, pos)
+              if not m[0].startswith("%"))
+    stream = _Stream(tokens)
+    try:
+        return stream.end if stream.group(text[pos]) is not None else None
+    except ValueError:
+        return len(text)  # An unclosed mandatory literal argument remains opaque.
 
 
 def _opaque_ranges(text):
@@ -99,7 +97,10 @@ def _opaque_ranges(text):
                 if pos == len(text) or text[pos] not in "[{":
                     break
                 groups -= int(text[pos] == "{")
-                pos = _option_end(text, pos)
+                end = _option_end(text, pos)
+                if end is None:
+                    break
+                pos = end
         yield start, pos, unclosed
 
 
@@ -165,14 +166,23 @@ class ScopeResult:
     def projection(self) -> str:
         return "".join(event.text for event in self.events)
 
-    def dependencies_for(self, file: str, start: int, end: int,
-                         occurrence: int | None = None) -> list[Dependency]:
-        """Include files loaded transitively through a drawing at its caller's span."""
-        return [dep for dep in self.assets if any(
+    def dependency_indices_for(self, file: str, start: int, end: int,
+                               occurrence: int | None = None) -> list[int]:
+        """Execution positions identify distinct uses, even at one expanded call site.
+
+        A drawing and its caller can both own a use. Their positions can be
+        merged without losing repeated calls or counting a shared use twice.
+        """
+        return [index for index, dep in enumerate(self.assets) if any(
             span.file == file and (occurrence is None or span.occurrence == occurrence)
             and start < span.char_end and span.char_start < end
             for span in (dep, *dep.parents)
         )]
+
+    def dependencies_for(self, file: str, start: int, end: int,
+                         occurrence: int | None = None) -> list[Dependency]:
+        """Include files loaded transitively through a drawing at its caller's span."""
+        return [self.assets[i] for i in self.dependency_indices_for(file, start, end, occurrence)]
 
     def assets_for(self, file: str, start: int, end: int,
                    occurrence: int | None = None) -> set[str]:
@@ -207,6 +217,7 @@ class _Stream:
         self.source = iter(tokens)
         self.pending = deque()
         self.end = 0
+        self.dollar_math = None
 
     def peek(self):
         if not self.pending:
@@ -234,23 +245,66 @@ class _Stream:
         return False
 
     def group(self, opening="{"):
+        if opening == "[":
+            return self._optional_group()
         self.spaces()
         if not self.accept(opening):
             return None
-        stack = ["}" if opening == "{" else "]"]
+        depth = 1
         items = []
-        while stack:
+        while depth:
             item = self.take()
             if item.value == "{":
-                stack.append("}")
-            elif item.value == "[" and stack[-1] == "]":
-                stack.append("]")
-            elif item.value == stack[-1]:
-                stack.pop()
-                if not stack:
+                depth += 1
+            elif item.value == "}":
+                depth -= 1
+                if not depth:
                     break
             items.append(item)
         return items
+
+    def _optional_group(self):
+        """Probe for an option without losing an interval or the rest of the source."""
+        mark = self.end
+        taken = []
+        while (len(taken) < _OPTION_TOKEN_LIMIT and self.peek().isspace()
+               and not _PARAGRAPH.search(self.peek())):
+            taken.append(self.take())
+        if self.peek() == "[":
+            taken.append(self.take())
+            start = len(taken)
+            stack = ["]"]
+            parens = 0
+            while (value := self.peek()) and len(taken) < _OPTION_TOKEN_LIMIT:
+                if value == r"\par" or _PARAGRAPH.search(value):
+                    break
+                if value == "{":
+                    stack.append("}")
+                elif value == stack[-1]:
+                    stack.pop()
+                    if not stack:
+                        self.take()
+                        return taken[start:]
+                elif stack[-1] != "}":
+                    if (value in {"}", "]", r"\end", r"\]", r"\)"}
+                            or self.dollar_math and value in {"$", "$$"}):
+                        break
+                    if stack[-1] == "]":
+                        if value == "[":
+                            stack.append("]")
+                        elif value in _OPTION_MATH:
+                            stack.append(_OPTION_MATH[value])
+                        elif value == "(":
+                            parens += 1
+                        elif value == ")":
+                            if not parens:
+                                break
+                            parens -= 1
+                taken.append(self.take())
+        # Roll back lookahead, including leading whitespace and expanded tokens.
+        self.pending.extendleft(reversed(taken))
+        self.end = mark
+        return None
 
     def argument(self):
         if (items := self.group()) is None:
@@ -376,6 +430,7 @@ class _Scope:
         self.bindings = {"iftrue": True, "iffalse": False}
         self.scopes = []
         self.branches = []
+        self.dollar_math = None
         self.include_only = None
         self.finished = False
         self.remaining = 8 * 1024 * 1024
@@ -520,7 +575,7 @@ class _Scope:
             except ValueError:
                 stream.argument()
                 raise
-        elif (arity := stream.group("[")) is not None:
+        elif cmd != "DeclareMathOperator" and (arity := stream.group("[")) is not None:
             value = _join(arity).strip()
             if not re.fullmatch("[0-9]", value):
                 stream.options()
@@ -635,7 +690,7 @@ class _Scope:
         A bibliography style can be provided by the installed TeX distribution.
         Consumers decide whether such a resource must exist in the sealed tree.
         """
-        options = stream.options()
+        options = stream.options() if cmd in {"addbibresource", "lstinputlisting"} else ""
         names, defs = self.literal(stream.argument())
         at = frame.span(token, stream.end)
         for name in names.split(",") if cmd == "bibliography" else [names]:
@@ -659,6 +714,7 @@ class _Scope:
             if stream.accept("+"):
                 prefix += "+"
             prefix += stream.options()
+            stream.spaces()
             if not stream.accept("table"):
                 self.emit(frame, token, stream.end, prefix + " ")
                 return
@@ -668,23 +724,42 @@ class _Scope:
         prefix += stream.options()
         items = stream.group()
         if items is None:
-            if cmd != "addplot" or not stream.peek().startswith("\\"):
+            if cmd != "addplot" or stream.peek() in {r"\end", r"\begin", r"\addplot"}:
                 raise ValueError("missing_argument")
-            items = [stream.take()]
+            # PGFPlots also accepts a bare table variable or filename before ';'.
+            items = [stream.take()] if stream.peek().startswith("\\") else []
+            while ((part := stream.peek()) and not part.isspace() and not part.startswith("\\")
+                   and part not in {"{", "}", "[", "]", ";"}):
+                items.append(stream.take())
+            if not items:
+                raise ValueError("missing_argument")
         name, defs = self.literal(items)
+        output = ""
+        if cmd == "pgfplotstableread":
+            stream.spaces()
+            if stream.peek() == "{":
+                output = _join(stream.argument()).strip()
+                if not re.fullmatch(r"\\(?:[A-Za-z@]+|.)", output):
+                    self.issue(frame.span(token, stream.end), "invalid_table_destination", output)
+                    output = ""
+            elif stream.peek().startswith("\\") and stream.peek()[1:] not in _BUILTINS:
+                output = stream.take().value
         dirs = ()
         if graphics and (search := self.bindings.get(":graphicspath")):
             value, extra = self.literal(search)
             dirs = re.findall(r"\{([^{}]+)\}", value)
             defs += extra
         at = frame.span(token, stream.end)
-        self.emit(frame, token, stream.end, prefix + "{" + name + "}")
-        table = self.bindings.get(":table:" + name)
-        if not graphics and isinstance(table, Dependency):
+        self.emit(frame, token, stream.end, prefix + "{" + name + "}" + output)
+        table = self.bindings.get(name[1:]) if not graphics and name.startswith("\\") else None
+        if isinstance(table, Dependency):
             name, path = table.name, table.path
             defs += (*table.definitions, table)
-        elif not graphics and ("\n" in name or "\\\\" in name) and not name.endswith(tuple(_DATA)):
-            return  # PGFPlots also takes literal rows as an argument.
+        elif table is _INLINE_TABLE or (not graphics and ("\n" in name or "\\\\" in name)
+                                       and not name.endswith(tuple(_DATA))):
+            if output:
+                self.bind(output[1:], _INLINE_TABLE)
+            return  # Literal rows and plots of those rows have no external file.
         else:
             resolved = self.resolve(name, frame.file, graphics=graphics, dirs=dirs)
             path = resolved[0] if resolved else None
@@ -693,12 +768,9 @@ class _Scope:
         self.result.assets.append(dep)
         if not path:
             self.issue(at, "unresolved_asset", name)
-        if cmd == "pgfplotstableread":
-            stream.spaces()
-            if stream.peek().startswith("\\"):
-                output = stream.take()
-                self.bind(":table:" + output.value, dep)
-                self.emit(frame, output, output.end, output.value)
+        if output:
+            # A read replaces an earlier macro of the same name in this scope.
+            self.bind(output[1:], dep)
 
     def number(self, stream):
         stream.spaces()
@@ -736,6 +808,8 @@ class _Scope:
 
     def scan(self, frame, stream):
         while not self.finished and stream.peek():
+            # An included file can continue or finish its caller's math span.
+            stream.dollar_math = self.dollar_math
             token = stream.take()
             at = frame.span(token)
             self.steps += 1
@@ -817,25 +891,33 @@ class _Scope:
                     self.pop(at)
                 elif cmd in _DYNAMIC:
                     self.issue(at, "dynamic_control", cmd)
-                    while stream.group("[") is not None or stream.group() is not None:
+                    while (stream.group() is not None
+                           or cmd in {"newcommandx", "foreach"} and stream.group("[") is not None):
                         pass
                     if cmd not in {"ifthenelse", "ifdef", "ifstrempty"}:
                         frame.hide(token, stream.end)
-                elif cmd.isalpha() and cmd not in _CONTENT and stream.peek() in {"{", "["}:
+                elif cmd.isalpha() and cmd not in _CONTENT and stream.peek() == "{":
                     # Unknown wrappers may store their arguments without running them.
+                    # A following '[' can start a mathematical interval instead.
                     value = token.value
-                    while stream.peek() in {"{", "["}:
-                        opening = stream.peek()
-                        body = _join(stream.group(opening))
+                    while stream.peek() == "{":
+                        body = _join(stream.group())
                         if re.search(r"\\(?:input|include|section|subsection|chapter|begin|end)\b", body):
                             body = ""
-                        value += opening + body + ("}" if opening == "{" else "]")
+                        value += "{" + body + "}"
                     self.emit(frame, token, stream.end, value)
                 else:
                     if token.value == "{" or cmd in {"begingroup", "bgroup"}:
                         self.scopes.append({})
                     elif token.value == "}" or cmd in {"endgroup", "egroup"}:
                         self.pop(at)
+                    elif token.value in {"$", "$$"}:
+                        # Only executed delimiters count. An unused macro body
+                        # can contain unpaired dollar signs.
+                        if not self.dollar_math:
+                            self.dollar_math = token.value
+                        elif token.value == self.dollar_math:
+                            self.dollar_math = None
                     self.emit(frame, token, stream.end, token.value)
             except ValueError as exc:
                 self.issue(at, str(exc), cmd)

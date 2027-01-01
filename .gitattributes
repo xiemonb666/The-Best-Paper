@@ -1,9 +1,9 @@
-# Preserve the byte-level catalog hashes published with the benchmark.
+# Benchmark catalog pins cover LF bytes on every platform.
 paperstudio/corpus/data/exemplars_batch100_v6.json text eol=lf
-paperstudio/corpus/data/exemplars_v4.json text eol=crlf
-paperstudio/corpus/data/exemplars_codex_v4.json text eol=crlf
-paperstudio/corpus/data/exemplars_latest_2025_2026.json text eol=crlf
-paperstudio/corpus/data/exemplars_landmarks_v5.json text eol=crlf
+paperstudio/corpus/data/exemplars_v4.json text eol=lf
+paperstudio/corpus/data/exemplars_codex_v4.json text eol=lf
+paperstudio/corpus/data/exemplars_latest_2025_2026.json text eol=lf
+paperstudio/corpus/data/exemplars_landmarks_v5.json text eol=lf
 paperstudio/corpus/data/curation_rejections.json text eol=lf
 paperstudio/corpus/data/curation_rejections_2025_2026.json text eol=lf
-paperstudio/corpus/data/exemplars_v8_awards_nature.json text eol=crlf
+paperstudio/corpus/data/exemplars_v8_awards_nature.json text eol=lf

@@ -135,6 +135,13 @@ def count_words(text: str) -> int:
     return len(WORD_RE.findall(text))
 
 
+def _provenance_excerpt(sentence: str) -> str | None:
+    """Omit sentences merged with author contacts before clipping to 240 characters."""
+    if re.search(r"[\w}]@\s*(?:[a-z]{2}|[\w-]+\.[a-z])", sentence, re.I):
+        return None
+    return sentence[:240] or None
+
+
 def split_sentences(text: str) -> list[str]:
     protected = re.sub(
         r"\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Thm|Prop|Alg|Tab|Dr|vs|cf|No)\.",
@@ -726,7 +733,7 @@ def measure_pdf_v14(
     if next_sec_idx is not None:
         nxt_prose = [main_lines[i] for i in prose_indices if next_sec_idx < i <= min(len(main_lines) - 1, next_sec_idx + 6)]
         nxt_sents = split_sentences(join_lines_clean(nxt_prose))
-        next_sec_first_sent = nxt_sents[0][:240] if nxt_sents else ""
+        next_sec_first_sent = nxt_sents[0] if nxt_sents else ""
 
     intro_provenance = {
         "structural_mode": intro_structural_mode if intro_idx is not None else None,
@@ -734,11 +741,11 @@ def measure_pdf_v14(
         "intro_start_page": main_lines[intro_idx]["page"] if intro_idx is not None else None,
         "intro_end_page": intro_pages[-1] if intro_pages else None,
         "intro_end_y_pt": intro_paras[-1]["y_end"] if intro_paras else None,
-        "intro_first_sentence": intro_sents[0][:240] if intro_sents else None,
-        "intro_last_sentence": intro_sents[-1][:240] if intro_sents else None,
+        "intro_first_sentence": _provenance_excerpt(intro_sents[0]) if intro_sents else None,
+        "intro_last_sentence": _provenance_excerpt(intro_sents[-1]) if intro_sents else None,
         "next_section_heading": main_lines[next_sec_idx]["text"] if next_sec_idx is not None else None,
         "next_section_page": main_lines[next_sec_idx]["page"] if next_sec_idx is not None else None,
-        "next_section_first_sentence": next_sec_first_sent or None,
+        "next_section_first_sentence": _provenance_excerpt(next_sec_first_sent),
         "cross_column_path": sorted({(ln["page"], ln["col"]) for ln in intro_lines}),
         "toc_intro_page": toc_intro_pg,
         "toc_next_section_page": toc_sec2_pg,

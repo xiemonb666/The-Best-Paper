@@ -11784,13 +11784,13 @@
     "unavailable_pdfs": [],
     "catalog_sha256": {
       "exemplars_batch100_v6": "00d8270db8242b4e36a43c2421e0cbca2e4413170ef26565e3ff1420c3d564ed",
-      "exemplars_v4": "e1c4e4f2bf83789b7fdfa8dea9e7cb14a29fb7c0508d466a09c62aca2e9852ed",
-      "exemplars_codex_v4": "e3759744edd534ab498cca2260777c594585e88ebc2af9c415bf51dae0cf1656",
-      "exemplars_latest_2025_2026": "7ab2ad45a6afdc85b50de21fbabeeb23a0aab7d9ebc3a82ba06abc85ce84aadd",
-      "exemplars_landmarks_v5": "a638700c598560ab6620f4654d0819c8208e61ddaad9c99d467d5d28c378fe98",
+      "exemplars_v4": "f48383f7db6bf148e052bfde9f39e7c8b2529ba65536f42112b2e8f5e313bb4b",
+      "exemplars_codex_v4": "51a142d7b3a43c125b4e60b0f84bdfc434116e1d416e1c31b8ea2688d78d6e91",
+      "exemplars_latest_2025_2026": "5454af9bfb7ada1cd9f06537f755ee4da8039720e2604afe61154aa942b6401d",
+      "exemplars_landmarks_v5": "5c4c47f665a7cec5b8d8cac325fc1940f68234c9e1abd0c7a73455f3bd21eb63",
       "curation_rejections": "7314883812a8e228cc3537eedea986758f6f835e3fe76398d106395814b80292",
       "curation_rejections_2025_2026": "f927570a13fd2a6f3083c2289820825085755380bb6166b534d6874f28ac24c6",
-      "exemplars_v8_awards_nature": "945e1bc4068d85d9f65fe35f8964197ad486a9b558eea4caece88e1941eb8c85"
+      "exemplars_v8_awards_nature": "70bf426f09df68532a7e498e17e8c7af44cd79345b4ed19e87d62f641bbef1bd"
     },
     "nature_journal_pdfs_count": 6,
     "control_pdfs_measured": 43,

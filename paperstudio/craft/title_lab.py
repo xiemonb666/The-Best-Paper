@@ -10,6 +10,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from paperstudio.ingest import latex
+from paperstudio.ingest._tex_scope import active_tex
 from paperstudio.models import Schema
 from paperstudio.v9.claim_graph import ClaimGraph
 
@@ -109,30 +111,6 @@ class TitleCandidateLabReport(Schema):
     corpus_reference: dict[str, Any] = Field(default_factory=dict)
 
 
-def _extract_balanced_arg(text: str, pos: int, open_ch: str = "{") -> tuple[str, int, int] | None:
-    close_ch = "}" if open_ch == "{" else "]"
-    while pos < len(text) and text[pos].isspace():
-        pos += 1
-    if pos >= len(text) or text[pos] != open_ch:
-        return None
-    start = pos + 1
-    depth = 1
-    i = start
-    while i < len(text):
-        ch = text[i]
-        if ch == "\\":
-            i += 2
-            continue
-        if ch == open_ch:
-            depth += 1
-        elif ch == close_ch:
-            depth -= 1
-            if depth == 0:
-                return text[start:i], start, i
-        i += 1
-    return None
-
-
 def _strip_latex_to_plain(s: str) -> str:
     no_cmd = re.sub(r"\\(?:emph|textbf|textit|textrm|texttt|textsc)\s*\{([^{}]*)\}", r"\1", s)
     no_cmd = re.sub(r"\\\\", " ", no_cmd)
@@ -143,35 +121,34 @@ def _strip_latex_to_plain(s: str) -> str:
 
 def extract_title_bundle(tex_source: str) -> TitleBundle:
     """Safely parse title & running-header commands from LaTeX without unlocking \\author or \\thanks."""
-    clean = re.sub(r"(?<!\\)%[^\n]*", "", tex_source)
+    # Keep offsets in the caller's source, even with comments, inactive branches
+    # and template definitions preceding the title inside \twocolumn[...].
+    clean = active_tex(tex_source)
     full_title = ""
     running_title = ""
     macro_used = r"\title"
     arg_span: tuple[int, int] | None = None
 
-    for cmd in ("icmltitle", "title"):
-        m = re.search(rf"\\{cmd}(?![a-zA-Z@])", clean)
-        if not m:
+    found = {}
+    for token in latex._TOKEN.finditer(clean):
+        cmd = token[1]
+        if cmd in found or cmd not in latex._TITLE_COMMANDS:
             continue
-        pos = m.end()
-        opt = _extract_balanced_arg(clean, pos, "[")
-        if opt:
-            running_title = opt[0].strip()
-            pos = opt[2] + 1
-        main_arg = _extract_balanced_arg(clean, pos, "{")
-        if main_arg:
-            full_title = main_arg[0].strip()
-            arg_span = (main_arg[1], main_arg[2])
+        if args := latex._title_args(clean, token.end()):
+            found[cmd] = args
+    for cmd in latex._TITLES:
+        if cmd in found:
+            value, short, end = found[cmd]
+            full_title = value.strip()
+            running_title = (short or "").strip()
+            arg_span = (end - len(value) - 1, end - 1)
             macro_used = f"\\{cmd}"
             break
 
-    for rcmd in ("icmltitlerunning", "titlerunning", "runningtitle", "shorttitle"):
-        m = re.search(rf"\\{rcmd}(?![a-zA-Z@])", clean)
-        if m:
-            r_arg = _extract_balanced_arg(clean, m.end(), "{")
-            if r_arg:
-                running_title = r_arg[0].strip()
-                break
+    for rcmd in latex._RUNNING_TITLES:
+        if rcmd in found:
+            running_title = found[rcmd][0].strip()
+            break
 
     pdf_meta_title = ""
     hm = re.search(r"pdftitle\s*=\s*\{([^{}]*)\}", clean)

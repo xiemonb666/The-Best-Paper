@@ -1967,8 +1967,9 @@ def standard_cmd(
         typer.echo(format_reusable_standard_prompt(paper_type))
 
 
+@app.command("venue")
 @app.command("v11-audit")
-@_cli_errors()
+@_command_errors
 def v11_audit(
     project_dir: Path = typer.Argument(..., exists=True),
     venue: Optional[str] = typer.Option(None, "--venue", help="目标会议/期刊，如 ICML / NeurIPS / ICLR / CVPR / ACL / Nature / IEEE TIT"),
@@ -1977,7 +1978,10 @@ def v11_audit(
     submission_track: Optional[str] = typer.Option(None, "--submission-track", help="会议或期刊的投稿赛道，如 main / data"),
     article_type: Optional[str] = typer.Option(None, "--article-type", help="投稿文章类型，如 full / short"),
     track: str = typer.Option("theory", "--track", help="论文赛道：theory | architecture_mechanism | generative_vision | llm_rl_empirical | nature_science_ai4s"),
-    pdf_path: Optional[Path] = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="外部 PDF 路径，默认仅使用当前已采纳稿的编译结果"),
+    pdf_path: Optional[Path] = typer.Option(
+        None, "--pdf", exists=True, dir_okay=False,
+        help="指定外部 PDF。默认优先使用当前已采纳稿的编译结果，其次使用项目保存的配套 PDF。",
+    ),
     save_snapshot: bool = typer.Option(True, "--save-snapshot/--no-save-snapshot", help="写入 artifacts/v11/v11_snapshot.json 供 Web Studio 展示"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -1999,6 +2003,7 @@ def v11_audit(
         budget = snapshot["page_budget"] or {}
         typer.echo(
             f"v11.0 Audit · policy={policy.get('policy_id', 'UNKNOWN')} · "
+            f"pdf_origin={snapshot['pdf_origin']} · pages={budget.get('total_pages', '-')} · "
             f"budget={budget.get('status', 'NO_PDF')} · "
             f"compliance={snapshot['compliance']['status']} · anonymity={snapshot['anonymity']['status']} · "
             f"typography={snapshot['typography']['status']}"

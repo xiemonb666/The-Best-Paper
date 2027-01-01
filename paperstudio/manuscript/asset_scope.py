@@ -6,8 +6,9 @@ import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping
+from typing import NamedTuple
 
-from paperstudio.ingest._tex_scope import Event, analyze_tex
+from paperstudio.ingest._tex_scope import Dependency, Event, analyze_tex
 from paperstudio.models import Anchor, BlockingReason, PatchOp, ProjectState, StructuralNode
 from paperstudio.patch.engine import is_comparison
 
@@ -54,6 +55,16 @@ def _fragment(event: Event, start: int, end: int) -> str:
     return event.text
 
 
+class AssetBinding(NamedTuple):
+    """One executed use. Its position in the evidence sequence identifies the call."""
+
+    file: str
+    command: str
+    path: str | None
+    content_sha256: str | None
+    unresolved_name: str | None = None
+
+
 class TexEvidence:
     """Index a snapshot once, keeping repeated includes in separate macro scopes."""
 
@@ -64,10 +75,15 @@ class TexEvidence:
         self.occurrences = {(f.id, key): i for f in state.files
                             for i, key in enumerate(f.occurrence_ids, 1)}
         self.scope = analyze_tex(self.entrypoint, self.files)
-        self.asset_paths = {item.path for item in self.scope.assets if item.path}
+        self._digests = {f.path: f.sha256 for f in state.files}
+        self.bindings = self._bindings(self.scope.assets)
         self.text = self._project(state.nodes)
-        self._assets: dict[str, set[str]] = {}
-        self._edits: dict[tuple, tuple[str, set[str]]] = {}
+        self._indices: dict[str, list[int]] = {}
+        self._edits: dict[tuple, tuple[str, tuple[AssetBinding, ...]]] = {}
+
+    def _bindings(self, uses: list[Dependency]) -> tuple[AssetBinding, ...]:
+        return tuple(AssetBinding(d.file, d.command, d.path, self._digests[d.path] if d.path else None,
+                                  None if d.path else d.name) for d in uses)
 
     def _location(self, anchor: Anchor) -> tuple[str, int]:
         fid = anchor.source_file_id
@@ -101,22 +117,22 @@ class TexEvidence:
         metadata = {k: v for k, v in node.metadata.items() if k not in {"labels", "refs", "conditional"}}
         return node.model_copy(update={"text": self.text[node.id], "label": None, "metadata": metadata})
 
-    def assets(self, node: StructuralNode) -> set[str]:
-        if node.id not in self._assets:
+    def asset_indices(self, node: StructuralNode) -> list[int]:
+        if node.id not in self._indices:
             a = node.anchor
             path, occurrence = self._location(a)
-            self._assets[node.id] = self.scope.assets_for(path, a.char_start, a.char_end, occurrence)
-        return self._assets[node.id]
+            self._indices[node.id] = self.scope.dependency_indices_for(path, a.char_start, a.char_end, occurrence)
+        return self._indices[node.id]
 
-    def replacement(self, op: PatchOp, owners: list[StructuralNode]) -> tuple[str, set[str]]:
+    def replacement(self, op: PatchOp, owners: list[StructuralNode]) -> tuple[str, tuple[AssetBinding, ...]]:
         """Resolve evidence introduced by an edit in its original execution context."""
         a = (op.target_anchor or op.anchor) if op.op == "insert" else op.anchor
         if "\\" not in op.new_text and all("\\" not in n.text for n in owners):
-            return op.new_text, set()
+            return op.new_text, ()
         if (op.op == "replace" and len(owners) == 1 and (node := owners[0]).anchor == a
                 and node.type == "paragraph" and self.text[node.id] == node.text
                 and _same_references(node.text, op.new_text)):
-            return op.new_text, set()
+            return op.new_text, ()
         path, occurrence = self._location(a)
         start = a.char_start
         end = start if op.op == "insert" else a.char_end
@@ -133,7 +149,6 @@ class TexEvidence:
             text = "".join(_fragment(e, left, right) for e in scope.events
                            if e.file == path and e.occurrence == occurrence
                            and e.char_start < right and left < e.char_end)
-            paths = scope.assets_for(path, left, right, occurrence)
-            self.asset_paths.update(paths)
-            self._edits[key] = text, paths
+            uses = scope.dependencies_for(path, left, right, occurrence)
+            self._edits[key] = text, self._bindings(uses)
         return self._edits[key]

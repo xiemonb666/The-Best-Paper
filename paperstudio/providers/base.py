@@ -16,7 +16,7 @@ from paperstudio.models import ProviderTier
 IMAGE_MIME = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
 LENGTH_STOPS = frozenset({
-    "length", "max_tokens", "max_output_tokens", "max_completion_tokens", "max_new_tokens",
+    "length", "truncated_length", "max_tokens", "max_output_tokens", "max_completion_tokens", "max_new_tokens",
     "model_context_window_exceeded", "context_length_exceeded", "token_limit", "token_limit_reached",
 })
 COMPLETE_STOPS = frozenset({"stop", "end_turn", "stop_sequence", "eos", "eos_token"})
@@ -42,6 +42,11 @@ def finish_code(value: object) -> str | None:
     }:
         return code
     return None
+
+
+def is_truncated(finish_reason: object, error: object = None) -> bool:
+    """Either terminal field can carry the only length signal in a provider receipt."""
+    return error == "TRUNCATED_LENGTH" or finish_code(finish_reason) == "length"
 
 
 def model_id(value: object) -> str | None:

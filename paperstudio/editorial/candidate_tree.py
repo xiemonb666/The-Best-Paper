@@ -7,10 +7,13 @@ import os
 import re
 import tempfile
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from paperstudio.models import Dependency, ProjectState
+from paperstudio.patch.export import _check_links
+from paperstudio.storage import _publication
 
 BRANCHES = {"R0": "keep_original", "R1": "subtraction", "R2": "structural_rewrite"}
 
@@ -36,12 +39,16 @@ def _directory(state: ProjectState) -> Path:
 
 
 def _write(path: Path, payload: dict) -> None:
+    _write_bytes(path, _json(payload))
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent)
     tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            out.write(_json(payload))
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, path)
@@ -72,6 +79,60 @@ def _publish(state, tree):
     root = _directory(state)
     _write(root / (tree["tree_id"] + ".json"), tree)
     _write(root / "latest.json", tree)
+
+
+def _protect_tree(store, tree_id: str) -> None:
+    """Journal the archive and active copy under the proposal transaction's writer lock."""
+    stage = store._publication_stage()
+    root = store.project_dir / "artifacts" / "analysis" / "candidate_tree"
+    aliases = {}
+    for name in (tree_id + ".json", "latest.json"):
+        active = root / name
+        _check_links(active)
+        aliases[name] = None
+        if active.exists():
+            data = active.read_bytes()
+            _write_bytes(stage / name, data)
+            aliases[name] = hashlib.sha256(data).hexdigest()
+    _publication.arm(stage, kind="candidate_tree", aliases=aliases)
+
+
+def _rollback_tree(project: Path, stage: Path, record: dict) -> None:
+    """Restore both copies after a failed or interrupted SQLite commit."""
+    for name, digest in record["aliases"].items():
+        if not re.fullmatch(r"(?:latest|[0-9a-f]{64})\.json", name):
+            raise ValueError("Invalid candidate tree recovery path")
+        active = project / "artifacts" / "analysis" / "candidate_tree" / name
+        _check_links(active)
+        if digest is None:
+            active.unlink(missing_ok=True)
+            continue
+        backup = stage / name
+        _check_links(backup)
+        data = backup.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Candidate tree recovery backup digest mismatch")
+        _write_bytes(active, data)
+
+
+@dataclass
+class ProposalBatch:
+    """Hold a ranked tree in memory until every proposal has passed validation."""
+
+    tree: dict | None = None
+
+    def commit(self, service, state: ProjectState, proposals, dependencies=()) -> ProjectState:
+        project_id = state.project.id
+        store = service._store(project_id)
+        with service._lock, store.atomic():
+            saved = service.add_proposals(
+                project_id, proposals, dependencies, replace=True, expected_version=state.project.version,
+            )
+            tree = self.tree or _diagnostic_tree(state, saved.proposals)
+            _protect_tree(store, tree["tree_id"])
+            tree["version"] = saved.project.version
+            _publish(saved, tree)
+            return saved
 
 
 def _view(state, tree):
@@ -357,7 +418,7 @@ def _inventory(state, items, stage):
 
 def build_proposals(
     pipeline, service, state, items, gate, warnings, ptype, domain, claims_by_node_ai,
-    citation_findings=(), *, strict=False, prior_hints=None, occupied=(), _prompt_wave=None,
+    citation_findings=(), *, strict=False, prior_hints=None, occupied=(), batch=None, _prompt_wave=None,
 ):
     """Rank submitted alternatives and return only grounded proposals and their own edges."""
     from .pipeline import _SpanIndex
@@ -369,10 +430,8 @@ def build_proposals(
         prior = _read(state)
         if prior["source_sha256"] == _source(state) and prior["status"] == "selected":
             prior_rows = prior["candidates"]
-    if not rows and not prior_rows:
-        record_diagnostics(state)
     tree = _tree(state, prior_rows + rows, stage)
-    if rows:
+    if rows and _prompt_wave is None:
         _snapshot(state, tree)
 
     ordered = [(r["wave"], item) for r, item in sorted(submissions.values(), key=lambda pair: (
@@ -414,15 +473,14 @@ def build_proposals(
                 "Unapproved", "Incomplete dependency", "Overlapping edit", "Conflicts with",
             )):
                 raise ValueError(f"{row['id_hint']}: {reason}")
+    if _prompt_wave is not None:
+        return selected_items
     if rows:
         superseded = {p.supersedes_proposal_id for p in proposals if p.supersedes_proposal_id}
         for row in prior_rows:
             if row["status"] == "selected" and row["proposal_id"] in superseded:
                 _reject(row, "Superseded by a selected coherence edit")
         _finish_baselines(rows)
-        _publish(state, tree)
-    if _prompt_wave is not None:
-        return selected_items
     if citation_findings:
         reviewed = defaultdict(list)
         for entries in waves.values():
@@ -441,6 +499,13 @@ def build_proposals(
     proposals.sort(key=lambda p: (
         order[p.source_anchors[0].node_id], p.source_anchors[0].char_start, p.id,
     ))
+    if batch is not None:
+        batch.tree = tree if rows else None
+    elif rows:
+        # Standalone ranking has no proposal submission. Preserve its inspection API.
+        _publish(state, tree)
+    elif not prior_rows:
+        record_diagnostics(state, proposals)
     return proposals, dependencies, hints
 
 
@@ -451,7 +516,7 @@ def prompt_candidates(pipeline, service, state, items, gate, ptype, domain, clai
     )
 
 
-def record_diagnostics(state: ProjectState, proposals=()) -> dict:
+def _diagnostic_tree(state: ProjectState, proposals=()) -> dict:
     """Represent offline diagnostics as read-only choices, without synthesizing edits."""
     nodes = {n.id: n for n in state.nodes}
     rows = []
@@ -482,5 +547,10 @@ def record_diagnostics(state: ProjectState, proposals=()) -> dict:
         if row["origin"] == "diagnostic":
             row.update(status="selected", proposal_id=row["id_hint"] or None)
     _finish_baselines(rows)
+    return tree
+
+
+def record_diagnostics(state: ProjectState, proposals=()) -> dict:
+    tree = _diagnostic_tree(state, proposals)
     _publish(state, tree)
     return _view(state, tree)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fractions import Fraction
 from typing import Any
 
@@ -28,7 +28,7 @@ from .models import (
     ScientificSufficiencyGate,
     SymbolConflictRecord,
 )
-from .regimes import bindings_digest, extract_regime_bindings
+from .regimes import _MEASUREMENT, _METRIC, _METRICS, _unit, bindings_digest, extract_regime_bindings
 
 _ASSUMPTION_RE = re.compile(
     r"\b(?:assumes?|assumed|assuming|suppose[ds]?|presumed|required|"
@@ -325,8 +325,21 @@ def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceR
     return orphans
 
 
-def _count_real_structural_targets(body_nodes: list[StructuralNode], clean_text: str) -> dict[str, int]:
-    """Count ACTUAL structural sections, tables, figures, proofs, and appendices present (not just prose mentions)."""
+def _scientific_body(nodes: list[StructuralNode]) -> tuple[list[StructuralNode], bool]:
+    """Capture visible appendix transitions before removing standalone TeX controls."""
+    has_appendix = any(
+        n.metadata.get("zone") == "appendix"
+        or re.search(r"(?<!\\)\\(?:appendix\b|begin\s*\{appendices\})", n.text)
+        or (n.type in ("section", "heading") and re.search(r"\bappendix\b", n.text, re.I))
+        or re.search(r"^#{1,3}\s+Appendix\b", n.text, re.I | re.M)
+        or "appendix" in n.anchor.source_file_id.lower()
+        for n in nodes
+    )
+    return [n for n in nodes if not _is_non_body_node(n)], has_appendix
+
+
+def _count_real_structural_targets(body_nodes: list[StructuralNode]) -> dict[str, int]:
+    """Count structural sections, tables, figures, and proofs, excluding prose mentions."""
     section_count = sum(
         1 for n in body_nodes
         if n.type in ("section", "heading")
@@ -351,18 +364,11 @@ def _count_real_structural_targets(body_nodes: list[StructuralNode], clean_text:
         or r"\begin{proof}" in _strip_tex_noise(n.text or "", True)
         or bool(re.search(r"(?:^|\n)(?:#{1,4}\s*)?proof\b", n.text or "", re.I))
     )
-    has_appendix = any(
-        r"\appendix" in (n.text or "")
-        or (n.type in ("section", "heading") and bool(re.search(r"\bappendix\b", n.text or "", re.I)))
-        or (n.anchor and "appendix" in str(getattr(n.anchor, "source_file_id", "")).lower())
-        for n in body_nodes
-    ) or bool(re.search(r"(?:^|\n)#{1,3}\s+Appendix\b|\\appendix\b", clean_text, re.I))
     return {
         "sections": section_count,
         "tables": table_count,
         "figures": figure_count,
         "proofs": proof_count,
-        "has_appendix": 1 if has_appendix else 0,
     }
 
 
@@ -377,13 +383,13 @@ def _arithmetic_evidence(nodes: list[StructuralNode]) -> list[dict[str, str]]:
 
 def check_scientific_sufficiency(state: ProjectState, root_nodes: list[StructuralNode] | None = None) -> ScientificSufficiencyGate:
     """Reject ungrounded claims, dangling references and explicit numerical contradictions."""
-    nodes = root_nodes if root_nodes is not None else _root_nodes(state)
-    body_nodes = [n for n in nodes if not _is_non_body_node(n)]
-    return _sufficiency_gate(state, body_nodes, _arithmetic_evidence(body_nodes))
+    nodes = _root_nodes(state) if root_nodes is None else _visible_nodes(root_nodes, state.project.format == "latex")
+    body_nodes, has_appendix = _scientific_body(nodes)
+    return _sufficiency_gate(state, body_nodes, _arithmetic_evidence(body_nodes), has_appendix=has_appendix)
 
 
 def _sufficiency_gate(
-    state: ProjectState, body_nodes: list[StructuralNode], arithmetic_checks: list[dict[str, str]]
+    state: ProjectState, body_nodes: list[StructuralNode], arithmetic_checks: list[dict[str, str]], *, has_appendix: bool
 ) -> ScientificSufficiencyGate:
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
     blocking_gaps: list[str] = []
@@ -411,7 +417,7 @@ def _sufficiency_gate(
                 f"{check['code']} at {check['source_node_id']}: {check['expression']}. {check['rationale']}"
             )
 
-    counts = _count_real_structural_targets(body_nodes, clean_text)
+    counts = _count_real_structural_targets(body_nodes)
 
     # Verify whether prose references to Section N / Table N / Figure N / Appendix actually exist!
     dangling_refs: list[str] = []
@@ -427,7 +433,7 @@ def _sufficiency_gate(
         fig_num = int(m.group(1))
         if counts["figures"] < fig_num:
             dangling_refs.append(f"Figure {fig_num}")
-    if _APPENDIX_REF_RE.search(clean_text) and not counts["has_appendix"]:
+    if _APPENDIX_REF_RE.search(clean_text) and not has_appendix:
         # Ensure we didn't just match an appendix file itself
         file_paths = " ".join(f.path.lower() for f in state.files if not is_comparison(f.path))
         if "appendix" not in file_paths:
@@ -506,6 +512,55 @@ def _content_lemmas(text: str) -> set[str]:
         else:
             lemmas.add(w)
     return lemmas
+
+
+# The regime extractor handles conditions, tables and postfix forms ("8 ms on X").
+# Also recognize subjects embedded in prose ("thus X has latency 8 ms") and x=0.
+_SUBJECT_READING = re.compile(
+    r"(?<![\w-])(?!(?:the|and|or|of|is|are|was|were|not|vs|versus|thus|hence|therefore)\b)"
+    r"(?P<subject>[^\W\d][\w-]*)\b(?:['’]s)?"
+    r"(?:\s+(?:has|had|takes?|took|achieves?|achieved|yields?|reports?|scores?|gives?|"
+    r"requires?|records?|averages?|runs in))?"
+    rf"(?:,?\s+(?:an?\s+)?(?:(?:mean|median|average)\s+)?(?P<metric>{_METRICS}))?"
+    r"(?:\s+(?:is|was|of|equals?))?(?:\s*[:=(])?\s*"
+    + _MEASUREMENT.pattern,
+    re.I,
+)
+
+
+def _section_bindings(text: str) -> set[tuple[str, str, str, str]]:
+    """Keep each named reading together, independent of the order of the clauses."""
+    # Normalize a coordinated subject to the paired condition form understood by
+    # the regime parser. Never pair coordinated subjects by position without this cue.
+    if re.search(r"\brespectively\b", text, re.I):
+        text = re.sub(r"\b([A-Z][\w-]* and [A-Z][\w-]*) (?:have|take|achieve|require)\b", r"on \1,", text)
+    # In "latency is 8 ms for X and 3 ms for Y", both readings share the metric.
+    metrics = {m[0].lower() for m in _METRIC.finditer(text)}
+    default_metric = next(iter(metrics)) if len(metrics) == 1 else "measurement"
+    bindings = set()
+    metric_readings = set()
+    for match in _SUBJECT_READING.finditer(text):
+        subject = match["subject"]
+        if _METRIC.fullmatch(subject):
+            metric_readings.add(("", subject.lower(), match["value"], _unit(match["unit"])))
+            continue
+        if subject.lower() in {"mean", "median", "average", "latencies"}:
+            continue
+        if match["unit"] or match["metric"] or "=" in match[0]:
+            metric = (match["metric"] or default_metric).lower()
+            bindings.add((subject, metric, match["value"], _unit(match["unit"])))
+    # An explicit local subject takes precedence over a clause-wide condition.
+    # For example, "for X (8 ms), Y (3 ms)" does not attribute both values to X.
+    direct = {(value, unit) for _, _, value, unit in bindings}
+    for item in extract_regime_bindings(text, ""):
+        label = item["condition"]
+        if not label or ", " in label or _MEASUREMENT.fullmatch(label) or not re.search(r"\d", item["value"]):
+            continue
+        if (item["value"], item["unit"]) not in direct:
+            metric = default_metric if item["metric"] == "measurement" else item["metric"]
+            bindings.add((label, metric, item["value"], item["unit"]))
+    named = {b[2:] for b in bindings}
+    return bindings | {b for b in metric_readings if b[2:] not in named}
 
 
 def check_claim_against_evidence(
@@ -625,6 +680,28 @@ def check_claim_against_evidence(
         sec_text = str(sections[evidence_id] or "").strip()
         if not sec_text:
             return {"status": "HOLD", "reason": "SCOPE_UNSUPPORTED", "at": claim_id, "facts": facts}
+        if readings := list(_MEASUREMENT.finditer(claim)):
+            required = _section_bindings(claim)
+            observed = _section_bindings(sec_text)
+            missing = required - observed
+            targets = {b[:2] for b in required}
+            conflicting = {b for b in observed - required if b[:2] in targets}
+            unbound = Counter(
+                (m["value"], _unit(m["unit"])) for m in readings if m["unit"]
+            ) - Counter(b[2:] for b in required)
+            if missing or unbound or conflicting or len(targets) != len(required):
+                return {
+                    "status": "HOLD", "reason": "SCOPE_UNSUPPORTED", "at": claim_id,
+                    "facts": {
+                        **facts, "unsupported_bindings": sorted(missing), "unbound_readings": sorted(unbound),
+                        "conflicting_bindings": sorted(conflicting),
+                    },
+                    "detail": f"Section {evidence_id!r} does not substantiate the claimed entity measurements.",
+                }
+            # A bare list of named measurements has no other proposition to infer.
+            if (required and len(required) == len(readings)
+                    and all(not _SUBJECT_READING.sub("", s).strip(" ,;.\n") for s in (claim, sec_text))):
+                return {"status": "PASS", "reason": "SUPPORTED", "at": claim_id, "facts": facts}
         claim_lemmas = _content_lemmas(claim)
         sec_lemmas = _content_lemmas(sec_text)
         overlap = claim_lemmas & sec_lemmas
@@ -662,7 +739,7 @@ def reconstruct_scientific_decision(
 ) -> DecisionReconstruction:
     """Lossless Science Track reconstruction: scans ALL nodes without artificial 18/24/280/320 truncation caps."""
     nodes = _root_nodes(state)
-    body_nodes = [n for n in nodes if not _is_non_body_node(n)]
+    body_nodes, has_appendix = _scientific_body(nodes)
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
     files_by_id = {f.id: f.path for f in state.files}
 
@@ -743,7 +820,7 @@ def reconstruct_scientific_decision(
     symbol_conflicts = _detect_symbol_conflicts(nodes)
     orphaned_advice = _detect_orphaned_advice(nodes)
     arithmetic_checks = _arithmetic_evidence(body_nodes)
-    sufficiency = _sufficiency_gate(state, body_nodes, arithmetic_checks)
+    sufficiency = _sufficiency_gate(state, body_nodes, arithmetic_checks, has_appendix=has_appendix)
     bindings = [binding for node in body_nodes for binding in extract_regime_bindings(node.text, node.id)]
     unit_ids = [node.id for node in body_nodes]
 

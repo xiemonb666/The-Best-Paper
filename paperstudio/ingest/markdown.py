@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from paperstudio.models import IngestResult
@@ -90,16 +92,25 @@ def _bibliographies(doc: Manuscript, path: Path, lines: list[str]) -> None:
                 doc.result.warnings.append(f"{path.name}: unavailable local bibliography {name!r}")
 
 
-def ingest_markdown(path: str | Path) -> IngestResult:
-    path = Path(path).resolve(strict=True)
-    doc = Manuscript(path, "markdown")
-    file, source, occurrence = doc.occurrence(path)
+class MarkdownBlock(NamedTuple):
+    kind: str
+    start: int
+    end: int
+    title: str | None
+    level: int | None
+    label: str | None
+    read_only: bool
+    metadata: dict[str, Any]
+    warning: str | None
+
+
+def iter_markdown_blocks(text: str) -> Iterator[MarkdownBlock]:
+    """Scan source spans without opening files, including for accepted-text audits."""
     # Explicit CR/LF scanning keeps Unicode separators inside their original lines.
-    matches = list(re.finditer(r"[^\r\n]*(?:\r\n?|\n|$)", source.text))
+    matches = list(re.finditer(r"[^\r\n]*(?:\r\n?|\n|$)", text))
     lines = [m.group().rstrip("\r\n") for m in matches]
     lines[0] = lines[0].removeprefix("\ufeff")
     n = len(lines) - 1  # re.finditer always yields a final empty match
-    definitions = {}
 
     def table(i: int) -> bool:
         return i + 1 < n and "|" in lines[i] and _separator(lines[i + 1])
@@ -119,13 +130,13 @@ def ingest_markdown(path: str | Path) -> IngestResult:
         first = i
         i += 1
         kind, title, label, level, read_only = "paragraph", None, None, None, False
+        warning = None
         metadata = {}
         if first == 0 and line.rstrip() == "---" and (stop := next(
             (j for j in range(i, n) if lines[j].rstrip() in {"---", "..."}), None
         )) is not None:
             kind, i, read_only = "other", stop + 1, True
             metadata["kind"] = "front_matter"
-            _bibliographies(doc, path, lines[1:stop])
         elif _INDENT.match(line):
             kind, read_only = "code", True
             while i < n and (_INDENT.match(lines[i]) or not lines[i].strip()):
@@ -148,7 +159,7 @@ def ingest_markdown(path: str | Path) -> IngestResult:
                 if closed:
                     break
             if not closed:
-                doc.result.warnings.append(f"{file.path}:{first + 1}: unclosed code fence")
+                warning = f"{first + 1}: unclosed code fence"
         elif match := _HEADING.match(line):
             kind, level = "heading", len(match[1])
             title = re.sub(r"[ \t]+#+[ \t]*$", "", match[2] or "").strip()
@@ -162,17 +173,16 @@ def ingest_markdown(path: str | Path) -> IngestResult:
                     i += 1
                 else:
                     read_only = True
-                    doc.result.warnings.append(f"{file.path}:{first + 1}: unclosed display math")
+                    warning = f"{first + 1}: unclosed display math"
         elif match := _image(line):
             kind = "figure"
             metadata["caption"] = match[2]
             if match[5] is not None:
                 read_only = True
                 metadata["reference"] = match[5] or match[2]
-        elif match := _DEFINITION.fullmatch(line):
+        elif _DEFINITION.fullmatch(line):
             kind, read_only = "other", True
             metadata["kind"] = "link_definition"
-            definitions.setdefault(_ref_key(match[1]), match[2] or match[3])
         elif match := _FOOTNOTE.match(line):
             label, metadata["kind"] = match[1], "footnote"
             while i < n and lines[i].startswith(("    ", "\t")):
@@ -195,11 +205,28 @@ def ingest_markdown(path: str | Path) -> IngestResult:
         else:
             while i < n and not interrupts(i):
                 i += 1
-        start = matches[first].start() + int(first == 0 and source.text.startswith("\ufeff"))
+        start = matches[first].start() + int(first == 0 and text.startswith("\ufeff"))
         end = matches[i - 1].start() + len(matches[i - 1].group().rstrip("\r\n"))
         if level:
             metadata["level"] = level
-        doc.emit(file, occurrence, kind, start, end, level=level, title=title,
-                 label=label, read_only=read_only, metadata=metadata)
+        yield MarkdownBlock(kind, start, end, title, level, label, read_only, metadata, warning)
+
+
+def ingest_markdown(path: str | Path) -> IngestResult:
+    path = Path(path).resolve(strict=True)
+    doc = Manuscript(path, "markdown")
+    file, source, occurrence = doc.occurrence(path)
+    definitions = {}
+    for block in iter_markdown_blocks(source.text):
+        if block.warning:
+            doc.result.warnings.append(f"{file.path}:{block.warning}")
+        if block.metadata.get("kind") == "front_matter":
+            lines = re.split(r"\r\n?|\n", source.text[block.start:block.end])
+            _bibliographies(doc, path, lines[1:-1])
+        elif block.metadata.get("kind") == "link_definition":
+            match = _DEFINITION.fullmatch(source.text[block.start:block.end])
+            definitions.setdefault(_ref_key(match[1]), match[2] or match[3])
+        doc.emit(file, occurrence, block.kind, block.start, block.end, level=block.level,
+                 title=block.title, label=block.label, read_only=block.read_only, metadata=block.metadata)
     _collect_links(doc, path, definitions)
     return doc.result

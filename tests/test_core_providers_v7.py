@@ -94,11 +94,14 @@ assert args[0] == 'exec' and args[-1] == '-'
 assert args[args.index('--sandbox') + 1] == 'read-only'
 assert args[args.index('--model') + 1] == 'requested-model'
 assert '--ignore-user-config' in args and 'ANTHROPIC_API_KEY' not in os.environ
+assert '--web-search' not in args
+overrides = [args[i+1] for i, arg in enumerate(args) if arg == '-c']
+assert 'approval_policy="never"' in overrides
 assert 'Unpublished' not in str(args)
 assert sys.stdin.buffer.read().decode('utf-8').startswith('Unpublished')
 score = 0
-if '--web-search' in args:
-    assert args[args.index('--web-search') + 1] == 'disabled'
+if 'web_search="disabled"' in overrides:
+    assert 'features.shell_tool=false' in overrides and 'skills.include_instructions=false' in overrides
     score += 1
 if 'HTTPS_PROXY' in os.environ:
     assert os.environ['HTTPS_PROXY'] == 'http://proxy.invalid:8080'
@@ -119,19 +122,22 @@ print(json.dumps({'score': score}))
     assert [run.status for run in gateway.runs()] == ["success", "cached"] * 4
 
 
-def test_real_child_rejects_search_flag_without_retrying_unrestricted(tmp_path, monkeypatch):
-    _child(monkeypatch, """
+def test_real_child_rejects_search_config_without_retrying_unrestricted(tmp_path, monkeypatch):
+    _child(monkeypatch, f"""
 import sys
-if '--web-search' in sys.argv:
-    sys.exit('unexpected argument --web-search')
-print('{"score": 5}')
+with open({str(tmp_path / "invocations")!r}, "a") as log:
+    log.write("called\\n")
+if 'web_search="disabled"' in sys.argv:
+    sys.exit('invalid value for web_search')
+print('{{"score": 5}}')
 """)
     gateway = ProviderGateway(tmp_path)
     provider = CodexCLIProvider("judge", disable_web_search=True)
     gateway.set_consent(provider, True)
-    with pytest.raises(ProviderError, match="unexpected argument --web-search"):
+    with pytest.raises(ProviderError, match="invalid value for web_search"):
         gateway.run(provider, retries=2, **REQUEST)
     assert len(gateway.runs()) == 1
+    assert (tmp_path / "invocations").read_text().splitlines() == ["called"]
 
 
 def test_real_child_timeout_with_full_pipes(tmp_path, monkeypatch):
