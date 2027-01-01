@@ -7,7 +7,7 @@
 <p>
   <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文-18181b?style=flat-square" alt="简体中文"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-047857?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Version-v17.0.2-0f172a?style=flat-square" alt="Version v17.0.3">
+  <img src="https://img.shields.io/badge/Version-v17.0.4-0f172a?style=flat-square" alt="Version v17.0.4">
   <img src="https://img.shields.io/badge/Python-3.11%2B-2563eb?style=flat-square" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Corpus-3%20edition--bound%20records-7c3aed?style=flat-square" alt="3 edition-bound four-test records">
   <img src="https://img.shields.io/badge/Export-Anonymous%20or%20private-047857?style=flat-square" alt="Anonymous or private export">

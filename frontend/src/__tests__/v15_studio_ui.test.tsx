@@ -141,9 +141,9 @@ describe('Paper Studio v15 Web Studio UI', () => {
     expect(html).toContain('v15-clear-freezes-btn');
   });
 
-  it('uses unified Paper Studio v17.0.3 branding across panels without stale headers', () => {
-    expect(APP_VERSION).toBe('v17.0.3');
-    expect(APP_NAME_VERSION).toBe('Paper Studio v17.0.3');
+  it('uses unified Paper Studio v17.0.4 branding across panels without stale headers', () => {
+    expect(APP_VERSION).toBe('v17.0.4');
+    expect(APP_NAME_VERSION).toBe('Paper Studio v17.0.4');
     const htmlWorkbench = renderToStaticMarkup(
       <I18nProvider>
         <V11StudioWorkbench data={null} />
@@ -155,7 +155,7 @@ describe('Paper Studio v15 Web Studio UI', () => {
       </I18nProvider>,
     );
     for (const html of [htmlWorkbench, htmlResearch]) {
-      expect(html).toContain('Paper Studio v17.0.3');
+      expect(html).toContain('Paper Studio v17.0.4');
       expect(html).not.toContain('Paper Studio v16.0');
       expect(html).not.toContain('Paper Studio v15.0');
       expect(html).not.toContain('Paper Studio v14.0');

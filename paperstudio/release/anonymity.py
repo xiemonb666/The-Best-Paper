@@ -42,7 +42,7 @@ def validate_export_mode(export_mode: ExportMode) -> None:
         raise ValueError("Expected anonymous or private_audit export mode")
 
 
-_UNIX_WORD = r"(?:[\w.~@+&#!%'=,;:^*?\-]|\\[&%#$ _{}]|\([^()/\r\n]*\)|\[[^\]/\r\n]*\])+"
+_UNIX_WORD = r"(?:[\w.~@+&#!%'=,;:^*?$\u2013\u2014\-]|\\[&%#$ _{}]|\([^()/\r\n]*\)|\[[^\]/\r\n]*\])+"
 _ABSOLUTE = re.compile(
     r"(?P<drive>(?<![A-Za-z0-9_])[A-Za-z]:[\\/])"
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
@@ -117,13 +117,14 @@ _AUTHOR = re.compile(
     r"|\\(?:newcommand|renewcommand|providecommand)\*?\s*\{\s*\\(?:" + _BYLINE_MACROS + r")\s*\}\s*"
     r"(?:\[0\]\s*)?(?=\{)"
     r"|(?P<metadata>\bpdf(?P<key>author|creator|subject)\s*=\s*)"
-    r"|(?P<pdfinfo>\\pdfinfo\s*)(?=\{)"
+    r"|(?P<pdfinfo>\\(?:pdfinfo|pdfextension\s+info|pdfvariable\s+info)\s*)(?=\{)"
+    r"|(?P<luainfo>\bpdf\.setinfo\s*\(\s*)"
     r"|^[ \t]*(?:%+[ \t]*)?(?:authors?|affiliations?|byline|email)[ \t]*:[ \t]*(?P<yaml>[^\r\n]*)", re.I | re.M,
 )
 _ARGUMENT_GAP = re.compile(r"(?:\s|%[^\r\n]*(?:\r\n?|\n))*")
 _PDF_AUTHOR_TOKENS = re.compile(r"\\.|[,{}\]%]")
 _PDF_OPTION = re.compile(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(?=\[)")
-_PDF_INFO = re.compile(r"\\pdfinfo\s*(?=\{)", re.I)
+_PDF_INFO = re.compile(r"\\(?:pdfinfo|pdfextension\s+info|pdfvariable\s+info)\s*(?=\{)", re.I)
 _PDF_INFO_KEY = re.compile(r"/([A-Za-z]+)(?=[\s(<{/\[]|$)\s*")
 _PDF_LITERAL_TOKEN = re.compile(r"\\.|[()]")
 _TEX_CREATOR = re.compile(r"(?:(?:pdf|xe|lua)?(?:la)?tex)(?: with hyperref)?", re.I)
@@ -432,6 +433,21 @@ def _has_byline(text: str) -> bool:
             elif match["pdfinfo"]:
                 group = _group(source, pos)
                 if not group or _pdf_info_has_byline(group[0]):
+                    return True
+                continue
+            elif match["luainfo"]:
+                # Inspect LuaTeX pdf.setinfo("...") or pdf.setinfo([[...]]) strings.
+                rest = source[pos:]
+                if rest.startswith("[["):
+                    end = rest.find("]]", 2)
+                    body = rest[2:end] if end != -1 else rest[2:]
+                elif rest[:1] in ("'", '"'):
+                    q = rest[0]
+                    end = rest.find(q, 1)
+                    body = rest[1:end] if end != -1 else rest[1:]
+                else:
+                    body = rest[:256]
+                if not body or _pdf_info_has_byline(body):
                     return True
                 continue
             else:

@@ -80,3 +80,37 @@ def test_w4_p0_3_operand_clipping_and_unicode_minus_unit_arithmetic():
     assert "u1" in gate3.disputed
     v3 = gate3.verify(Finding(provenance="recomputable_corollary", statement="−13 ms + 2 ms = 15 ms", unit_id="u1", quote="−13 ms + 2 ms = 15 ms", quote_sha256=digest("−13 ms + 2 ms = 15 ms")), "domain_peer", {"u1"})
     assert v3["verification_state"] == "quarantined_unverified"
+
+
+def test_w5_luatex_info_special_mount_paths_and_bullet_math():
+    # LuaTeX pdfextension info & pdf.setinfo leaks
+    for tex in (
+        r"\pdfextension info {/Author (Zelvar Huxlen)}",
+        r"\directlua{pdf.setinfo('/Author (Zelvar Huxlen)')}",
+    ):
+        res = scan_export_bytes("main.tex", tex.encode("utf-8"), publication=True)
+        assert res["status"] == "BLOCK" and res["reason"] == "LOCAL_IDENTITY", f"Missed LuaTeX leak: {tex}"
+
+    # Mount paths containing $ or en-dash
+    for tex in (
+        r"\verb|/Research $ Data/project/main.tex|",
+        r"\verb|/Research – Data/project/main.tex|",
+        "Path: /Research $ Data/exp/run.csv",
+        "Path: /Research – Data/exp/run.csv",
+    ):
+        res = scan_export_bytes("main.tex", tex.encode("utf-8"), publication=True)
+        assert res["status"] == "BLOCK" and res["reason"] == "LOCAL_PATH", f"Missed path leak: {tex}"
+
+    # Valid Markdown bullet arithmetic must NOT be falsely quarantined as clipped unary sign
+    bullet = "- 17/18 - 17/19 = 17/342"
+    inv = Inventory(
+        files=[], gaps=[],
+        units={"u1": {"unit_id": "u1", "kind": "paragraph", "active_scope": True,
+                      "text": bullet, "quote_sha256": digest(bullet)}},
+        originals={"u1": bullet},
+    )
+    gate = VerificationGate(inv)
+    q = "17/18 - 17/19 = 17/342"
+    v = gate.verify(Finding(provenance="recomputable_corollary", statement=q, unit_id="u1", quote=q, quote_sha256=digest(q)), "domain_peer", {"u1"})
+    assert v["verification_state"] == "evidence_supported"
+

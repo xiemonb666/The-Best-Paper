@@ -30,7 +30,7 @@ _TOKEN_INTERIOR = re.compile(r"(?<=\w)(?=\w)|(?<=\d[./])(?=\d)|(?<=\d)(?=[./]\d)
 # Only the left edge can drop a leading sign or decimal point. Both Unicode
 # minus variants are interpreted as '-' by the arithmetic checker.
 _CLIPPED_NUMBER_START = re.compile(r"(?<=[\w./+−–-])(?=[\d+−–-]|\.\d)")
-_UNARY_SIGN_BEFORE = re.compile(r"(?:^|[(\[,=:;{\s])[+−–-]\s*$")
+_UNARY_SIGN_BEFORE = re.compile(r"[(\[,=:;{]\s*[+−–-]\s*$")
 _TIGHT_OP_AFTER = re.compile(r"^\s*[*/^]")
 
 
