@@ -87,10 +87,15 @@ def test_export_does_not_append_or_overwrite_checked_files(manuscript, tmp_path,
     assert not target.exists()
     flags = [] if mode == "anonymous" else ["--export-mode", mode]
     payload = json.loads(invoke("export", directory, target, *flags, "--json"))
-    assert payload["export_mode"] == mode and Path(payload["html_report"]) == report
+    assert payload["export_mode"] == mode
     manifest = verify_export_tree(target)
     assert manifest["export_mode"] == mode
-    assert manifest["files"][report.name] == sha256(report.read_bytes()).hexdigest()
+    if mode == "anonymous":
+        assert not payload.get("html_report") and not report.exists()
+        assert report.name not in manifest["files"]
+    else:
+        assert Path(payload["html_report"]) == report
+        assert manifest["files"][report.name] == sha256(report.read_bytes()).hexdigest()
     report.write_bytes(b"untracked report")
     with pytest.raises(ValueError, match="mismatch"):
         verify_export_tree(target)

@@ -25,8 +25,9 @@ from pydantic import BaseModel, ValidationError
 from paperstudio.models import ModelRun, ProviderConsent
 from paperstudio.storage._sqlite import configure_checkpoints, read_snapshot
 
-from .base import (IMAGE_MIME, Budget, BudgetExceeded, ConsentRequired, ModelProvider, ProviderError,
-                   Reply, RetryableError, RunCancelled, UsageEstimate)
+from .base import (COMPLETE_STOPS, IMAGE_MIME, Budget, BudgetExceeded, ConsentRequired,
+                   ModelProvider, ProviderError, Reply, RetryableError, RunCancelled,
+                   UsageEstimate, finish_code, model_id, output_digest, token_counts, unique_object)
 
 T = TypeVar("T", bound=BaseModel)
 _VALIDATION_OPTIONS = {"extra": "forbid"} if "extra" in inspect.signature(BaseModel.model_validate).parameters else {}
@@ -50,6 +51,16 @@ _INDEPENDENT_REVIEW = re.compile(
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _completed(run: ModelRun) -> bool:
+    if run.finish_reason == "adapter_complete":
+        return True
+    if run.tier == "LOCAL_OFFLINE":
+        return run.finish_reason == "offline"
+    if run.tier == "EXTERNAL_CLI":
+        return run.finish_reason in {"turn.completed", "cli_exit_0"} | COMPLETE_STOPS
+    return run.finish_reason in COMPLETE_STOPS
 
 
 def _account(provider: ModelProvider, reservation: UsageEstimate,
@@ -105,13 +116,6 @@ def _schema(model: type[BaseModel]) -> dict:
     return schema
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ValueError("duplicate key")
-    return data
-
-
 def _finite_number(value: str) -> float:
     number = float(value)
     if not math.isfinite(number):
@@ -121,7 +125,7 @@ def _finite_number(value: str) -> float:
 
 def _parse(model: type[T], raw: str) -> T:
     try:
-        parsed = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_finite_number,
+        parsed = json.loads(raw, object_pairs_hook=unique_object, parse_constant=_finite_number,
                             parse_float=_finite_number)
         if (not _VALIDATION_OPTIONS and isinstance(parsed, dict)
                 and set(parsed) - set(model.model_json_schema().get("properties", {}))):
@@ -231,6 +235,8 @@ class ProviderGateway:
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / "provider.sqlite3"
         self.budget = budget or Budget()
+        # Instance-scoped view for callers that create one gateway per analysis.
+        self.invocation_runs: list[ModelRun] = []
         with closing(sqlite3.connect(self.path, timeout=10, isolation_level=None)) as db, db:
             configure_checkpoints(db)
             db.executescript("""
@@ -243,6 +249,7 @@ class ProviderGateway:
                     id TEXT PRIMARY KEY, data TEXT NOT NULL, requests INTEGER NOT NULL,
                     tokens INTEGER NOT NULL, cost REAL);
                 CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, result TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS cache_sources(key TEXT PRIMARY KEY, run_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS usage_totals(
                     id INTEGER PRIMARY KEY CHECK(id=1), requests INTEGER NOT NULL,
                     tokens INTEGER NOT NULL, cost REAL NOT NULL, unpriced_api INTEGER NOT NULL);
@@ -394,8 +401,27 @@ class ProviderGateway:
             if not consent or not consent.granted:
                 raise ConsentRequired(provider.disclosure)
         if not run.bypass_cache:
-            cached = db.execute("SELECT result FROM cache WHERE key=?", (key,)).fetchone()
+            cached = db.execute("""
+                SELECT cache.result, runs.id, runs.data FROM cache
+                JOIN cache_sources USING(key) JOIN runs ON runs.id=cache_sources.run_id
+                WHERE cache.key=?
+            """, (key,)).fetchone()
             if cached:
+                try:
+                    source = ModelRun.model_validate_json(cached[2])
+                except ValidationError:
+                    raise ProviderError("invalid_output") from None
+                if (source.id != cached[1] or source.status != "success" or source.error
+                        or source.bypass_cache or source.evaluation_run_id or source.cache_source_run_id
+                        or not _completed(source) or source.output_sha256 is None
+                        or source.output_sha256 != output_digest(cached[0])
+                        or any(getattr(source, k) != getattr(run, k) for k in
+                               ("provider", "tier", "model", "task", "input_sha256", "prompt_version"))):
+                    raise ProviderError("invalid_output")
+                run.finish_reason = source.finish_reason
+                run.returned_model = source.returned_model
+                run.output_sha256 = source.output_sha256
+                run.cache_source_run_id = source.id
                 return cached[0]
         return None
 
@@ -412,7 +438,9 @@ class ProviderGateway:
                 cached = self._preflight(db, provider, run, key)
                 if cached is None:
                     provider, estimate = self._check_budget(db, provider, estimate)
-            except (ConsentRequired, BudgetExceeded) as exc:
+                else:
+                    result = _parse(schema, cached)
+            except ProviderError as exc:
                 run.status = "rejected_before_dispatch"
                 run.error = "consent_required" if isinstance(exc, ConsentRequired) else exc.code
                 self._record_no_charge(db, run)
@@ -421,7 +449,6 @@ class ProviderGateway:
                 db.commit()
                 raise
             if cached is not None:
-                result = _parse(schema, cached)
                 run.status = "cached"
                 self._record_no_charge(db, run)
                 return result, provider, estimate
@@ -435,8 +462,9 @@ class ProviderGateway:
         with self._db(write=True) as db:
             db.execute("UPDATE runs SET data=?, tokens=?, cost=? WHERE id=?",
                        (run.model_dump_json(), run.usage["total_tokens"], run.usage["budgeted_cost_usd"], run.id))
-            if output is not None and not run.bypass_cache:
+            if output is not None and not run.bypass_cache and run.status == "success" and _completed(run):
                 db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, output))
+                db.execute("INSERT OR REPLACE INTO cache_sources VALUES(?,?)", (key, run.id))
 
     def run(self, provider: ModelProvider, *, task: str, prompt: str, schema: type[T],
             prompt_version: str = "1", timeout: float = 60, retries: int = 0,
@@ -480,7 +508,7 @@ class ProviderGateway:
         # Older cache entries could contain valid JSON from truncated replies.
         # Key on configured settings. Replaying a complete validated result
         # costs nothing, even if the remaining budget has since changed.
-        key = _sha(json.dumps(["complete-v1", _scope(provider), digest, task, provider.model, prompt_version, layout,
+        key = _sha(json.dumps(["complete-v2", _scope(provider), digest, task, provider.model, prompt_version, layout,
                                provider.max_output_tokens, getattr(provider, "response_format", None)],
                               sort_keys=True))
         estimate = self.estimate(provider, prompt, schema)
@@ -493,6 +521,7 @@ class ProviderGateway:
             run = ModelRun(provider=provider.name, tier=provider.tier, model=provider.model,
                            task=task, input_sha256=digest, prompt_version=prompt_version,
                            bypass_cache=bypass_cache, evaluation_run_id=evaluation_run_id)
+            self.invocation_runs.append(run)
             cached, active, reservation = self._reserve(provider, run, estimate, key, schema)
             if cached is not None:
                 return cached
@@ -502,8 +531,16 @@ class ProviderGateway:
             try:
                 reply = await _dispatch(active, prompt, layout, timeout, cancel, images)
                 run.usage = _account(active, reservation, reply)
+                run.finish_reason = finish_code(reply.finish_reason)
+                run.returned_model = model_id(reply.returned_model)
+                run.output_sha256 = output_digest(reply.text)
+                if run.finish_reason == "length":
+                    raise ProviderError("TRUNCATED_LENGTH")
+                _, _, _, invalid_usage = token_counts(vars(reply))
+                if not _completed(run) or run.output_sha256 is None or invalid_usage:
+                    raise ProviderError("invalid_response")
                 result = _parse(schema, reply.text)
-                output = result.model_dump_json(by_alias=True)
+                output = reply.text
             except (RunCancelled, asyncio.CancelledError):
                 run.status, run.error = "cancelled", "cancelled"
                 self._finish(run, key)
@@ -514,9 +551,14 @@ class ProviderGateway:
                 error, retry = "temporarily_unavailable", True
                 retry_after = getattr(exc, "retry_after", None)
             except ProviderError as exc:
+                run.finish_reason = exc.finish_reason or run.finish_reason
+                run.returned_model = exc.returned_model or run.returned_model
+                run.output_sha256 = exc.output_sha256 or run.output_sha256
                 if any(n is not None for n in (exc.input_tokens, exc.output_tokens, exc.total_tokens)):
                     run.usage = _account(active, reservation, exc)
                 error = exc.code if exc.code in _PUBLIC_ERRORS else "provider_failed"
+                if run.finish_reason == "length":
+                    error = "TRUNCATED_LENGTH"
                 if provider.name == "codex_cli" and error == "codex_failed":
                     stderr = exc.stderr
                 elif provider.name == "ollama" and error == "ollama_cloud_not_disabled":
@@ -532,6 +574,7 @@ class ProviderGateway:
             if not retry or attempt == retries:
                 raise ProviderError(error, stderr=stderr, input_tokens=run.usage["input_tokens"],
                                     output_tokens=run.usage["output_tokens"],
-                                    total_tokens=run.usage["metered_tokens"]) from None
+                                    total_tokens=run.usage["metered_tokens"], finish_reason=run.finish_reason,
+                                    returned_model=run.returned_model, output_sha256=run.output_sha256) from None
             delay = min(0.1 * 2 ** min(attempt, 5), 2)
             await _cancellable(asyncio.sleep(max(delay, retry_after or 0)), cancel)

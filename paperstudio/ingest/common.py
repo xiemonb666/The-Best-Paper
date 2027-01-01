@@ -228,11 +228,14 @@ class Manuscript:
         file.occurrence_ids.append(occurrence)
         return occurrence
 
-    def occurrence(self, path: Path) -> tuple[SourceFile, SourceMap, str]:
+    def occurrence(self, path: Path, *, number: int | None = None) -> tuple[SourceFile, SourceMap, str]:
         file = self.add_file(path, editable=True)
         if file.id not in self.maps:
             self.maps[file.id] = SourceMap(self.result.objects[file.id])
-        return file, self.maps[file.id], self.record_occurrence(file)
+        # TeX pre-registers all executed uses, including those inside non-editable
+        # arguments. A structural visit must bind the corresponding ordinal.
+        occurrence = self.record_occurrence(file) if number is None else file.occurrence_ids[number - 1]
+        return file, self.maps[file.id], occurrence
 
     def emit(self, file: SourceFile, occurrence: str, kind: str, start: int, end: int,
              *, level: int | None = None, **attributes) -> StructuralNode:

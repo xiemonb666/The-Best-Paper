@@ -123,7 +123,7 @@ def test_bounded_retry_after(tmp_path, monkeypatch):
         assert http._retry_after(invalid) is None
     assert http._retry_after("5000") == 30
     responses = [httpx.Response(429, headers={"Retry-After": "3"}),
-                 httpx.Response(200, json={"choices": [{"message": {"content": ANSWER}}]})]
+                 httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": ANSWER}}]})]
     monkeypatch.setattr(httpx.AsyncClient, "send", AsyncMock(side_effect=responses))
     sleep = AsyncMock()
     monkeypatch.setattr(asyncio, "sleep", sleep)

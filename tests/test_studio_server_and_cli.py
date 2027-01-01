@@ -109,7 +109,7 @@ def test_studio_fastapi_full_lifecycle_and_reload(tmp_path: Path):
 
     # 7. Export lossless project + standalone HTML report
     exp_dir = tmp_path / "exported_paper"
-    exp = client2.post(f"/api/projects/{pid}/export", json={"output_dir": str(exp_dir), "compile_tex": False})
+    exp = client2.post(f"/api/projects/{pid}/export", json={"output_dir": str(exp_dir), "compile_tex": False, "export_mode": "private_audit"})
     assert exp.status_code == 200, exp.text
     exp_data = exp.json()
     assert exp_data["success"] is True
@@ -130,7 +130,7 @@ def test_studio_fastapi_full_lifecycle_and_reload(tmp_path: Path):
     md_res = client2.get(f"/api/projects/{pid}/review-brief.md")
     assert md_res.status_code == 200
     assert "Paper Studio" in md_res.text and "ChatGPT" in md_res.text
-    zip_res = client2.get(f"/api/projects/{pid}/review-bundle.zip")
+    zip_res = client2.get(f"/api/projects/{pid}/review-bundle.zip?export_mode=private_audit")
     assert zip_res.status_code == 200
     import io
     import zipfile as _zf
@@ -165,7 +165,7 @@ def test_cli_doctor_open_analyze_export(tmp_path: Path):
     r_val = runner.invoke(cli_app, ["validate", str(pdir), "--json"])
     assert r_val.exit_code == 0, r_val.output
 
-    r_exp = runner.invoke(cli_app, ["export", str(pdir), str(out_dir), "--json"])
+    r_exp = runner.invoke(cli_app, ["export", str(pdir), str(out_dir), "--export-mode", "private_audit", "--json"])
     assert r_exp.exit_code == 0, r_exp.output
     assert (out_dir / "paper.md").is_file()
     assert (out_dir / "paperstudio_report.html").is_file()

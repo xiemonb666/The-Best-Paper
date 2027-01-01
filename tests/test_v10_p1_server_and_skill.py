@@ -139,6 +139,8 @@ def test_server_v10_ledger_standard_and_tournament_admissible_routes(tmp_path: P
         original_excerpt=node.text,
         revised_excerpt=replacement,
         rationale=StructuredEditorialRationale(
+            source_evidence=[{"ref_kind": "source_node", "ref_id": node.id, "quote": node.text}],
+            likely_misinterpretation="Readers may confuse the number of slots with the number of observations.",
             observed_problem="Formula appeared without prior mathematical motivation.",
             intervention="State the charging requirement before the equation.",
             mechanism_of_improvement="Lets readers derive the exponent before formal statement.",

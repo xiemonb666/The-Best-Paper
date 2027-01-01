@@ -163,6 +163,7 @@ class PdfPageInfo(Schema):
     width: float = Field(gt=0)
     height: float = Field(gt=0)
     image_filename: str
+    render_sha256: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     side: Literal["before", "after"] = "before"
 
 
@@ -530,11 +531,18 @@ class ModelRun(Entity):
     In usage, metered_tokens is null unless the provider reported a total or
     both directions. reserved_tokens is the initial budget estimate. The
     legacy total_tokens field is the amount charged against the budget,
-    which can be an estimate (estimated=1).
+    which can be an estimate (estimated=1). output_sha256 covers the exact
+    UTF-8 model text, before schema validation. A cache hit carries the
+    original completion metadata and identifies the successful source run.
+    Legacy events and providers that omit model identity retain nulls.
     """
 
     evaluation_run_id: str | None = None
     bypass_cache: bool = False
+    finish_reason: str | None = None
+    returned_model: str | None = None
+    output_sha256: Digest | None = None
+    cache_source_run_id: Identifier | None = None
     provider: str
     tier: ProviderTier
     model: str

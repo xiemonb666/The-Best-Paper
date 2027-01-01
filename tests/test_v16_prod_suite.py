@@ -293,7 +293,7 @@ def test_v16_corpus_deep_read_separation_and_benchmarks_reconciliation(tmp_path:
     st = corpus.stats()
     assert st["by_tier"]["curated_v4"] == 134
     assert st["total"] == 194
-    assert st["primary_4test_deep_read_count"] == 8
+    assert st["primary_4test_deep_read_count"] == 3
     assert st["primary_4test_catalog_matched_count"] == 2  # M02 (11pp) + M03 (9pp); M01 9pp CVF must NOT inherit 12pp arXiv 4-test!
     assert st["v8_dossier_count"] == 132
     assert corpus.get("M01").deep_read_status != "PRIMARY_PAGE_VERIFIED_4TESTS"

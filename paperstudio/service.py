@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -27,7 +28,7 @@ from .models import (
     EvidenceRequirement, ExportResult, MergedView, PatchOp, Project, ProjectState, Proposal,
     ReadingStatus, ReleaseCertificate, ValidationCheck, ValidationReport,
 )
-from .patch import PatchError, PatchResult, apply_patches, render_merged_preview
+from .patch import PatchError, PatchResult, apply_patches
 from .patch.companion import assess_companion, clear_companion_locations
 from .patch.engine import _merge_for_review, effective_ops, validate_payload, validate_span
 from .patch.export import _check_links as _check_artifact_path
@@ -53,9 +54,16 @@ DecisionInput = Literal["accept", "reject", "pending", "deferred"]
 def analysis_execution_status(outcome: Any) -> str:
     """Read the terminal state, including stop gates from older pipelines."""
     trace = getattr(outcome, "pipeline_trace", None) or {}
-    status = getattr(outcome, "execution_status", None) or trace.get("execution_status", "complete")
+    status = getattr(outcome, "execution_status", None) or "complete"
+    if status in {"complete", "partial"} and trace.get("execution_status") not in (None, "complete"):
+        status = trace["execution_status"]
+    if status in {"complete", "partial"} and (trace.get("truncation_occurred")
+            or getattr(outcome, "finish_reason", None) == "length" or getattr(outcome, "truncated_stages", None)):
+        return "incomplete_truncated"
     if status == "complete" and trace.get("halted_by_stop_gate"):
         return "halted_stop_gate"
+    if status == "complete" and (getattr(outcome, "uncovered_units", None) or trace.get("uncovered_units")):
+        return "partial"
     return status
 
 
@@ -114,6 +122,16 @@ def _render_digest(result: PatchResult) -> str:
     return sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
 
 
+def _record_preview(state: ProjectState, patch: PatchResult) -> None:
+    from .trace import record_activity
+
+    record_activity(state.project.project_dir, state, station="preview", compile_tree=patch.merged, payload={
+        "status": "compiled", "mode": state.rendered_compile_mode,
+        "rendered_proposal_ids": state.rendered_proposal_ids,
+        "rendered_input_sha256": state.rendered_input_sha256, "revised_pdf_sha256": state.revised_pdf_sha256,
+    })
+
+
 def _requirements(state: ProjectState) -> dict[str, set[str]]:
     required = defaultdict(set)
     for edge in state.dependencies:
@@ -138,7 +156,8 @@ def _closure(required: dict[str, set[str]], pid: str) -> set[str]:
 _UNSET = object()
 _GATE3 = "analysis/per_edit_scores.json"
 _CERTIFICATE = "v8/release_certificate.json"
-_REJECTED = {"fail", "failed", "stale", "revert_recommended", "unverifiable", "cached",
+_REJECTED = {"fail", "failed", "stale", "revert_recommended", "unverifiable", "cached", "unsupported_drift",
+             "hold", "block", "blocked", "incomplete_truncated",
              "contradicted", "contaminated", "missing", "running", "unresolved", "indeterminate", "incomplete"}
 
 
@@ -148,11 +167,11 @@ def _vote_status(record: dict[str, Any]) -> str | None:
         return "fail"
     flags = {str(v).strip().casefold() for v in (
         record.get("status"), record.get("verdict"), record.get("recommendation"),
-        record.get("evidence_status"), *verdicts.values(),
+        record.get("evidence_status"), record.get("guard_status"), record.get("change_class"), *verdicts.values(),
     )}
     if record.get("stale") or "stale" in flags:
         return "stale"
-    if record.get("cached") or flags & _REJECTED:
+    if record.get("cached") or record.get("revert_recommended_any") or record.get("revert_recommended") or flags & _REJECTED:
         return "fail"
     votes = [record[k] for k in ("scientific_fidelity_pass", "scientific_fidelity_pass_all") if k in record]
     if votes:
@@ -335,6 +354,70 @@ def _overlaps(proposals: Iterable[Proposal]) -> set[str]:
     return conflicts
 
 
+def _semantic_vetoes(state: ProjectState, *supplied: dict[str, Any]) -> set[str]:
+    """Union both Stage 6 projections. A positive score cannot undo a veto."""
+    blocked: set[str] = set()
+    all_ids = {p.id for p in state.proposals}
+
+    def inspect(pid: str, row: Any) -> None:
+        if not isinstance(pid, str) or not pid:
+            raise ValueError("Missing semantic audit proposal ID")
+        if isinstance(row, str):
+            row = {"verdict": row}
+        if not isinstance(row, dict) or row.get("proposal_id", pid) != pid:
+            raise ValueError("Mismatched semantic audit record")
+        if _vote_status(row) in {"fail", "stale"}:
+            blocked.add(pid)
+
+    try:
+        raw = _read_artifact(state, "analysis/latest.json")
+        if raw is not None:
+            saved = json.loads(raw)
+            if not isinstance(saved, dict) or saved.get("project_id", state.project.id) != state.project.id:
+                return all_ids
+            binding = saved.get("analysis_binding")
+            if binding and binding.get("manuscript_sha256") != bind_state(state)["manuscript_sha256"]:
+                return all_ids
+            supplied = (*supplied, saved)
+        for report in supplied:
+            for section in (report, report.get("pipeline_trace") or {}, report.get("narrative") or {}):
+                if section.get("execution_status") in {"incomplete_truncated", "blocked", "hold", "halted_stop_gate"}:
+                    return all_ids
+                for pid, row in (section.get("semantic_audit_by_proposal") or {}).items():
+                    inspect(pid, row)
+                audit = section.get("semantic_audit") or {}
+                for row in audit.get("items", []):
+                    inspect(row["proposal_id"], row)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError):
+        # An unreadable review must never be interpreted as a clean review.
+        return all_ids
+    return blocked
+
+
+def _guard_passed(p: Proposal) -> bool:
+    return (p.guard_status == "PASS" and p.change_class != "UNSUPPORTED_DRIFT"
+            and not any(c.status == "BLOCK" or c.code == "semantic_hold"
+                        or c.details.get("semantic_status") in {"HOLD", "BLOCK"} for c in p.guard_checks))
+
+
+def _check_auto_accept(state: ProjectState, proposal_ids: Iterable[str], *, explicit_batch: bool = False) -> None:
+    ids = set(proposal_ids)
+    if not ids:
+        return
+    blocked = _semantic_vetoes(state)
+    for p in state.proposals:
+        if p.id not in ids:
+            continue
+        if p.is_blocking:
+            raise PatchError("blocked_severity", p.id)
+        if p.id in blocked:
+            raise PatchError("stage6_semantic_veto", p.id)
+        # Explicit, caller-enumerated batch decisions can enter the author's
+        # sign-off workflow. Selection by an automated actor always needs PASS.
+        if not explicit_batch and not _guard_passed(p):
+            raise PatchError("guard_not_pass", p.id)
+
+
 def select_safe_pass_proposals(
     state: ProjectState, *, gate3_report: dict[str, Any] | None | object = _UNSET,
     scores: dict[str, Any] | None = None, verdicts: dict[str, str] | None = None,
@@ -383,6 +466,7 @@ def select_safe_pass_proposals(
         flag = str(verdict).strip().casefold()
         if flag in _REJECTED:
             statuses[pid] = "stale" if flag == "stale" else "fail"
+    vetoes = _semantic_vetoes(state, gate3_report if isinstance(gate3_report, dict) else {})
     required = _requirements(state)
     active = {p.id for p in state.proposals if p.status in {"accept", "custom"}}
     eligible, reasons = set(), {}
@@ -391,8 +475,10 @@ def select_safe_pass_proposals(
             continue
         if p.is_blocking:
             reasons[p.id] = "blocked_severity"
-        elif p.guard_status != "PASS":
+        elif not _guard_passed(p):
             reasons[p.id] = "guard_not_pass"
+        elif p.id in vetoes:
+            reasons[p.id] = "stage6_semantic_veto"
         elif not _substantive(p):
             reasons[p.id] = "no_edit"
         elif statuses.get(p.id) in {"fail", "stale"}:
@@ -945,9 +1031,11 @@ def _assess_manuscript(review: _CandidateReview) -> None:
     a.claim_audit_certified = revision.claim_audit.certified
     if not a.claim_audit_certified:
         a.blocking_reasons.append(BlockingReason(code="claim_audit_uncertified"))
-    a.blocking_reasons.extend(
-        grounding_blockers(state, review.originals, set(_rendered_ids(review.patch)), revision.claim_audit)
-    )
+    grounding = grounding_blockers(state, review.originals, set(_rendered_ids(review.patch)), revision.claim_audit,
+                                   candidate_files=files)
+    if any(reason.code == "unresolved_tex_asset" for reason in grounding):
+        a.visual_status = "FAILED"
+    a.blocking_reasons.extend(grounding)
     # v14 Science Track hard stop-gate & upstream-evidence freeze verification enforcement
     from .research.expression_track import get_frozen_anchor_node_ids, load_persisted_evidence_freezes
     from .research.science_track import check_scientific_sufficiency
@@ -1045,11 +1133,19 @@ def _publish_evidence(store: ProjectStore, saved: ProjectState, previous: Projec
             if path.is_file() and sha256(path.read_bytes()).hexdigest() == previous.evidence_pointers[key]:
                 path.unlink()
             continue
+        if path.is_file():
+            current = sha256(path.read_bytes()).hexdigest()
+            if current == digest or current != previous.evidence_pointers.get(key):
+                # An external reviewer replaced this working copy. Keep it
+                # separate from the authenticated revision evidence.
+                continue
         data = store.read_object(digest)
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=path.parent) as tmp:
             staged = Path(tmp) / "artifact"
             staged.write_bytes(data)
+            if path.is_file() and sha256(path.read_bytes()).hexdigest() != previous.evidence_pointers.get(key):
+                continue
             staged.replace(path)
 
 
@@ -1092,33 +1188,48 @@ class PaperStudioService:
         if source.is_dir() and (source / "project.sqlite3").is_file() and not project_dir:
             return self.load_project(source)
         root = Path(project_dir).resolve() if project_dir else source.with_suffix(".paperproject")
-        store = ProjectStore(root)
         if root.exists() and (not root.is_dir() or any(root.iterdir())):
             raise FileExistsError(f"Choose a new or empty project directory: {root}")
-        bundle = ingest(source, compare_path=compare_path, render_dir=root / "artifacts" / "render")
-        directories = complete_bundle(bundle, source.parent if source_bundle and source.is_file() else source, root)
-        project = Project(name=name or source.stem, project_dir=str(root),
-                          entrypoint=bundle.entrypoint, format=bundle.format)
-        state = ProjectState(project=project, files=bundle.files, nodes=bundle.nodes,
-                             ingest_metadata=bundle.metadata, source_directories=directories,
-                             warnings=bundle.warnings, bib_keys=bundle.bib_keys, pdf_pages=bundle.pdf_pages)
-        state.analysis_binding = bind_state(state)
-        if "tex_metrics" in state.ingest_metadata:
-            state.ingest_metadata["tex_metrics"]["analysis_binding"] = state.analysis_binding
-        if companion_pdf is not None:
-            self._stage_pdf(store, state, Path(companion_pdf).read_bytes(), root / "artifacts",
-                            objects=bundle.objects)
-            self._freeze_pdf(root / "artifacts", root, state)
-        state.validation, _ = _evaluate(state, bundle.objects)
-        capture_original(state, bundle.objects)
-        return self._register(store, store.create(state, bundle.objects).project)
+        root.parent.mkdir(parents=True, exist_ok=True)
+        # Keep every import artifact, including SQLite and the original
+        # snapshot, private until the complete directory can be published.
+        with TemporaryDirectory(dir=root.parent, prefix=".paperstudio-", ignore_cleanup_errors=True) as tmp:
+            stage = Path(tmp) / "project"
+            store = ProjectStore(stage)
+            bundle = ingest(source, compare_path=compare_path, render_dir=stage / "artifacts" / "render")
+            directories = complete_bundle(bundle, source.parent if source_bundle and source.is_file() else source, root)
+            project = Project(name=name or source.stem, project_dir=str(stage),
+                              entrypoint=bundle.entrypoint, format=bundle.format)
+            state = ProjectState(project=project, files=bundle.files, nodes=bundle.nodes,
+                                 ingest_metadata=bundle.metadata, source_directories=directories,
+                                 warnings=bundle.warnings, bib_keys=bundle.bib_keys, pdf_pages=bundle.pdf_pages)
+            state.analysis_binding = bind_state(state)
+            if "tex_metrics" in state.ingest_metadata:
+                state.ingest_metadata["tex_metrics"]["analysis_binding"] = state.analysis_binding
+            if companion_pdf is not None:
+                self._stage_pdf(store, state, Path(companion_pdf).read_bytes(), stage / "artifacts",
+                                objects=bundle.objects)
+                self._freeze_pdf(stage / "artifacts", stage, state)
+            state.validation, _ = _evaluate(state, bundle.objects)
+            capture_original(state, bundle.objects)
+            state.project.project_dir = str(root)
+            store.create(state, bundle.objects)
+            with self._lock:
+                existed = root.exists()
+                if existed:
+                    root.rmdir()  # Only an empty directory can be replaced on Windows.
+                try:
+                    stage.rename(root)
+                except BaseException:
+                    if existed:
+                        root.mkdir(exist_ok=True)
+                    raise
+                return self._register(ProjectStore(root), state.project)
 
     def load_project(self, project_dir: str | Path, *, restore_layout: bool = True) -> Project:
         store = ProjectStore(project_dir)
         state = store.load()
-        if restore_layout and (state.companion_pdf_sha256 or state.revised_pdf_sha256) and not self._current_artifacts(
-            store, state, before_only=not state.revised_pdf_sha256,
-        ):
+        if restore_layout and layout_digests(state) and not self._current_artifacts(store, state):
             self._restore_artifacts(store, state)
         return self._register(store, state.project)
 
@@ -1155,18 +1266,49 @@ class PaperStudioService:
             state = state.model_copy(update={"nodes": visible_tex_nodes(state.nodes)})
         bundle = build_research_bundle(state)
         payload = bundle.model_dump(mode="json")
-        source = payload.get("execution_source", payload["science_track"].get("execution_source"))
-        # A provider invocation alone cannot establish verification.
-        payload["execution_source"] = (
-            "deterministic_offline_rules" if source in (None, "offline_rules_only") else source
-        )
+        payload["execution_source"] = "offline_rules_only"
+        for track in ("science_track", "expression_track"):
+            if isinstance(payload.get(track), dict):
+                payload[track]["execution_source"] = payload["execution_source"]
         if ledger is None:
             ledger = payload.get("five_pass_ledger")
         payload["five_pass_audit"] = _research_audit(state, bundle.manuscript_sha256, ledger)
         return payload
 
+    def run_research(self, project_id: str, **kwargs: Any) -> dict[str, Any]:
+        from .research.live_engine import ResearchRequest, ResearchService
+
+        return ResearchService(self).run(ResearchRequest(project_id=project_id, **kwargs))
+
+    def get_research(self, project_id: str, run_id: str | None = None) -> dict[str, Any]:
+        from .research.live_engine import ResearchService
+
+        return ResearchService(self).get(project_id, run_id)
+
+    def get_candidate_tree(self, project_id: str) -> dict[str, Any]:
+        from .editorial.candidate_tree import get_candidate_tree
+
+        return get_candidate_tree(self.get_state(project_id))
+
+    def revive_candidate(self, project_id: str, candidate_id: str, *,
+                         expected_version: int | None = None) -> dict[str, Any]:
+        from .editorial.candidate_tree import revive_as_pending_child
+
+        with self._lock, self._store(project_id).atomic():
+            return revive_as_pending_child(self._current(project_id, expected_version), candidate_id)
+
+    def get_trace(self, project_id: str, run_id: str | None = None) -> dict[str, Any]:
+        from .trace import read_trace
+
+        trace = read_trace(self._store(project_id).project_dir, run_id)
+        if trace["project_id"] != project_id:
+            raise ValueError("Trace belongs to another project")
+        return trace
+
     def bind_analysis_result(self, project_id: str, binding: dict[str, str], outcome) -> dict[str, Any]:
         """Bind a terminal analysis, refusing a concurrent source or result change."""
+        from .trace import record_trace
+
         store = self._store(project_id)
         path = store.project_dir / "artifacts" / "analysis" / "latest.json"
         _check_artifact_path(path)
@@ -1180,11 +1322,22 @@ class PaperStudioService:
                 raise ValueError("Another analysis replaced this result")
             payload.update(analysis_binding=binding, project_revision_id=state.project_revision_id,
                            execution_status=analysis_execution_status(outcome))
+            run_ids = set(payload.get("model_run_ids", []))
+            runs = [r for r in self._with_ledger(state).model_runs if r.id in run_ids]
+            if any(r.finish_reason == "length" or r.error == "TRUNCATED_LENGTH" for r in runs):
+                payload.update(execution_status="incomplete_truncated", execution_source="partial_incomplete")
+            if payload.get("pipeline_trace") is not None:
+                payload["pipeline_trace"]["execution_status"] = payload["execution_status"]
             path.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp) / "analysis.json"
                 _write(staged, json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode())
                 staged.replace(path)
+            if payload.get("run_id"):
+                record_trace(store.project_dir, state, run_id=payload["run_id"], kind="analysis", model_runs=runs,
+                             status=payload["execution_status"], execution_source=payload.get("execution_source"),
+                             request={"provider": payload.get("provider"), "model": payload.get("model")},
+                             response=payload.get("pipeline_trace"), selection=payload.get("narrative"), storage=payload)
         return payload
 
     def history(self, project_id: str) -> list[DecisionEvent]:
@@ -1333,15 +1486,19 @@ class PaperStudioService:
 
     @staticmethod
     def _current_artifacts(store: ProjectStore, state: ProjectState, *, before_only: bool = False) -> bool:
+        from .storage.snapshot import layout_page_valid
+
         root = store.project_dir / "artifacts"
         for name, digest in (("original", state.companion_pdf_sha256), ("revised", state.revised_pdf_sha256)):
             if before_only and name == "revised":
                 break
+            if not digest:
+                continue
             path = root / "pdf" / f"{name}.pdf"
             _check_artifact_path(path)
-            if not digest or not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+            if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
                 return False
-        return all((root / "render" / f"{p.side}_p{p.page:03d}.png").is_file()
+        return all(layout_page_valid(store, state, root / "render" / f"{p.side}_p{p.page:03d}.png", p.side)
                    for p in state.pdf_pages if p.side == "before" or not before_only)
 
     @staticmethod
@@ -1354,11 +1511,26 @@ class PaperStudioService:
                 continue
             if sha256(pdf.read_bytes()).hexdigest() != digest:
                 raise ValueError("Staged PDF digest mismatch")
+            images = {}
+            for page in state.pdf_pages:
+                if page.side != side:
+                    continue
+                image = staged / "render" / f"{side}_p{page.page:03d}.png"
+                _check_artifact_path(image)
+                if not image.is_file() or not image.stat().st_size:
+                    raise ValueError("Missing staged PDF page")
+                actual = sha256(image.read_bytes()).hexdigest()
+                if page.render_sha256 and page.render_sha256 != actual:
+                    raise ValueError("Staged PDF page digest mismatch")
+                images[image.name] = page.render_sha256 = actual
+            state.ingest_metadata.setdefault("import_layout", {})[side] = {
+                "pdf_sha256": digest, "images": images,
+            }
             parent = root / "artifacts" / "by-sha256" / digest
             _check_artifact_path(parent)
             parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=parent) as tmp:
-                for source in (pdf, *(staged / "render").glob(f"{side}_p*.png")):
+                for source in (pdf, *(staged / "render" / name for name in images)):
                     dest = parent / source.name
                     _check_artifact_path(dest)
                     temp = Path(tmp) / source.name
@@ -1507,16 +1679,12 @@ class PaperStudioService:
     ) -> ProjectState:
         state = self._current(project_id, expected_version)
         store = self._store(project_id)
-        old_pages = state.pdf_pages
-        with TemporaryDirectory(dir=store.project_dir) as tmp:
+        with TemporaryDirectory(dir=store.project_dir, ignore_cleanup_errors=True) as tmp:
             staged = Path(tmp)
             self._stage_pdf(store, state, Path(pdf_path).read_bytes(), staged)
             self._locate_proposals(state, state.proposals)
             # A stale writer must not replace the active revision's images.
-            with self._lock:
-                saved = self._commit(state, "attach_pdf", staged=staged)
-                self._discard_obsolete_pages(store.project_dir, old_pages, saved)
-            return saved
+            return self._commit(state, "attach_pdf", staged=staged)
 
     @staticmethod
     def _locate_revised(state: ProjectState, originals: dict[str, bytes], patch: PatchResult,
@@ -1583,12 +1751,12 @@ class PaperStudioService:
         ids = _rendered_ids(patch)
         if (cached and state.rendered_compile_mode == mode and not state.revised_pdf_stale
                 and state.rendered_proposal_ids == ids and self._current_artifacts(store, state)):
+            _record_preview(state, patch)
             return self._with_ledger(state), "compiled", "Reused the current PDF."
         paths = {f.id: Path(f.path) for f in state.files}
         entrypoint = Path(state.project.entrypoint)
         logs = []
-        old_pages = state.pdf_pages
-        with TemporaryDirectory(dir=store.project_dir) as tmp:
+        with TemporaryDirectory(dir=store.project_dir, ignore_cleanup_errors=True) as tmp:
             staged = Path(tmp)
             original = staged / "pdf/original.pdf"
             initial_companion = state.companion_pdf_sha256
@@ -1643,7 +1811,6 @@ class PaperStudioService:
                                               shared_policy=shared_policy, compute_reverse=False)
                     if _render_digest(projected) != digest:
                         raise VersionConflict(state.project.version, current.project.version)
-                    old_pages = current.pdf_pages
                     for name in ("pdf_pages", "companion_pdf_sha256", "companion_assessment",
                                  "revised_pdf_sha256", "preview_mode", "rendered_compile_mode",
                                  "rendered_input_sha256", "revised_pdf_stale"):
@@ -1653,13 +1820,12 @@ class PaperStudioService:
                     self._locate_revised(current, originals, projected, data)
                     state = current
                 try:
-                    with self._lock:
-                        saved = self._commit(state, "compile_preview_pdf", staged=staged)
-                        self._discard_obsolete_pages(store.project_dir, old_pages, saved)
+                    saved = self._commit(state, "compile_preview_pdf", staged=staged)
                     break
                 except VersionConflict:
                     if attempt == 2:
                         raise
+            _record_preview(saved, patch)
             return saved, "compiled", "\n".join(logs)
 
     def make_anchor(self, project_id: str, node_id: str, start: int, end: int) -> Anchor:
@@ -1709,7 +1875,11 @@ class PaperStudioService:
 
     def _commit(self, state: ProjectState, action: str, proposal_id: str | None = None,
                 *, staged: Path | None = None, rationale: str = "", actor: str = "author",
-                candidate_hash: str = "", proposal_ids: list[str] | None = None) -> ProjectState:
+                candidate_hash: str = "", proposal_ids: list[str] | None = None,
+                automatic_ids: Iterable[str] = ()) -> ProjectState:
+        automatic_ids = set(automatic_ids)
+        explicit_batch = action == "batch_decide_proposals" and actor == "batch"
+        _check_auto_accept(state, automatic_ids, explicit_batch=explicit_batch)
         if action not in {"set_reading_status", "attach_pdf", "compile_preview_pdf"}:
             originals = self._originals(state)
             ground_proposals(state, originals)
@@ -1728,20 +1898,37 @@ class PaperStudioService:
             self._refresh_staleness(state, action, originals, accepted)
         store = self._store(state.project.id)
         if staged is not None:
+            previous = self._current(state.project.id, state.project.version)
             self._freeze_pdf(staged, store.project_dir, state)
 
         def publish(saved):
+            _check_auto_accept(saved, automatic_ids, explicit_batch=explicit_batch)
             if staged:
+                from .storage.snapshot import layout_page_valid
+
+                for image in (staged / "render").glob("*.png"):
+                    if not layout_page_valid(store, saved, image, image.name.partition("_")[0]):
+                        raise ValueError("Unexpected or changed rendered page")
+                protect_layout()
                 self._publish_pdf(staged, store.project_dir)
+                self._discard_obsolete_pages(store.project_dir, previous.pdf_pages, saved)
             if state.evidence_pointers:
                 _publish_evidence(store, saved, state)
 
-        with self._lock:
+        transition = layout_transition(store, previous, state) if staged is not None else nullcontext()
+        with self._lock, transition as protect_layout:
             saved = store.save(
                 state, action=action, proposal_id=proposal_id, expected_version=state.project.version,
                 before_commit=publish, actor=actor, rationale=rationale, candidate_hash=candidate_hash,
                 proposal_ids=proposal_ids,
             )
+        if action in {"accept", "reject", "reset", "deferred", "custom", "accept_group", "rollback_group",
+                      "batch_decide_proposals", "restore", "acknowledge"}:
+            from .trace import record_activity
+
+            record_activity(store.project_dir, saved, station="selection", payload={
+                "action": action, "proposal_ids": proposal_ids or ([proposal_id] if proposal_id else []),
+            })
         return self._with_ledger(saved)
 
     def add_proposals(
@@ -1864,9 +2051,12 @@ class PaperStudioService:
             if dependency.status != "custom":
                 self._set_decision(dependency, "accept", actor=actor)
         self._set_decision(p, decision, revert_to_suggested=revert_to_suggested, actor=actor)
+        automatic = list(accept_dependencies) if actor != "author" else []
+        if decision == "accept" and actor != "author":
+            automatic.append(proposal_id)
         return self._commit(state, "reset" if decision == "pending" else decision, proposal_id,
                             proposal_ids=[proposal_id, *accept_dependencies], rationale=rationale,
-                            actor=actor, candidate_hash=candidate_hash)
+                            actor=actor, candidate_hash=candidate_hash, automatic_ids=automatic)
 
     @staticmethod
     def _set_decision(proposal: Proposal, decision: str, *, revert_to_suggested: bool = False,
@@ -1930,7 +2120,9 @@ class PaperStudioService:
                 raise KeyError(f"Unknown proposal: {pid}")
             self._set_decision(by_id[pid], decision, actor=actor)
         return self._commit(state, "batch_decide_proposals", proposal_ids=list(decisions),
-                            rationale=rationale, actor=actor, candidate_hash=candidate_hash)
+                            rationale=rationale, actor=actor, candidate_hash=candidate_hash,
+                            automatic_ids=[pid for pid, decision in decisions.items()
+                                           if decision == "accept" and actor != "author"])
 
     def accept_group(
         self, project_id: str, proposal_ids: Iterable[str], *, expected_version: int | None = None,
@@ -1950,7 +2142,21 @@ class PaperStudioService:
                 p.approval_status = "author_approved"
             else:
                 self._set_decision(p, "accept")
-        return self._commit(state, "accept_group", proposal_ids=sorted(group))
+        return self._commit(state, "accept_group", proposal_ids=sorted(group), automatic_ids=group - roots)
+
+    def rollback_group(
+        self, project_id: str, proposal_ids: Iterable[str], *, expected_version: int | None = None,
+    ) -> ProjectState:
+        """Reset a selection and withdraw dependent approvals as one undoable change."""
+        state = self._current(project_id, expected_version)
+        if isinstance(proposal_ids, str) or not (roots := set(proposal_ids)):
+            raise ValueError("Select at least one proposal")
+        selected = [_proposal(state, pid) for pid in sorted(roots)]
+        invalidate_downstream(state, roots)
+        state.invalidation["reason"] = "rollback_group"
+        for p in selected:
+            self._set_decision(p, "pending")
+        return self._commit(state, "rollback_group", proposal_ids=state.invalidation["affected_proposal_ids"])
 
     def project_metrics(self, project_id: str, *, mode: Mode = "preview") -> dict[str, Any]:
         from .ingest.tex_pages import bind_pages
@@ -2273,34 +2479,46 @@ class PaperStudioService:
         p = _proposal(state, proposal_id)
         if p.is_blocking:
             raise PatchError("blocked_severity", p.id)
+        prior = p.custom_ops if p.status == "custom" else p.suggested_ops
         if custom_ops is not None:
             ops = [PatchOp.model_validate(op) for op in custom_ops]
             if not ops:
                 raise ValueError("A custom edit requires an operation")
+            # Anchor identity survives a UI round trip without trusting a
+            # client to identify which prior operation owns the provenance.
+            for i, op in enumerate(ops):
+                matches = [base for base in prior if base.op == op.op and base.anchor == op.anchor]
+                if len(matches) == 1:
+                    base = matches[0]
+                    ops[i] = op.model_copy(update={
+                        key: getattr(base, key) for key in ("op_id", "rationale_id", "claim_ids", "role")
+                        if getattr(base, key)
+                    })
         else:
-            prior = p.custom_ops if p.status == "custom" else p.suggested_ops
             if (p.kind == "merge" and sum(op.op == "replace" for op in prior) == 1
                     and all(op.op in {"replace", "delete"} for op in prior)):
                 ops = [op.model_copy(update={"new_text": new_text}) if op.op == "replace" else op
                        for op in prior]
             elif len(prior) == 1 and prior[0].op == "insert":
-                op = prior[0]
-                ops = [PatchOp(op="insert", anchor=op.anchor, target_anchor=op.target_anchor,
-                               new_text=new_text)]
+                ops = [prior[0].model_copy(update={"new_text": new_text})]
             elif len(prior) == 1 and prior[0].op == "delete" and prior[0].target_anchor:
-                ops = [PatchOp(op="delete", anchor=prior[0].anchor),
-                       PatchOp(op="insert", anchor=prior[0].target_anchor, new_text=new_text)]
+                parent = prior[0]
+                ops = [parent.model_copy(update={"target_anchor": None}),
+                       parent.model_copy(update={"op": "insert", "anchor": parent.target_anchor,
+                                                 "target_anchor": None, "new_text": new_text,
+                                                 "op_id": f"{parent.op_id}:insert" if parent.op_id else ""})]
             elif len(prior) == 2 and {op.op for op in prior} == {"insert", "delete"}:
-                ops = [op if op.op == "delete" else PatchOp(
-                    op="insert", anchor=op.anchor, target_anchor=op.target_anchor, new_text=new_text
-                ) for op in prior]
-            elif len(prior) == 1 or (not prior and len(p.source_anchors) == 1):
-                anchor = prior[0].anchor if prior else p.source_anchors[0]
-                ops = [PatchOp(op="replace", anchor=anchor, new_text=new_text)]
+                ops = [op if op.op == "delete" else op.model_copy(update={"new_text": new_text})
+                       for op in prior]
+            elif len(prior) == 1:
+                ops = [prior[0].model_copy(update={"op": "replace", "new_text": new_text})]
+            elif not prior and len(p.source_anchors) == 1:
+                ops = [PatchOp(op="replace", anchor=p.source_anchors[0], new_text=new_text)]
             else:
                 raise ValueError("Ambiguous edit: supply explicit custom_ops for this proposal")
         if rationale or edit_instruction:
-            ops = [op.model_copy(update={"rationale": rationale, "edit_instruction": edit_instruction})
+            ops = [op.model_copy(update={"rationale": rationale or op.rationale,
+                                         "edit_instruction": edit_instruction or op.edit_instruction})
                    if op.op != "delete" else op for op in ops]
         # Check the prior custom operation's metadata before replacing its payload.
         try:
@@ -2334,8 +2552,18 @@ class PaperStudioService:
     def _restore_artifacts(self, store: ProjectStore, state: ProjectState,
                            previous: ProjectState | None = None) -> None:
         """Rebuild compatibility files from the digests named by this revision."""
+        from .storage.snapshot import layout_page_valid
+
         if previous is None:
             prewarm_layout(store, state)
+            with self._lock, layout_transition(store, state, state) as protect_layout, store.atomic() as head:
+                if head.project.version != state.project.version:
+                    raise VersionConflict(state.project.version, head.project.version)
+                if head.project.id != state.project.id or head.project_revision_id != state.project_revision_id:
+                    raise ValueError("Layout belongs to a different project revision")
+                protect_layout()
+                self._restore_artifacts(store, state, state)
+            return
         digests = layout_digests(state)
         with TemporaryDirectory(dir=store.project_dir) as tmp:
             staged = Path(tmp)
@@ -2351,7 +2579,10 @@ class PaperStudioService:
                 if images and all(img.is_file() for img in images):
                     (staged / "render").mkdir(exist_ok=True)
                     for image in images:
-                        shutil.copyfile(image, staged / "render" / image.name)
+                        dest = staged / "render" / image.name
+                        shutil.copyfile(image, dest)
+                        if not layout_page_valid(store, state, dest, side):
+                            raise ValueError("Page cache changed during layout publication")
                 elif images:
                     raise ValueError("Page cache changed during layout publication")
             self._publish_pdf(staged, store.project_dir)
@@ -2401,9 +2632,14 @@ class PaperStudioService:
     def get_merged_view(
         self, project_id: str, mode: Mode = "accepted", *, shared_policy: SharedPolicy = "reject",
     ) -> MergedView:
+        from .trace import record_activity
+
         state = self._current(project_id, None)
-        return render_merged_preview(_patch_state(state, mode), self._originals(state), mode=mode,
-                                     shared_policy=shared_policy)
+        projection, originals = _patch_state(state, mode), self._originals(state)
+        patch = _merge_for_review(projection, originals, mode=mode, shared_policy=shared_policy, compute_reverse=False)
+        view = project_merged_view(projection, originals, patch, mode=mode)
+        record_activity(state.project.project_dir, state, station="preview", payload=view, compile_tree=patch.merged)
+        return view
 
     render_merged_preview = get_merged_view
 
@@ -2454,8 +2690,10 @@ class PaperStudioService:
     ) -> ExportResult:
         """Publish only the exact revision validated here, never a pending preview."""
         from .citation import tree_citation_audit
-        from .release.anonymity import redact_metadata, validate_export_mode
-        from .release.package import finalize_export_tree
+        from .patch.export import _verify_anonymous_members
+        from .release.anonymity import validate_export_mode
+        from .release.package import EXPORT_MANIFEST, finalize_export_tree
+        from .trace import record_activity
         from .v8.materialize import _reviewed_pdf
 
         validate_export_mode(export_mode)
@@ -2478,7 +2716,7 @@ class PaperStudioService:
                 success=False, output_dir=str(output_dir), validation=validation, candidate_hash=digest,
                 export_mode=export_mode, analysis_binding=a.analysis_binding,
                 compiler_status=revision.compiler_status if revision else "not_requested",
-                compiler_log=revision.compiler_log if revision else "",
+                compiler_log=revision.compiler_log if revision and export_mode == "private_audit" else "",
             )
         draft = export_kind == "draft" or bool(reason)
         kind = "draft" if draft else "verified"
@@ -2503,8 +2741,12 @@ class PaperStudioService:
             if not output.success:
                 return output
             output.export_kind, output.candidate_hash = kind, digest
-            output.diff_path, output.reverse_path = str(target / "changes.diff"), str(target / "reverse.json")
-            output.compiler_status, output.compiler_log = revision.compiler_status, revision.compiler_log
+            private = export_mode == "private_audit"
+            public_members = {Path(path) for path in output.files}
+            if private:
+                output.diff_path, output.reverse_path = str(target / "changes.diff"), str(target / "reverse.json")
+            output.compiler_status = revision.compiler_status
+            output.compiler_log = revision.compiler_log if private else ""
             output.warnings.extend(w for w in [*state.warnings, *revision.warnings] if w not in output.warnings)
             if revision.compiled_pdf is not None:
                 rel = _pdf_path(Path(state.project.entrypoint), (Path(f.path) for f in state.files))
@@ -2513,32 +2755,37 @@ class PaperStudioService:
                     raise OSError("Staged PDF differs from the evaluated artifact")
                 output.compiled_pdf_path = str(target / rel)
                 output.compiled_pdf_sha256 = revision.compiled_pdf_sha256
+                public_members.add(rel)
             if draft:
                 warning = "UNVERIFIED DRAFT. This manuscript has no verified release clearance."
-                if reason:
+                if reason and private:
                     warning += f" Reason: {reason}"
                 _write(tree / "UNVERIFIED_DRAFT_WARNING.txt", (warning + "\n").encode())
+                public_members.add(Path("UNVERIFIED_DRAFT_WARNING.txt"))
                 output.warnings.append(warning)
-            for label, source in (("original", originals), ("revised", result.merged)):
+            for label, source in (("original", originals), ("revised", result.merged)) if private else ():
                 files = by_path(state, source)
                 audit = tree_citation_audit(
                     files, state.project.entrypoint, encodings={f.path: f.encoding for f in state.files},
                 )
                 audit["analysis_binding"] = bind_tree(files)
                 manifest.setdefault("citation_audits", {})[label] = audit
-            if include_report:
+            if include_report and private:
                 from .server.app import render_standalone_html_report
 
                 st = state.model_dump(mode="json")
                 view = project_merged_view(state, originals, result, mode="accepted").model_dump(mode="json")
-                if export_mode == "anonymous":
-                    st = redact_metadata(st, project_dir=state.project.project_dir)
-                    st["project"]["name"] = "Manuscript"
-                    view = redact_metadata(view, project_dir=state.project.project_dir)
                 html = render_standalone_html_report(st, view, {"analysis_binding": a.analysis_binding})
                 _write(tree / "paperstudio_report.html", html.encode("utf-8"))
+            if not private:
+                manifest = {key: manifest[key] for key in (
+                    "export_kind", "candidate_hash", "unverified_draft", "export_mode", "signoffs_top",
+                    "guard_status", "claim_audit_certified",
+                )}
             _write(tree / "release_manifest.json", json.dumps(manifest, indent=2).encode())
             finalize_export_tree(tree, export_mode=export_mode, project_dir=state.project.project_dir)
+            if not private:
+                _verify_anonymous_members(tree, public_members | {Path("release_manifest.json"), Path(EXPORT_MANIFEST)})
             with self._lock:
                 self._current(project_id, state.project.version)
                 if not draft and not _evidence_current(review):
@@ -2548,6 +2795,8 @@ class PaperStudioService:
                     failure = _blocked(PatchError("release_refused", "reviewed_pdf_changed"))
                     return ExportResult(success=False, output_dir=str(target), validation=failure)
                 _publish(tree, target)
+            record_activity(state.project.project_dir, state, station="export", payload=output,
+                            compile_tree=result.merged)
             return output
 
     restore_export = staticmethod(restore_export)

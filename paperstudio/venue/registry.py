@@ -6,7 +6,11 @@ from functools import lru_cache
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+
+from paperstudio.ingest import latex
+from paperstudio.ingest._tex_scope import ScopeResult, project_tex
+from paperstudio.ingest.tex_metrics import count_tex_prose_words
 
 from .resolution import _canonical, _split_name, resolve_venue_against_registry
 from .policy import (
@@ -685,8 +689,73 @@ def resolve_venue_policy(
     return VENUE_POLICIES.get(result["key"])
 
 
-def _extract_section_body(text: str, pattern: str) -> tuple[bool, int, str, int]:
-    """Find a section matching `pattern` and count substantive words before the next section/bib heading."""
+class _TexSection(NamedTuple):
+    heading: str
+    body: str
+    start: int
+
+
+_DIVISION = re.compile(
+    r"\\\\|\\(?:(?P<heading>(?:sub)*section|chapter|part)(?![a-zA-Z@])\s*\*?|"
+    r"(?P<metadata>author|thanks|title|icmltitle|caption|subcaption|footnote|footnotetext|"
+    r"label|phantom|typeout)(?![a-zA-Z@])\*?|"
+    r"(?:bibliography(?:style)?|printbibliography|appendix)(?![a-zA-Z@])|"
+    r"begin\s*\{thebibliography\}|end\s*\{document\})"
+)
+_HEADING_STYLE = re.compile(
+    r"\\(?:text(?:bf|it|sc|sf|rm|tt|sl|up|normal)|emph|protect|bfseries|itshape|scshape)(?![a-zA-Z@])"
+)
+
+
+def _heading_text(title: str) -> str:
+    title = _HEADING_STYLE.sub("", title).replace(r"\ ", " ").replace("~", " ")
+    return " ".join(title.replace("{", "").replace("}", "").split())
+
+
+def _tex_sections(text: str) -> list[_TexSection]:
+    """Index active headings and references, including inline macro expansions."""
+    document = latex._DOCUMENT.search(text)
+    cursor = document.end() if document else 0
+    sections = []
+    previous = None
+    while match := _DIVISION.search(text, cursor):
+        cursor = match.end()
+        if match[0] == r"\\":
+            continue
+        if match["metadata"]:
+            # A section command stored in a label, caption or note is no heading.
+            if arg := latex._argument(text, cursor):
+                cursor = arg[1]
+            continue
+        heading = match[0]
+        if match["heading"]:
+            if not (arg := latex._argument(text, cursor)):
+                continue
+            title, cursor = arg
+            # Optional short titles and the long title itself are not prose.
+            star = "*" if heading.endswith("*") else ""
+            heading = "\\" + match["heading"] + star + "{" + _heading_text(title) + "}"
+        if previous is not None:
+            name, start, body_start = previous
+            sections.append(_TexSection(name, text[body_start:match.start()], start))
+        previous = heading, match.start(), cursor
+    if previous is not None:
+        name, start, body_start = previous
+        sections.append(_TexSection(name, text[body_start:], start))
+    return sections
+
+
+def _extract_section_body(
+    text: str, pattern: str, sections: list[_TexSection] | None,
+) -> tuple[bool, int, str, int]:
+    """Count substantive words in a matching section before the next boundary."""
+    if sections is not None:
+        for section in sections:
+            if re.search(pattern, section.heading, re.I):
+                body = section.body.strip()
+                return True, count_tex_prose_words(body), body, section.start
+        return False, 0, "", -1
+
     m = re.search(pattern, text, re.I)
     if not m:
         return False, 0, "", -1
@@ -796,27 +865,24 @@ def resolve_appendix_budget_ceiling(
     )
 
 
-def _mask_non_prose(text: str) -> str:
-    """Blank out verbatim/code/comment blocks while preserving line structure."""
-    def _blank(match: re.Match[str]) -> str:
-        return re.sub(r"[^\n]", " ", match.group(0))
-
-    masked = re.sub(
-        r"\\begin\s*\{(verbatim\*?|(?:Save|B|L)?Verbatim\*?|VerbatimOut|alltt|lstlisting|minted|comment|filecontents\*?)\}"
-        r".*?\\end\s*\{\1\}",
-        _blank,
-        text,
-        flags=re.S,
-    )
-    masked = re.sub(r"```.*?```", _blank, masked, flags=re.S)
-    masked = re.sub(r"\\verb\*?([^A-Za-z\s]).*?\1", _blank, masked)
-    masked = re.sub(r"(?<!\\)%[^\n]*", _blank, masked)
-    return masked
+def _section_source(source: str | ScopeResult) -> tuple[str, list[_TexSection] | None]:
+    if isinstance(source, str):
+        # Fenced examples cannot define macros or open conditionals in the paper.
+        text = re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*\r?$|\Z)", "\n", source)
+        if "\\" not in text:
+            return text, None
+        text = project_tex(text)
+        if not (latex._DOCUMENT.search(text) or _DIVISION.search(text)):
+            return text, None
+    else:
+        # Project audits already resolved the entrypoint and all active inputs.
+        text = source.projection
+    return text, _tex_sections(text)
 
 
 def audit_venue_compliance(
     policy: VenuePolicy | None,
-    manuscript_text: str,
+    manuscript_text: str | ScopeResult,
     *,
     pdf_path: Path | None = None,
     has_appendix_in_main_pdf: bool = False,
@@ -849,22 +915,22 @@ def audit_venue_compliance(
 
     findings: list[ComplianceFinding] = []
     checked_sections: dict[str, str] = {}
-    visible_text = _mask_non_prose(manuscript_text)
+    visible_text, sections = _section_source(manuscript_text)
 
-    ref_m = re.search(
+    def heading_position(pattern: str) -> int:
+        if sections is not None:
+            return next((s.start for s in sections if re.search(pattern, s.heading, re.I)), -1)
+        match = re.search(pattern, visible_text, re.I)
+        return match.start() if match else -1
+
+    ref_pos = heading_position(
         r"(?:^|\n)\s*(?:\\bibliography\b|\\begin\s*\{thebibliography\}|\\printbibliography\b|"
         r"(?:\\section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?(?:References|Bibliography)\b)",
-        visible_text,
-        re.I,
     )
-    ref_pos = ref_m.start() if ref_m else -1
 
-    concl_m = re.search(
+    concl_pos = heading_position(
         r"(?:^|\n)\s*(?:\\section\*?\s*\{|#{1,3}\s*|\d+\.?\s*)?Conclusion(?:s)?\b",
-        visible_text,
-        re.I,
     )
-    concl_pos = concl_m.start() if concl_m else -1
 
     for spec in policy.required_sections:
         found = False
@@ -872,7 +938,7 @@ def audit_venue_compliance(
         body = ""
         pos = -1
         for pat in spec.section_patterns:
-            found, wc, body, pos = _extract_section_body(visible_text, pat)
+            found, wc, body, pos = _extract_section_body(visible_text, pat, sections)
             if found:
                 break
         if not found:

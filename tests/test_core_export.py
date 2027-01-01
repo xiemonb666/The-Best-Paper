@@ -40,7 +40,7 @@ def test_export_and_standalone_reverse(tmp_path):
     out = tmp_path / "export"
     out.mkdir()
     report = ValidationReport(status="WARN", change_class="NARROWED")
-    exported = export_files(state, originals, result, out, validation=report)
+    exported = export_files(state, originals, result, out, export_mode="private_audit", validation=report)
     assert exported.success and exported.compiler_status == "not_requested"
     assert (exported.changed_file_count, exported.effective_edit_count) == (1, 1)
     assert exported.compiled_pdf_path is exported.compiled_pdf_sha256 is None
@@ -69,7 +69,7 @@ def test_export_and_standalone_reverse(tmp_path):
 def test_tamper_prevents_restore(tmp_path, tamper):
     state, originals, result = manuscript(tmp_path)
     out = tmp_path / "out"
-    export_files(state, originals, result, out, validation=ValidationReport(status="PASS"))
+    export_files(state, originals, result, out, export_mode="private_audit", validation=ValidationReport(status="PASS"))
     if tamper in ("source", "asset"):
         (out / state.files[int(tamper == "asset")].path).write_bytes(b"tampered")
     else:
@@ -130,7 +130,7 @@ def test_pending_preview_and_invalid_inverse_never_publish(tmp_path):
         export_files(state, originals, preview, out, validation=report)
     assert not out.exists()
     accepted = apply_patches(state, originals)
-    exported = export_files(state, originals, accepted, out, validation=report)
+    exported = export_files(state, originals, accepted, out, export_mode="private_audit", validation=report)
     assert exported.success and Path(exported.diff_path).read_bytes() == b""
     assert (exported.changed_file_count, exported.effective_edit_count) == (0, 0)
     assert restore_export(out, tmp_path / "restore") == originals
@@ -204,7 +204,7 @@ def test_controlled_compilation(tmp_path, monkeypatch, engine):
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr("paperstudio.patch.export.subprocess.run", run)
-    exported = export_files(state, originals, result, out,
+    exported = export_files(state, originals, result, out, export_mode="private_audit",
                             validation=ValidationReport(status="PASS"), compile_tex=True)
     assert exported.success
     assert exported.compiler_status == {"timeout": "timeout", "failure": "failed"}.get(engine, "compiled")
@@ -345,7 +345,7 @@ def test_full_tex_export_avoids_collisions_and_restores_only_inputs(tmp_path, mo
     monkeypatch.setattr(export, "_compile", compile_tex)
     out = tmp_path / "out"
     out.mkdir()
-    result = export_files(state, originals, patch, out, validation=ValidationReport(), compile_tex=True)
+    result = export_files(state, originals, patch, out, export_mode="private_audit", validation=ValidationReport(), compile_tex=True)
     relative = Path(result.compiled_pdf_path).relative_to(out)
     assert result.compiler_status == "compiled" and result.success
     assert (out / relative).read_bytes() == pdf

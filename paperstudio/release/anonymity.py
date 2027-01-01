@@ -45,7 +45,7 @@ _ABSOLUTE = re.compile(
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
-    r"|(?P<unix>(?<![\w./\\<])/(?:[\w.~@+-]+(?:/[\w.~@+-]+)+|"
+    r"|(?P<unix>(?<![\w./\\])/(?:[\w.~@+-]+(?:/[\w.~@+-]+)+|"
     r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$)))"
     r"|(?:^|[\s'\"=])~[/\\]"
     r"|\.paperproject\b",
@@ -57,16 +57,37 @@ _UNIX_ROOT_DIRS = {
     "mnt", "volumes", "etc", "usr", "media", "bin", "dev", "lib", "proc", "sys",
 }
 _MATH_UNICODE = re.compile(r"[\u0370-\u03ff\u2200-\u22ff\U0001d400-\U0001d7ff]")
+_DIVISION = re.compile(r"(?<=[\w)\]}])\s*(?P<slash>/[^\W_]/[^\W_])(?![\w./\\])")
+_COMMENT_JOIN = re.compile(r"(?<!\\)%[^\r\n]*(?:\r\n?|\n)[ \t]*")
+_DIMENSION = r"[+-]?\s*(?:\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:true\s*)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu)"
 _LATEX_SPACE_CMD = re.compile(
-    r"~|\\(?:[,;:! \-]|space\b|quad\b|qquad\b|enspace\b|thinspace\b|allowbreak\b|hspace\*?\{[^{}]*\})"
+    r"~|\\(?:[,;:! \-]|(?:space|quad|qquad|enspace|thinspace|allowbreak)(?![A-Za-z])"
+    r"|(?:hspace\*?|hskip|kern|mkern|mskip)\s*(?:\{[^{}]*\}|" + _DIMENSION + r"))"
 )
-_LATEX_STYLE_CMD = re.compile(
-    r"\\(?:text(?:bf|it|rm|sf|tt|sc|normal)?|emph|mbox|hbox|underline|mathrm|mathbf|mathit)\s*\{([^{}]*)\}"
+_LATEX_WRAPPER = re.compile(
+    r"\\(?:text(?:bf|it|rm|sf|tt|sc|normal)?|emph|mbox|hbox|underline|mathrm|mathbf|mathit"
+    r"|(?:makebox|framebox)(?:\s*\[[^\]]*\]){0,2}"
+    r"|raisebox\s*\{[^{}]*\}(?:\s*\[[^\]]*\]){0,2}|textcolor\s*\{[^{}]*\})\s*(?=\{)"
 )
 _LATEX_SWITCH_CMD = re.compile(
-    r"\\(?:itshape|bfseries|rmfamily|sffamily|ttfamily|scshape|mdseries|upshape|slshape|normalfont|em|bf|it|rm|sf|tt|sc)\b"
+    r"\\(?:itshape|bfseries|rmfamily|sffamily|ttfamily|scshape|mdseries|upshape|slshape|normalfont|"
+    r"relax|ignorespaces|em|bf|it|rm|sf|tt|sc)(?![A-Za-z])"
 )
-_LATEX_COLOR_CMD = re.compile(r"\\textcolor\s*\{[^{}]*\}\s*\{([^{}]*)\}")
+_TEXT_ESCAPE = re.compile(r"\\text(underscore|asciitilde|asciicircum|backslash|bar)(?![A-Za-z])(?:\{\})?")
+_TEXT_CHAR = {"underscore": "_", "asciitilde": "~", "asciicircum": "^", "backslash": "\\", "bar": "|"}
+_TEX_CHAR = re.compile(
+    r"""\\(?:char|symbol)\s*(?:\{\s*(?P<braced>"[0-9a-fA-F]{1,6}|'[0-7]{1,7}|\d{1,7})\s*\}"""
+    r"""|(?P<number>"[0-9a-fA-F]{1,6}|'[0-7]{1,7}|\d{1,7})[ \t]?|"""
+    r"\x60\\?(?P<literal>.))|\^\^(?P<hex>[0-9a-fA-F]{2})"
+)
+_EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[^\W\d_]{2,}\b")
+_AUTHOR = re.compile(
+    r"(?:\\(?:author|pdfauthor|authorname|icmlauthor|IEEEauthorblockN|email)\*?\s*"
+    r"(?:\[[^\]]*\]\s*)?|\bpdfauthor\s*=\s*)\{"
+    r"|^[ \t]*(?:authors?|email)[ \t]*:[ \t]*(?P<yaml>[^\r\n]*)", re.I | re.M,
+)
+_BRACE = re.compile(r"\\.|[{}]")
+_ANONYMOUS = re.compile(r"anonymous(?:\s+(?:authors?|submission))?", re.I)
 _MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
 _NEXT_CONTROL = re.compile(r"\\([A-Za-z]+)")
 _IDENTIFIER = re.compile(
@@ -90,13 +111,14 @@ _MAX_DEPTH = 6
 
 
 def _math_commands(text: str) -> set[int]:
-    """Find control words after a colon without exempting entire math spans."""
+    """Mark only specific operator offsets inside visible, balanced math."""
     from paperstudio.docgraph.tex_projection import _STYLE, _SYMBOL
     from paperstudio.guard._syntax import scan, visible
 
     masked, _ = visible(text, markdown=False)
     positions = set()
     for start, stop in scan(masked).math_spans:
+        positions.update(m.start("slash") for m in _DIVISION.finditer(masked, start, stop))
         for cmd in _MATH_CONTROL.finditer(masked, start, stop):
             if cmd[1] in (",", ";", ":", "!", " "):
                 positions.add(cmd.start())
@@ -132,9 +154,12 @@ def _is_math_slash_fraction(token: str) -> bool:
 def _has_local_path(text: str) -> bool:
     math_commands = None
     for match in _ABSOLUTE.finditer(text):
-        if match["unix"] and _is_math_slash_fraction(match["unix"]):
-            continue
-        if not match["drive"] or not _MATH_CONTROL.match(text, match.start()):
+        if match["unix"]:
+            if _is_math_slash_fraction(match["unix"]):
+                continue
+            if not re.fullmatch(r"/[^\W_]/[^\W_]", match["unix"]):
+                return True
+        elif not (match["drive"] and _MATH_CONTROL.match(text, match.start())):
             return True
         if math_commands is None:
             # Inspect unmasked comments, verbatim contents and all other paths.
@@ -170,7 +195,12 @@ def _identities(project_dir: str | Path | None, extra: Iterable[str]) -> re.Patt
         if leaf.lower().endswith(".paperproject"):
             labels.add(leaf)
     labels.update(extra)
-    names = [re.escape(label.strip()) for label in labels if label.strip()]
+    # Spacing commands can separate letters or replace a word boundary.
+    # Keep both outer boundaries and every non-space character in the name.
+    names = [
+        r"\s*".join(re.escape(ch) for ch in unicodedata.normalize("NFKC", label) if not ch.isspace())
+        for label in labels if label.strip()
+    ]
     if project_dir and leaf:
         names.append(re.escape(leaf) + r"(?=[\\/])")
     return re.compile(r"(?<![^\W_])(?:" + "|".join(names) + r")(?![^\W_])", re.I) if names else None
@@ -186,24 +216,63 @@ def _normalized(text: str) -> str:
         if decoded == text:
             break
         text = decoded
-    return text
+    return unicodedata.normalize("NFKC", text)
 
 
-def _identity_text(text: str) -> str:
+def _tex_char(match: re.Match) -> str:
+    if match["literal"]:
+        return match["literal"]
+    number = match["number"] or match["braced"] or '"' + match["hex"]
+    radix = {'"': 16, "'": 8}.get(number[0], 10)
+    code = int(number if radix == 10 else number[1:], radix)
+    return chr(code) if code <= 0x10FFFF else match[0]
+
+
+def _identity_text(text: str, *, join_comments: bool = True) -> str:
     """Normalize LaTeX formatting, inline braces, and invisible chars for sensitive-term matching."""
-    cleaned = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    cleaned = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    if join_comments:
+        cleaned = _COMMENT_JOIN.sub("", cleaned)
+    cleaned = _TEX_CHAR.sub(_tex_char, cleaned)
     cleaned = _LATEX_SPACE_CMD.sub(" ", cleaned)
     cleaned = _LATEX_SWITCH_CMD.sub("", cleaned)
-    for _ in range(5):
-        unwrapped = _LATEX_COLOR_CMD.sub(r"\1", cleaned)
-        unwrapped = _LATEX_STYLE_CMD.sub(r"\1", unwrapped)
-        if unwrapped == cleaned:
-            break
-        cleaned = unwrapped
+    cleaned = _TEXT_ESCAPE.sub(lambda match: _TEXT_CHAR[match[1]], cleaned)
+    cleaned = _LATEX_WRAPPER.sub("", cleaned)
     # Replace remaining LaTeX command wrappers like \author{...} with a space, then drop plain grouping braces.
     cleaned = re.sub(r"\\[A-Za-z]+\*?\s*\{", " ", cleaned)
     cleaned = re.sub(r"(?<!\\)[{}]", "", cleaned)
-    return re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\\([%#$&_{}@])", r"\1", cleaned)
+    return unicodedata.normalize("NFKC", re.sub(r"\s+", " ", cleaned))
+
+
+def _email(text: str) -> bool:
+    if "@" not in text:
+        return False
+    return bool(_EMAIL.search(re.sub(r"(?<![ \t])[ \t]+(?=[@.])|(?<=[@.])[ \t]+", "", text)))
+
+
+def _has_byline(text: str) -> bool:
+    # Inspect comments too. A prior byline in a commented-out section is
+    # just as recoverable from the source as the rendered byline.
+    normalized = _normalized(text)
+    for source in (normalized, _COMMENT_JOIN.sub("", text)) if "%" in text else (normalized,):
+        for match in _AUTHOR.finditer(source):
+            value = match["yaml"]
+            if value is None:
+                depth = 1
+                for token in _BRACE.finditer(source, match.end()):
+                    depth += (token[0] == "{") - (token[0] == "}")
+                    if depth == 0:
+                        value = source[match.end():token.start()]
+                        break
+                else:
+                    return True
+            elif not value and re.match(r"\r?\n(?:[ \t]+\S|-[ \t])", source[match.end():]):
+                return True
+            name = _identity_text(value).strip(" \t'\"")
+            if name and not _ANONYMOUS.fullmatch(name):
+                return True
+    return False
 
 
 def _has_identifier(text: str) -> bool:
@@ -221,10 +290,19 @@ def _leak(text: str, identities: re.Pattern | None) -> str | None:
     normalized = _normalized(text)
     if _has_local_path(normalized) or (text != normalized and _has_local_path(text)):
         return "local path"
-    if _has_identifier(normalized) or (
-        identities and (identities.search(normalized) or identities.search(_identity_text(normalized)))
-    ):
+    if _has_identifier(normalized) or _email(normalized) or (identities and identities.search(normalized)):
         return "local identity"
+    # A TeX comment may start with hexadecimal digits and be mistaken for
+    # a percent-encoded URI. Project the unquoted and original text separately.
+    projections = [(normalized, True)]
+    if "%" in text:
+        projections.append((text, False))
+        if text != normalized:
+            projections.append((text, True))
+    for source, join in projections:
+        projected = _identity_text(source, join_comments=join)
+        if _email(projected) or (identities and identities.search(projected)):
+            return "local identity"
     if private_phrase_hits(normalized.encode("utf-8", "replace")):
         return "private phrase"
     return None
@@ -264,7 +342,8 @@ def _decode_text(data: bytes) -> str:
         return data.decode("utf-32")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16")
-    if b"\0" in data and re.search(rb"(?:[\x20-\x7e]\0){3,}|(?:\0[\x20-\x7e]){3,}", data):
+    if b"\0" in data and (re.search(rb"(?:[\x20-\x7e]\0){3,}|(?:\0[\x20-\x7e]){3,}", data)
+                          or max(data.count(b"/\0"), data.count(b"\0/")) >= 2):
         endian = "le" if data[1::2].count(0) > data[::2].count(0) else "be"
         return data.decode("utf-16-" + endian, errors="replace")
     for encoding in ("utf-8-sig", "gb18030"):
@@ -276,8 +355,10 @@ def _decode_text(data: bytes) -> str:
 
 
 class _Scanner:
-    def __init__(self, project_dir, sensitive_terms):
+    def __init__(self, project_dir, sensitive_terms, *, publication=False):
         self.identities = _identities(project_dir, sensitive_terms)
+        self.multibyte_identity = bool(self.identities and not self.identities.pattern.isascii())
+        self.publication = publication
         self.remaining = _MAX_EXPANDED
         self.members = _MAX_MEMBERS
         self.at = "[redacted]"
@@ -297,7 +378,23 @@ class _Scanner:
             for run in re.finditer(rb"[\x20-\x7e]{5,}", data):
                 self.text(run[0].decode("ascii"))
         else:
-            self.text(_decode_text(data))
+            decoded = _decode_text(data)
+            self.text(decoded)
+            # Some GBK names also form legal UTF-8. BOM-less, non-Latin
+            # UTF-16 can have no NULs at all, including fullwidth names.
+            # Only test alternate readings against specific identity terms.
+            encodings = []
+            if not data.isascii() and b"\0" not in data:
+                encodings.append("gbk")
+            if len(data) % 2 == 0 and (self.multibyte_identity or data.count(b"\xff") >= 2):
+                encodings.extend(("utf-16le", "utf-16be"))
+            for encoding in encodings:
+                try:
+                    alternative = data.decode(encoding)
+                except UnicodeDecodeError:
+                    continue
+                if alternative != decoded and self.identities and self.identities.search(_identity_text(alternative)):
+                    raise ExportLeak("Anonymous export blocked by local identity", reason="LOCAL_IDENTITY")
             # Mixed binary sidecars can contain narrow strings after a wide
             # header. Endianness detection must not hide those strings.
             if b"\0" in data and re.search(rb"[\x20-\x7e]{3,}", data):
@@ -422,6 +519,12 @@ class _Scanner:
             raise ExportLeak("Anonymous export exceeds recursive inspection limits")
         suffix = Path(name).suffix.lower()
         try:
+            if self.publication:
+                leaf = unicodedata.normalize("NFKC", Path(name).name).casefold()
+                if leaf == "reverse.json" or leaf.endswith((".diff", ".patch", ".htm", ".html")):
+                    raise ExportLeak("Anonymous export contains a private member", reason="UNSAFE_MEMBER")
+                if suffix in {".tex", ".ltx", ".md", ".markdown", ".txt"} and _has_byline(_decode_text(data)):
+                    raise ExportLeak("Anonymous export contains an author byline", reason="LOCAL_IDENTITY")
             if suffix == ".pdf" or (data.startswith(b"%PDF-") and suffix not in _ARCHIVES):
                 self.pdf(data, depth)
             elif (suffix in _ARCHIVES or data.startswith((b"PK\x03\x04", b"PK\x05\x06"))
@@ -457,9 +560,9 @@ class _Scanner:
 def scan_export_bytes(artifact: str | bytes | None = None, data: bytes | None = None, *,
                       name: str | None = None,
                       project_dir: str | Path | None = None,
-                      sensitive_terms: Iterable[str] = ()) -> dict[str, Any] | None:
+                      sensitive_terms: Iterable[str] = (), publication: bool = False) -> dict[str, Any] | None:
     """Report on (name, data). Legacy bytes-first publication calls still raise on risk."""
-    scanner = _Scanner(project_dir, sensitive_terms)
+    scanner = _Scanner(project_dir, sensitive_terms, publication=publication)
     if isinstance(artifact, bytes):
         if data is not None:
             raise TypeError("Multiple byte payloads supplied")
@@ -486,7 +589,7 @@ def scan_export_tree(tree: Path, *, project_dir: str | Path | None = None,
                      sensitive_terms: Iterable[str] = ()) -> None:
     from paperstudio.patch.export import _check_links
 
-    scanner = _Scanner(project_dir, sensitive_terms)
+    scanner = _Scanner(project_dir, sensitive_terms, publication=True)
     _check_links(tree.absolute())
     if not tree.is_dir():
         raise ExportLeak("Missing anonymous export directory")

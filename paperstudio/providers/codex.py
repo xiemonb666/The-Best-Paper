@@ -12,7 +12,8 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .base import IMAGE_MIME, ModelProvider, ProviderError, Reply
+from .base import (COMPLETE_STOPS, IMAGE_MIME, ModelProvider, ProviderError, Reply,
+                   finish_code, model_id, output_digest, token_counts, unique_object)
 
 
 _PROXY_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
@@ -37,12 +38,38 @@ def _environment(*, trust_env: bool = False) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k.upper() in allowed}
 
 
+_TRUNCATION = re.compile(
+    rb"""(?ix)
+    \b(?:(?:(?:output|response|completion)[_ -])?truncated(?:[_ -]length)?|truncation|context[_ -]length[_ -]exceeded|
+         (?:model[_ -])?context[_ -]window[_ -]exceeded)\b
+    |(?:finish[_ -]?reason|done[_ -]?reason|stop[_ -]?reason|incomplete[_ -]?reason|reason)
+      ["']?\s*[:=]\s*["']?(?:length|max[_ -](?:output[_ -]|completion[_ -]|new[_ -])?tokens|token[_ -]limit)\b
+    |(?:max(?:imum)?[_ -](?:output[_ -]|completion[_ -]|new[_ -])?tokens?|(?:output|token)[_ -]limit)
+      (?:[_ -]limit)?(?:[_ -](?:was|has[_ -]been))?[_ -](?:reached|exceeded|hit)
+    |(?:hit|reached|exceeded)[_ -](?:the[_ -])?(?:max(?:imum)?[_ -](?:output[_ -])?tokens?|token[_ -]limit)
+    """
+)
+
+
+def _truncation(stderr: bytes) -> bool:
+    plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", stderr)
+    plain = re.sub(rb"""(?i)\b(?:output[_ -])?truncated["']?\s*[:=]\s*(?:false|0)\b""", b"", plain)
+    return _TRUNCATION.search(plain) is not None
+
+
 async def _stderr_tail(stream: asyncio.StreamReader) -> bytes:
     """Drain even very verbose CLI transcripts without buffering them in full."""
     tail = bytearray()
+    truncated = False
     while chunk := await stream.read(_STDERR_CAP):
+        if not truncated:
+            truncated = _truncation(bytes(tail[-512:]) + chunk)
         tail.extend(chunk)
         del tail[:-_STDERR_CAP]
+    if truncated:
+        # Preserve the signal even if verbose logging evicted the original
+        # line. No diagnostic from this failure is forwarded to the caller.
+        return b"TRUNCATED_LENGTH"
     return bytes(tail)
 
 
@@ -150,6 +177,86 @@ def _diagnostic(stderr: bytes, prompt: str, env: dict[str, str]) -> str:
     return "".join(char for char in text if char.isprintable())[-_DIAGNOSTIC_CAP:]
 
 
+def _cli_reply(output: bytes, stderr: bytes, returncode: int, prompt: str, env: dict[str, str]) -> Reply:
+    """Read a single Codex turn. A failed or unfinished event stream is never raw JSON."""
+    stderr = stderr or b""
+    truncated = _truncation(stderr)
+    invalid = False
+    completed = False
+    reasons = set()
+    model = text = None
+    usage = {}
+    try:
+        raw = output.decode("utf-8")
+    except UnicodeDecodeError:
+        raw = ""
+        invalid = True
+    # A compatible launcher may emit only the final structured object on
+    # success. Preserve that protocol without treating an event as a result.
+    try:
+        single = json.loads(raw, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        single = None
+    kind = single.get("type") if isinstance(single, dict) else None
+    legacy = isinstance(single, dict) and not (
+        isinstance(kind, str) and (kind == "error" or kind.startswith(("thread.", "turn.", "item.", "response.")))
+    )
+    if legacy:
+        text = raw
+    else:
+        for line in raw.split("\n"):
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line, object_pairs_hook=unique_object)
+            except (ValueError, RecursionError):
+                invalid = True
+                continue
+            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+                invalid = True
+                continue
+            kind = event["type"]
+            if completed or kind in {"error", "turn.failed", "response.failed", "response.incomplete"}:
+                invalid = True
+            item = event.get("item")
+            if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    invalid = True
+            if kind in {"turn.completed", "turn.failed"}:
+                completed = kind == "turn.completed"
+                usage = event.get("usage", {})
+                if event.get("status", "completed") != "completed" or event.get("error") is not None:
+                    invalid = True
+            envelopes = [event]
+            for obj in envelopes:
+                for key in ("item", "turn", "response", "error", "incomplete_details"):
+                    if isinstance(obj.get(key), dict):
+                        envelopes.append(obj[key])
+                model = model_id(obj.get("model")) or model
+                if obj.get("incomplete_details") is not None or obj.get("truncated"):
+                    invalid = True
+                for key in ("finish_reason", "finishReason", "stop_reason", "done_reason"):
+                    if key in obj:
+                        reason = finish_code(obj[key])
+                        truncated |= reason == "length"
+                        reasons.add(reason)
+                        invalid |= reason not in COMPLETE_STOPS
+                if any(finish_code(obj.get(key)) == "length" for key in ("code", "reason")):
+                    truncated = True
+                if kind in {"turn.failed", "error", "response.incomplete"}:
+                    truncated |= _truncation(str(obj.get("message", "")).encode("utf-8", "replace"))
+
+    inputs, outputs, total, invalid_usage = token_counts(usage)
+    invalid |= invalid_usage or len(reasons) > 1
+    if truncated or returncode or invalid or not (legacy or completed) or not text:
+        code = "TRUNCATED_LENGTH" if truncated else ("codex_failed" if returncode else "invalid_response")
+        raise ProviderError(code, stderr=_diagnostic(stderr, prompt, env) if code == "codex_failed" else "",
+                            input_tokens=inputs, output_tokens=outputs, total_tokens=total,
+                            returned_model=model, output_sha256=output_digest(text))
+    return Reply(text, inputs, outputs, total, "cli_exit_0" if legacy else "turn.completed", model)
+
+
 def _launcher(executable: str) -> tuple[str, ...]:
     """Prefer the native binary or npm's JS entry point over shell shims."""
     path = shutil.which(executable)
@@ -244,14 +351,9 @@ class CodexCLIProvider(ModelProvider):
             payload = prompt.encode("utf-8")
             proc = await asyncio.create_subprocess_exec(
                 *self._command, "exec", "--sandbox", "read-only", "--ephemeral",
-                "--skip-git-repo-check", "--ignore-user-config", *search_args, "--model", self.model,
+                "--skip-git-repo-check", "--ignore-user-config", "--json", *search_args, "--model", self.model,
                 *image_args, "--output-schema", path.name, "-", cwd=directory, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
             )
             output, stderr = await _communicate(proc, payload)
-            if proc.returncode:
-                raise ProviderError("codex_failed", stderr=_diagnostic(stderr or b"", prompt, env))
-            try:
-                return Reply(output.decode("utf-8"))
-            except UnicodeDecodeError:
-                raise ProviderError("invalid_output") from None
+            return _cli_reply(output, stderr, proc.returncode, prompt, env)

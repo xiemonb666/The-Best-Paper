@@ -311,7 +311,7 @@ def test_examples_mini_residual_study_e2e(tmp_path: Path):
         ["approve", str(proj_dir), "--all"],
         ["analyze", str(proj_dir), "--json"],
         ["batch-decide", str(proj_dir), "--accept-pass"],
-        ["export", str(proj_dir), str(out_dir), "--json"],
+        ["export", str(proj_dir), str(out_dir), "--export-mode", "private_audit", "--json"],
     ):
         res = runner.invoke(cli_app, args)
         assert res.exit_code == 0, (args, res.output)

@@ -15,11 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal
 
 from paperstudio.guard import compare_edit, guard_change
-from paperstudio.guard._syntax import visible
 from paperstudio.ingest import SourceMap, ingest
-from paperstudio.ingest.latex import (
-    _ASSETS, _CONDITIONALS, _MACROS, _conditional_bounds, _macro_end, _structure_arg,
-)
 from paperstudio.manuscript.grounding import source_provenance
 from paperstudio.models import (
     AlignmentEdge, Anchor, BidirectionalClaimAudit, CandidateFingerprint, ClaimDisposition,
@@ -48,11 +44,6 @@ class MaterializedManuscript(Schema):
     warnings: list[str]
 
 
-_DIRECTIVE = re.compile(r"\\([A-Za-z@]+)\*?")
-_FILE_COMMANDS = {"input", "include", "subfile"}
-_ASSET_COMMANDS = {"includegraphics", "bibliography", "addbibresource", "includepdf", "lstinputlisting"}
-
-
 def expand_materialized_manuscript(
     files: Mapping[str, bytes | str], entrypoint: str | Path,
 ) -> MaterializedManuscript:
@@ -66,115 +57,39 @@ def expand_materialized_manuscript(
 
     bundle = {canonical(k): v for k, v in files.items()}
     included, missing, assets, absent, warnings = [], [], [], [], []
-    graphics_dirs = []
-    occurrences = total = 0
-    finished = False
-
-    def resolve(path, name, suffixes):
-        if not name or "\\" in name or ":" in name or name.startswith("/"):
-            return None
-        for base in ("", posixpath.dirname(path)):
-            for ext in suffixes:
-                key = canonical(posixpath.join(base, name + ext))
-                if key in bundle and not key.startswith("../"):
-                    return key
-        return None
-
-    def expand(path, stack):
-        nonlocal occurrences, total, finished, graphics_dirs
-        if path in stack:
-            warnings.append(f"Cyclic include: {path}")
-            return ""
-        if path not in bundle:
-            missing.append(path)
-            return ""
-        raw = bundle[path]
-        occurrences += 1
-        total += len(raw)
-        if len(stack) >= 64 or occurrences > 4096 or total > 32_000_000:
-            raise OverflowError("Include expansion limit exceeded")
-        included.append(path)
+    entry = canonical(entrypoint)
+    expanded = ""
+    if entry not in bundle:
+        missing.append(entry)
+    elif entry.lower().endswith((".markdown", ".md", ".txt")):
+        included.append(entry)
         try:
-            text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+            raw = bundle[entry]
+            expanded = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
         except UnicodeDecodeError:
-            warnings.append(f"Invalid UTF-8 source: {path}")
-            return ""
-        if path.lower().endswith((".markdown", ".md", ".txt")):
-            return text
-        masked, _ = visible(text, markdown=False)
-        out, last, pos = [], 0, 0
-        skip_branch = {}
-        while match := _DIRECTIVE.search(masked, pos):
-            cmd, pos = match[1], match.end()
-            if cmd == "endinput":
-                out.append(text[last:match.start()])
-                return "".join(out)
-            if match.start() in skip_branch:
-                out.append(text[last:match.start()])
-                last = pos = skip_branch.pop(match.start())
-                continue
-            if cmd in _MACROS:
-                pos = _macro_end(masked, pos, cmd)
-                continue
-            if cmd in _CONDITIONALS:
-                bounds = _conditional_bounds(masked, pos, cmd, _CONDITIONALS)
-                if not bounds or cmd not in {"iftrue", "iffalse"}:
-                    warnings.append(f"Unresolved conditional in {path}: {cmd}")
-                    pos = bounds[1].end() if bounds else len(text)
-                    continue
-                otherwise, end = bounds
-                out.append(text[last:match.start()])
-                skip_branch[end.start()] = end.end()
-                if cmd == "iffalse":
-                    pos = otherwise.end() if otherwise else end.end()
-                elif otherwise:
-                    skip_branch[otherwise.start()] = end.end()
-                last = pos
-                continue
-            if cmd not in _FILE_COMMANDS | _ASSET_COMMANDS | {"graphicspath", "end"}:
-                continue
-            arg = _structure_arg(masked, pos, cmd)
-            if not arg:
-                warnings.append(f"Unresolved directive in {path}: {cmd}")
-                continue
-            name, pos = arg[0].strip(), arg[1]
-            if cmd == "end":
-                if name == "document":
-                    finished = True
-                    out.append(text[last:pos])
-                    return "".join(out)
-            elif cmd == "graphicspath":
-                graphics_dirs = re.findall(r"\{([^{}\\]+)\}", name)
-            elif cmd in _FILE_COMMANDS:
-                suffixes = ("",) if posixpath.splitext(name)[1] else (".tex", "")
-                target = resolve(path, name, suffixes)
-                if target is None:
-                    missing.append(name)
-                    continue
-                out.extend((text[last:match.start()], "\n", expand(target, (*stack, path)), "\n"))
-                last = pos
-                if finished:
-                    return "".join(out)
-            else:
-                for item in name.split(","):
-                    item = item.strip()
-                    suffixes = ("",) if posixpath.splitext(item)[1] else _ASSETS[cmd]
-                    target = resolve(path, item, suffixes)
-                    if cmd == "includegraphics":
-                        for directory in graphics_dirs:
-                            if target:
-                                break
-                            target = resolve(path, posixpath.join(directory, item), suffixes)
-                    assets.append(target or item)
-                    if not target:
-                        absent.append(item)
-        return "".join((*out, text[last:]))
+            warnings.append(f"Invalid UTF-8 source: {entry}")
+    else:
+        # Resolve the active candidate with the same scope and input order as
+        # import and signoff. Unresolved dependencies prevent certification.
+        from paperstudio.ingest._tex_scope import analyze_tex
 
-    try:
-        expanded = expand(canonical(entrypoint), ())
-    except OverflowError as exc:
-        warnings.append(str(exc))
-        expanded = ""
+        scope = analyze_tex(entry, bundle)
+        expanded = scope.projection
+        included.extend(scope.occurrences)
+        missing.extend(dep.name for dep in scope.includes if dep.path is None)
+        for dep in [*scope.assets, *scope.resources]:
+            if dep.command == "bibliographystyle" and dep.path is None:
+                # A bare style name can refer to a system-provided .bst.
+                if "/" not in dep.name and "." not in dep.name:
+                    continue
+            assets.append(dep.path or dep.name)
+            if dep.path is None:
+                absent.append(dep.name)
+        for issue in scope.issues:
+            code, detail = issue["code"], issue["detail"]
+            if "cycl" in code.lower():
+                detail = f"Cyclic include: {detail}"
+            warnings.append(f"{issue['file']}:{issue['line']} {code}: {detail}")
     return MaterializedManuscript(
         text=expanded, coverage_status="INCOMPLETE" if missing or absent or warnings else "COMPLETE",
         included_files=list(dict.fromkeys(included)), missing_files=list(dict.fromkeys(missing)),

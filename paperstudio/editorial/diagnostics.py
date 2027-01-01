@@ -65,7 +65,7 @@ NOMINALIZATION_RE = re.compile(
     r"\b[a-z]{5,}(?:tion|sion|ment|ness|ity|ance|ence)\b",
     re.I,
 )
-LATEX_SYMBOL_RE = re.compile(r"\$([^$]{1,60})\$")
+LATEX_SYMBOL_RE = re.compile(r"(?<!\\)\$((?:\\.|[^$\\])+)\$")
 SINGLE_VAR_RE = re.compile(r"(?<![\\A-Za-z])([A-Za-z](?:_\{?[A-Za-z0-9,+-]+\}?)?)(?![A-Za-z])")
 COMMON_NON_VARS = {
     "a", "i", "e", "d", "O", "P", "E", "R", "N", "Z", "C", "I", "T",
@@ -155,7 +155,7 @@ _PVAL_BOUND_RE = re.compile(
 )
 _PVAL_ALL_SCOPE_RE = re.compile(r"\b(?:all\s+(?:cases|comparisons|settings|tests|groups)|every\s+(?:case|comparison|setting)|consistently|across\s+all)\b", re.I)
 _PCT_PAIR_CLAIM_RE = re.compile(
-    r"from\s+(\d+(?:\.\d+)?)\s*\\%?\s*to\s+(\d+(?:\.\d+)?)\s*\\%?[^.]{0,60}?(\d+(?:\.\d+)?)\s*\\%(?!\s*(?:point|pp|relative))",
+    r"from\s+(\d+(?:\.\d+)?)\s*\\?%\s*to\s+(\d+(?:\.\d+)?)\s*\\?%[^.]*?(?<!\d)(\d+(?:\.\d+)?)\s*\\?%(?!\s*(?:point|pp|relative))",
     re.I,
 )
 _NO_EXTRA_PARAMS_RE = re.compile(
@@ -168,20 +168,6 @@ _PARAM_NUM_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*([MBK])\b")
 
 def _parse_num_str(raw: str) -> float:
     return float(raw.replace("{,}", "").replace(",", ""))
-
-
-def _snap_span_end(text: str, limit: int) -> int:
-    """Snap a highlight span end to a sentence or word boundary (never mid-word)."""
-    if len(text) <= limit:
-        return len(text)
-    for sep in (". ", "! ", "? ", "。", "\n"):
-        pos = text.rfind(sep, max(40, limit // 2), limit + 1)
-        if pos != -1:
-            return pos + (1 if sep != "\n" else 0)
-    ws = text.rfind(" ", max(20, limit // 2), limit + 1)
-    if ws != -1:
-        return ws
-    return limit
 
 
 def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
@@ -533,7 +519,7 @@ def find_cross_paragraph_repetitions(
     stop_at_refs: bool = False,
     return_pair_count: bool = False,
 ) -> Any:
-    """O(P) 4-gram inverted-index cross-paragraph repetition finder (replaces O(P^2) scans).
+    """Indexed cross-paragraph repetition finder.
 
     Returns list of `(later_node, matched_earlier_node_id, gram_overlap, content_jaccard)`,
     or `(hits, total_pair_count)` when `return_pair_count=True`.
@@ -559,24 +545,15 @@ def find_cross_paragraph_repetitions(
         if not grams:
             continue
 
-        # Candidate filtering via 4-gram postings + rare content-token postings (exact verification)
-        cand_counts: dict[int, int] = {}
-        for g in grams:
-            for prev_idx in gram_postings.get(g, ()):
-                cand_counts[prev_idx] = cand_counts.get(prev_idx, 0) + 1
-        tok_counts: dict[int, int] = {}
-        if n_words >= 30 and content:
+        # Any gram overlap gives a candidate. Jaccard >= .42 requires
+        # sharing at least ceil(.42 * |old_content|) distinct tokens, so
+        # indexing all but one fewer than that many tokens is lossless.
+        candidate_ids = {i for g in grams for i in gram_postings.get(g, ())}
+        if n_words >= 30:
             for tok in content:
-                plist = token_postings.get(tok)
-                if plist and len(plist) <= 24:
-                    for prev_idx in plist:
-                        tok_counts[prev_idx] = tok_counts.get(prev_idx, 0) + 1
-
-        candidate_ids = set(cand_counts.keys()) | {
-            pid for pid, cnt in tok_counts.items() if cnt >= 4
-        }
+                candidate_ids.update(token_postings.get(tok, ()))
         best: tuple[float, str, float, float] | None = None
-        for prev_idx in candidate_ids:
+        for prev_idx in sorted(candidate_ids):
             other_id, old_len, old_grams, old_content = stored[prev_idx]
             ov = len(grams & old_grams) / max(1, min(len(grams), len(old_grams)))
             inter = len(content & old_content)
@@ -593,8 +570,11 @@ def find_cross_paragraph_repetitions(
         stored.append((node.id, n_words, grams, content))
         for g in grams:
             gram_postings.setdefault(g, []).append(cur_idx)
-        for tok in content:
-            token_postings.setdefault(tok, []).append(cur_idx)
+        if n_words >= 30 and content:
+            index_size = len(content) - (42 * len(content) - 1) // 100
+            by_frequency = sorted(content, key=lambda t: (len(token_postings.get(t, ())), t))
+            for tok in by_frequency[:index_size]:
+                token_postings.setdefault(tok, []).append(cur_idx)
     if return_pair_count:
         return hits, total_pairs
     return hits
@@ -625,7 +605,7 @@ def detect_internal_contradictions(nodes: list[StructuralNode]) -> list[dict[str
     first_body = _first_body_index(nodes)
     section_name = ""
 
-    # 1. Scan for p-value threshold contradictions within a 6-node window
+    # 1. Check exact p-values in the local neighborhood of each bound.
     recent_pvals: list[tuple[int, str, float, str]] = []  # (idx, node_id, val, raw)
     # 2. Check for "no additional parameters" vs parameter-count tables showing distinct M/B values
     zero_param_claims: list[tuple[StructuralNode, str, re.Match[str]]] = []
@@ -706,8 +686,7 @@ def detect_internal_contradictions(nodes: list[StructuralNode]) -> list[dict[str
 
         # 3a. Collect "no additional parameters" prose claims
         if node.type in _PROSE:
-            zm = _NO_EXTRA_PARAMS_RE.search(text)
-            if zm:
+            for zm in _NO_EXTRA_PARAMS_RE.finditer(text):
                 zero_param_claims.append((node, section_name, zm))
 
         # 3b. Collect parameter tables with adjacent model parameter counts (e.g., 130M vs 131M)
@@ -716,19 +695,25 @@ def detect_internal_contradictions(nodes: list[StructuralNode]) -> list[dict[str
                 float(pm.group(1)) * (1e9 if pm.group(2) == "B" else (1e6 if pm.group(2) == "M" else 1e3))
                 for pm in _PARAM_NUM_RE.finditer(text)
             ]
-            # Look for tight pairs differing by 0.1%..5% (typical small router overhead like 130M -> 131M)
+            # Check the full set of counts. Sorting lets us stop once all
+            # remaining counts exceed the 5% overhead criterion.
+            p_vals = sorted(set(p_vals))
             for a_i in range(len(p_vals)):
-                for b_i in range(a_i + 1, min(len(p_vals), a_i + 5)):
-                    lo, hi = min(p_vals[a_i], p_vals[b_i]), max(p_vals[a_i], p_vals[b_i])
-                    if lo >= 1e6 and 0.001 <= (hi - lo) / lo <= 0.05:
-                        table_param_pairs.append((node.id, lo, hi, node.label or node.id))
+                lo = p_vals[a_i]
+                if lo < 1e6:
+                    continue
+                for b_i in range(a_i + 1, len(p_vals)):
+                    hi = p_vals[b_i]
+                    if (hi - lo) / lo > 0.05:
                         break
-                if table_param_pairs and table_param_pairs[-1][0] == node.id:
-                    break
+                    if (hi - lo) / lo >= 0.001:
+                        table_param_pairs.append((node.id, lo, hi, node.label or node.id))
 
     if zero_param_claims and table_param_pairs:
-        tbl_nid, lo, hi, tbl_lbl = table_param_pairs[0]
-        for znode, zsec, zm in zero_param_claims[:2]:
+        comparisons = ", ".join(
+            f"{label} ({lo/1e6:g}M vs {hi/1e6:g}M)" for _, lo, hi, label in table_param_pairs
+        )
+        for znode, zsec, zm in zero_param_claims:
             contradictions.append({
                 "node_id": znode.id,
                 "section_title": zsec,
@@ -740,8 +725,8 @@ def detect_internal_contradictions(nodes: list[StructuralNode]) -> list[dict[str
                 "char_start": zm.start(),
                 "char_end": zm.end(),
                 "matched_text": zm.group(0),
-                "why": f"正文宣称“{zm.group(0)}”，但参数表（{tbl_lbl}）显示参数量存在细微增长（约 {lo/1e6:g}M → {hi/1e6:g}M）。",
-                "why_en": f"Prose claims '{zm.group(0)}', but parameter table ({tbl_lbl}) shows a small increase (~{lo/1e6:g}M -> {hi/1e6:g}M).",
+                "why": f"正文宣称“{zm.group(0)}”，请核对参数表中存在小幅差异的比较组 {comparisons}。",
+                "why_en": f"Check the claim '{zm.group(0)}' against the parameter counts in {comparisons}.",
                 "misconception": "若表内包含路由/投影新增参数却在正文声称零参数增加，盲审会直接判事实不通过。",
                 "misconception_en": "Claiming zero parameter increase while reporting higher parameter counts in tables triggers immediate factual vetoes.",
                 "suggestion_hint": "请作者核对是否为极小路由参数开销（如 <1% 额外参数），收窄绝对“零增加”表述。",
@@ -1117,7 +1102,7 @@ def _structural_findings(
         if start >= 0:
             end = start + len(quote)
         else:
-            start, end = 0, _snap_span_end(node.text, 180)
+            start, end = 0, len(node.text)
         findings.append({
             "node_id": node.id,
             "section_title": sections[node.id],
@@ -1323,7 +1308,7 @@ def detect_computed_findings(
             missing_post_check = (
                 next_node is None
                 or next_node.type in ("equation", "section", "heading")
-                or not _POST_EQ_CHECK_RE.search(next_txt[:260])
+                or not _POST_EQ_CHECK_RE.search(next_txt)
             )
             if weak_lead or missing_post_check:
                 reasons_zh: list[str] = []
@@ -1345,7 +1330,7 @@ def detect_computed_findings(
                     "severity": "high",
                     "char_start": 0,
                     "char_end": len(text),
-                    "matched_text": text[:160],
+                    "matched_text": text,
                     "why": "；".join(reasons_zh) + "。",
                     "why_en": "; ".join(reasons_en) + ".",
                     "misconception": "读者看到公式时只知道“接下来有一个推导”，却不知道该式回答了自己刚才产生的哪个疑问，也无法通过极端特例直觉验算。",
@@ -1360,7 +1345,6 @@ def detect_computed_findings(
         if node.type in ("paragraph", "abstract"):
             wc = count_words(text)
             if wc >= 190:
-                span_end = _snap_span_end(text, 220)
                 findings.append({
                     "node_id": node.id,
                     "section_title": section_name,
@@ -1371,8 +1355,8 @@ def detect_computed_findings(
                     "scientific_charm_hook": "把关键转折单独成句，让读者一眼看清哪条证据改变了判断。",
                     "severity": "medium",
                     "char_start": 0,
-                    "char_end": span_end,
-                    "matched_text": text[:span_end],
+                    "char_end": len(text),
+                    "matched_text": text,
                     "why": f"该段长达约 {wc} 词，将多个逻辑判断或定义压在同一视觉块中，读者缺乏呼吸与停顿节点。",
                     "why_en": f"Paragraph spans ~{wc} words, compressing multiple turns or definitions into one dense block.",
                     "misconception": "重要转折或核心条件容易被埋在长段中段，读者跳读时极易遗漏关键前提。",
@@ -1407,7 +1391,6 @@ def detect_computed_findings(
                             "guard_hint": "拆句时严禁改变条件从句的作用域与量词顺序。",
                             "guard_hint_en": "Never alter conditional scope or quantifier order when splitting sentences.",
                         })
-                        break
 
         # 5. Inline math symbol appearing before introduction
         if node.type in ("paragraph", "theorem", "lemma", "proposition", "corollary"):
@@ -1419,9 +1402,9 @@ def detect_computed_findings(
                 context_before = text[max(0, mm.start() - 50) : mm.start()]
                 context_after = text[mm.end() : min(len(text), mm.end() + 50)]
                 is_defining = bool(DEFINE_CUE_RE.search(context_before) or DEFINE_CUE_RE.search(context_after))
-                unseen = [v for v in vars_in_expr if v not in seen_symbols]
-                if unseen and not is_defining and idx >= 2:
-                    sym_str = ", ".join(unseen[:3])
+                unseen = list(dict.fromkeys(v for v in vars_in_expr if v not in seen_symbols))
+                if unseen and not is_defining:
+                    sym_str = ", ".join(unseen)
                     findings.append({
                         "node_id": node.id,
                         "section_title": section_name,

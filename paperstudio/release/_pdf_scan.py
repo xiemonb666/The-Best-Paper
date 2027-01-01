@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from io import BytesIO
+import re
 from typing import Literal
 from xml.etree import ElementTree
 import zlib
@@ -13,6 +14,7 @@ from pypdf.errors import PdfReadError
 from pypdf.generic import (
     ArrayObject,
     ByteStringObject,
+    ContentStream,
     DictionaryObject,
     StreamObject,
     TextStringObject,
@@ -54,6 +56,46 @@ def _embedded_files(spec: DictionaryObject) -> Iterator[_Part]:
             yield "file", str(filename), _stream_data(stream)
 
 
+def _appearance(obj, label: str, seen: set[int]) -> Iterator[_Part]:
+    """Read /AP states and nested form XObjects, without interpreting pixels as text."""
+    obj = obj.get_object()
+    if not isinstance(obj, DictionaryObject):
+        raise PdfReadError("Invalid appearance reference")
+    if id(obj) in seen:
+        return
+    seen.add(id(obj))
+    if not isinstance(obj, StreamObject):
+        for ref in obj.values():
+            yield from _appearance(ref, label, seen)
+        return
+    if obj.get("/Subtype") == "/Image":
+        return
+    data = _stream_data(obj)
+    # Literal text and comments can carry paths even without a text operator.
+    # Inline image data must only be consumed by the PDF content parser.
+    if not re.search(rb"(?:^|\s)BI(?:\s|/)", data):
+        yield "text", label, data
+    text = []
+    for operands, operator in ContentStream(obj, None).operations:
+        if operator not in (b"Tj", b"TJ", b"'", b'"') or not operands:
+            continue
+        pieces = operands[-1] if operator == b"TJ" else [operands[-1]]
+        for piece in pieces:
+            if isinstance(piece, TextStringObject):
+                text.append(str(piece))
+            elif isinstance(piece, ByteStringObject):
+                yield "text", label, bytes(piece)
+    if text:
+        yield "text", label, "".join(text)
+    if "/Resources" in obj and "/XObject" in obj["/Resources"]:
+        for ref in obj["/Resources"]["/XObject"].values():
+            child = ref.get_object()
+            if not isinstance(child, StreamObject):
+                raise PdfReadError("Invalid appearance resource")
+            if child.get("/Subtype") == "/Form":
+                yield from _appearance(child, label, seen)
+
+
 def _fields(obj, label: str, seen: set[int]) -> Iterator[_Part]:
     """Walk annotation actions, form fields and file name trees, including cycles."""
     obj = obj.get_object()
@@ -84,6 +126,8 @@ def _fields(obj, label: str, seen: set[int]) -> Iterator[_Part]:
                 yield from _name_tree(obj[key], set(), seen)
             elif key == "/JS" and isinstance(obj[key], StreamObject):
                 yield "text", label, _stream_data(obj[key])
+            elif key == "/AP":
+                yield from _appearance(value, label, set())
             else:
                 yield from _fields(value, label, seen)
 

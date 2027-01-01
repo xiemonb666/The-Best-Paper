@@ -11,10 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import statistics
+from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
+from types import MappingProxyType
 from typing import Any
 
 Record = dict[str, Any]
@@ -532,66 +536,196 @@ PULL_KEYS = (
 )
 
 
-@lru_cache(maxsize=1)
-def _data() -> Record:
-    path = files(__package__).joinpath("data", "best_paper_empirical_laws.json")
-    result = json.loads(path.read_bytes())
-    if result.get("schema_version") not in ("1.0", "2.0", "2.1", "2.2"):
-        raise ValueError(f"Unsupported benchmark schema: {result.get('schema_version')}")
+def _finite(value: str | int | float) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite benchmark statistic")
+    return number
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> Record:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key in benchmark data")
     return result
 
 
-def get_empirical_benchmarks_readonly() -> Record:
-    """Fast read-only cached reference for internal non-mutating consumers (avoids 1.36MB deepcopy)."""
-    return _data()
+def _read_json(raw: bytes) -> Record:
+    result = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_finite, parse_float=_finite)
+    if not isinstance(result, dict):
+        raise ValueError("Expected a benchmark JSON object")
+    return result
+
+
+def _sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _verify_catalogs(root: Any, provenance: Record) -> None:
+    """Validate historic LF and CRLF pins against the same canonical LF bytes."""
+    pins = provenance["catalog_sha256"]
+    if not isinstance(pins, dict) or not pins:
+        raise ValueError("Missing benchmark catalog pins")
+    canonical, local = {}, {}
+    for name, pin in pins.items():
+        if not name.replace("_", "").isalnum():
+            raise ValueError("Invalid benchmark catalog name")
+        raw = root.joinpath(f"{name}.json").read_bytes()
+        lf = raw.replace(b"\r\n", b"\n")
+        canonical[name] = _sha256(lf)
+        if pin != canonical[name] and pin != _sha256(lf.replace(b"\n", b"\r\n")):
+            raise ValueError(f"Benchmark catalog SHA-256 mismatch: {name}")
+        local[name] = _sha256(raw)
+    # Retain raw checkout identities for older callers only after validating
+    # against the independent pins in the published snapshot.
+    provenance["pinned_catalog_sha256"] = pins
+    provenance["canonical_catalog_sha256"] = canonical
+    provenance["catalog_sha256"] = local
+
+
+def _cohort(group: str) -> str:
+    return "classics_134" if group == "overall" else f"classics_track:{group}"
+
+
+def _provenance(cohort: str, n: int, digest: str, reason: str | None = None) -> Record:
+    return {
+        "effective_cohort": cohort,
+        "denominator_n": n,
+        "source_sha256": digest,
+        "fallback_reason": reason,
+    }
 
 
 @lru_cache(maxsize=1)
+def _data() -> Record:
+    root = files(__package__).joinpath("data")
+    raw = root.joinpath("best_paper_empirical_laws.json").read_bytes()
+    result = _read_json(raw)
+    if result.get("schema_version") not in ("1.0", "2.0", "2.1", "2.2"):
+        raise ValueError(f"Unsupported benchmark schema: {result.get('schema_version')}")
+    provenance = result["provenance"]
+    _verify_catalogs(root, provenance)
+    digest = _sha256(raw.replace(b"\r\n", b"\n"))
+    provenance["source_sha256"] = digest
+
+    def annotate(metrics: Record, cohort: str) -> None:
+        for block in metrics.values():
+            if isinstance(block, dict) and "median" in block and "n" in block:
+                block.update(_provenance(cohort, block["n"], digest, "archive_only"))
+                block["source"] = "archived_snapshot"
+
+    for key, group in result["groups"].items():
+        cohort = _cohort(key)
+        structural = result.get("structural_laws", {}).get(key, {})
+        annotate(group["metrics"], cohort)
+        annotate(result.get("tracks", {}).get(key, {}).get("metrics", {}), cohort)
+        annotate(result.get("craft_laws", {}).get(key, {}), cohort)
+        annotate(structural, cohort)
+        annotate(structural.get("section_budget_pct", {}), cohort)
+    annotate(result.get("metrics", {}), _cohort("overall"))
+    annotate(result.get("control_group", {}).get("metrics", {}), "legacy_controls_43_frozen")
+    for row in result.get("discriminative_power", {}).values():
+        row.update(_provenance(_cohort("overall"), row["classic_n"], digest, "archive_only"))
+        row["source"] = "archived_snapshot"
+    return result
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(v) for v in value)
+    return value
+
+
+@lru_cache(maxsize=1)
+def get_empirical_benchmarks_readonly() -> Mapping[str, Any]:
+    """Immutable snapshot. Use load_empirical_benchmarks for an editable copy."""
+    return _freeze(_data())
+
+
 def _live_v14_reaudit() -> Record:
+    # Reopen every time. A cached file must never outlive its evidence.
     path = files(__package__).joinpath("data", "corpus_v13_full_reaudit.json")
     raw = path.read_bytes()
-    data = json.loads(raw)
-    data["_source_sha256"] = hashlib.sha256(raw).hexdigest()
+    data = _read_json(raw)
+    data["_source_sha256"] = _sha256(raw.replace(b"\r\n", b"\n"))
+    rows = data["holm_comparison_classics_vs_new_unconfounded_controls"]["rows"]
+    if len({row["metric"] for row in rows}) != len(rows):
+        raise ValueError("Duplicate metric in benchmark re-audit")
     return data
 
 
-def _live_style_lookup(group: str = "overall", *, knowledge_tables: Any | None = None) -> tuple[dict[str, dict[str, Any]], str, str]:
-    """Read live descriptive_style_stats.json (single source of truth across CLI, Web, prompts & exports)."""
+@dataclass(frozen=True)
+class _Sources:
+    """One read per operation keeps values, denominators and hashes together."""
+
+    cohorts: dict[str, Record]
+    version: str
+    digest: str
+    reaudit: Record
+    unavailable: str | None = None
+
+    def lookup(self, group: str) -> Record:
+        requested = _cohort(group)
+        overall = _cohort("overall")
+        rows = self.cohorts.get(requested, {})
+        out = {}
+        for metric, row in (self.cohorts.get(overall, {}) | rows).items():
+            effective = row["cohort"]
+            reason = None if effective == requested else "requested_cohort_metric_missing"
+            out[metric] = {
+                **deepcopy(row),
+                **_provenance(effective, row["measurable_n"], self.digest, reason),
+                "requested_cohort": requested,
+            }
+        return out
+
+
+def _sources(knowledge_tables: Any | None = None) -> _Sources:
     from paperstudio.corpus.knowledge import load_knowledge_tables
 
-    tables = knowledge_tables if knowledge_tables is not None else load_knowledge_tables()
-    raw_bytes = json.dumps(tables.descriptive_style_stats.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode("utf-8")
-    source_sha = hashlib.sha256(raw_bytes).hexdigest()
-    cohort = "classics_134" if group == "overall" else f"classics_track:{group}"
-    by_metric: dict[str, dict[str, Any]] = {}
-    for row in tables.descriptive_style_stats.rows:
-        if row.cohort == cohort:
-            by_metric[row.metric] = {
-                "value": row.value,
-                "measurable_n": row.measurable_n,
-                "total_n": row.total_n,
-                "applicable_n": row.applicable_n,
-                "details": row.details,
-            }
-    if not by_metric and cohort != "classics_134":
-        for row in tables.descriptive_style_stats.rows:
-            if row.cohort == "classics_134":
-                by_metric[row.metric] = {
-                    "value": row.value,
-                    "measurable_n": row.measurable_n,
-                    "total_n": row.total_n,
-                    "applicable_n": row.applicable_n,
-                    "details": row.details,
-                }
-    ver = f"v14.0-live-{tables.descriptive_style_stats.schema_version}"
-    return by_metric, ver, source_sha
+    unavailable = "knowledge_tables_unavailable"
+    try:
+        tables = knowledge_tables if knowledge_tables is not None else load_knowledge_tables()
+        stats = tables.descriptive_style_stats
+        # Python mode preserves unvalidated model_copy updates. JSON mode can
+        # silently coerce nonfinite values to null before the finiteness check.
+        payload = stats.model_dump(mode="python")
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        cohorts: dict[str, Record] = {}
+        for row in payload["rows"]:
+            metrics = cohorts.setdefault(row["cohort"], {})
+            metric = row["metric"]
+            if metric in metrics:
+                raise ValueError(f"Duplicate cohort metric: {row['cohort']}.{metric}")
+            for key in ("median", "mean", "p10", "p25", "p75", "p90", "iqr"):
+                value = row["details"].get(key)
+                if value is not None and type(value) not in (int, float):
+                    raise ValueError(f"Invalid {key} in {metric}")
+            if row["value"] is not None and type(row["value"]) not in (int, float):
+                raise ValueError(f"Invalid value in {metric}")
+            counts = (row["measurable_n"], row["applicable_n"], row["total_n"])
+            if not all(type(n) is int for n in counts) or not 0 <= counts[0] <= counts[1] <= counts[2]:
+                raise ValueError(f"Invalid denominator in {metric}")
+            metrics[metric] = row
+        if not cohorts.get(_cohort("overall")):
+            raise ValueError("Missing overall benchmark cohort")
+        unavailable = "reaudit_unavailable"
+        reaudit = _live_v14_reaudit()
+    except OSError:
+        return _Sources({}, "LEGACY_V12_ARCHIVE", _data()["provenance"]["source_sha256"], {}, unavailable)
+    return _Sources(cohorts, f"v14.0-live-{stats.schema_version}", _sha256(raw), reaudit)
+
+
+def _live_style_lookup(group: str = "overall", *, knowledge_tables: Any | None = None) -> tuple[Record, str, str]:
+    sources = _sources(knowledge_tables)
+    return sources.lookup(group), sources.version, sources.digest
 
 
 def clear_benchmark_cache() -> None:
-    global CRAFT_CODEX_12D
     _data.cache_clear()
-    _live_v14_reaudit.cache_clear()
-    CRAFT_CODEX_12D = _enrich_codex(_data())
+    get_empirical_benchmarks_readonly.cache_clear()
 
 
 def load_empirical_benchmarks() -> Record:
@@ -638,53 +772,72 @@ def map_paper_type_to_group(paper_type: str, domain: str = "", *, thm_ratio: flo
     return "overall"
 
 
-def get_corpus_version_binding(group: str = "overall", domain: str = "") -> dict[str, Any]:
-    """Return single-source-of-truth corpus version, SHA-256, cohort, and denominator metadata."""
-    key = map_paper_type_to_group(group, domain)
-    live_map, src_tag, src_sha = _live_style_lookup(key)
-    cohort = "classics_134" if key == "overall" else f"classics_track:{key}"
-    intro_row = live_map.get("intro_total_words") or {}
+def get_corpus_version_binding(group: str = "overall", domain: str = "") -> Record:
+    """Bind the introduction statistic to its actual cohort and evidence."""
+    return _binding(map_paper_type_to_group(group, domain), _sources())
+
+
+def _binding(key: str, sources: _Sources) -> Record:
+    intro = sources.lookup(key).get("intro_total_words")
+    requested = _cohort(key)
+    if intro is None:
+        archive = _data()["groups"][key]["metrics"]["intro_total_words"]
+        digest = archive["source_sha256"]
+        version = "LEGACY_V12_ARCHIVE"
+        metadata = _provenance(requested, archive["n"], digest, sources.unavailable or "metric_missing")
+        intro = {}
+        definition = "Archived measurable n for intro_total_words."
+    else:
+        digest = sources.digest
+        version = sources.version
+        metadata = _provenance(intro["cohort"], intro["measurable_n"], digest, intro["fallback_reason"])
+        definition = f"measurable_n / applicable_n in descriptive_style_stats.json ({intro['cohort']})."
     return {
-        "corpus_version": src_tag,
-        "corpus_sha256": src_sha,
-        "cohort": cohort,
+        **metadata,
+        "corpus_version": version,
+        "corpus_sha256": digest,
+        "cohort": metadata["effective_cohort"],
+        "requested_cohort": requested,
         "group": key,
-        "intro_words_median_live": intro_row.get("value"),
-        "intro_words_measurable_n": intro_row.get("measurable_n"),
-        "intro_words_applicable_n": intro_row.get("applicable_n"),
-        "intro_words_total_n": intro_row.get("total_n"),
-        "denominator_definition": (
-            f"measurable_n / applicable_n in descriptive_style_stats.json ({cohort}); "
-            "live geometry+TOC quantiles supersede archived v12 JSON values on overlapping metrics."
-        ),
+        "intro_words_median_live": intro.get("value"),
+        "intro_words_measurable_n": intro.get("measurable_n"),
+        "intro_words_applicable_n": intro.get("applicable_n"),
+        "intro_words_total_n": intro.get("total_n"),
+        "denominator_definition": definition,
     }
 
 
-def _apply_live_metric_overlay(metrics_dict: Record, group_key: str) -> Record:
-    """Overlay live descriptive_style_stats.json onto overlapping archived metric keys so 657.5 vs 680 never drifts."""
+_LIVE_ALIASES = {
+    "caption_words_median": "caption_alpha_words_median",
+    "short_punch_sentence_pct": "short_punch_pct",
+    "tension_per_1k_words": "tension_per_1k_new_clf",
+}
+
+
+def _apply_live_metric_overlay(metrics_dict: Record, group_key: str, sources: _Sources | None = None) -> Record:
+    sources = sources or _sources()
     merged = deepcopy(metrics_dict)
-    live_blocks = _live_v14_metric_blocks_for_group(group_key)
-    overlay_map = {
-        "abstract_words": "abstract_words",
-        "intro_total_words": "intro_total_words",
-        "intro_paragraph_count": "intro_paragraph_count",
-        "intro_avg_para_words": "intro_avg_para_words",
-        "first_visual_ref_word_offset": "first_visual_ref_word_offset",
-        "caption_words_median": "caption_alpha_words_median",
-        "equation_count_main": "equation_count_main",
-    }
-    for dst_key, live_key in overlay_map.items():
-        if dst_key in merged and isinstance(merged[dst_key], dict) and live_key in live_blocks:
-            merged[dst_key] = _overlay_live_v14_metric(merged[dst_key], live_blocks[live_key])
+    live = _live_v14_metric_blocks_for_group(group_key, sources)
+    for key, block in merged.items():
+        if not isinstance(block, dict) or "median" not in block:
+            continue
+        row = live.get(_LIVE_ALIASES.get(key, key))
+        if row is not None:
+            merged[key] = _overlay_live_v14_metric(block, row)
+        elif sources.unavailable:
+            block["fallback_reason"] = sources.unavailable
     return merged
 
 
 def get_benchmark_group(paper_type: str = "overall", domain: str = "") -> Record:
     key = map_paper_type_to_group(paper_type, domain)
-    grp = deepcopy(_data()["groups"][key])
-    if isinstance(grp.get("metrics"), dict):
-        grp["metrics"] = _apply_live_metric_overlay(grp["metrics"], key)
-    grp["corpus_binding"] = get_corpus_version_binding(key)
+    return _group(_data(), key, _sources())
+
+
+def _group(data: Record, key: str, sources: _Sources) -> Record:
+    grp = deepcopy(data["groups"][key])
+    grp["metrics"] = _apply_live_metric_overlay(grp["metrics"], key, sources)
+    grp["corpus_binding"] = _binding(key, sources)
     return grp
 
 
@@ -713,63 +866,47 @@ def get_structural_blueprint(group: str = "overall", domain: str = "") -> Record
     return deepcopy(_data()["structural_laws"][map_paper_type_to_group(group, domain)])
 
 
-def _live_v14_metric_blocks_for_group(group_key: str = "overall") -> dict[str, dict[str, Any]]:
-    """Pull live quantile dicts for a specific cohort from descriptive_style_stats.json (single source of truth)."""
-    try:
-        from paperstudio.corpus.knowledge import load_knowledge_tables
-
-        tables = load_knowledge_tables()
-        target_cohort = "classics_134" if group_key == "overall" else f"classics_track:{group_key}"
-        out: dict[str, dict[str, Any]] = {}
-        for row in tables.descriptive_style_stats.rows:
-            if row.cohort != target_cohort or row.value is None:
-                continue
-            det = row.details or {}
-            block: dict[str, Any] = {
-                "n": int(row.measurable_n),
-                "applicable_n": int(row.applicable_n),
-                "total_n": int(row.total_n),
-                "cohort": target_cohort,
-                "median": float(det.get("median", row.value)),
-                "source": "v15_live_descriptive_style_stats",
-            }
-            for src_k, dst_k in (("p10", "q10"), ("p25", "q25"), ("p75", "q75"), ("p90", "q90"), ("iqr", "iqr"), ("mean", "mean")):
-                if det.get(src_k) is not None:
-                    block[dst_k] = float(det[src_k])
-            out[row.metric] = block
-        return out
-    except Exception:
-        return {}
+def _live_v14_metric_blocks_for_group(group_key: str = "overall", sources: _Sources | None = None) -> Record:
+    """Construct entire distributions from one cohort, including absent quantiles."""
+    out = {}
+    for name, row in (sources or _sources()).lookup(group_key).items():
+        details = row["details"]
+        out[name] = {
+            **_provenance(row["cohort"], row["measurable_n"], row["source_sha256"], row["fallback_reason"]),
+            "n": row["measurable_n"],
+            "applicable_n": row["applicable_n"],
+            "total_n": row["total_n"],
+            "cohort": row["cohort"],
+            "requested_cohort": row["requested_cohort"],
+            "median": row["value"],
+            "source": "v15_live_descriptive_style_stats",
+            **{f"q{p}": details.get(f"p{p}") for p in (10, 25, 75, 90)},
+            "iqr": details.get("iqr"),
+            "mean": details.get("mean"),
+        }
+    return out
 
 
-def _live_v14_metric_blocks() -> dict[str, dict[str, Any]]:
-    """Pull full live classics_134 quantile dicts from descriptive_style_stats.json (single source of truth)."""
+def _live_v14_metric_blocks() -> Record:
     return _live_v14_metric_blocks_for_group("overall")
 
 
-def _overlay_live_v14_metric(existing: Record, live_block: dict[str, Any]) -> Record:
-    merged = deepcopy(existing)
-    for k in ("n", "applicable_n", "total_n", "cohort", "q10", "q25", "median", "q75", "q90", "iqr", "mean", "source"):
-        if k in live_block:
-            merged[k] = live_block[k]
-    return merged
+def _overlay_live_v14_metric(existing: Record, live_block: Record) -> Record:
+    # Preserve display labels only. Partial live rows cannot borrow older quantiles.
+    return {**{k: existing[k] for k in ("label_en", "label_zh", "unit") if k in existing}, **deepcopy(live_block)}
 
 
 def get_360_craft_laws(group: str = "overall", domain: str = "") -> Record:
-    key = map_paper_type_to_group(group, domain)
-    craft = deepcopy(_data()["craft_laws"][key])
-    live = _live_v14_metric_blocks_for_group(key)
-    mapping = {
-        "abstract_words": "abstract_words",
-        "intro_total_words": "intro_total_words",
-        "intro_paragraph_count": "intro_paragraph_count",
-        "intro_avg_para_words": "intro_avg_para_words",
-        "caption_words_median": "caption_alpha_words_median",
-    }
-    for dst_key, live_key in mapping.items():
-        if dst_key in craft and isinstance(craft[dst_key], dict) and live_key in live:
-            craft[dst_key] = _overlay_live_v14_metric(craft[dst_key], live[live_key])
-    craft["corpus_binding"] = get_corpus_version_binding(key)
+    return _craft(map_paper_type_to_group(group, domain), _sources())
+
+
+def _craft(key: str, sources: _Sources) -> Record:
+    craft = _apply_live_metric_overlay(_data()["craft_laws"][key], key, sources)
+    for name in craft.get("valid_n", {}):
+        block = craft.get(name)
+        if isinstance(block, dict) and "n" in block:
+            craft["valid_n"][name] = block["n"]
+    craft["corpus_binding"] = _binding(key, sources)
     return craft
 
 
@@ -817,39 +954,36 @@ def format_360_benchmark_prompt_block(
     c = data["craft_laws"][key]
     rw = s["related_work_placement"]
 
-    use_live = source_mode != "legacy_v12"
-    live_map: dict[str, dict[str, Any]] = {}
-    src_tag = "LEGACY_V12_ARCHIVE"
-    src_sha_short = "legacy"
-    live_quant_pct: float | None = None
-    if use_live:
-        try:
-            live_map, src_tag, full_sha = _live_style_lookup(key, knowledge_tables=knowledge_tables)
-            src_sha_short = full_sha[:12]
-            reaudit = _live_v14_reaudit()
-            q_cell = (
-                reaudit.get("grid_2x2_extractor_x_classifier", {})
-                .get("metric_abstract_quant_or_rate_pct", {})
-                .get("new_extractor__new_classifier", {})
-                .get("classics_134", {})
-            )
-            if isinstance(q_cell.get("rate_pct"), (int, float)):
-                live_quant_pct = float(q_cell["rate_pct"])
-        except Exception:
-            use_live = False
+    sources = _sources(knowledge_tables) if source_mode != "legacy_v12" else None
+    live_map = sources.lookup(key) if sources else {}
+    src_tag = sources.version if sources else "LEGACY_V12_ARCHIVE"
+    src_sha_short = (sources.digest if sources else data["provenance"]["source_sha256"])[:12]
+    intro = live_map.get("intro_total_words", {})
+    effective = intro.get("effective_cohort", _cohort(key))
+    reason = (sources.unavailable or intro.get("fallback_reason")) if sources else "explicit_archive"
+    evidence = f"effective_cohort={effective}"
+    if reason:
+        evidence += f", fallback_reason={reason}"
 
     def med(k: str) -> str:
-        if use_live and k in live_map and live_map[k]["value"] is not None:
-            return _number(float(live_map[k]["value"]), lang=lang)
+        if k in live_map:
+            return _number(live_map[k]["value"], lang=lang)
         return _number(g["metrics"].get(k, {}).get("median"), lang=lang)
 
-    abs_n = live_map["abstract_words"]["measurable_n"] if (use_live and "abstract_words" in live_map) else g["n"]
-    intro_n = live_map["intro_paragraph_count"]["measurable_n"] if (use_live and "intro_paragraph_count" in live_map) else g["n"]
-    quant_pct = live_quant_pct if (use_live and live_quant_pct is not None) else float(c["abstract_has_quant_result_pct"])
+    def denominator(k: str) -> int:
+        return live_map[k]["measurable_n"] if k in live_map else g["metrics"][k]["n"]
+
+    abs_n = denominator("abstract_words")
+    intro_n = denominator("intro_total_words")
+    quant_pct = float(c["abstract_has_quant_result_pct"])
+    if sources and not sources.unavailable:
+        quant = sources.reaudit["grid_2x2_extractor_x_classifier"]["metric_abstract_quant_or_rate_pct"]
+        quant_pct = _finite(quant["new_extractor__new_classifier"]["classics_134"]["rate_pct"])
+        evidence += f", re-audit={sources.reaudit['_source_sha256'][:12]} (classics_134)"
 
     if lang != "en":
         return (
-            f"360° 结构参照｜{g['label_zh']} n={g['n']}（数据源 `{src_tag}` sha256=`{src_sha_short}`；仅作描述性先验，绝非硬达标线或段落配额）。\n"
+            f"360° 结构参照｜{g['label_zh']} n={g['n']}（数据源 `{src_tag}` sha256=`{src_sha_short}`，{evidence}；仅作描述性先验，绝非硬达标线或段落配额）。\n"
             f"正文 {med('main_body_pages')} 页，{med('section_count_main')} 节；"
             f"引言/相关工作/方法理论/实验结果/讨论结论占比中位数："
             f"{' / '.join(_number(m['median'], 'zh') + '%' for m in s['section_budget_pct'].values())}。\n"
@@ -863,7 +997,7 @@ def format_360_benchmark_prompt_block(
         f"{_number(m['median'], 'en')}%" for m in s["section_budget_pct"].values()
     )
     return (
-        f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; source={src_tag} sha256={src_sha_short}; "
+        f"EMPIRICAL STRUCTURAL PRIOR ({key}, n={g['n']} verified classics; source={src_tag} sha256={src_sha_short}, {evidence}; "
         f"descriptive priors ONLY, NEVER mechanical quotas — a venue average paragraph count NEVER dictates author paragraph count):\n"
         f"- Typical main body: {med('main_body_pages')} pages, {med('section_count_main')} top-level sections, "
         f"first core contribution at {med('first_core_contribution_page_frac')} relative page depth.\n"
@@ -910,25 +1044,17 @@ def format_scientific_codex_prompt_en(
     )
 
 
-def _live_v14_classics_medians() -> dict[str, tuple[float | None, int | None]]:
-    """Pull live classics_134 descriptive medians & measurable_n from descriptive_style_stats.json (single source of truth)."""
-    try:
-        from paperstudio.corpus.knowledge import load_knowledge_tables
-
-        tables = load_knowledge_tables()
-        out: dict[str, tuple[float | None, int | None]] = {}
-        for row in tables.descriptive_style_stats.rows:
-            if row.cohort == "classics_134":
-                out[row.metric] = (row.value, row.measurable_n)
-        return out
-    except Exception:
-        return {}
+def _live_v14_classics_medians(sources: _Sources | None = None) -> dict[str, tuple[float | None, int | None]]:
+    return {
+        name: (row["value"], row["measurable_n"])
+        for name, row in (sources or _sources()).lookup("overall").items()
+    }
 
 
-def _enrich_codex(data: Record) -> list[Record]:
+def _enrich_codex(data: Record, sources: _Sources | None = None) -> list[Record]:
     rules = deepcopy(_CRAFT_RULES_CLEAN)
     m = data["metrics"]
-    live = _live_v14_classics_medians()
+    live = _live_v14_classics_medians(sources)
 
     def v(key: str, stat: str = "median") -> str:
         if stat == "median" and key in live and live[key][0] is not None:
@@ -939,8 +1065,8 @@ def _enrich_codex(data: Record) -> list[Record]:
             return "—"
         return f"{val:.1f}".removesuffix(".0")
 
-    abs_n = live["abstract_words"][1] if ("abstract_words" in live and live["abstract_words"][1] is not None) else data["corpus"]["n"]
-    intro_n = live["intro_total_words"][1] if ("intro_total_words" in live and live["intro_total_words"][1] is not None) else data["corpus"]["n"]
+    abs_n = live.get("abstract_words", (None, m["abstract_words"]["n"]))[1]
+    intro_n = live.get("intro_total_words", (None, m["intro_total_words"]["n"]))[1]
     cap_key = "caption_alpha_words_median" if "caption_alpha_words_median" in live else "caption_words_median"
 
     observed_en = {
@@ -957,6 +1083,10 @@ def _enrich_codex(data: Record) -> list[Record]:
         7: f"（观测 v14 实时：图注中位 {v(cap_key)} 实词，五词重合率中位 {v('caption_body_overlap_pct')}%）",
         9: f"（观测：防御套语中位每千词 {v('defensive_phrase_per_1k_words')} 次）",
     }
+    for j, key in ((2, "abstract_words"), (3, "intro_total_words"), (7, "caption_alpha_words_median")):
+        if key not in live or live[key][0] is None:
+            observed_en[j] = observed_en[j].replace("v14 live", "archive")
+            observed_zh[j] = observed_zh[j].replace("v14 实时", "归档")
     for j, prefix in observed_en.items():
         rules[j - 1]["rule_en"] = prefix + rules[j - 1]["rule_en"]
     for j, prefix in observed_zh.items():
@@ -964,7 +1094,12 @@ def _enrich_codex(data: Record) -> list[Record]:
     return rules
 
 
-CRAFT_CODEX_12D = _enrich_codex(_data())
+def __getattr__(name: str) -> Any:
+    # Preserve direct imports of the historical constant without retaining
+    # live claims after an evidence file has vanished or been replaced.
+    if name == "CRAFT_CODEX_12D":
+        return _enrich_codex(_data())
+    raise AttributeError(name)
 
 
 def compute_stratified_metrics(
@@ -989,6 +1124,20 @@ def compute_stratified_metrics(
     _ = archive  # Explicitly unused: stale archived numbers must never contaminate live views.
     if not isinstance(current, dict) or not current:
         raise ValueError("current cohort data must be a non-empty mapping")
+    for name, metrics in current.items():
+        if not isinstance(name, str) or not name.strip() or name == "all":
+            raise ValueError("Cohort names must be non-empty and distinct from the 'all' summary")
+        if not isinstance(metrics, dict) or not metrics:
+            raise ValueError("Each cohort entry must be a non-empty dict of metric -> values")
+        for field, values in metrics.items():
+            if not isinstance(field, str) or not field.strip() or not isinstance(values, list):
+                raise ValueError("Each metric must have a name and a list of values")
+    for order in (cohort_order, metric_order):
+        if order is not None and len(order) != len(set(order)):
+            raise ValueError("Duplicate cohort or metric in requested ordering")
+    digest = _sha256(json.dumps(
+        current, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8"))
 
     if cohort_order:
         cohort_names = [c for c in cohort_order if c in current]
@@ -1000,8 +1149,6 @@ def compute_stratified_metrics(
         )
     discovered_fields: list[str] = []
     for cohort_data in current.values():
-        if not isinstance(cohort_data, dict):
-            raise ValueError("Each cohort entry must be a dict of metric -> values")
         for field in cohort_data:
             if field not in discovered_fields:
                 discovered_fields.append(field)
@@ -1024,7 +1171,10 @@ def compute_stratified_metrics(
                 raise ValueError(f"Unsupported metric value {item!r} in {cohort_label}.{field}")
             usable.append(item)
         med: int | float | None = statistics.median(usable) if usable else None
+        if isinstance(med, float) and not math.isfinite(med):
+            raise ValueError(f"Non-finite median in {cohort_label}.{field}")
         return {
+            **_provenance(cohort_label, len(usable), digest),
             "cohort": cohort_label,
             "metric": field,
             "median": med,
@@ -1056,14 +1206,18 @@ def compute_stratified_metrics(
     return {v: deepcopy(view_map[v]) for v in requested if v in view_map}
 
 
-def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
+def _live_v14_core_laws(raw_laws: list[Record], sources: _Sources | None = None) -> list[Record]:
     """Reconcile ALL core_laws headline stats AND paper_type_variations with live descriptive_style_stats."""
     import re
 
+    sources = sources or _sources()
+    if sources.unavailable:
+        archived = {law["id"]: law for law in _data()["core_laws"]}
+        raw_laws = [archived[law["id"]] for law in raw_laws if law.get("id") in archived]
     laws = deepcopy(raw_laws)
-    overall_live = _live_v14_metric_blocks_for_group("overall")
+    overall_live = _live_v14_metric_blocks_for_group("overall", sources)
     track_live = {
-        k: _live_v14_metric_blocks_for_group(k)
+        k: _live_v14_metric_blocks_for_group(k, sources)
         for k in ("nature_science_ai4s", "theory", "architecture_mechanism", "generative_vision", "llm_rl_empirical")
     }
 
@@ -1075,7 +1229,17 @@ def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
 
     for law in laws:
         lid = str(law.get("id") or "")
-        law["source"] = "v15_live_descriptive_style_stats"
+        keys = {
+            "BP02": ("tension_per_1k_new_clf",),
+            "BP03": ("intro_total_words",),
+            "BP06": ("equation_pre_motivation_pct", "short_punch_pct"),
+        }.get(lid, ())
+        reconciled = {key: overall_live[key] for key in keys
+                      if key in overall_live and overall_live[key]["median"] is not None}
+        law["source"] = "v15_live_descriptive_style_stats" if reconciled else "archived_snapshot"
+        law["source_sha256"] = sources.digest if reconciled else _data()["provenance"]["source_sha256"]
+        law["fallback_reason"] = None if reconciled else (sources.unavailable or "archive_only")
+        law["reconciled_metrics"] = deepcopy(reconciled)
         law["cohort"] = "classics_134"
         ptv = law.get("paper_type_variations")
         if lid == "BP03":
@@ -1090,6 +1254,7 @@ def _live_v14_core_laws(raw_laws: list[Record]) -> list[Record]:
                 )
                 law["headline_stat"] = hs
                 law["reconciled_metric"] = {
+                    **_provenance(iw["cohort"], iw["n"], iw["source_sha256"], iw["fallback_reason"]),
                     "metric": "intro_total_words",
                     "median": float(iw["median"]),
                     "measurable_n": int(iw["n"]),
@@ -1185,84 +1350,101 @@ def _cliffs_effect_label(delta: float) -> str:
     return "large"
 
 
-def _live_v14_discriminative_power(raw_dp: Record) -> Record:
-    """Reconcile overlapping discriminative_power rows with live v14 Holm-corrected re-audit (zero alias drift)."""
-    dp = deepcopy(raw_dp)
-    try:
-        from paperstudio.corpus.knowledge import load_knowledge_tables
+def _live_v14_discriminative_power(raw_dp: Record, sources: _Sources | None = None) -> Record:
+    """Use archive comparisons only when no validated re-audit is available."""
+    sources = sources or _sources()
+    archived = _data()["discriminative_power"]
+    dp = {}
+    for key, row in raw_dp.items():
+        # A repeated reconciliation may be passed previously live results.
+        # Never relabel stale measurements as if they came from the archive.
+        if "live" in str(row.get("source", "")):
+            if key not in archived:
+                continue
+            row = archived[key]
+        dp[key] = deepcopy(row)
+        dp[key].update(_provenance(
+            _cohort("overall"), row["classic_n"], _data()["provenance"]["source_sha256"],
+            sources.unavailable or "archive_only",
+        ))
+        dp[key]["source"] = "archived_snapshot"
+    if sources.unavailable:
+        return dp
 
-        tables = load_knowledge_tables()
-        means_by_cohort: dict[tuple[str, str], float] = {}
-        for r in tables.descriptive_style_stats.rows:
-            mv = (r.details or {}).get("mean")
-            if isinstance(mv, (int, float)):
-                means_by_cohort[(r.cohort, r.metric)] = float(mv)
-
-        reaudit = _live_v14_reaudit()
-        hc = reaudit.get("holm_comparison_classics_vs_new_unconfounded_controls") or {}
-        by_metric = {r.get("metric"): r for r in (hc.get("rows") or []) if isinstance(r, dict)}
-        mapping = {
-            "caption_words_median": ("caption_alpha_words_median", "caption_alpha_words_median", "Self-contained figure caption alpha-word depth (v14 live geometry+TOC)", "自包含图注实词深度（v14 实时几何+目录重审）"),
-            "tension_per_1k_words": ("tension_per_1k_new_clf", "tension_per_1k_new_clf", "Epistemic contrast signal density (v14 live classifier)", "认识论张力信号密度（v14 实时分类器）"),
-            "short_punch_sentence_pct": ("short_punch_pct", "short_punch_pct", "Short punchy sentence share (v14 live)", "短句占比（v14 实时）"),
-        }
-        for dp_key, (ra_key, dss_key, label_en, label_zh) in mapping.items():
-            row = by_metric.get(ra_key)
-            if dp_key in dp and isinstance(dp[dp_key], dict) and row:
-                delta = -float(row.get("rank_biserial_r", 0.0))
-                p_raw = float(row.get("p_raw", 1.0))
-                p_holm = float(row.get("p_holm", 1.0))
-                sig = bool(row.get("significant_at_0_05"))
-                c_med = float(row["classics_median"])
-                o_med = float(row["controls_v13_median"])
-                c_mean = means_by_cohort.get(("classics_134", dss_key), c_med)
-                o_mean = means_by_cohort.get(("controls_v13_unconfounded", dss_key), o_med)
-                dp[dp_key].update({
-                    "classic_n": int(row["classics_n"]),
-                    "control_n": int(row["controls_v13_n"]),
-                    "classic_median": c_med,
-                    "classics_median": c_med,
-                    "control_median": o_med,
-                    "controls_median": o_med,
-                    "classic_mean": round(c_mean, 4),
-                    "control_mean": round(o_mean, 4),
-                    "cliffs_delta": round(delta, 4),
-                    "cliffs_delta_ci95": None,
-                    "effect_size": _cliffs_effect_label(delta),
-                    "p_raw": p_raw,
-                    "p_adjusted": p_holm,
-                    "source": "v14_live_holm_reaudit",
-                    "interpretation_en": f"{label_en} — {'distinguishable (descriptive, NOT causal quota)' if sig else 'no significant difference after Holm adjustment'} (p_holm={p_holm:.4f})",
-                    "interpretation_zh": f"{label_zh} — {'观测可区分（描述性先验，非因果配额）' if sig else 'Holm 校正后无显著差异'}（p_holm={p_holm:.4f}）",
-                })
-        fisher = hc.get("abstract_has_quant_or_rate_fisher")
-        if "abstract_has_quant_result_pct" in dp and isinstance(dp["abstract_has_quant_result_pct"], dict) and isinstance(fisher, dict):
-            c_pos, c_n = int(fisher["classics_pos"]), int(fisher["classics_n"])
-            o_pos, o_n = int(fisher["controls_v13_pos"]), int(fisher["controls_v13_n"])
-            c_rate = round(100.0 * c_pos / max(1, c_n), 1)
-            o_rate = round(100.0 * o_pos / max(1, o_n), 1)
-            delta = round((c_rate - o_rate) / 100.0, 4)
-            p_raw = float(fisher["p_raw_fisher"])
-            dp["abstract_has_quant_result_pct"].update({
-                "classic_n": c_n,
-                "control_n": o_n,
-                "classic_positive_count": c_pos,
-                "control_positive_count": o_pos,
-                "classic_rate_pct": c_rate,
-                "control_rate_pct": o_rate,
-                "classic_mean": round(100.0 * c_pos / max(1, c_n), 4),
-                "control_mean": round(100.0 * o_pos / max(1, o_n), 4),
-                "cliffs_delta": delta,
+    means_by_cohort = {
+        (cohort, name): row["details"]["mean"]
+        for cohort, rows in sources.cohorts.items()
+        for name, row in rows.items()
+        if row["details"].get("mean") is not None
+    }
+    reaudit = sources.reaudit
+    hc = reaudit.get("holm_comparison_classics_vs_new_unconfounded_controls") or {}
+    by_metric = {r.get("metric"): r for r in (hc.get("rows") or []) if isinstance(r, dict)}
+    mapping = {
+        "caption_words_median": ("caption_alpha_words_median", "caption_alpha_words_median", "Self-contained figure caption alpha-word depth (v14 live geometry+TOC)", "自包含图注实词深度（v14 实时几何+目录重审）"),
+        "tension_per_1k_words": ("tension_per_1k_new_clf", "tension_per_1k_new_clf", "Epistemic contrast signal density (v14 live classifier)", "认识论张力信号密度（v14 实时分类器）"),
+        "short_punch_sentence_pct": ("short_punch_pct", "short_punch_pct", "Short punchy sentence share (v14 live)", "短句占比（v14 实时）"),
+    }
+    for dp_key, (ra_key, dss_key, label_en, label_zh) in mapping.items():
+        row = by_metric.get(ra_key)
+        if dp_key in dp and isinstance(dp[dp_key], dict) and row:
+            delta = -_finite(row["rank_biserial_r"])
+            p_raw = _finite(row["p_raw"])
+            p_holm = _finite(row["p_holm"])
+            sig = bool(row.get("significant_at_0_05"))
+            c_med = _finite(row["classics_median"])
+            o_med = _finite(row["controls_v13_median"])
+            c_mean = means_by_cohort.get(("classics_134", dss_key))
+            o_mean = means_by_cohort.get(("controls_v13_unconfounded", dss_key))
+            dp[dp_key].update({
+                **_provenance(_cohort("overall"), row["classics_n"], reaudit["_source_sha256"]),
+                "style_source_sha256": sources.digest,
+                "control_cohort": "controls_v13_unconfounded",
+                "classic_n": int(row["classics_n"]),
+                "control_n": int(row["controls_v13_n"]),
+                "classic_median": c_med,
+                "classics_median": c_med,
+                "control_median": o_med,
+                "controls_median": o_med,
+                "classic_mean": round(c_mean, 4) if c_mean is not None else None,
+                "control_mean": round(o_mean, 4) if o_mean is not None else None,
+                "cliffs_delta": round(delta, 4),
                 "cliffs_delta_ci95": None,
                 "effect_size": _cliffs_effect_label(delta),
                 "p_raw": p_raw,
-                "p_adjusted": min(1.0, p_raw),
+                "p_adjusted": p_holm,
                 "source": "v14_live_holm_reaudit",
-                "interpretation_en": f"Quantitative/rate signal in parsed abstracts (v14 live) — Fisher p={p_raw:.4f} (descriptive prior only)",
-                "interpretation_zh": f"摘要定量/速率信号占比（v14 实时）— Fisher p={p_raw:.4f}（仅描述性先验）",
+                "interpretation_en": f"{label_en} — {'distinguishable (descriptive, NOT causal quota)' if sig else 'no significant difference after Holm adjustment'} (p_holm={p_holm:.4f})",
+                "interpretation_zh": f"{label_zh} — {'观测可区分（描述性先验，非因果配额）' if sig else 'Holm 校正后无显著差异'}（p_holm={p_holm:.4f}）",
             })
-    except Exception:
-        pass
+    fisher = hc.get("abstract_has_quant_or_rate_fisher")
+    if "abstract_has_quant_result_pct" in dp and isinstance(dp["abstract_has_quant_result_pct"], dict) and isinstance(fisher, dict):
+        c_pos, c_n = int(fisher["classics_pos"]), int(fisher["classics_n"])
+        o_pos, o_n = int(fisher["controls_v13_pos"]), int(fisher["controls_v13_n"])
+        c_rate = round(100.0 * c_pos / max(1, c_n), 1)
+        o_rate = round(100.0 * o_pos / max(1, o_n), 1)
+        delta = round((c_rate - o_rate) / 100.0, 4)
+        p_raw = _finite(fisher["p_raw_fisher"])
+        dp["abstract_has_quant_result_pct"].update({
+            **_provenance(_cohort("overall"), c_n, reaudit["_source_sha256"]),
+            "control_cohort": "controls_v13_unconfounded",
+            "classic_n": c_n,
+            "control_n": o_n,
+            "classic_positive_count": c_pos,
+            "control_positive_count": o_pos,
+            "classic_rate_pct": c_rate,
+            "control_rate_pct": o_rate,
+            "classic_mean": round(100.0 * c_pos / max(1, c_n), 4),
+            "control_mean": round(100.0 * o_pos / max(1, o_n), 4),
+            "cliffs_delta": delta,
+            "cliffs_delta_ci95": None,
+            "effect_size": _cliffs_effect_label(delta),
+            "p_raw": p_raw,
+            "p_adjusted": min(1.0, p_raw),
+            "source": "v14_live_holm_reaudit",
+            "interpretation_en": f"Quantitative/rate signal in parsed abstracts (v14 live) — Fisher p={p_raw:.4f} (descriptive prior only)",
+            "interpretation_zh": f"摘要定量/速率信号占比（v14 实时）— Fisher p={p_raw:.4f}（仅描述性先验）",
+        })
     return dp
 
 
@@ -1270,7 +1452,8 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
     key = map_paper_type_to_group(paper_type, domain)
     groups = data["groups"]
     g = groups[key]
-    m = _apply_live_metric_overlay(g["metrics"], key)
+    sources = _sources()
+    m = _apply_live_metric_overlay(g["metrics"], key, sources)
 
     def subset(keys: tuple[str, ...]) -> Record:
         return {k: deepcopy(m[k]) for k in keys if k in m}
@@ -1313,15 +1496,16 @@ def _standard(data: Record, paper_type: str, domain: str = "") -> Record:
             "action_en": "Motivate key definitions/equations with the quantity being controlled, unpack the dominant term or limiting reduction right after, and never break quantifier scope for rhythm.",
             "action_zh": "核心定义/公式前说明要控制的量，式后点明主导项或基线退化特例，绝不为了节奏拆散量词与否定范围。",
         },
-        "core_laws": _live_v14_core_laws(data.get("core_laws", [])),
+        "core_laws": _live_v14_core_laws(data.get("core_laws", []), sources),
         "scientific_craft_codex": deepcopy(SCIENTIFIC_CRAFT_CODEX),
-        "craft_codex_12d": _enrich_codex(data),
+        "craft_codex_12d": _enrich_codex(data, sources),
         "structural_laws": data["structural_laws"][key],
-        "craft_laws": get_360_craft_laws(key),
+        "craft_laws": _craft(key, sources),
+        "corpus_binding": _binding(key, sources),
         "format_strata": data.get("format_strata", {}),
         "layout_column_strata": data.get("layout_column_strata", {}),
         "control_group": data.get("control_group", {}),
-        "discriminative_power": _live_v14_discriminative_power(data.get("discriminative_power", {})),
+        "discriminative_power": _live_v14_discriminative_power(data.get("discriminative_power", {}), sources),
         "deep_craft_profiles": {
             i: p
             for i, p in data.get("deep_craft_profiles", {}).items()
@@ -1397,7 +1581,10 @@ def render_handbook_en(data: Record) -> str:
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
     ver_label = "v15.0" if schema_v >= "2.2" else "v7.1"
-    binding = get_corpus_version_binding()
+    sources = _sources()
+    binding = _binding("overall", sources)
+    if binding["fallback_reason"]:
+        raise ValueError("Cannot publish a reconciled handbook without the live evidence")
     rebuild_cmd = "python scripts/rebuild_corpus_v14.py" if schema_v >= "2.2" else "python scripts/build_empirical_standard_v7.py"
     lines = [
         f"# The Best Paper — Scientific Writing & Structural Standard ({ver_label} · Schema {schema_v} · N={g['n']} Verified Classics)",
@@ -1429,7 +1616,7 @@ def render_handbook_en(data: Record) -> str:
     for key in [*ALIASES, "overall"]:
         if key not in groups:
             continue
-        row = get_benchmark_group(key)
+        row = _group(data, key, sources)
         lbl = row.get("label_en") or key.replace("_", " ").title()
         lines.append(
             f"| {lbl} (`{key}`) | {row['n']} | {_number(row['metrics']['main_body_pages']['median'], 'en')} | "
@@ -1437,7 +1624,7 @@ def render_handbook_en(data: Record) -> str:
             f"{_number(row['metrics']['explicit_questions_main']['median'], 'en')} |"
         )
 
-    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {})
+    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {}, sources)
     if dp:
         lines.extend([
             "",
@@ -1506,7 +1693,10 @@ def render_handbook(data: Record) -> str:
     ctrl = data.get("control_group") or {}
     schema_v = data.get("schema_version", "2.1")
     ver_label = "v15.0" if schema_v >= "2.2" else "v7.1"
-    binding = get_corpus_version_binding()
+    sources = _sources()
+    binding = _binding("overall", sources)
+    if binding["fallback_reason"]:
+        raise ValueError("Cannot publish a reconciled handbook without the live evidence")
     rebuild_cmd = "python scripts/rebuild_corpus_v14.py" if schema_v >= "2.2" else "python scripts/measure_best_paper_laws.py"
     lines = [
         f"# The Best Paper · 顶级科研论文写作与结构标准手册（{ver_label} · Schema {schema_v} · N={g['n']} 精选经典）",
@@ -1538,7 +1728,7 @@ def render_handbook(data: Record) -> str:
     for key in [*ALIASES, "overall"]:
         if key not in groups:
             continue
-        row = get_benchmark_group(key)
+        row = _group(data, key, sources)
         lines.append(
             f"| {row['label_zh']} (`{key}`) | {row['n']} | {_number(row['metrics']['main_body_pages']['median'], 'zh')} | "
             f"{_band(row, 'intro_total_words', 'zh')} | {row['rates']['pct_fig1_page1_or_2']:.1f}% | "
@@ -1550,7 +1740,7 @@ def render_handbook(data: Record) -> str:
         if key in groups:
             lines.append(f"- **{groups[key]['label_zh']}**：{CALIBRATION[key]}")
 
-    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {})
+    dp = _live_v14_discriminative_power(data.get("discriminative_power") or {}, sources)
     if dp:
         lines.extend([
             "",
@@ -1591,7 +1781,7 @@ def render_handbook(data: Record) -> str:
         "## 四、十二维精细复核清单",
         "",
     ])
-    for rule in _enrich_codex(data):
+    for rule in _enrich_codex(data, sources):
         lines.append(f"- **{rule['name_zh']}**：{rule['rule_zh']}")
 
     if schema_v >= "2.2":
@@ -1626,7 +1816,7 @@ def get_v9_three_layer_standard(paper_type: str = "overall") -> dict[str, Any]:
     """Return the 179-paper 3-layer (Semantic Genome x Distributional Flow x 42-Symbol) standard."""
     from paperstudio.v9.semantic_flow import load_v9_three_layer_laws
 
-    laws = load_v9_three_layer_laws()
+    laws = deepcopy(load_v9_three_layer_laws())
     canonical = map_paper_type_to_group(paper_type)
     profile = laws["five_track_profiles"].get(canonical)
     macro = laws["five_track_macro_quantiles"].get(canonical)

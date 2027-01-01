@@ -100,7 +100,7 @@ def test_research_analysis_audits_supplied_ledger_against_project(studio):
     route = base + "/research-analysis"
     result = client.get(route)
     assert result.status_code == 200, result.text
-    assert result.json()["execution_source"] == "deterministic_offline_rules"
+    assert result.json()["execution_source"] == "offline_rules_only"
     assert result.json()["five_pass_audit"]["passed"] is False
 
     ledger = {"manuscript_sha256": result.json()["manuscript_sha256"]}

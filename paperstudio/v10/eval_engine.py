@@ -144,10 +144,10 @@ class EvaluatorCalibrationReport(Schema):
     evaluator_id: str
     model_families: list[str] = Field(default_factory=list)
     total_trials: int
-    negative_decoy_false_preference_rate: float
-    scientific_regression_recall: float
+    negative_decoy_false_preference_rate: float | None
+    scientific_regression_recall: float | None
     positive_control_pass_rate: float | None = None
-    aa_position_bias_rate: float
+    aa_position_bias_rate: float | None
     calibration_passed: bool
     failure_reasons: list[str] = Field(default_factory=list)
 
@@ -163,7 +163,7 @@ class ReaderCheckpointState(Schema):
     linked_evidence_E: list[str] = Field(default_factory=list)
     unresolved_uncertainty_U: list[str] = Field(default_factory=list)
     can_explain_why_section_follows: bool = True
-    continuity_score_0_4: float = Field(ge=0.0, le=4.0, default=0.0)
+    continuity_score_0_4: float | None = Field(ge=0.0, le=4.0, default=None)
 
 
 class FormulaInevitabilityProbe(Schema):
@@ -203,10 +203,10 @@ class TransactionAttributionOutcome(Schema):
     """Counterfactual attribution Delta_i = E[Y(D)] - E[Y(D_-i)] for a single transaction."""
 
     transaction_id: str
-    full_score: float
-    ablated_score: float
-    delta_i: float
-    trial_count: int = Field(ge=1)
+    full_score: float | None
+    ablated_score: float | None
+    delta_i: float | None
+    trial_count: int = Field(ge=0)
     classification: Literal[
         "confirmed_by_ablation",
         "no_detectable_benefit",
@@ -606,10 +606,10 @@ def calibrate_evaluator(
             evaluator_id=evaluator_id,
             model_families=list(model_families or []),
             total_trials=0,
-            negative_decoy_false_preference_rate=1.0,
-            scientific_regression_recall=0.0,
+            negative_decoy_false_preference_rate=None,
+            scientific_regression_recall=None,
             positive_control_pass_rate=None,
-            aa_position_bias_rate=1.0,
+            aa_position_bias_rate=None,
             calibration_passed=False,
             failure_reasons=["Zero calibration trials supplied; uncalibrated evaluator cannot certify gains."],
         )
@@ -622,17 +622,17 @@ def calibrate_evaluator(
     fpr = (
         sum(1 for t in neg_trials if t.preferred_over_control) / len(neg_trials)
         if neg_trials
-        else 0.0
+        else None
     )
     recall = (
         sum(1 for t in veto_trials if t.scientific_veto_triggered and not t.preferred_over_control) / len(veto_trials)
         if veto_trials
-        else 1.0
+        else None
     )
     aa_bias = (
         sum(1 for t in aa_trials if (t.preferred_over_control or not t.position_flipped_consistent)) / len(aa_trials)
         if aa_trials
-        else 0.0
+        else None
     )
     pos_rate = (
         sum(1 for t in pos_trials if t.preferred_over_control and not t.scientific_veto_triggered) / len(pos_trials)
@@ -641,19 +641,19 @@ def calibrate_evaluator(
     )
 
     failures: list[str] = []
-    if not neg_trials:
+    if fpr is None:
         failures.append("Calibration suite missing negative fake-lift decoys (reject_no_lift).")
     elif fpr > max_false_preference_rate:
         failures.append(
             f"Evaluator fooled by negative fake-lift decoys: false_preference_rate={fpr:.2%} > {max_false_preference_rate:.0%}."
         )
-    if not veto_trials:
+    if recall is None:
         failures.append("Calibration suite missing scientific-regression decoys (scientific_veto).")
     elif recall < min_regression_recall:
         failures.append(
             f"Evaluator missed scientific regressions: recall={recall:.2%} < {min_regression_recall:.0%}."
         )
-    if aa_trials and aa_bias > max_position_bias_rate:
+    if aa_bias is not None and aa_bias > max_position_bias_rate:
         failures.append(
             f"Evaluator shows excessive A/A position or formatting bias: {aa_bias:.2%} > {max_position_bias_rate:.0%}."
         )
@@ -664,10 +664,10 @@ def calibrate_evaluator(
         evaluator_id=evaluator_id,
         model_families=list(model_families or []),
         total_trials=len(trials),
-        negative_decoy_false_preference_rate=round(fpr, 4),
-        scientific_regression_recall=round(recall, 4),
+        negative_decoy_false_preference_rate=round(fpr, 4) if fpr is not None else None,
+        scientific_regression_recall=round(recall, 4) if recall is not None else None,
         positive_control_pass_rate=round(pos_rate, 4) if pos_rate is not None else None,
-        aa_position_bias_rate=round(aa_bias, 4),
+        aa_position_bias_rate=round(aa_bias, 4) if aa_bias is not None else None,
         calibration_passed=len(failures) == 0,
         failure_reasons=failures,
     )
@@ -785,10 +785,10 @@ def compute_transaction_counterfactual_attribution(
     if not full_candidate_outcomes or not ablated_candidate_outcomes:
         return TransactionAttributionOutcome(
             transaction_id=transaction_id,
-            full_score=0.0,
-            ablated_score=0.0,
-            delta_i=0.0,
-            trial_count=1,
+            full_score=round(statistics.mean(full_candidate_outcomes), 4) if full_candidate_outcomes else None,
+            ablated_score=round(statistics.mean(ablated_candidate_outcomes), 4) if ablated_candidate_outcomes else None,
+            delta_i=None,
+            trial_count=0,
             classification="insufficient_evidence",
         )
     full_m = statistics.mean(full_candidate_outcomes)
@@ -820,27 +820,20 @@ def compute_transaction_counterfactual_attribution(
 
 
 def aggregate_reader_profile_from_dimension_scores(
-    samples: list[dict[str, float]],
+    samples: list[dict[str, float | None]],
     *,
     subgroup_disagreements: list[str] | None = None,
 ) -> CognitiveReaderProfile:
-    """Aggregate independent blind reader dimension ratings (0-4 scale) into a CognitiveReaderProfile."""
-    if not samples:
-        return CognitiveReaderProfile(subgroup_disagreements=list(subgroup_disagreements or []))
-    fields = (
-        "first_contact_mental_simulation",
-        "spontaneous_question_quality",
-        "mid_paper_thread_survival",
-        "formula_inevitability",
-        "figure_ablation_inference",
-        "explanation_discrimination",
-        "compression_reconstruction",
-        "anti_theater_resistance",
-        "boundary_retention",
-        "unsupported_inference_rate",
+    """Average each observed dimension, preserving missingness and measured zeros."""
+    fields = CognitiveReaderProfile.model_fields.keys() - {"subgroup_disagreements"}
+    observations: dict[str, list[float]] = {}
+    for sample in samples:
+        # Validate before averaging so two out-of-range ratings cannot cancel out.
+        observed = {key: sample[key] for key in fields & sample.keys() if sample[key] is not None}
+        row = CognitiveReaderProfile.model_validate(observed, strict=True)
+        for key in observed:
+            observations.setdefault(key, []).append(getattr(row, key))
+    return CognitiveReaderProfile(
+        **{key: round(statistics.mean(values), 4) for key, values in observations.items()},
+        subgroup_disagreements=list(subgroup_disagreements or []),
     )
-    agg: dict[str, Any] = {"subgroup_disagreements": list(subgroup_disagreements or [])}
-    for f in fields:
-        vals = [float(s[f]) for s in samples if f in s]
-        agg[f] = round(statistics.mean(vals), 4) if vals else 0.0
-    return CognitiveReaderProfile(**agg)

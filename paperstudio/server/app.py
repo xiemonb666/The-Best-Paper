@@ -32,7 +32,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictBool
 
 from paperstudio import __version__
 from paperstudio.corpus.benchmarks import load_empirical_benchmarks
@@ -49,7 +49,7 @@ from paperstudio.eval.blind_lab import BlindEvaluator
 from paperstudio.manuscript.venue_audit import V11AuditRequest, audit_project_venue, read_current_venue_audit
 from paperstudio.models import ProjectState
 from paperstudio.patch.engine import is_comparison
-from paperstudio.providers import ConsentRequired, ProviderError, ProviderGateway
+from paperstudio.providers import ConsentRequired, ProviderError
 from paperstudio.release.anonymity import ExportMode
 from paperstudio.release.review import build_diagnosis_bundle_bytes, build_review_bundle_bytes
 from paperstudio.service import PaperStudioService, select_safe_pass_proposals
@@ -62,6 +62,11 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_ZIP_FILES = 500
 MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # 200 MB safety cap
 _STATE_AUDIT_CACHE_MAX = 32
+DownloadLanguage = Literal["en", "zh", "zh-CN"]
+
+
+def _report_language(lang: DownloadLanguage) -> Literal["en", "zh-CN"]:
+    return "en" if lang == "en" else "zh-CN"
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +95,7 @@ class ConsentReq(BaseModel):
     model: str
     base_url: str = ""
     api_key: str = ""
-    granted: bool = True
+    granted: StrictBool
 
 
 class DecideReq(BaseModel):
@@ -120,6 +125,24 @@ class AnalysisRequest(AnalysisConfig):
     """The HTTP API leaves reading uncapped unless the caller supplies a limit."""
 
     max_requests: int | None = Field(default=None, ge=0, strict=True)
+    consent_granted: StrictBool = False
+    harness_count: int | None = Field(
+        default=None, ge=1, strict=True, validation_alias=AliasChoices("harness_count", "harnesses"),
+    )
+
+
+class ResearchRunReq(BaseModel):
+    """Only named, configured providers may receive manuscript evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["offline", "live"] = "offline"
+    provider: Literal["offline", "ollama", "codex_cli", "openai_compat", "anthropic", "gemini"] = "offline"
+    model: str = ""
+    consent_granted: StrictBool = False
+    max_requests: int | None = Field(default=None, ge=0, strict=True)
+    max_tokens: int | None = Field(default=None, ge=0, strict=True)
+    expected_version: int | None = Field(default=None, ge=0, strict=True)
+    ledger: dict[str, Any] | None = None
 
 
 class RegenerateReq(BaseModel):
@@ -353,6 +376,36 @@ def _format_effective_revision(p: dict[str, Any], orig_text: str) -> str:
     return "\n\n".join(part for part in parts if part).strip() or (orig_text if kind in ("keep", "scientific_gap") else "[DELETED]")
 
 
+def _source_spans(
+    proposal: dict[str, Any], files: dict[str, str], blocks: dict[str, dict[str, Any]], entrypoint: str,
+) -> list[tuple[str, str]]:
+    """Resolve each half-open anchor separately, preserving source and occurrence order."""
+    spans = []
+    for anchor in proposal.get("source_anchors") or []:
+        file_id = anchor.get("source_file_id")
+        parts = [files.get(file_id) or file_id or entrypoint]
+        if line := anchor.get("line_start"):
+            parts.append(f"L{line}-L{anchor.get('line_end') or line}")
+        if page := anchor.get("pdf_page"):
+            parts.append(f"PDF p. {page}")
+        if occurrence := anchor.get("occurrence_id"):
+            parts.append(f"occurrence {occurrence}")
+        node_id = anchor.get("node_id")
+        if node_id:
+            parts.append(str(node_id))
+        start, end = anchor.get("char_start"), anchor.get("char_end")
+        if start is not None and end is not None:
+            parts.append(f"[{start}, {end})")
+        block = blocks.get(node_id) or {}
+        text = block.get("original_text", "")
+        base = (block.get("anchor") or {}).get("char_start", 0)
+        if start is not None and end is not None:
+            # Zero-length insertions and invalid spans must never quote the whole paragraph.
+            text = text[start - base:end - base] if base <= start <= end <= base + len(text) else ""
+        spans.append((" · ".join(parts), text))
+    return spans
+
+
 def _safe_extract_zip(zip_path: Path, extract_dir: Path) -> None:
     """Safely unpack a user-uploaded ZIP with symlink rejection, is_relative_to, and size/count caps."""
     extract_root = extract_dir.resolve()
@@ -568,22 +621,9 @@ def render_review_markdown(
     for idx, p in enumerate(proposals, 1):
         dim_key = p.get("issue_dimension") or ""
         dim_zh = dim_labels.get(dim_key, p.get("category") or p.get("kind") or "诊断")
-        ancs = p.get("source_anchors") or []
-        loc_parts = []
-        orig_text = ""
-        if ancs:
-            a0 = ancs[0]
-            fpath = files_by_id.get(a0.get("source_file_id", ""), proj["entrypoint"])
-            loc_parts.append(fpath)
-            if a0.get("line_start"):
-                loc_parts.append(f"L{a0['line_start']}-L{a0.get('line_end', a0['line_start'])}")
-            if a0.get("pdf_page"):
-                loc_parts.append(f"原 PDF 第 {a0['pdf_page']} 页")
-            blk = blocks_by_node.get(a0.get("node_id"))
-            if blk:
-                lo = max(0, int(a0.get("char_start", 0)) - int(blk["anchor"]["char_start"]))
-                hi = min(len(blk["original_text"]), max(lo, int(a0.get("char_end", 0)) - int(blk["anchor"]["char_start"])))
-                orig_text = (blk["original_text"][lo:hi] or blk["original_text"]).strip()
+        spans = _source_spans(p, files_by_id, blocks_by_node, proj["entrypoint"])
+        loc_parts = [location for location, _ in spans]
+        orig_text = "\n\n".join(text for _, text in spans if text)
 
         rev_text = _format_effective_revision(p, orig_text) if p["id"] in selected_ids else ""
 
@@ -606,6 +646,10 @@ def render_review_markdown(
             lines.append(f"- **完整修改思路**：{instruction}")
         if p.get("tradeoff_cost"):
             lines.append(f"- **修改代价与权衡**：{p['tradeoff_cost']}")
+        if p.get("reader_takeaway_after"):
+            lines.append(f"- **修改后的读者理解**：{p['reader_takeaway_after']}")
+        if p.get("evidence_paths"):
+            lines.append("- **证据路径**：" + "；".join(f"`{path}`" for path in p["evidence_paths"]))
         if p.get("guard_conditions"):
             lines.append(f"- **不可动科学条件**：{'；'.join(p['guard_conditions'])}")
         ex_list = [exemplars_map[eid] for eid in (p.get("exemplar_ids") or []) if eid in exemplars_map]
@@ -628,12 +672,10 @@ def render_review_markdown(
             score_str = f"（{' · '.join(score_bits)}）" if score_bits else ""
             lines.append(f"- **独立上下文逐条评审 (`{sem.get('verdict')}`){score_str}**：{sem.get('explanation', '')}")
 
-        if orig_text:
-            lines.append("")
-            lines.append("**原稿片段：**")
-            lines.append("```latex" if proj["format"] == "latex" else "```text")
-            lines.append(orig_text)
-            lines.append("```")
+        for number, (location, text) in enumerate(spans, 1):
+            if text:
+                lines.extend(["", f"**原稿片段 {number}** · `{location}`",
+                              "```latex" if proj["format"] == "latex" else "```text", text, "```"])
         if rev_text and rev_text != orig_text and p.get("kind") not in ("keep", "scientific_gap"):
             lines.append("")
             lines.append("**修改后片段：**")
@@ -682,16 +724,36 @@ def render_diagnosis_plan_markdown(
         "",
     ]
     if plan and plan.get("executive_summary_zh"):
-        lines.append("## 一、全稿 360° 诊断总览（协作复核）")
-        if plan.get("collaboration_mode"):
-            mode_zh = "双 Harness 双模型协作" if plan["collaboration_mode"] == "dual_harness_two_model" else "单 Harness 双独立会话协作"
+        lines.append("## 一、全稿诊断总览")
+        mode = plan.get("collaboration_mode")
+        run = analysis or {}
+        offline = any(
+            record.get(key) in {"offline", "offline_rules_only", "deterministic_offline_rules"}
+            for record in (plan, run) for key in ("collaboration_mode", "mode", "provider", "execution_source")
+        )
+        runs = run.get("model_runs", state_dict.get("model_runs")) or []
+        run_ids = set(run.get("model_run_ids") or [])
+        successful = [
+            r for r in runs if r.get("status") in {"success", "cached"}
+            and ("model_run_ids" not in run or r.get("id") in run_ids)
+        ]
+        peer_reviewed = (
+            not offline and mode in {"dual_harness_two_model", "single_harness_two_session"}
+            and len(successful) >= 2 and "stage4c_diagnosis_peer_review" in (run.get("stages_completed") or [])
+        )
+        if peer_reviewed:
+            mode_zh = "双 Harness 双模型协作" if mode == "dual_harness_two_model" else "单 Harness 双独立会话协作"
             lines.append(
                 f"- **诊断协作模式**：`{mode_zh}`（初审 `{plan.get('diagnostician_harness', '')}` ↔ 复核 `{plan.get('peer_reviewer_harness', '')}`）"
             )
+        elif offline:
+            lines.append("- **诊断模式**：离线规则分析")
+        else:
+            lines.append("- **诊断模式**：未验证独立复核")
         lines.append(plan["executive_summary_zh"])
-        if plan.get("peer_review_summary_zh"):
+        if peer_reviewed and plan.get("peer_review_summary_zh"):
             lines.append(f"- **独立复核意见**：{plan['peer_review_summary_zh']}")
-        if plan.get("peer_disagreements_zh"):
+        if peer_reviewed and plan.get("peer_disagreements_zh"):
             lines.append("- **双方分歧（供您审批拍板）**：")
             for dg in plan["peer_disagreements_zh"]:
                 lines.append(f"  - {dg}")
@@ -749,6 +811,7 @@ def render_standalone_html_report(
     proj = state_dict["project"]
     proposals = state_dict.get("proposals", [])
     val = state_dict.get("validation") or {}
+    files_by_id = {f["id"]: f["path"] for f in state_dict.get("files", [])}
     blocks_by_node = {b["node_id"]: b for b in (merged_dict or {}).get("blocks", [])}
     selected_ids = set((merged_dict or {}).get("selected_ids", ()))
     esc = html.escape
@@ -758,20 +821,15 @@ def render_standalone_html_report(
     for i, p in enumerate(proposals, 1):
         status_badge = p.get("status", "pending")
         guard_badge = p.get("guard_status", "UNVERIFIED")
-        orig_hint = ""
-        orig_text = ""
-        if p.get("source_anchors"):
-            a0 = p["source_anchors"][0]
-            orig_hint = f"L{a0.get('line_start', '?')}"
-            blk = blocks_by_node.get(a0.get("node_id"))
-            if blk:
-                lo = max(0, int(a0.get("char_start", 0)) - int(blk["anchor"]["char_start"]))
-                hi = min(len(blk["original_text"]), max(lo, int(a0.get("char_end", 0)) - int(blk["anchor"]["char_start"])))
-                orig_text = (blk["original_text"][lo:hi] or blk["original_text"]).strip()
+        spans = _source_spans(p, files_by_id, blocks_by_node, proj["entrypoint"])
+        orig_hint = " | ".join(location for location, _ in spans)
+        orig_text = "\n\n".join(text for _, text in spans if text)
         rev = _format_effective_revision(p, orig_text) if p["id"] in selected_ids else ""
-        diff_html = ""
-        if orig_text:
-            diff_html += f"<div class='lbl'>{'Original' if en else '原稿片段'}</div><pre class='orig'>{esc(orig_text)}</pre>"
+        diff_html = "".join(
+            f"<div class='lbl'>{'Original' if en else '原稿片段'} {number} · {esc(location)}</div>"
+            f"<pre class='orig'>{esc(text)}</pre>"
+            for number, (location, text) in enumerate(spans, 1) if text
+        )
         if rev and (rev != orig_text or p.get("kind") in ("delete", "move")):
             diff_html += f"<div class='lbl'>{'Revised (Effective)' if en else '修改后（当前生效）'}</div><pre class='rev'>{esc(rev)}</pre>"
         rows.append(
@@ -781,6 +839,9 @@ def render_standalone_html_report(
             f"<p>{esc(p.get('reading_status', 'unread'))} · {esc(p.get('approval_status', 'proposed'))}</p>"
             f"<p><b>{'Why hard to read' if en else '哪里难读'}：</b>{esc(p.get('rationale') or p.get('why_hard_to_read', ''))}</p>"
             f"<p><b>{'Reader misconception' if en else '读者误解'}：</b>{esc(p.get('reader_misconception', ''))}</p>"
+            f"<p><b>{'Tradeoff cost' if en else '修改代价与权衡'}：</b>{esc(p.get('tradeoff_cost') or '')}</p>"
+            f"<p><b>{'Reader takeaway' if en else '修改后的读者理解'}：</b>{esc(p.get('reader_takeaway_after') or '')}</p>"
+            f"<p><b>{'Evidence paths' if en else '证据路径'}：</b>{esc(' · '.join(p.get('evidence_paths') or []))}</p>"
             f"<p><b>{'How revised' if en else '修改方案'}：</b>{esc(p.get('edit_instruction') or p.get('how_revised', ''))}</p>"
             f"<p><b>{'Must-preserve conditions' if en else '不可丢失条件'}：</b>{esc('; '.join(p.get('guard_conditions') or []))}</p>"
             f"{diff_html}"
@@ -923,6 +984,28 @@ def _verified_pdfs(svc: PaperStudioService, st: ProjectState, mode: str) -> dict
     return pdfs
 
 
+def _render_hashes(svc: PaperStudioService, st: ProjectState) -> dict[str, str]:
+    """Use the PNG hashes bound to this revision, never hashes inferred from mutable aliases."""
+    from paperstudio.storage.snapshot import _page_hash, layout_digests, prewarm_layout
+
+    store = svc._store(st.project.id)
+    pdfs = layout_digests(st)
+    if st.revised_pdf_stale and st.project.format != "pdf_compare":
+        pdfs.pop("after", None)
+    pages = [p for p in st.pdf_pages if p.side in pdfs]
+    if any(not _page_hash(store, st, page, pdfs[page.side]) for page in pages):
+        # Legacy imports lack PNG receipts. Rebuild from the verified source PDF.
+        prewarm_layout(store, st)
+    hashes = {}
+    for page in pages:
+        name = page.image_filename
+        sha = _page_hash(store, st, page, pdfs[page.side])
+        if name != f"{page.side}_p{page.page:03d}.png" or name in hashes or not re.fullmatch("[0-9a-f]{64}", sha):
+            raise ValueError("Invalid rendered page receipt")
+        hashes[name] = sha
+    return hashes
+
+
 def _audit_snapshot(
     st: ProjectState,
     revision: MaterializedRevision | None,
@@ -977,6 +1060,37 @@ def _audit_snapshot(
     return audit
 
 
+def _anonymous_reports(
+    st: ProjectState, merged: dict[str, Any], lang: str, citations: dict[str, Any],
+) -> tuple[str, str]:
+    """Allow only revised manuscript excerpts and counts. Never project the private audit."""
+    primary = {f.id for f in st.files if not is_comparison(f.path) and f.encoding is not None}
+    excerpts = [
+        block["text"] for block in merged.get("blocks", [])
+        if block["anchor"]["source_file_id"] in primary and block.get("text")
+        and block["text"] != block.get("original_text")
+    ]
+    count = len(merged.get("selected_ids", []))
+    keys = citations.get("total_cited_keys")
+    if lang == "en":
+        title = "Paper Studio · Anonymous review brief"
+        summary = f"Unique citation keys {keys if keys is not None else 'unknown'} · {count} selected changes."
+        prompt = "For ChatGPT or a human reviewer, which claims need clearer evidence or tighter scope?"
+    else:
+        title = "Paper Studio · 匿名审阅摘要"
+        summary = f"唯一引用键 {keys if keys is not None else '未知'} · 已选用 {count} 项修改，以下仅展示修改后的正文片段。"
+        prompt = "请 ChatGPT 或审阅者指出哪些结论还需补充证据或明确适用范围。"
+    # Indented code blocks preserve TeX while keeping embedded markup inert.
+    snippets = ["\n".join("    " + line for line in text.splitlines()) for text in excerpts]
+    md = "\n\n".join([f"# {title}", summary, *snippets, prompt, ""])
+    body = "".join(f"<pre>{html.escape(text)}</pre>" for text in excerpts)
+    report = (
+        f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{title}</title>'
+        f'<body><h1>{title}</h1><p>{summary}</p>{body}<p>{prompt}</p></body></html>'
+    )
+    return md, report
+
+
 def _collect_review_payload_pure(
     svc: PaperStudioService,
     project_id: str,
@@ -994,17 +1108,17 @@ def _collect_review_payload_pure(
     analysis = _bound_analysis(st)
     ex_ids = {eid for p in st.proposals for eid in p.exemplar_ids}
     ex_map = {eid: rec.model_dump(mode="json") for eid, rec in corp.get_many(ex_ids).items()}
-    from paperstudio.release.review import _citation_audit
+    from paperstudio.release.review import _citation_audit, _citation_counts
 
     # A saved online check belongs to the import. Re-evaluate the selected
     # source bytes before producing either standalone or bundled summaries.
     revised = {f.path: revision.merged[f.id] for f in st.files}
-    cit_dict = _citation_audit(st, revised, export_mode)
+    cit_dict = _citation_counts(st, revised) if export_mode == "anonymous" else _citation_audit(st, revised, export_mode)
     st_dict = st.model_dump(mode="json")
     mv_dict = mv.model_dump(mode="json")
     pdfs = _verified_pdfs(svc, st, mode)
     audit = _audit_snapshot(st, revision, analysis, tree, _tex_metrics(st, tree), pdfs)
-    if audit.get("revised_profile") is not None:
+    if audit.get("revised_profile") is not None and "citation_layers" in cit_dict:
         audit["revised_profile"]["citation_layers"] = cit_dict["citation_layers"]
     analysis = {**(analysis or {}), "analysis_binding": st.analysis_binding, "best_paper_audit": audit}
     if export_mode == "anonymous":
@@ -1014,13 +1128,14 @@ def _collect_review_payload_pure(
             [st_dict, mv_dict, analysis, ex_map, cit_dict], project_dir=st.project.project_dir,
         )
         st_dict["project"]["name"] = "Anonymous manuscript"
-    elif export_mode != "private_audit":
-        raise ValueError("Unknown export mode")
-    md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict, lang=lang)
-    html_doc = render_standalone_html_report(st_dict, mv_dict, analysis, lang=lang)
-    if export_mode == "anonymous":
+        md, html_doc = _anonymous_reports(st, mv_dict, lang, cit_dict)
         scan_export_bytes(md.encode(), name="review.md", project_dir=st.project.project_dir)
         scan_export_bytes(html_doc.encode(), name="report.html", project_dir=st.project.project_dir)
+    elif export_mode == "private_audit":
+        md = render_review_markdown(st_dict, mv_dict, analysis, ex_map, cit_dict, lang=lang)
+        html_doc = render_standalone_html_report(st_dict, mv_dict, analysis, lang=lang)
+    else:
+        raise ValueError("Unknown export mode")
     payload = st, mv, st_dict, mv_dict, analysis, cit_dict, md, html_doc, pdfs
     return (*payload, revision) if return_revision else payload
 
@@ -1116,8 +1231,14 @@ def create_app(
     def _handle_service_error(exc: Exception) -> None:
         if isinstance(exc, VersionConflict):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if isinstance(exc, FileNotFoundError):
+            raise HTTPException(status_code=404, detail="Requested project artifact not found") from exc
         if isinstance(exc, KeyError):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if isinstance(exc, ConsentRequired):
+            raise HTTPException(status_code=403, detail={"code": "consent_required", "disclosure": str(exc)}) from exc
+        if isinstance(exc, ProviderError):
+            raise HTTPException(status_code=502, detail=_provider_failure(exc)) from exc
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ------------------------------------------------------------------
@@ -1336,6 +1457,7 @@ def create_app(
         try:
             tree = _verified_sources(svc, st)
             pdfs = _verified_pdfs(svc, st, st.rendered_compile_mode or "preview")
+            render_hashes = _render_hashes(svc, st)
         except (ValueError, OSError) as exc:
             _handle_service_error(exc)
             raise
@@ -1365,12 +1487,14 @@ def create_app(
             side = "after" if meta.side == "after" else "before"
             digest = after_rendered_sha if side == "after" else before_rendered_sha
             if digest:
+                render_sha = render_hashes[meta.image_filename]
                 pdf_pages[side].append({
                     "page": meta.page,
                     "width": meta.width,
                     "height": meta.height,
                     "filename": meta.image_filename,
-                    "url": f"/api/projects/{project_id}/render/{meta.image_filename}?sha={digest[:12]}",
+                    "render_sha256": render_sha,
+                    "url": f"/api/projects/{project_id}/render/{meta.image_filename}?sha={render_sha}",
                 })
 
         citation_audit_dict: dict[str, Any] | None = None
@@ -1607,26 +1731,40 @@ def create_app(
         filename: str,
         request: Request,
         sha: str | None = None,
+        render_sha256: str | None = None,
     ) -> Response:
-        pdir_str = known_projects.get(project_id)
-        if pdir_str:
-            pdir = Path(pdir_str)
+        from paperstudio.patch.export import _read
+        from paperstudio.storage.snapshot import layout_digests
+
+        _ensure_loaded(project_id)
+        st = svc.get_state(project_id)
+        try:
+            expected = _render_hashes(svc, st).get(filename)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=409, detail="Rendered page could not be verified") from exc
+        if not expected:
+            raise HTTPException(status_code=410 if sha or render_sha256 else 404, detail="Rendered page not found")
+        supplied = request.query_params.getlist("sha") + request.query_params.getlist("render_sha256")
+        if not supplied or any(value != expected for value in supplied):
+            raise HTTPException(status_code=409, detail="Rendered page changed. Refresh the project state.")
+        side = filename.split("_", 1)[0]
+        pdf_digest = layout_digests(st)[side]
+        folder = svc._store(project_id).project_dir / "artifacts"
+        for target in (folder / "by-sha256" / pdf_digest / filename, folder / "render" / filename):
+            try:
+                raw = _read(target)
+            except (OSError, ValueError):
+                continue
+            # Hash the bytes actually sent, including on conditional GET.
+            if hashlib.sha256(raw).hexdigest() == expected:
+                break
         else:
-            _ensure_loaded(project_id)
-            pdir = Path(svc.get_state(project_id).project.project_dir)
-        safe_name = Path(filename).name
-        target = pdir / "artifacts" / "render" / safe_name
-        if not target.is_file():
-            raise HTTPException(status_code=404, detail="Rendered page not found.")
-        stat_res = target.stat()
-        etag = f'"{sha or stat_res.st_mtime_ns}-{stat_res.st_size}"'
+            raise HTTPException(status_code=409, detail="Rendered bytes disagree with the project snapshot")
+        etag = f'"{expected}"'
+        headers = {"ETag": etag, "Cache-Control": "private, max-age=3600, immutable"}
         if request.headers.get("if-none-match") == etag:
-            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
-        ext = target.suffix.lower()
-        media = "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg") else "image/webp"
-        raw = target.read_bytes()
-        cache_hdr = "private, max-age=3600" if sha else "no-store"
-        return Response(content=raw, media_type=media, headers={"Cache-Control": cache_hdr, "ETag": etag})
+            return Response(status_code=304, headers=headers)
+        return Response(content=raw, media_type="image/png", headers=headers)
 
     @app.post("/api/projects/{project_id}/compile-pdf")
     def compile_preview_pdf(
@@ -1659,7 +1797,6 @@ def create_app(
     @app.post("/api/projects/{project_id}/consent")
     def record_consent(project_id: str, req: ConsentReq) -> dict[str, Any]:
         _ensure_loaded(project_id)
-        st = svc.get_state(project_id)
         cfg = AnalysisConfig(
             provider=req.provider,
             model=req.model,
@@ -1668,7 +1805,7 @@ def create_app(
             consent_granted=req.granted,
         )
         provider = build_provider_from_config(cfg)
-        gw = ProviderGateway(st.project.project_dir)
+        gw = svc.provider_gateway(project_id)
         consent = gw.set_consent(provider, req.granted)
         return {
             "consent": consent.model_dump(mode="json"),
@@ -1681,8 +1818,12 @@ def create_app(
         # Mark even an omitted cap as explicit. Older exhaustive pipelines otherwise
         # derive a finite limit based on the number of waves.
         updates: dict[str, Any] = {"max_requests": cfg.max_requests}
-        if cfg.provider == "offline":
-            updates.update(peer_provider="none", peer_model="", review_harness_mode="single_harness")
+        if (cfg.provider == "offline" or cfg.harness_count == 1 or cfg.review_harness_mode == "single_harness"
+                or cfg.peer_provider == "none"):
+            updates.update(peer_provider="none", peer_model="", peer_api_key="", peer_base_url="",
+                           review_harness_mode="single_harness")
+            if cfg.provider == "offline" or cfg.review_harness_mode == "single_harness":
+                updates.update(harness_count=1)
         return cfg.model_copy(update=updates)
 
     def run_bound_analysis(project_id, config, **kwargs):
@@ -1810,7 +1951,7 @@ def create_app(
         def on_prog(stage: str, message: str, pct: int) -> None:
             # The pipeline may announce "done" even after a scientific stop.
             # Only the bound outcome can authorize a terminal event.
-            if stage in {"done", "complete", "halted_stop_gate"}:
+            if stage in {"done", "complete", "halted_stop_gate", "partial", "incomplete_truncated", "hold", "blocked"}:
                 return
             if not loop.is_closed():
                 loop.call_soon_threadsafe(
@@ -1880,6 +2021,45 @@ def create_app(
             _handle_service_error(exc)
             raise
 
+    @app.get("/api/projects/{project_id}/rollback-preview")
+    def rollback_preview(project_id: str) -> dict[str, Any]:
+        """Compare verified import and active source bytes without applying a rollback."""
+        from paperstudio.storage.snapshot import read_original_bundle
+
+        _ensure_loaded(project_id)
+        current = svc.get_state(project_id)
+        try:
+            original, objects = read_original_bundle(svc._store(project_id).project_dir)
+            before = {file.path: objects[file.id] for file in original.files}
+            after = _verified_sources(svc, current)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+        binaries = {f.path for state in (original, current) for f in state.files if f.encoding is None}
+        return {
+            "project_version": current.project.version,
+            "files": [
+                {
+                    "path": path, "is_binary": path in binaries,
+                    "original_sha256": hashlib.sha256(before[path]).hexdigest() if path in before else None,
+                    "current_sha256": hashlib.sha256(after[path]).hexdigest() if path in after else None,
+                }
+                for path in sorted(before.keys() | after.keys())
+            ],
+        }
+
+    @app.post("/api/projects/{project_id}/rollback-group")
+    def rollback_group(project_id: str, req: AcceptGroupReq) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        if any(not pid.strip() for pid in req.proposal_ids) or len(set(req.proposal_ids)) != len(req.proposal_ids):
+            raise HTTPException(status_code=422, detail="Proposal IDs must be nonempty and unique")
+        try:
+            st = svc.rollback_group(project_id, req.proposal_ids, expected_version=req.expected_version)
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
     @app.post("/api/projects/{project_id}/accept-group")
     def accept_group(project_id: str, req: AcceptGroupReq) -> dict[str, Any]:
         _ensure_loaded(project_id)
@@ -1912,7 +2092,10 @@ def create_app(
         if not decisions:
             return {"state": st.model_dump(mode="json"), "updated_count": 0, "skipped": skipped}
         try:
-            new_st = svc.batch_decide_proposals(project_id, decisions, expected_version=req.expected_version,
+            version = req.expected_version
+            if req.accept_all_pass and version is None:
+                version = st.project.version
+            new_st = svc.batch_decide_proposals(project_id, decisions, expected_version=version,
                                                 actor="auto_pass" if req.accept_all_pass else "author")
             return {"state": new_st.model_dump(mode="json"), "updated_count": len(decisions), "skipped": skipped}
         except Exception as exc:
@@ -2027,10 +2210,10 @@ def create_app(
             raise
 
     @app.post("/api/projects/{project_id}/proposals/{proposal_id}/reset")
-    def reset_proposal(project_id: str, proposal_id: str) -> dict[str, Any]:
+    def reset_proposal(project_id: str, proposal_id: str, req: VersionedReq | None = None) -> dict[str, Any]:
         _ensure_loaded(project_id)
         try:
-            st = svc.reset_proposal(project_id, proposal_id)
+            st = svc.reset_proposal(project_id, proposal_id, expected_version=req.expected_version if req else None)
             return {"state": st.model_dump(mode="json")}
         except Exception as exc:
             _handle_service_error(exc)
@@ -2219,13 +2402,13 @@ def create_app(
     def download_html_report(
         project_id: str,
         mode: Literal["preview", "accepted"] = "accepted",
-        lang: Literal["en", "zh-CN"] = "zh-CN",
+        lang: DownloadLanguage = "zh-CN",
         export_mode: ExportMode = "anonymous",
     ) -> HTMLResponse:
         _ensure_loaded(project_id)
         try:
             *_, content, _pdfs = _collect_review_payload_pure(
-                svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode,
+                svc, project_id, mode=mode, corpus=corpus, lang=_report_language(lang), export_mode=export_mode,
             )
         except Exception as exc:
             _handle_service_error(exc)
@@ -2236,13 +2419,13 @@ def create_app(
     def download_review_markdown(
         project_id: str,
         mode: Literal["preview", "accepted"] = "preview",
-        lang: Literal["en", "zh-CN"] = "zh-CN",
+        lang: DownloadLanguage = "zh-CN",
         export_mode: ExportMode = "anonymous",
     ) -> Response:
         _ensure_loaded(project_id)
         try:
             _, _, state_dict, _, _, _, md, _, _ = _collect_review_payload_pure(
-                svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode,
+                svc, project_id, mode=mode, corpus=corpus, lang=_report_language(lang), export_mode=export_mode,
             )
         except Exception as exc:
             _handle_service_error(exc)
@@ -2259,13 +2442,13 @@ def create_app(
     async def download_review_bundle_zip(
         project_id: str,
         mode: Literal["preview", "accepted"] = "preview",
-        lang: Literal["en", "zh-CN"] = "zh-CN",
+        lang: DownloadLanguage = "zh-CN",
         export_mode: ExportMode = "anonymous",
     ) -> Response:
         _ensure_loaded(project_id)
         try:
             zip_name, payload = await anyio.to_thread.run_sync(
-                lambda: build_review_bundle_bytes(svc, project_id, mode=mode, corpus=corpus, lang=lang, export_mode=export_mode)
+                lambda: build_review_bundle_bytes(svc, project_id, mode=mode, corpus=corpus, lang=_report_language(lang), export_mode=export_mode)
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
@@ -2281,14 +2464,14 @@ def create_app(
     @app.get("/api/projects/{project_id}/diagnosis-bundle.zip")
     async def download_diagnosis_plan_bundle_zip(
         project_id: str,
-        lang: Literal["en", "zh-CN"] = "zh-CN",
+        lang: DownloadLanguage = "zh-CN",
         export_mode: ExportMode = "anonymous",
     ) -> Response:
         """Export Gate-1 Pre-Edit Diagnosis & Approval Review Bundle (lists ALL issues for approval BEFORE editing)."""
         _ensure_loaded(project_id)
         try:
             zip_name, payload = await anyio.to_thread.run_sync(
-                lambda: build_diagnosis_bundle_bytes(svc, project_id, corpus=corpus, lang=lang, export_mode=export_mode)
+                lambda: build_diagnosis_bundle_bytes(svc, project_id, corpus=corpus, lang=_report_language(lang), export_mode=export_mode)
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
@@ -2433,7 +2616,7 @@ def create_app(
         if not lpath.is_file() or data is None:
             return {"exists": False, "ledger": None, "verification": None}
         ledger = RationaleLedger.model_validate(data)
-        verification = verify_rationale_ledger(ledger)
+        verification = verify_rationale_ledger(ledger, source_nodes=st.nodes, claims=st.claims)
         return {
             "exists": True,
             "ledger": ledger.model_dump(mode="json"),
@@ -2595,6 +2778,70 @@ def create_app(
     @app.get("/api/v14/knowledge-tables")
     def v14_knowledge_tables() -> dict[str, Any]:
         return _build_knowledge_tables_payload("14.0")
+
+    @app.post("/api/projects/{project_id}/research/runs")
+    def run_research(project_id: str, req: ResearchRunReq) -> dict[str, Any]:
+        """Run synchronously in FastAPI's worker pool, sharing the CLI and MCP service."""
+        _ensure_loaded(project_id)
+        if req.mode == "live":
+            if not req.consent_granted:
+                raise HTTPException(status_code=403, detail={
+                    "code": "consent_required", "disclosure": "Live research sends manuscript evidence to the provider.",
+                })
+            if req.provider == "offline":
+                raise HTTPException(status_code=422, detail="Live research requires a model provider")
+        try:
+            return svc.run_research(project_id, **req.model_dump())
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.get("/api/projects/{project_id}/research/runs/latest")
+    def latest_research(project_id: str) -> dict[str, Any]:
+        return get_research_run(project_id, None)
+
+    @app.get("/api/projects/{project_id}/research/runs/{run_id}")
+    def get_research_run(project_id: str, run_id: str | None) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return svc.get_research(project_id, run_id=run_id)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.get("/api/projects/{project_id}/candidate-tree")
+    def get_candidate_tree(project_id: str) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return svc.get_candidate_tree(project_id)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.get("/api/projects/{project_id}/candidate-tree/rejected")
+    def rejected_pool(project_id: str) -> dict[str, Any]:
+        tree = get_candidate_tree(project_id)
+        return {key: tree[key] for key in ("project_id", "version", "rejected_pool")}
+
+    @app.post("/api/projects/{project_id}/candidate-tree/{candidate_id}/revive")
+    def revive_candidate(
+        project_id: str, candidate_id: str, req: VersionedReq | None = None,
+    ) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return svc.revive_candidate(project_id, candidate_id, expected_version=req.expected_version if req else None)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
+
+    @app.get("/api/projects/{project_id}/trace")
+    def get_trace(project_id: str, run_id: str | None = None) -> dict[str, Any]:
+        _ensure_loaded(project_id)
+        try:
+            return svc.get_trace(project_id, run_id=run_id)
+        except Exception as exc:
+            _handle_service_error(exc)
+            raise
 
     @app.get("/api/projects/{project_id}/research-analysis")
     def project_research_analysis(project_id: str) -> dict[str, Any]:

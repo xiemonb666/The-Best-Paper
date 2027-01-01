@@ -72,6 +72,73 @@ def _citation_audit(state, tree, export_mode):
     return redact_metadata(report) if export_mode == "anonymous" else report
 
 
+def _citation_counts(state, tree):
+    report = _citation_audit(state, tree, "anonymous")
+    return {
+        "total_bib_entries": report.get("total_bib_entries"),
+        "total_cited_keys": report.get("total_cited_keys"),
+        "undefined_key_count": len(report["undefined_keys"]) if isinstance(report.get("undefined_keys"), list) else None,
+        "source_snapshot_sha256": report["source_snapshot_sha256"],
+        "analysis_binding": report["analysis_binding"],
+    }
+
+
+def _anonymous_bundle(svc, project_id, mode, lang, *, diagnosis=False):
+    """Construct public members from a verified snapshot, never from private reports."""
+    from paperstudio.patch.export import _anonymous_paths, _check_anonymous_payload
+    from paperstudio.server.app import _verified_pdfs, _verified_sources
+
+    if mode not in ("preview", "accepted"):
+        raise ValueError("Unknown review selection")
+    st, mv, revision = svc.review_snapshot(project_id, mode)
+    before = _verified_sources(svc, st)
+    files = {}
+    original = _citation_counts(st, before)
+    data = {
+        "export_mode": "anonymous", "analysis_binding": st.analysis_binding,
+        "project": {"name": "Anonymous manuscript", "format": st.project.format},
+        "signoffs_top": st.signoffs_top, "proposal_count": len(st.proposals),
+    }
+    if diagnosis:
+        kind = "diagnosis_approval"
+        data["citation_audit"] = original
+        files["01_APPROVAL_PLAN.json"] = _json(data, "anonymous")
+        files["03_CITATION_AUDIT.json"] = _json(original, "anonymous")
+        summary = "00_DIAGNOSIS_PLAN_FOR_APPROVAL.md"
+    else:
+        kind = "review"
+        after = by_path(st, revision.merged)
+        revised = _citation_counts(st, after)
+        if st.project.format not in {"pdf", "pdf_compare"}:
+            paths = _anonymous_paths(st, {f.id: Path(f.path) for f in st.files}, sources=after)
+            for key, path in paths.items():
+                payload = revision.merged[key]
+                _check_anonymous_payload(payload)
+                files["revised_manuscript/" + path.as_posix()] = payload
+        pdfs = _verified_pdfs(svc, st, mode)
+        if "revised" in pdfs:
+            files[f"pdfs/revised_{mode}.pdf"] = pdfs["revised"]
+        data.update(
+            bundle_mode=mode, selected_count=len(mv.selected_ids), revised_pdf_included="revised" in pdfs,
+            revised_analysis_binding=revised["analysis_binding"], citation_audit_scope="revised",
+            citation_audit=revised, citation_audits={"original": original, "revised": revised},
+        )
+        files["review_data.json"] = _json(data, "anonymous")
+        summary = "REVIEW_FOR_CHATGPT_AND_PEERS.md"
+    cited = data["citation_audit"]["total_cited_keys"]
+    heading = "匿名诊断摘要" if diagnosis else "匿名评审摘要"
+    if lang == "zh-CN":
+        body = f"# {heading}\n\n建议数 {len(st.proposals)} · 唯一引用键 {cited if cited is not None else '未知'} · 已签核 {st.signoffs_top}\n"
+    else:
+        heading = "Anonymous diagnosis summary" if diagnosis else "Anonymous review summary"
+        body = (f"# {heading}\n\nProposals {len(st.proposals)} · Unique citation keys "
+                f"{cited if cited is not None else 'unknown'} · Signoffs {st.signoffs_top}\n")
+    files[summary] = body.encode()
+    return _filename(st.project, kind, "anonymous"), build_export_zip(
+        files, project_dir=st.project.project_dir, export_mode="anonymous",
+    )
+
+
 def _sidecars(files, state, revision, export_mode):
     """Load JSON only from project-local files, never following a linked artifact."""
     from paperstudio.editorial.pipeline import _edit_pairs, _proposal_pair_hash, manuscript_sha256
@@ -119,6 +186,8 @@ def build_review_bundle_bytes(
     from paperstudio.server.app import _collect_review_payload_pure
 
     validate_export_mode(export_mode)
+    if export_mode == "anonymous":
+        return _anonymous_bundle(svc, project_id, mode, lang)
     st, mv, state, _, analysis, revised_citations, md, html_doc, pdfs, revision = _collect_review_payload_pure(
         svc, project_id, mode=mode, corpus=corpus, lang=lang,
         export_mode=export_mode, return_revision=True,
@@ -225,14 +294,14 @@ def build_diagnosis_bundle_bytes(
     from paperstudio.server.app import _collect_review_payload_pure, render_diagnosis_plan_markdown
 
     validate_export_mode(export_mode)
+    if export_mode == "anonymous":
+        return _anonymous_bundle(svc, project_id, "preview", lang, diagnosis=True)
     st, _, state, _, analysis, _, _, _, pdfs = _collect_review_payload_pure(
         svc, project_id, mode="preview", corpus=corpus, lang=lang, export_mode=export_mode,
     )
     before, _, files, directories = _sources(st, svc._originals(st))
     citations = _citation_audit(st, before, export_mode)
     plan = _diagnosis_plan(st, state, analysis)
-    if export_mode == "anonymous":
-        plan = redact_metadata(plan)
     plan.update(export_mode=export_mode, analysis_binding=st.analysis_binding, signoffs_top=st.signoffs_top)
     md = render_diagnosis_plan_markdown(state, analysis, plan, citations)
     audit = analysis["best_paper_audit"]

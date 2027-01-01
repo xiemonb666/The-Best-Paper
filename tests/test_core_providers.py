@@ -166,14 +166,14 @@ def test_concurrent_reservations_and_cancel(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("provider,suffix,key_header,body", [
     (OpenAICompatProvider("m", api_key="key"), "/v1/chat/completions", "authorization",
-     {"choices": [{"message": {"content": ANSWER}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}),
+     {"choices": [{"finish_reason": "stop", "message": {"content": ANSWER}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}),
     (OpenAICompatProvider("m", api_key="key", base_url="https://api.deepseek.com"),
      "/chat/completions", "authorization",
-     {"choices": [{"message": {"content": ANSWER}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}),
+     {"choices": [{"finish_reason": "stop", "message": {"content": ANSWER}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}),
     (AnthropicProvider("m", api_key="key"), "/v1/messages", "x-api-key",
-     {"content": [{"type": "text", "text": ANSWER}], "usage": {"input_tokens": 3, "output_tokens": 2}}),
+     {"stop_reason": "end_turn", "content": [{"type": "text", "text": ANSWER}], "usage": {"input_tokens": 3, "output_tokens": 2}}),
     (GeminiProvider("m", api_key="key"), "/v1beta/models/m:generateContent", "x-goog-api-key",
-     {"candidates": [{"content": {"parts": [{"text": ANSWER}]}}],
+     {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": ANSWER}]}}],
       "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1, "thoughtsTokenCount": 1}}),
 ])
 def test_http_wiring_and_retries(tmp_path, monkeypatch, provider, suffix, key_header, body):
@@ -225,7 +225,7 @@ def test_ollama_images_only_after_preflight(tmp_path, monkeypatch):
 
     async def send(client, request, **kwargs):
         calls.append(json.loads(request.content))
-        return httpx.Response(200, json={"model_info": {"local": True}} if len(calls) == 1 else {"response": ANSWER})
+        return httpx.Response(200, json={"model_info": {"local": True}} if len(calls) == 1 else {"done": True, "done_reason": "stop", "response": ANSWER})
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     monkeypatch.setenv("OLLAMA_NO_CLOUD", "1")
@@ -333,7 +333,7 @@ def test_ollama_preflight_does_not_send_text_to_remote_alias(tmp_path, monkeypat
     async def send(client, request, **kwargs):
         requests.append(request)
         assert request.url.host == "127.0.0.1"
-        return httpx.Response(200, json=metadata if request.url.path == "/api/show" else {"response": ANSWER})
+        return httpx.Response(200, json=metadata if request.url.path == "/api/show" else {"done": True, "done_reason": "stop", "response": ANSWER})
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     with pytest.raises(ProviderError, match="local_model_unverified"):

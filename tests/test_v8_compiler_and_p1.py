@@ -371,16 +371,20 @@ def test_gate_one_requires_separate_trusted_grants_for_source_operation_and_dest
 ])
 def test_protected_islands_reject_mutation_and_allow_adjacent_edit(tmp_path, island):
     _, state, originals = project(tmp_path, f"Before.\n\n{island}\n\nTail.")
-    head, protected, tail = state.nodes
+    head, *protected, tail = state.nodes
+    assert "".join(n.text for n in protected) == island
     scope = authorize(["REPHRASE"], state.nodes)
     edit = block("REPHRASE", head, generated_prose="Opening.")
-    unsafe = ExpositionPlan(blocks=[edit, block("REPHRASE", protected, generated_prose="Replaced.")])
-    rejected(compile_exposition_plan(state, originals, unsafe, approved_scope=scope), "protected_island")
-    safe = ExpositionPlan(blocks=[edit, block("RETAIN_PROTECTED_SOURCE", protected), block("KEEP", tail)])
+    for span in protected:
+        unsafe = ExpositionPlan(blocks=[edit, block("REPHRASE", span, generated_prose="Replaced.")])
+        rejected(compile_exposition_plan(state, originals, unsafe, approved_scope=scope), "protected_island")
+    safe = ExpositionPlan(blocks=[
+        edit, *(block("RETAIN_PROTECTED_SOURCE", span) for span in protected), block("KEEP", tail),
+    ])
     result = compile_exposition_plan(state, originals, safe, approved_scope=scope)
     assert result.success, result.errors
     assert result.merged[head.anchor.source_file_id] == f"Opening.\n\n{island}\n\nTail.".encode()
-    assert [revised_text(result, e) for e in result.alignment_edges] == ["Opening.", island, "Tail."]
+    assert [revised_text(result, e) for e in result.alignment_edges] == ["Opening.", *(n.text for n in protected), "Tail."]
     assert apply_reverse(result.merged, result.patch_set.reverse_ops) == originals
 
 
@@ -588,7 +592,7 @@ def test_identical_rendered_bytes_do_not_hide_a_changed_accepted_subset(tmp_path
     assert not verify_attestation(certificate(baseline.fingerprint), revision.fingerprint)[0]
 
 
-def test_claim_audit_blocks_new_assertions_even_with_clean_guard_and_matching_certificate(tmp_path):
+def test_claim_audit_and_guard_flag_new_assertions_even_with_matching_certificate(tmp_path):
     svc, state, _ = project(tmp_path, "Opening.", "paper.md")
     pid = state.project.id
     svc.add_proposals(pid, [Proposal(status="accept", suggested_ops=[
@@ -596,7 +600,8 @@ def test_claim_audit_blocks_new_assertions_even_with_clean_guard_and_matching_ce
     ])])
     revision = svc.materialize_and_reingest(pid)
     audit = revision.claim_audit
-    assert revision.validation.status == "PASS"
+    assert revision.validation.status == "WARN"
+    assert any(c.details.get("semantic_status") == "HOLD" for c in revision.validation.checks)
     assert isinstance(audit, BidirectionalClaimAudit)
     assert not audit.certified and audit.unsupported_addition_count > 0
     assert any(row.disposition == "UNSUPPORTED_ADDITION" for row in audit.revised_assertion_support)
@@ -660,7 +665,7 @@ def test_verified_export_requires_current_clearance_and_fresh_gate_three(tmp_pat
     missing = svc.export_project(pid, tmp_path / "missing", export_kind="verified")
     assert not missing.success and missing.validation.status == "BLOCK" and not (tmp_path / "missing").exists()
     assert any("missing_release_certificate" in c.message for c in missing.validation.checks)
-    auto = svc.export_project(pid, tmp_path / "auto")
+    auto = svc.export_project(pid, tmp_path / "auto", export_mode="private_audit")
     cert = svc.certify_release(pid, digest, gate3_report=gate3_scores(revision, "swap"))
     for name, supplied, row, reason in [
         ("legacy", certificate(revision.fingerprint), None, "project_revision_mismatch"),
@@ -675,10 +680,10 @@ def test_verified_export_requires_current_clearance_and_fresh_gate_three(tmp_pat
         assert any(reason in c.message for c in result.validation.checks), name
     for mode, result, expected in [
         ("auto", auto, "draft"),
-        ("verified", svc.export_project(pid, tmp_path / "verified", export_kind="verified", release_certificate=cert),
+        ("verified", svc.export_project(pid, tmp_path / "verified", export_mode="private_audit", export_kind="verified", release_certificate=cert),
          "verified"),
-        ("draft", svc.export_project(pid, tmp_path / "draft", export_kind="draft", release_certificate=cert), "draft"),
-        ("auto-certified", svc.export_project(pid, tmp_path / "auto-certified"), "verified"),
+        ("draft", svc.export_project(pid, tmp_path / "draft", export_mode="private_audit", export_kind="draft", release_certificate=cert), "draft"),
+        ("auto-certified", svc.export_project(pid, tmp_path / "auto-certified", export_mode="private_audit"), "verified"),
     ]:
         path = tmp_path / mode
         assert result.success and result.export_kind == expected and result.candidate_hash == cert.candidate_hash

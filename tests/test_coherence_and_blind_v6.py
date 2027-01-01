@@ -387,7 +387,7 @@ def test_two_gate_diagnose_only_dual_bundles_and_configurable_harness_scoring(tm
     # 3. Test Dual Export Bundles via FastAPI endpoints (diagnosis-bundle.zip & review-bundle.zip)
     app = create_app(service=svc, workspace_root=tmp_path / "ws", initial_project_dirs=[Path(proj.project_dir)])
     client = TestClient(app)
-    r_diag = client.get(f"/api/projects/{proj.id}/diagnosis-bundle.zip")
+    r_diag = client.get(f"/api/projects/{proj.id}/diagnosis-bundle.zip?export_mode=private_audit")
     assert r_diag.status_code == 200
     with zipfile.ZipFile(io.BytesIO(r_diag.content)) as zf:
         names = set(zf.namelist())
@@ -395,7 +395,7 @@ def test_two_gate_diagnose_only_dual_bundles_and_configurable_harness_scoring(tm
         assert "01_APPROVAL_PLAN.json" in names
         assert "original_manuscript/draft.md" in names
 
-    r_rev = client.get(f"/api/projects/{proj.id}/review-bundle.zip")
+    r_rev = client.get(f"/api/projects/{proj.id}/review-bundle.zip?export_mode=private_audit")
     assert r_rev.status_code == 200
     with zipfile.ZipFile(io.BytesIO(r_rev.content)) as zf:
         names = set(zf.namelist())

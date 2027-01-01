@@ -221,8 +221,15 @@ def test_export_does_not_replace_staged_html_with_a_private_report(project, tmp_
     result = client.post(base + "/export", json={"output_dir": str(folder), "export_kind": "draft"})
     assert result.status_code == 200 and result.json()["success"], result.text
     report = folder / "paperstudio_report.html"
-    assert result.json()["report_html_path"] == str(report)
-    assert svc.get_state(pid).project.name not in report.read_text(encoding="utf-8")
+    assert not result.json().get("report_html_path")
+    assert not report.exists()
+    assert not (folder / "reverse.json").exists()
+    assert not (folder / "changes.diff").exists()
+    private = client.post(base + "/export", json={
+        "output_dir": str(tmp_path / "audit"), "export_kind": "draft", "export_mode": "private_audit",
+    })
+    assert private.status_code == 200 and private.json()["success"], private.text
+    assert Path(private.json()["report_html_path"]).is_file()
 
 
 def test_binary_sync_uses_exact_upload_bytes_and_invalidates_old_binding(project, tmp_path):

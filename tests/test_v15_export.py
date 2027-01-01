@@ -193,7 +193,7 @@ def test_directory_export_never_publishes_contaminated_source_or_changes_private
 def test_receipt_covers_every_file_and_prevents_partial_recovery(tmp_path, tamper):
     inputs = _manuscript(tmp_path)
     target = tmp_path / "release"
-    export_files(*inputs, target, validation=ValidationReport())
+    export_files(*inputs, target, validation=ValidationReport(), export_mode="private_audit")
     receipt = verify_export_tree(target)
     assert set(receipt["files"]) == {"paper.md", "assets/probe.dat", "changes.diff", "reverse.json"}
     (target / tamper).write_bytes(b"changed")
@@ -216,7 +216,9 @@ def test_both_bundle_types_hide_local_metadata_and_hash_what_was_packaged(tmp_pa
         assert "SeasonalChamber" not in filename
         with ZipFile(BytesIO(payload)) as archive:
             entries = {info.filename: archive.read(info) for info in archive.infolist() if not info.is_dir()}
-            assert entries["original_manuscript/paper.md"] == path.read_bytes()
+            assert not any(name.startswith("original_manuscript/") for name in entries)
+            assert not ({"changes.diff", "reverse.json", "report.html"} & entries.keys())
+            assert ("revised_manuscript/paper.md" in entries) == ("review_data.json" in entries)
             receipt = json.loads(entries.pop(EXPORT_MANIFEST))
             assert receipt["files"] == {k: sha256(v).hexdigest() for k, v in entries.items()}
             assert not any(b"WinterLab" in data or b"SeasonalChamber" in data for data in entries.values())
@@ -237,6 +239,7 @@ def test_both_bundle_types_hide_local_metadata_and_hash_what_was_packaged(tmp_pa
         data = json.loads(archive.read("review_data.json"))
         assert data["project"]["project_dir"] == str(tmp_path / "WinterLab.paperproject")
         assert data["project"]["name"] == "SeasonalChamber"
+        assert archive.read("original_manuscript/paper.md") == path.read_bytes()
 
 
 def test_shared_compiler_detector_rejects_wrappers_and_relative_paths(tmp_path, monkeypatch):
@@ -283,7 +286,7 @@ def test_full_review_hashes_both_binary_assets_and_preserves_empty_layout(tmp_pa
     cache = Path(project.project_dir) / "artifacts/analysis/per_edit_scores.json"
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text('{"candidate_hash":"stale"}', encoding="utf-8")
-    with ZipFile(BytesIO(build_review_bundle_bytes(svc, project.id)[1])) as archive:
+    with ZipFile(BytesIO(build_review_bundle_bytes(svc, project.id, export_mode="private_audit")[1])) as archive:
         assert "per_edit_independent_scores.json" not in archive.namelist()
         summary = json.loads(archive.read("review_data.json"))
         for side in ("original", "revised"):
@@ -340,11 +343,11 @@ def test_scientific_waiver_count_is_persisted_after_reload(tmp_path):
     assert signed.signoffs_top == 1
     reopened = PaperStudioService()
     reopened.load_project(project.project_dir)
-    with ZipFile(BytesIO(build_review_bundle_bytes(reopened, project.id, "accepted")[1])) as archive:
+    with ZipFile(BytesIO(build_review_bundle_bytes(reopened, project.id, "accepted", export_mode="private_audit")[1])) as archive:
         data = json.loads(archive.read("review_data.json"))
         assert data["signoffs_top"] == sum(bool(p["author_signoff"]) for p in data["proposals"]) == 1
     target = tmp_path / "out"
-    assert reopened.export_project(project.id, target, include_report=True).success
+    assert reopened.export_project(project.id, target, include_report=True, export_mode="private_audit").success
     assert json.loads((target / "release_manifest.json").read_bytes())["signoffs_top"] == 1
     assert "paperstudio_report.html" in verify_export_tree(target)["files"]
 
@@ -359,7 +362,7 @@ def test_unrelated_companion_stays_an_independent_visual_reference(tmp_path):
         doc.save(companion)
     svc = PaperStudioService()
     project = svc.open_project(manuscript, companion_pdf=companion)
-    with ZipFile(BytesIO(build_review_bundle_bytes(svc, project.id)[1])) as archive:
+    with ZipFile(BytesIO(build_review_bundle_bytes(svc, project.id, export_mode="private_audit")[1])) as archive:
         report = json.loads(archive.read("review_data.json"))
         alignment = report["companion_pdf_alignment"]
         assert alignment["status"] == "mismatch" and not alignment["causal_attribution"]
@@ -371,7 +374,7 @@ def test_unrelated_companion_stays_an_independent_visual_reference(tmp_path):
 
 def test_current_reverse_manifest_requires_the_file_inventory(tmp_path):
     target = tmp_path / "release"
-    export_files(*_manuscript(tmp_path), target, validation=ValidationReport())
+    export_files(*_manuscript(tmp_path), target, validation=ValidationReport(), export_mode="private_audit")
     (target / EXPORT_MANIFEST).unlink()
     with pytest.raises(ValueError):
         restore_export(target, tmp_path / "out")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
@@ -25,6 +26,8 @@ class _BundleMetrics(_Metrics):
 
     def __init__(self, files: dict[str, bytes], portable: bool):
         super().__init__(Path("."), files)
+        self.input_lookup = self._read
+        self.entry_dir = ""
         self.portable = portable
         self.folded = defaultdict(list)
         for path in files:
@@ -38,13 +41,19 @@ class _BundleMetrics(_Metrics):
         if status == "BLOCK":
             self.finished = True
 
-    def _source(self, path: str) -> tuple[str, bytes]:
-        data = self.files[path]
-        # SourceWalker charges every visit. Exempt original input bytes, while
-        # retaining its protection against repeated includes and macro expansion.
-        if path not in self.occurrences:
-            self.remaining += len(data)
-        return path, data
+    def _candidates(self, name: str, parent: str):
+        if not parent:
+            self.entry_dir = posixpath.dirname(name)
+        ext = posixpath.splitext(name)[1].casefold()
+        if ext not in {"", ".tex", ".ltx", ".bbl", ".tikz", ".pgf"}:
+            return
+        suffixes = ("",) if ext else (".tex", "", ".ltx")
+        for base in dict.fromkeys((self.entry_dir if parent else "", posixpath.dirname(parent), "")):
+            for suffix in suffixes:
+                path = posixpath.normpath(posixpath.join(base, name + suffix))
+                if all(not p.startswith(".") and not p.casefold().endswith(".paperproject")
+                       for p in path.split("/")):
+                    yield path
 
     def _read(self, name: str, parent: str) -> tuple[str, bytes] | None:
         # PurePosixPath removes ./ but preserves every .. component.
@@ -54,7 +63,7 @@ class _BundleMetrics(_Metrics):
         candidates = list(self._candidates(name, parent))
         for path in candidates:
             if path in self.files:
-                return self._source(path)
+                return path, self.files[path]
         for path in candidates:
             matches = self.folded.get(path.casefold())
             if not matches:
@@ -64,7 +73,7 @@ class _BundleMetrics(_Metrics):
             elif self.portable:
                 self._fail("HOLD", "CASE_MISMATCH", name, unique_candidate=matches[0])
             else:
-                return self._source(matches[0])
+                return matches[0], self.files[matches[0]]
             return None
         self._fail("HOLD", "MISSING_TARGET", name)
         return None
@@ -95,10 +104,12 @@ def open_tex_bundle(entry: str, files: dict[str, str], portable: bool = True) ->
         return dict(status="HOLD", reason=issue["code"].upper(), at=issue["file"], facts={})
     main = report["regions"]["main_body"]
     appendix = report["regions"]["appendix"]
+    used = set(walker.occurrences)
+    used.update(dep.path for dep in walker.scope.assets if dep.path)
     return dict(status="PASS", reason="PARSED", at=entry, facts={
         "main_words": main["prose_words"],
         "main_displays": main["display_environments"],
         "appendix_words": appendix["prose_words"],
         "appendix_displays": appendix["display_environments"],
-        "used_files": sorted(walker.occurrences),
+        "used_files": sorted(used),
     })

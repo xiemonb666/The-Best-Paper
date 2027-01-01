@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from abc import ABC, abstractmethod
@@ -14,12 +15,89 @@ from paperstudio.models import ProviderTier
 
 IMAGE_MIME = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
+LENGTH_STOPS = frozenset({
+    "length", "max_tokens", "max_output_tokens", "max_completion_tokens", "max_new_tokens",
+    "model_context_window_exceeded", "context_length_exceeded", "token_limit", "token_limit_reached",
+})
+COMPLETE_STOPS = frozenset({"stop", "end_turn", "stop_sequence", "eos", "eos_token"})
+
+
+def unique_object(pairs: list[tuple[str, object]]) -> dict:
+    """Reject ambiguous transport metadata and generated JSON."""
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate key")
+    return data
+
+
+def finish_code(value: object) -> str | None:
+    """Normalize transport codes without writing free-form diagnostics to the ledger."""
+    code = value.strip().casefold() if isinstance(value, str) else ""
+    if code in LENGTH_STOPS:
+        return "length"
+    if code in COMPLETE_STOPS or code in {
+        "turn.completed", "cli_exit_0", "offline", "adapter_complete",
+        "content_filter", "refusal", "safety", "error", "failed",
+        "incomplete", "cancelled", "tool_calls", "tool_use", "pause_turn",
+    }:
+        return code
+    return None
+
+
+def model_id(value: object) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:+@-]{0,255}", value):
+        return value
+    return None
+
+
+def output_digest(text: str | None) -> str | None:
+    if isinstance(text, str):
+        try:
+            return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        except UnicodeEncodeError:
+            pass
+    return None
+
+
+def token_counts(usage: object, input_key: str = "input_tokens", output_key: str = "output_tokens", *,
+                 total_key: str = "total_tokens", extra_inputs: tuple[str, ...] = (),
+                 extra_outputs: tuple[str, ...] = ()) -> tuple[int | None, int | None, int | None, bool]:
+    """Keep independently valid meter readings even when output validation fails."""
+    invalid = not isinstance(usage, dict)
+
+    def count(key: str, *extras: str) -> int | None:
+        nonlocal invalid
+        if not isinstance(usage, dict):
+            return None
+        values = [usage.get(key), *(usage.get(k) for k in extras)]
+        if any(v is not None and (type(v) is not int or not 0 <= v < 2**62) for v in values):
+            invalid = True
+            return None
+        if values[0] is None:
+            return None
+        total = sum(v for v in values if v is not None)
+        if total >= 2**62:
+            invalid = True
+            return None
+        return total
+
+    inputs = count(input_key, *extra_inputs)
+    outputs = count(output_key, *extra_outputs)
+    total = count(total_key)
+    known = (inputs or 0) + (outputs or 0)
+    if total is not None and (total < known or (None not in (inputs, outputs) and total != known)):
+        invalid = True
+        total = None
+    return inputs, outputs, total, invalid
+
 
 class ProviderError(RuntimeError):
     """A public failure code, optionally accompanied by sanitized CLI diagnostics."""
 
     def __init__(self, code: str, *, stderr: str = "", input_tokens: int | None = None,
-                 output_tokens: int | None = None, total_tokens: int | None = None):
+                 output_tokens: int | None = None, total_tokens: int | None = None,
+                 finish_reason: str | None = None, returned_model: str | None = None,
+                 output_sha256: str | None = None):
         super().__init__(code)
         self.code = code
         self.stderr = stderr
@@ -27,6 +105,11 @@ class ProviderError(RuntimeError):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
         self.total_tokens = total_tokens
+        self.finish_reason = "length" if code == "TRUNCATED_LENGTH" else finish_code(finish_reason)
+        self.returned_model = model_id(returned_model)
+        self.output_sha256 = output_sha256 if (
+            isinstance(output_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", output_sha256)
+        ) else None
 
     def __str__(self) -> str:
         return f"{self.code}: {self.stderr}" if self.stderr else self.code
@@ -90,10 +173,14 @@ class UsageEstimate:
 
 @dataclass(frozen=True)
 class Reply:
+    """A final adapter reply. Wire adapters supply their own verified terminal signal."""
+
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    finish_reason: str | None = "adapter_complete"
+    returned_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,4 +238,4 @@ class OfflineProvider(ModelProvider):
 
     async def _generate(self, prompt: str, schema: dict, timeout: float, *,
                         images: tuple[Path, ...] = ()) -> Reply:
-        return Reply(prompt, 0, 0)
+        return Reply(prompt, 0, 0, finish_reason="offline")

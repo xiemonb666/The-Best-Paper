@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import get_args
 from uuid import uuid4
 
-from paperstudio.editorial.pipeline import manuscript_sha256
+from paperstudio.editorial.pipeline import _root_nodes, manuscript_sha256
 from paperstudio.editorial.rationale_ledger import (
     LedgerVerificationReport, LedgerViolation, RationaleLedger, verify_rationale_ledger,
 )
@@ -81,6 +81,17 @@ class CandidateManifest(Schema):
     ledger: RationaleLedger | None
     page_budget_status: str | None = None
 
+    @property
+    def evidence_links_verified(self) -> bool:
+        """Reject legacy structural-only reports and reports attached to a different ledger."""
+        report, ledger = self.ledger_report, self.ledger
+        return bool(
+            report and ledger and report.passed and report.complete_coverage and report.evidence_links_verified
+            and report.candidate_hash == ledger.candidate_hash == self.candidate_hash
+            and ledger.project_id == self.project_id and ledger.revision_id == self.revision_id
+            and report.ledger_sha256 == sha256(ledger.model_dump_json().encode()).hexdigest()
+        )
+
     def as_record(self, profile: CognitiveReaderProfile) -> V10CandidateRecord:
         """Derive hard gates from the registered audits, never from reader scores."""
         graphs = (self.baseline_graph_audit, self.revised_graph_audit)
@@ -95,7 +106,6 @@ class CandidateManifest(Schema):
                 and self.revised_graph_audit
                 and self.revised_graph_audit.passed
             )
-        accounted = bool(self.ledger_report and self.ledger_report.passed)
         # v11 anti-vacuous-pass: if figures exist in the manuscript, visual_reports cannot be empty!
         figs_present = self.baseline.figure_env_count > 0
         visual_ok = (bool(self.visual_reports) and all(r.passed for r in self.visual_reports)) if figs_present else all(
@@ -114,7 +124,7 @@ class CandidateManifest(Schema):
             epistemic_conservation_pass=conserved, reverse_verified=self.reverse_verified,
             visual_contract_pass=visual_ok,
             within_page_limit=page_limit_ok, baseline_blocking_defects_remaining=self.baseline.blocking_count,
-            evidence_links_verified=accounted, reader_profile=profile,
+            evidence_links_verified=self.evidence_links_verified, reader_profile=profile,
             net_word_delta_pct=self.semantic_flow.net_word_delta_pct or 0.0,
         )
 
@@ -212,11 +222,13 @@ def _verify_ledger(
 ) -> LedgerVerificationReport:
     report = verify_rationale_ledger(
         ledger, expected_candidate_hash=revision.fingerprint.candidate_hash, changed_node_ids=changed_nodes,
+        source_nodes=_root_nodes(state), claims=state.claims,
     )
 
     def block(code: str, message: str, edit_id: str = "") -> None:
         report.violations.append(LedgerViolation(code=code, severity="BLOCK", message=message, edit_id=edit_id))
         report.passed = False
+        report.evidence_links_verified = False
         report.metrics["blocking_violation_count"] += 1
 
     if ledger.project_id != state.project.id or ledger.revision_id != state.project_revision_id:
@@ -510,7 +522,6 @@ class ReconstructionOrchestrator:
             _edit_pairs,
             _NativeScores,
             _proposal_pair_hash,
-            _root_nodes,
             _score_context,
         )
 
@@ -733,6 +744,8 @@ class ReconstructionOrchestrator:
         manifest = self._candidate(state, cid)
         if manifest.candidate_hash != suite.packets[cid].candidate_hash:
             raise ValueError("Stale selection")
+        if not manifest.evidence_links_verified:
+            raise ValueError("Selected candidate lacks verified source evidence")
         return self.service.certify_release(
             project_id, expected_hash=manifest.candidate_hash, compile_pdf=bool(manifest.compiled_pdf_sha256),
             gate3_report=gate3_report,

@@ -11,7 +11,10 @@ from paperstudio.models import (
     MergedBlock, MergedView, ProjectState, Proposal, StructuralNode, SweepSegment,
 )
 
-from .engine import Mode, PatchResult, SharedPolicy, _Edit, _merge_for_review, effective_ops, is_annotation
+from .engine import (
+    Mode, PatchError, PatchResult, SharedPolicy, _Edit, _merge_for_review,
+    effective_ops, is_annotation, validate_span,
+)
 
 
 class _Projection:
@@ -181,6 +184,12 @@ def project_merged_view(
     texts = {file.id: result.merged[file.id].decode("utf-8")
              for file in state.files if file.encoding is not None}
     projections = {fid: _Projection(result.edits.get(fid, [])) for fid in texts}
+    source_maps: dict[str, SourceMap] = {}
+    occurrences = {file.id: set(file.occurrence_ids) for file in state.files}
+    for node in state.nodes:
+        if node.anchor.occurrence_id:
+            occurrences[node.anchor.source_file_id].add(node.anchor.occurrence_id)
+    warnings = list(result.warnings)
     proposals = {proposal.id: proposal for proposal in state.proposals}
     operations = {p.id: effective_ops(p) for p in state.proposals}
     moves = {pid for pid, ops in operations.items() if proposals[pid].kind == "move" or any(
@@ -218,7 +227,21 @@ def project_merged_view(
             anchors = [(a, "move_src") for a in proposal.source_anchors]
         for anchor, role in anchors:
             fid = anchor.source_file_id
-            if fid not in projections:
+            # A diagnostic is projected from the immutable source. Reject an
+            # inconsistent mark without disturbing independent valid edits.
+            try:
+                if fid not in projections or fid not in originals:
+                    raise PatchError("invalid_anchor", f"Unknown or non-text source {fid}")
+                if anchor.occurrence_id and anchor.occurrence_id not in occurrences[fid]:
+                    raise PatchError("invalid_anchor", f"Unknown occurrence {anchor.occurrence_id}")
+                if fid not in source_maps:
+                    source_maps[fid] = SourceMap(originals[fid])
+                validate_span(source_maps[fid], anchor)
+            except PatchError as exc:
+                warnings.append(
+                    f"Diagnostic anchor offset mismatch for proposal {proposal.id} in "
+                    f"{fid} [{anchor.char_start}, {anchor.char_end}): {exc}. Highlight skipped."
+                )
                 continue
             projection = projections[fid]
             start = projection.boundary(anchor.char_start, highlight_start=True)
@@ -258,4 +281,4 @@ def project_merged_view(
                                     metadata=node.metadata, segments=_sweep(text, spans, proposals))
     return MergedView(mode=mode, blocks=blocks, selected_ids=sorted(result.selected_ids),
                       files={file.path: texts[file.id] for file in state.files if file.id in texts},
-                      warnings=result.warnings)
+                      warnings=warnings)

@@ -10,6 +10,7 @@ from functools import lru_cache
 from paperstudio.models import Claim, Proposal, ValidationCheck, ValidationReport
 
 from ._checks import finding, report
+from ._effects import fenced_algorithms
 from ._math_edit import compare_math
 from ._measurements import percentage_changes, plot_changes
 from ._semantics import semantic_changes
@@ -956,6 +957,7 @@ _EDIT_RISKS = {
     "STRICTER_BOUND": ("operator_drift", "The revised bound is stricter than the original."),
     "LOOSER_BOUND": ("operator_drift", "The revised bound is weaker than the original."),
     "QUANTIFIER_ORDER": ("quantifier_order", "The order of dependent quantifiers changed."),
+    "MATH_SCOPE": ("math_symbol_drift", "A formula moved between mathematical scopes."),
     "CHANGED_QUANTITY": ("math_symbol_drift", "A quantity or its mathematical role changed."),
 }
 _MATH_NOTATION_CHECKS = {
@@ -976,9 +978,37 @@ def _compare_science(before: str, after: str, at: str) -> dict:
     return verdict
 
 
+def _fenced_finding(before: str, after: str, at: str) -> ValidationCheck | None:
+    """Do not let Markdown's opaque-region masking hide executable examples."""
+    if before == after:
+        return None
+    left, right = fenced_algorithms(before), fenced_algorithms(after)
+    if left == right:
+        return None
+    source, revision = "\n\n".join(left), "\n\n".join(right)
+    verdict = compare_edit(at, source, revision)
+    return _edit_finding(verdict, source, revision, [])
+
+
 def _edit_finding(verdict: dict, before: str, after: str, checks: list[ValidationCheck],
                   *, corrected: bool = False) -> ValidationCheck | None:
     """Attach the semantic reason to a matching diagnostic, or report a newly detected risk."""
+    if verdict["status"] == "HOLD":
+        details = {"semantic_status": "HOLD", "reason": verdict["reason"], "at": verdict["at"]}
+        # Keep an existing non-pass diagnostic primary, including its specific
+        # reason. Never permit an uncertain edit to become an empty PASS.
+        for check in checks:
+            if check.status != "PASS":
+                check.details["semantic_status"] = "HOLD"
+                check.details["semantic_reason"] = verdict["reason"]
+                return None
+        details.update(
+            before_tokens=_focus(before.split(), after.split()),
+            after_tokens=_focus(after.split(), before.split()),
+            summary_zh="无法确认修改是否保留原意及步骤依赖，请人工核对。",
+        )
+        return finding("semantic_hold", "WARN",
+                       "Review the edit. Its meaning or execution order could not be verified.", details=details)
     if verdict["status"] != "BLOCK":
         return None
     reason = verdict["reason"]
@@ -1044,6 +1074,8 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         if not is_latex and "%" not in before and _COMMENT_MARKER.search(after):
             is_latex = before.split() == after.replace("%", "", 1).split()
     markdown = not is_latex
+    if markdown and (check := _fenced_finding(before, after, proposal.id if proposal else "")):
+        checks.append(check)
     old_text, old_fence = visible(before, markdown)
     new_text, new_fence = visible(after, markdown)
     if is_latex and _hidden_claim(before, after, old_text, new_text):
@@ -1060,7 +1092,9 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         risk("citation_binding_drift", "A citation now supports a different claim. Verify the source.")
     # Order-sensitive token streams are comparable *within* assertions.
     # Never sort individual quantifiers or operands across claim boundaries.
-    if (not checks and _reordered_statements(old_text, new_text)
+    source, revision = normalize(old_text), normalize(new_text)
+    verdict = _compare_science(source, revision, proposal.id if proposal else "")
+    if (verdict["status"] == "PASS" and not checks and _reordered_statements(old_text, new_text)
             and Counter(old.math) == Counter(new.math)):
         return report(directives, proposal=proposal)
     projected_old, projected_new, plot_checks = plot_changes(old_text, new_text)
@@ -1266,8 +1300,6 @@ def guard_change(before: str, after: str, *, proposal: Proposal | None = None,
         )
     existing = {check.code for check in checks}
     checks.extend(c for c in semantic_changes(old_text, new_text) if c.code not in existing)
-    source, revision = normalize(old_text), normalize(new_text)
-    verdict = _compare_science(source, revision, proposal.id if proposal else "")
     if (verdict["status"] == "PASS" and existing & _MATH_NOTATION_CHECKS
             and compare_math(strip_wrappers(source), strip_wrappers(revision)) == "PRESERVED"):
         # Only mathematical notation diagnostics can be discharged by a

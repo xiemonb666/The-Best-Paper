@@ -8,18 +8,19 @@ file must never grant it the authority of a verified certificate.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
 import stat
-from tempfile import TemporaryDirectory
 from typing import Literal
 
 from paperstudio.models import ProjectState
 from paperstudio.patch.export import _check_links, validated_source_paths
 
+from . import _publication
 from .store import ProjectStore, VersionConflict
 
 
@@ -116,30 +117,103 @@ def _group(path: Path) -> Path:
     return path
 
 
-def _switch(store: ProjectStore, current: dict[str, str], target: dict[str, str],
-            stage: Path, recovery: ExitStack) -> None:
+def _install(source: Path, target: Path) -> None:
+    """Publish only into a vacant slot, including on case-insensitive volumes."""
+    _check_links(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise FileExistsError(target)
+    if os.name == "nt" or source.is_dir():
+        # NT rename fails if the target exists. POSIX cannot replace a
+        # non-empty directory with another directory.
+        source.rename(target)
+    else:
+        os.link(source, target)
+        source.unlink()
+
+
+def _restore_missing(previous: Path, active: Path) -> None:
+    """Merge a displaced subtree back without clobbering an external writer."""
+    _check_links(previous)
+    _check_links(active)
+    if not previous.exists():
+        return
+    try:
+        _install(previous, active)
+    except FileExistsError:
+        if previous.is_dir() and active.is_dir():
+            for child in previous.iterdir():
+                _restore_missing(child, active / child.name)
+
+
+def _rollback_sidecars(project: Path, stage: Path, record: dict) -> None:
+    root = project / "artifacts"
+    current, target = record["current"], record["target"]
+    prior, incoming = _paths(current), _paths(target)
+    groups = {_group(p) for p in [*prior.values(), *incoming.values()]}
+    for rel in sorted(groups, reverse=True):
+        old, new, active = stage / "previous" / rel, stage / "incoming" / rel, root / rel
+        for path in (old, new, active):
+            _check_links(path)
+        if not old.exists() and any(_group(p) == rel for p in prior.values()):
+            # Not moved yet, or already restored on a previous recovery pass.
+            continue
+        if not new.exists() or (active.is_file() and new.is_file() and new.samefile(active)):
+            # Only withdraw the bytes we published. A legacy producer may have
+            # created or changed any file since the swap, including during undo.
+            for name, path in incoming.items():
+                if _group(path) != rel:
+                    continue
+                visible = root / path
+                moved = stage / "retired" / path
+                _check_links(visible)
+                _check_links(moved)
+                # A prior recovery pass may already have restored the old
+                # file with identical bytes while merging a concurrent edit.
+                if moved.exists():
+                    continue
+                if not visible.is_file() or sha256(visible.read_bytes()).hexdigest() != target[name]:
+                    continue
+                moved.parent.mkdir(parents=True, exist_ok=True)
+                visible.replace(moved)
+                if sha256(moved.read_bytes()).hexdigest() != target[name]:
+                    _restore_missing(moved, visible)
+                parent = visible.parent
+                while parent == active or active in parent.parents:
+                    with suppress(OSError):
+                        parent.rmdir()
+                    parent = parent.parent
+        _restore_missing(old, active)
+
+
+def _switch(store: ProjectStore, current: dict[str, str], target: dict[str, str]) -> None:
     root = store.project_dir / "artifacts"
     incoming = _paths(target)
+    groups = {_group(path) for path in [*_paths(current).values(), *incoming.values()]}
+    stage = store._publication_stage()
     # Check every object and path before moving even the first active copy.
     for name, rel in incoming.items():
         path = stage / "incoming" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(store.read_object(target[name]))
-    groups = {_group(path) for path in [*_paths(current).values(), *incoming.values()]}
+        with path.open("xb") as out:
+            out.write(store.read_object(target[name]))
+            out.flush()
+            os.fsync(out.fileno())
+    if _inventory(root) != current:
+        raise ValueError("Sidecars changed during source synchronization")
+    _publication.arm(stage, kind="sidecars", current=current, target=target)
     for rel in sorted(groups):
         active, old, new = root / rel, stage / "previous" / rel, stage / "incoming" / rel
         _check_links(active)
         if active.exists():
             old.parent.mkdir(parents=True, exist_ok=True)
             active.replace(old)
-            recovery.callback(old.replace, active)
         if new.exists():
-            active.parent.mkdir(parents=True, exist_ok=True)
-            new.replace(active)
-            recovery.callback(active.replace, new)
-    # Legacy producers can still replace a working file without the SQLite lock.
-    # Never discard a concurrent edit under the digest of an earlier capture.
-    if _inventory(stage / "previous") != current:
+            try:
+                _install(new, active)
+            except FileExistsError as exc:
+                raise ValueError("Sidecars changed during source synchronization") from exc
+    if _inventory(stage / "previous") != current or _inventory(root) != target:
         raise ValueError("Sidecars changed during source synchronization")
 
 
@@ -153,42 +227,39 @@ def sidecar_transition(
     Both directions capture the departing working files. This also preserves
     sidecars generated after sync and before the author presses Undo.
     """
-    with ExitStack() as staging, ExitStack() as recovery:
-        with store.atomic() as head:
-            if head.project.version != previous.project.version:
-                raise VersionConflict(previous.project.version, head.project.version)
-            if head.project.id != previous.project.id or head.project_revision_id != previous.project_revision_id:
-                raise ValueError("Sidecars belong to a different project revision")
+    with store.atomic() as head:
+        if head.project.version != previous.project.version:
+            raise VersionConflict(previous.project.version, head.project.version)
+        if head.project.id != previous.project.id or head.project_revision_id != previous.project_revision_id:
+            raise ValueError("Sidecars belong to a different project revision")
 
-            def publish(saved: ProjectState) -> None:
-                with store._transaction(write=True) as db:
-                    if action not in _RESET:
-                        # Identical source bytes can still cross a rollback boundary.
-                        edge = (head.project_revision_id, saved.project_revision_id)
-                        if not db.execute(
-                            """SELECT 1 FROM decision_events
-                               WHERE before_revision_id = ? AND after_revision_id = ?
-                               AND action IN ('sync_external_source', 'rollback_project') LIMIT 1""",
-                            edge[::-1] if action == "undo" else edge,
-                        ).fetchone():
-                            return
-                    db.execute("""CREATE TABLE IF NOT EXISTS revision_sidecars (
-                        revision_id TEXT PRIMARY KEY REFERENCES revisions(id),
-                        manifest_sha256 TEXT NOT NULL
-                    )""")
-                    current = _inventory(store.project_dir / "artifacts", archive=store)
-                    raw = _manifest(head, current)
-                    digest = sha256(raw).hexdigest()
-                    store._put_object(digest, raw)
-                    db.execute(
-                        """INSERT INTO revision_sidecars (revision_id, manifest_sha256) VALUES (?, ?)
-                           ON CONFLICT(revision_id) DO UPDATE SET manifest_sha256 = excluded.manifest_sha256""",
-                        (head.project_revision_id, digest),
-                    )
-                    target = {} if action in _RESET else _read(store, db, saved)
-                    if current or target:
-                        stage = staging.enter_context(TemporaryDirectory(dir=store.project_dir))
-                        _switch(store, current, target, Path(stage), recovery)
+        def publish(saved: ProjectState) -> None:
+            with store._transaction(write=True) as db:
+                if action not in _RESET:
+                    # Identical source bytes can still cross a rollback boundary.
+                    edge = (head.project_revision_id, saved.project_revision_id)
+                    if not db.execute(
+                        """SELECT 1 FROM decision_events
+                           WHERE before_revision_id = ? AND after_revision_id = ?
+                           AND action IN ('sync_external_source', 'rollback_project') LIMIT 1""",
+                        edge[::-1] if action == "undo" else edge,
+                    ).fetchone():
+                        return
+                db.execute("""CREATE TABLE IF NOT EXISTS revision_sidecars (
+                    revision_id TEXT PRIMARY KEY REFERENCES revisions(id),
+                    manifest_sha256 TEXT NOT NULL
+                )""")
+                current = _inventory(store.project_dir / "artifacts", archive=store)
+                raw = _manifest(head, current)
+                digest = sha256(raw).hexdigest()
+                store._put_object(digest, raw)
+                db.execute(
+                    """INSERT INTO revision_sidecars (revision_id, manifest_sha256) VALUES (?, ?)
+                       ON CONFLICT(revision_id) DO UPDATE SET manifest_sha256 = excluded.manifest_sha256""",
+                    (head.project_revision_id, digest),
+                )
+                target = {} if action in _RESET else _read(store, db, saved)
+                if current or target:
+                    _switch(store, current, target)
 
-            yield publish
-        recovery.pop_all()
+        yield publish

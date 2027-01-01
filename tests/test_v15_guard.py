@@ -62,14 +62,22 @@ def test_changed_scientific_roles_are_checked_in_edits_and_assembled_manuscripts
     ("The ranking is monotone.", "The ranking preserves the order."),
     ("The map is monotone.", "The map is monotone. Calibration remains unknown."),
     ("Compactness is necessary for the step.", "Compactness is required for the step."),
-    ("The proof uses a Gaussian witness.", "The argument uses a Gaussian with bounded variance."),
-    ("The proof uses a sub-Gaussian law.", "The argument uses a bounded-support law."),
     ("The rule is sufficient for recovery.", "The rule suffices for recovery."),
     ("The gain is 2 percentage points.", "The gain is 2 pp."),
 ])
 def test_equivalent_or_carefully_limited_prose(source, revision):
     assert guard_change(source, revision).status == "PASS"
     assert merged(source, revision).status == "PASS"
+
+
+@pytest.mark.parametrize(("source", "revision"), [
+    ("The proof uses a Gaussian witness.", "The argument uses a Gaussian with bounded variance."),
+    ("The proof uses a sub-Gaussian law.", "The argument uses a bounded-support law."),
+])
+def test_distribution_witness_needs_review_of_the_actual_proof(source, revision):
+    for outcome in (guard_change(source, revision), merged(source, revision)):
+        assert outcome.status == "WARN"
+        assert any(c.details.get("semantic_status") == "HOLD" for c in outcome.checks)
 
 
 @pytest.mark.parametrize(("source", "revision"), [

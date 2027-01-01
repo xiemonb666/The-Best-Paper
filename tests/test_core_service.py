@@ -124,7 +124,8 @@ assert len(s.get_merged_view(p.id).selected_ids) == 6
     fresh.redo(pid)
     assert fresh.get_merged_view(pid).selected_ids == []
     restored = fresh.undo(pid)
-    exported = fresh.export_project(pid, tmp_path / "revised", expected_version=restored.project.version)
+    exported = fresh.export_project(pid, tmp_path / "revised", export_mode="private_audit",
+                                    expected_version=restored.project.version)
     assert exported.success and exported.validation.status == "PASS"
     assert b"+We use a ledger so as to" in Path(exported.diff_path).read_bytes()
     assert Path(exported.reverse_path).is_file()

@@ -6,8 +6,9 @@ import json
 import platform
 import sys
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import wraps
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,12 +79,23 @@ def _cli_errors(*, json_out: bool = False) -> Iterator[None]:
         yield
     except typer.Exit:
         raise
-    except ConsentRequired as exc:
-        typer.echo(f"Explicit consent required: {exc}. Re-run with --consent after reviewing data flow.", err=True)
-        raise typer.Exit(2) from exc
     except ProviderError as exc:
-        typer.echo(f"Provider call failed: {exc}", err=True)
-        raise typer.Exit(1) from exc
+        consent_needed = isinstance(exc, ConsentRequired)
+        if json_out:
+            error = {"error": exc.code}
+            if exc.finish_reason == "length":
+                error["execution_status"] = "incomplete_truncated"
+            typer.echo(json.dumps(error, ensure_ascii=False))
+        elif consent_needed:
+            typer.echo(f"Explicit consent required: {exc}. Re-run with --consent after reviewing data flow.", err=True)
+        else:
+            typer.echo(f"Provider call failed: {exc}", err=True)
+        raise typer.Exit(2 if consent_needed else 1) from exc
+    except typer.BadParameter as exc:
+        if not json_out:
+            raise
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(2) from exc
     except (OSError, ValueError, KeyError, RuntimeError, OverflowError, ImportError) as exc:
         if json_out:
             typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
@@ -91,6 +103,16 @@ def _cli_errors(*, json_out: bool = False) -> Iterator[None]:
             prefix = "Version conflict" if isinstance(exc, VersionConflict) else "Operation failed"
             typer.echo(f"{prefix}: {exc}", err=True)
         raise typer.Exit(1) from exc
+
+
+def _command_errors(command: Callable[..., None]) -> Callable[..., None]:
+    """Forward Typer's --json option to the operation error handler."""
+    @wraps(command)
+    def run(*args: Any, **kwargs: Any) -> None:
+        with _cli_errors(json_out=kwargs.get("json_out", False)):
+            command(*args, **kwargs)
+
+    return run
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -122,7 +144,6 @@ def _run_analysis(
     svc: PaperStudioService, pid: str, config: AnalysisConfig, *, json_out: bool,
 ) -> AnalysisOutcome:
     from paperstudio.manuscript.binding import bind_state
-    from paperstudio.service import analysis_execution_status
 
     def progress(stage: str, message: str, percent: int) -> None:
         # Older pipelines also emitted "done" at a stop gate. Only the bound
@@ -139,10 +160,14 @@ def _run_analysis(
     if source != bind_state(state):
         raise ValueError("Analysis inputs changed. Re-run the analysis against the current manuscript.")
     bound = svc.bind_analysis_result(pid, source, outcome)
-    status = analysis_execution_status(outcome)
+    # Binding also checks the stored provider receipts for truncation.
+    # Never overwrite that terminal state with an earlier pipeline status.
+    status = bound["execution_status"]
     if json_out:
-        payload = {**bound, **_revision_info(state), "execution_status": status}
-        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        payload = {**_revision_info(state), **bound}
+        typer.echo(json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2))
+    else:
+        typer.echo(f"run_id={bound['run_id']} execution_source={bound['execution_source']}")
     if status != "complete":
         if not json_out:
             typer.echo(f"分析已停止（execution_status={status}）", err=True)
@@ -335,8 +360,7 @@ def doctor(json_out: bool = typer.Option(False, "--json", help="输出机器可�
             "eligible_routes": len({route.route_kind for route in TWELVE_ELIGIBLE_ROUTES}),
             "decoy_kinds": len(get_args(DecoyKind)),
             "skill_ready": any(
-                tag in skill
-                for tag in ("Paper Studio v16.0", "Paper Studio v15.0", "Paper Studio v14.0", "Paper Studio v13.0", "Paper Studio v12.0", "Paper Studio v11.0", "Paper Studio v10.0")
+                f"Paper Studio v{major}.0" in skill for major in range(10, int(__version__.split(".")[0]) + 1)
             ),
             "standard_ready": "EXECUTABLE MENTAL MODEL" in format_v10_first_principles_prompt_en(),
         }
@@ -492,7 +516,7 @@ def _discover_companion(source: Path) -> Path | None:
 
 
 @app.command("open")
-@_cli_errors()
+@_command_errors
 def open_paper(
     source: Path = typer.Argument(..., exists=True, help="原始论文路径 (.tex / .md / .txt / .pdf)"),
     project_dir: Optional[Path] = typer.Option(None, "--project", "-p", help="本地 .paperproject 存储目录"),
@@ -530,7 +554,7 @@ def open_paper(
 
 
 @app.command()
-@_cli_errors()
+@_command_errors
 def diagnose(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
@@ -590,7 +614,7 @@ def diagnose(
 
 
 @app.command("score-edits")
-@_cli_errors()
+@_command_errors
 def score_edits_cmd(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("codex_cli", "--provider", help="主独立复核 Harness"),
@@ -626,11 +650,19 @@ def score_edits_cmd(
         timeout_seconds=timeout,
     )
     report = _score_edits(svc, pid, cfg, dual=dual)
+    status = report.get("execution_status", "complete")
+    if status == "complete" and (report.get("omitted_proposal_ids") or report.get("missing_required_harnesses")):
+        status = "partial"
+        report["execution_status"] = status
     if report.get("omitted_proposal_ids"):
         typer.echo(f"警告：存在未评分的修改 {report['omitted_proposal_ids']}", err=True)
     if json_out:
         typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
+    if status != "complete":
+        if not json_out:
+            typer.echo(f"逐条复核未完成（execution_status={status}）", err=True)
+        raise typer.Exit(1)
+    if not json_out:
         console.print(
             f"[green]✓ 独立上下文逐条打分完成[/green]：模式 `{report['review_harness_mode']}` "
             f"({report['harness_count']} Harness) | 共评 {report['total_edits_scored']} 处 | "
@@ -639,7 +671,7 @@ def score_edits_cmd(
 
 
 @app.command()
-@_cli_errors()
+@_command_errors
 def analyze(
     project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
     provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
@@ -886,10 +918,11 @@ def accept_group(
 
 
 @app.command("batch-decide")
-@_cli_errors()
+@_command_errors
 def batch_decide(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
-    accept_pass: bool = typer.Option(False, "--accept-pass", help="采纳科学守卫与 Gate 3 均通过且无依赖/区间冲突的待审修改"),
+    accept_pass: bool = typer.Option(False, "--accept-pass", help="仅采纳科学守卫、阶段 6 语义审计与 Gate 3 均允许的待审修改"),
+    json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """将通过检查的待审修改作为一次可撤销的决定保存（严格遵守科学守卫、Gate 3 评分、依赖闭包与区间冲突）。"""
     if not accept_pass:
@@ -904,9 +937,17 @@ def batch_decide(
         allowed_candidate_hashes=allowed_hashes,
         require_binding=True,
     )
-    result = svc.batch_decide_proposals(pid, decisions, expected_version=state.project.version,
-                                        actor="auto_pass")
+    # The selector applies the persisted semantic audit before dependency
+    # closure. The service rechecks eligibility when committing an auto-pass.
+    result = svc.batch_decide_proposals(
+        pid, decisions, expected_version=state.project.version, actor="auto_pass",
+    ) if decisions else state
+    if json_out:
+        typer.echo(json.dumps({**_revision_info(result), "decisions": decisions, "skipped": skipped}, ensure_ascii=False))
+        return
     typer.echo(f"已采纳 {len(decisions)} 处修改，跳过 {len(skipped)} 处 (v{result.project.version})")
+    for item in skipped:
+        typer.echo(f"  {item['proposal_id']}: {item['reason']}")
     if decisions:
         typer.echo("发布前请用 packet --stage score --mode accepted 重新评分，并用 ingest-scores --mode accepted 导入。")
     if result.validation and result.validation.status != "PASS":
@@ -1330,7 +1371,7 @@ def v10_decoys(
 
 
 @app.command()
-@_cli_errors()
+@_command_errors
 def export(
     project_dir: Path = typer.Argument(..., exists=True),
     out_dir: Path = typer.Argument(..., help="导出新目录（默认拒绝覆盖已有文件）"),
@@ -1341,7 +1382,7 @@ def export(
     export_mode: str = typer.Option("anonymous", "--export-mode", help="anonymous | private_audit（仅限私下核查）"),
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """无损导出已采纳修改的论文工程、统一 diff 补丁、可恢复逆补丁、编译 PDF、发布签章清单与离线 HTML 审阅报告。"""
+    """导出已采纳修改的论文工程。还原补丁和 HTML 审阅报告仅供 private_audit 私下核查。"""
     _validate_export_mode(export_mode)
     if export_kind not in ("auto", "verified", "draft"):
         raise typer.BadParameter("--export-kind 应为 auto | verified | draft")
@@ -1354,7 +1395,7 @@ def export(
         shared_policy=shared_policy,  # type: ignore[arg-type]
         export_kind=export_kind,  # type: ignore[arg-type]
         export_mode=export_mode,  # type: ignore[arg-type]
-        include_report=True,
+        include_report=export_mode == "private_audit",
     )
     # The service stages and checks the report before publishing the directory.
     report_path = Path(res.output_dir) / "paperstudio_report.html"
@@ -1482,24 +1523,73 @@ def corpus_stats_cmd() -> None:
 
 
 @app.command("research")
-@_cli_errors()
+@_command_errors
 def research_cmd(
-    project_dir: Path = typer.Argument(..., exists=True, help=".paperproject 目录路径"),
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".paperproject 目录路径"),
+    mode: str = typer.Option("offline", "--mode", help="offline | live"),
+    provider: str = typer.Option("offline", "--provider", help="offline | ollama | codex_cli | openai_compat | anthropic | gemini"),
+    model: str = typer.Option("", "--model", help="模型名称"),
+    consent: bool = typer.Option(False, "--consent", help="显式同意本次研究将稿件发送至所选模型"),
+    max_requests: Optional[int] = typer.Option(None, "--max-requests", min=0, help="项目累计请求上限"),
+    max_tokens: Optional[int] = typer.Option(None, "--max-tokens", min=0, help="项目累计令牌上限"),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
     ledger: Optional[Path] = typer.Option(None, "--ledger", exists=True, dir_okay=False, help="待核验的五遍重建账本 JSON"),
     json_out: bool = typer.Option(False, "--json", help="输出结构化 JSON"),
 ) -> None:
-    """v16 科学决策重建、前提与符号审计、止步门禁、读者轨迹及五遍重建账本核验。"""
+    """运行离线规则核验，或经明确授权启动四角色模型研究并保存证据轨迹。"""
+    if mode not in {"offline", "live"}:
+        raise typer.BadParameter("--mode must be offline | live")
+    if mode == "live" and provider == "offline":
+        raise typer.BadParameter("--mode live requires a model --provider")
+    if mode == "live" and not consent:
+        raise ConsentRequired("live_research_requires_consent")
     svc, pid = _load_service_and_project(project_dir)
-    bundle = svc.research_analysis(pid, ledger=_read_object(ledger) if ledger is not None else None)
+    bundle = svc.run_research(
+        pid, mode=mode, provider=provider, model=model, consent_granted=consent,
+        max_requests=max_requests, max_tokens=max_tokens, expected_version=expected_version,
+        ledger=_read_object(ledger) if ledger is not None else None,
+    )
+    _show_research(bundle, json_out=json_out)
+
+
+@app.command("research-get")
+@_command_errors
+def research_get(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    run_id: Optional[str] = typer.Option(None, "--run-id", help="默认读取最近一次运行"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """读取已保存的研究结果，不发起模型请求。"""
+    svc, pid = _load_service_and_project(project_dir)
+    _show_research(svc.get_research(pid, run_id=run_id), json_out=json_out)
+
+
+def _show_research(bundle: dict[str, Any], *, json_out: bool) -> None:
+    status = bundle["status"]
     if json_out:
-        typer.echo(json.dumps(bundle, ensure_ascii=False, indent=2))
-        return
+        typer.echo(json.dumps(bundle, ensure_ascii=False, allow_nan=False, indent=2))
+    else:
+        console.print("[bold cyan]Paper Studio v17 Research Analysis[/bold cyan]")
+        typer.echo(f"  run_id={bundle['run_id']} status={status} execution_source={bundle['execution_source']}")
+        if bundle["mode"] == "live":
+            typer.echo(f"  {bundle['provider']}/{bundle['model']}  tokens={bundle['usage']['total_tokens']}")
+            typer.echo(f"  Uncovered units: {len(bundle['uncovered_units'])}  Truncated: {bundle['truncation_occurred']}")
+            for name, role in bundle["roles"].items():
+                typer.echo(f"  {name}: {role['status']} ({len(role['evaluated_units'])} units)")
+                for error in role["errors"]:
+                    typer.echo(f"    {error}")
+            typer.echo(f"  Verified: {len(bundle['verified_findings'])}  Quarantined: {len(bundle['research_candidate_zone'])}")
+        else:
+            _show_offline_research(bundle)
+    if status != "complete":
+        raise typer.Exit(1)
+
+
+def _show_offline_research(bundle: dict[str, Any]) -> None:
     sc = bundle["science_track"]
     gate = sc["sufficiency_gate"]
     ex = bundle["expression_track"]
     audit = bundle["five_pass_audit"]
-    console.print("[bold cyan]Paper Studio v16 Research Analysis[/bold cyan]")
-    typer.echo(f"  execution_source={bundle['execution_source']}")
     typer.echo(f"  knowledge={bundle['knowledge_source_version']} ({bundle['knowledge_source_sha256'][:12]})")
     typer.echo(f"  Sufficiency Gate: {gate['status']} (halt_polishing={gate['should_halt_polishing']})")
     typer.echo(f"  Five-pass audit: {audit['status']} (passed={audit['passed']})")
@@ -1512,6 +1602,72 @@ def research_cmd(
         f"  Assumptions: {len(sc['assumptions'])} | Symbol Conflicts: {len(sc['symbol_conflicts'])} | "
         f"Orphaned Advice: {len(sc['orphaned_advice'])} | Interventions: {len(ex['interventions'])}"
     )
+
+
+@app.command("trace")
+@_command_errors
+def trace_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    run_id: Optional[str] = typer.Option(None, "--run-id", help="默认读取最近一次运行"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """核验并展示从导入到导出的七站证据轨迹。"""
+    svc, pid = _load_service_and_project(project_dir)
+    trace = svc.get_trace(pid, run_id=run_id)
+    if json_out:
+        typer.echo(json.dumps(trace, ensure_ascii=False, allow_nan=False, indent=2))
+    else:
+        typer.echo(f"run_id={trace['run_id']} status={trace['status']} verified={trace['verified']}")
+        for station in trace["stations"]:
+            typer.echo(f"{station['station']}  {station['status']}  {station['sha256']}")
+        typer.echo(f"chain_sha256={trace['chain_sha256']}")
+    if not trace["verified"]:
+        raise typer.Exit(1)
+
+
+@app.command("candidate-tree")
+@_command_errors
+def candidate_tree_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    revive: Optional[str] = typer.Option(None, "--revive", help="将被拒候选恢复为待审子项"),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """查看候选树和被拒候选的损失、理由与可恢复状态。"""
+    if expected_version is not None and revive is None:
+        raise typer.BadParameter("--expected-version requires --revive")
+    svc, pid = _load_service_and_project(project_dir)
+    tree = (svc.get_candidate_tree(pid) if revive is None else
+            svc.revive_candidate(pid, revive, expected_version=expected_version))
+    if json_out:
+        typer.echo(json.dumps(tree, ensure_ascii=False, allow_nan=False, indent=2))
+    else:
+        console.print_json(data=tree, ensure_ascii=False)
+
+
+@app.command("rollback-group")
+@_command_errors
+def rollback_group_cmd(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    proposal_ids: list[str] = typer.Argument(..., help="需要成组回滚的提案 ID"),
+    expected_version: Optional[int] = typer.Option(None, "--expected-version", min=0),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """原子回滚指定提案的审阅决定。"""
+    svc, pid = _load_service_and_project(project_dir)
+    state = svc.rollback_group(pid, proposal_ids, expected_version=expected_version)
+    if json_out:
+        typer.echo(json.dumps({**_revision_info(state), "proposal_ids": proposal_ids}, ensure_ascii=False))
+    else:
+        typer.echo(f"已成组回滚 {len(proposal_ids)} 项提案 (v{state.project.version})")
+
+
+@app.command("mcp")
+def mcp_cmd() -> None:
+    """启动本地 MCP 服务器，每行读取并写入一条 JSON-RPC 2.0 消息。"""
+    from paperstudio.mcp_server import serve
+
+    serve()
 
 
 @blind_app.command("probe")

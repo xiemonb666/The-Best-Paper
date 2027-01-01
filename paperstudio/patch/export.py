@@ -11,11 +11,14 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import unicodedata
+import zipfile
 from collections.abc import Iterable
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, BinaryIO, Literal
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +31,35 @@ if TYPE_CHECKING:
 
 _DIFF = "changes.diff"
 _REVERSE = "reverse.json"
+_MANUSCRIPT_EXTENSIONS = {".tex", ".ltx", ".md", ".markdown", ".txt"}
+_PUBLIC_EXTENSIONS = _MANUSCRIPT_EXTENSIONS | {
+    ".bib", ".bst", ".bbl", ".bbx", ".cbx", ".lbx", ".sty", ".cls", ".clo", ".def",
+    ".cfg", ".pdf_tex", ".tikz", ".pgf", ".png", ".jpg", ".jpeg", ".tiff", ".tif",
+    ".pdf", ".eps", ".svg", ".gif", ".webp", ".csv", ".tsv", ".dat",
+}
+
+
+def anonymous_source_allowed(path: str) -> bool:
+    """Allow manuscript inputs only. Generated publication files have separate rules."""
+    name = unicodedata.normalize("NFKC", path).casefold()
+    parts = name.split("/")
+    if any(not part or part.startswith(".") or part.endswith((".", " ", ".paperproject"))
+           or part in {"comparison", "original_manuscript", "private_audit", "artifacts", "snapshots"}
+           or any(c in '<>:"\\|?*' or ord(c) < 32 for c in part) or _reserved(part)
+           for part in parts):
+        return False
+    return Path(parts[-1]).suffix in _PUBLIC_EXTENSIONS
+
+
+def _check_anonymous_payload(data: bytes) -> None:
+    """Reject disguised containers and generated reports even with an allowed suffix."""
+    from paperstudio.release.anonymity import ExportLeak
+
+    prefix = data[:4096].replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\n\r").lower()
+    if (prefix.startswith((b"<!doctype html", b"<html", b"diff --git ", b"--- a/"))
+            or prefix.startswith(b"{") and re.search(rb'"reverse_ops"\s*:', data.replace(b"\0", b""))
+            or data.startswith((b"\x1f\x8b", b"PK\x03\x04")) or zipfile.is_zipfile(BytesIO(data))):
+        raise ExportLeak("Anonymous export contains a disallowed source type", reason="UNSAFE_MEMBER")
 
 
 def _reserved(name: str) -> bool:
@@ -64,11 +96,14 @@ def _paths(files: list[_File]) -> dict[str, Path]:
     return validated_source_paths((file.id, file.path) for file in files)
 
 
-def validated_source_paths(entries: Iterable[tuple[str, str]]) -> dict[str, Path]:
+def validated_source_paths(entries: Iterable[tuple[str, str]], *,
+                           directories: Iterable[str] = ()) -> dict[str, Path]:
     """Check both POSIX and Windows semantics, even when restoring on POSIX."""
     paths: dict[str, Path] = {}
     names = {_DIFF, _REVERSE, "export_manifest.json"}
-    for fid, name in entries:
+    folders: dict[str, str] = {}
+
+    def check(name: str, *, directory: bool = False) -> Path:
         parts = name.split("/")
         if any(
             part in ("", ".", "..") or part.endswith((" ", "."))
@@ -77,15 +112,24 @@ def validated_source_paths(entries: Iterable[tuple[str, str]]) -> dict[str, Path
             for part in parts
         ):
             raise ValueError(f"Unsafe source path: {name!r}")
+        # WindowsPath equality folds case. Compare the original component
+        # spellings so a pair of distinct POSIX directories cannot collapse.
+        for end in range(1, len(parts) + int(directory)):
+            parent = "/".join(parts[:end])
+            if folders.setdefault(parent.casefold(), parent) != parent:
+                raise ValueError(f"AMBIGUOUS_PATH: conflicting directory spelling: {parent!r}")
+        return Path(*parts)
+
+    for fid, name in entries:
+        path = check(name)
         key = name.casefold()
         if not fid or fid in paths or key in names:
             raise ValueError(f"Duplicate source ID or reserved path: {name!r}")
-        paths[fid] = Path(*parts)
+        paths[fid] = path
         names.add(key)
-    if not paths or any(
-        parent.as_posix().casefold() in names
-        for path in paths.values() for parent in path.parents
-    ):
+    for directory in directories:
+        check(directory, directory=True)
+    if not paths or not names.isdisjoint(folders):
         raise ValueError("Empty or conflicting source tree")
     return paths
 
@@ -143,22 +187,25 @@ def _pdf_path(entry: Path, paths: Iterable[Path]) -> Path:
 
 
 def _publish(tree: Path, target: Path) -> None:
-    """Publish a verified sibling tree. Never replace an existing file."""
+    """Publish the entire verified tree in one rename, including for empty targets."""
     _destination(target)
-    if not target.exists():
+    # POSIX can atomically replace an empty directory. Windows cannot, so
+    # remove *only* an empty directory and reinstate it on a failed rename.
+    # In either case a concurrent writer that added a file prevents replacement.
+    removed = False
+    if target.exists():
+        mode = stat.S_IMODE(target.stat().st_mode)
+        if os.name == "nt":
+            target.rmdir()
+            removed = True
+        else:
+            tree.chmod(mode)
+    try:
         tree.rename(target)
-        return
-    # Preserve the ownership and permissions of an existing empty directory.
-    # The reverse manifest is published last so incomplete copies cannot restore.
-    for source in sorted(tree.rglob("*"), key=lambda path: path == tree / _REVERSE):
-        if source.is_dir():
-            (target / source.relative_to(tree)).mkdir(parents=True, exist_ok=True)
-        elif source.is_file():
-            destination = target / source.relative_to(tree)
-            data = source.read_bytes()
-            _write(destination, data)
-            if _read(destination) != data:
-                raise OSError(f"Output verification failed: {destination}")
+    except BaseException:
+        if removed and not target.exists():
+            target.mkdir(mode=mode, exist_ok=True)
+        raise
 
 
 def _read(path: Path) -> bytes:
@@ -172,7 +219,8 @@ def _recover(tree: Path, manifest: _Manifest | None = None) -> tuple[dict[str, P
     from paperstudio.patch import apply_reverse
 
     manifest = manifest or _Manifest.model_validate_json(_read(tree / _REVERSE))
-    paths = _paths(manifest.files)
+    paths = validated_source_paths(((f.id, f.path) for f in manifest.files),
+                                   directories=manifest.directories)
     if _snapshot_hash(manifest.files) != manifest.snapshot_sha256:
         raise ValueError("Original file inventory SHA-256 mismatch")
     merged = {key: _read(tree / path) for key, path in paths.items()}
@@ -194,22 +242,28 @@ def restore_export(export_dir: str | Path, output_dir: str | Path) -> dict[str, 
     has_inventory = (source / "EXPORT_MANIFEST.json").exists()
     if has_inventory:
         from paperstudio.release.package import verify_export_tree
-        verify_export_tree(source)
+        receipt = verify_export_tree(source)
+        if receipt["export_mode"] != "private_audit":
+            raise ValueError("Anonymous exports cannot be restored. Use a private_audit export.")
     manifest = _Manifest.model_validate_json(_read(source / _REVERSE))
     if manifest.version == 2 and not has_inventory:
         raise ValueError("Missing export file inventory")
     paths, _, originals = _recover(source, manifest)
     target = _destination(output_dir)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        tree = Path(tmp) / "original"
+    # Move the staging directory itself. No cleanup operation remains after
+    # successful publication that could turn a committed restore into a failure.
+    tree = Path(tempfile.mkdtemp(dir=target.parent, prefix=".restore-"))
+    try:
         for directory in manifest.directories:
-            relative = validated_source_paths([("directory", directory)])["directory"]
-            (tree / relative).mkdir(parents=True, exist_ok=True)
+            (tree / directory).mkdir(parents=True, exist_ok=True)
         for key, path in paths.items():
             _write(tree / path, originals[key])
             if _read(tree / path) != originals[key]:
                 raise OSError(f"Restored file verification failed: {path}")
         _publish(tree, target)
+    except BaseException:
+        shutil.rmtree(tree)
+        raise
     return originals
 
 
@@ -228,7 +282,7 @@ def _diff(name: str, before: bytes, after: bytes) -> bytes:
     )
 
 
-def _latexmk_safe(cwd: Path, entrypoint: Path) -> bool:
+def _latexmk_safe_path(path: Path, *, is_file: bool = True) -> bool:
     # latexmk interpolates names into commands internally. Keep batch files,
     # Perl modules, prior build metadata and RC files out of its search path.
     extensions = {
@@ -236,14 +290,14 @@ def _latexmk_safe(cwd: Path, entrypoint: Path) -> bool:
         ".cbx", ".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg", ".gif", ".webp",
         ".tikz", ".pgf", ".csv", ".dat", ".tsv", ".txt", ".md", ".markdown",
     }
-    if entrypoint.suffix.lower() != ".tex" or not (cwd / entrypoint).is_file():
-        return False
-    for path in cwd.rglob("*"):
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", path.name):
-            return False
-        if path.is_file() and path.suffix.lower() not in extensions:
-            return False
-    return True
+    return ((not is_file or path.suffix.lower() in extensions)
+            and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part) for part in path.parts))
+
+
+def _latexmk_safe(cwd: Path, entrypoint: Path) -> bool:
+    return (entrypoint.suffix.lower() == ".tex" and (cwd / entrypoint).is_file()
+            and all(_latexmk_safe_path(path.relative_to(cwd), is_file=path.is_file())
+                    for path in cwd.rglob("*")))
 
 
 def compile_latex_to_pdf(
@@ -333,7 +387,7 @@ def _reference_warning(log: BinaryIO) -> str:
 
 
 def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
-             allow_network_bundle: bool = False) -> tuple[str, str]:
+             allow_network_bundle: bool = False, allow_latexmk: bool = True) -> tuple[str, str]:
     """Opt-in verification for trusted manuscripts only. This is not an OS sandbox."""
     attempts = []
     status = "compiler_unavailable"
@@ -344,6 +398,10 @@ def _compile(tree: Path, entrypoint: Path, *, out_pdf: Path | None = None,
             attempts.append(str(exc))
             continue
         if not engine:
+            continue
+        if name == "latexmk" and not allow_latexmk:
+            attempts.append("Unsafe or unsupported input name for latexmk.")
+            status = "failed"
             continue
         status, log = _compile_with(
             tree, entrypoint, name, engine, out_pdf, allow_network_bundle,
@@ -514,6 +572,63 @@ def _combine(first: ValidationReport, second: ValidationReport) -> ValidationRep
     return first.model_copy(update={"status": status, "checks": checks, "change_class": change})
 
 
+def _anonymous_paths(state: ProjectState, paths: dict[str, Path], *,
+                     sources: dict[str, bytes] | None = None) -> dict[str, Path]:
+    """Do not release unrelated drafts or notes collected by a directory snapshot."""
+    from paperstudio.release.anonymity import ExportLeak
+
+    active = {node.anchor.source_file_id for node in state.nodes}
+    active.update(f.id for f in state.files if f.occurrence_ids)
+    entry = state.project.entrypoint
+    referenced = {entry}
+    # Referenced PDF figures must be distinguished from a previous rendering
+    # of the entire manuscript. A single-source tree needs no second TeX walk.
+    need_references = any(
+        p.as_posix() != entry and (p.suffix.casefold() == ".pdf" or p.suffix.casefold() in _MANUSCRIPT_EXTENSIONS)
+        for p in paths.values()
+    )
+    if sources and need_references and state.project.format == "latex":
+        from paperstudio.ingest._tex_scope import analyze_tex
+
+        scope = analyze_tex(entry, sources)
+        # An accepted edit can remove a previously active include. In that
+        # case the old occurrence IDs no longer authorize its publication.
+        active.clear()
+        referenced.update(scope.occurrences)
+        referenced.update(asset.path for asset in scope.assets if asset.path)
+    elif sources and need_references and state.project.format == "markdown":
+        for node in state.nodes:
+            for link in node.metadata.get("links", []):
+                if not isinstance(link, str) or link.encode() not in sources.get(entry, b""):
+                    continue
+                try:
+                    url = urlsplit(link)
+                except ValueError:
+                    continue
+                if not url.scheme and not url.netloc:
+                    referenced.add((Path(entry).parent / unquote(url.path)).as_posix())
+    allowed = {
+        key: path for key, path in paths.items()
+        if anonymous_source_allowed(path.as_posix())
+        and (path.as_posix() in referenced
+             or path.suffix.casefold() != ".pdf"
+             and (path.suffix.casefold() not in _MANUSCRIPT_EXTENSIONS or key in active))
+    }
+    if not any(path.as_posix() == state.project.entrypoint for path in allowed.values()):
+        raise ExportLeak("Anonymous export requires a public manuscript entrypoint", reason="UNSAFE_MEMBER")
+    return allowed
+
+
+def _verify_anonymous_members(tree: Path, expected: set[Path]) -> None:
+    """Only known source members, an optional rendered PDF and the receipt may leave staging."""
+    from paperstudio.release.anonymity import ExportLeak
+
+    members = {p.as_posix() for p in expected}
+    members.update(d.as_posix() for p in expected for d in p.parents if d.parts)
+    if {p.relative_to(tree).as_posix() for p in tree.rglob("*")} != members:
+        raise ExportLeak("Unexpected anonymous export inventory", reason="UNSAFE_MEMBER")
+
+
 def export_files(
     state: ProjectState, originals: dict[str, bytes], result: PatchResult,
     output_dir: str | Path, *, validation: ValidationReport, compile_tex: bool = False,
@@ -523,7 +638,7 @@ def export_files(
     from paperstudio.guard import validate_structure
     from paperstudio.manuscript.binding import bind_tree
     from paperstudio.release.anonymity import scan_export_tree, validate_export_mode
-    from paperstudio.release.package import finalize_export_tree
+    from paperstudio.release.package import EXPORT_MANIFEST, finalize_export_tree
     from paperstudio.storage.snapshot import revised_snapshot
 
     validate_export_mode(export_mode)
@@ -556,29 +671,49 @@ def export_files(
         raise ValueError("Export differs from the accepted patch snapshot")
     changed_files, effective_edits = result.change_counts(originals)
     directories = revised_snapshot(state, merged)["directories"]
-    manifest = _Manifest(version=2, files=files, snapshot_sha256=_snapshot_hash(files),
-                         selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops,
-                         directories=directories)
+    private = export_mode == "private_audit"
+    published = paths if private else _anonymous_paths(
+        state, paths, sources={file.path: merged[file.id] for file in files},
+    )
+    if not private:
+        from paperstudio.patch import apply_reverse
+
+        # Check the inverse without ever serializing deleted text into the
+        # anonymous staging tree, even when another caller will finalize it.
+        if apply_reverse(merged, result.reverse_ops) != originals:
+            raise ValueError("Original SHA-256 mismatch after reverse verification")
+        if any(merged[key] != originals[key] for key in paths.keys() - published.keys()):
+            raise ValueError("Anonymous export would omit accepted edits")
+        for key in published:
+            _check_anonymous_payload(merged[key])
     target = _destination(output_dir)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         tree = Path(tmp) / "export"
-        for directory in directories:
-            (tree / directory).mkdir(parents=True, exist_ok=True)
-        for key, path in paths.items():
+        if private:
+            for directory in directories:
+                (tree / directory).mkdir(parents=True, exist_ok=True)
+        for key, path in published.items():
             _write(tree / path, merged[key])
-        _write(tree / _DIFF, b"".join(
-            _diff(f.path, originals[f.id], merged[f.id]) for f in files
-        ))
-        _write(tree / _REVERSE, manifest.model_dump_json(indent=2).encode("utf-8"))
-        saved_paths, saved, recovered = _recover(tree)
-        if saved_paths != paths or saved != merged or recovered != originals:
-            raise ValueError("Export failed byte-exact round-trip verification")
-        report = _combine(validation, validate_structure(state, originals, saved))
+        if private:
+            manifest = _Manifest(version=2, files=files, snapshot_sha256=_snapshot_hash(files),
+                                 selected_ids=sorted(result.selected_ids), reverse_ops=result.reverse_ops,
+                                 directories=directories)
+            _write(tree / _DIFF, b"".join(
+                _diff(f.path, originals[f.id], merged[f.id]) for f in files
+            ))
+            _write(tree / _REVERSE, manifest.model_dump_json(indent=2).encode("utf-8"))
+            saved_paths, saved, recovered = _recover(tree)
+            if saved_paths != paths or saved != merged or recovered != originals:
+                raise ValueError("Export failed byte-exact round-trip verification")
+        report = _combine(validation, validate_structure(state, originals, merged))
         if report.status == "BLOCK":
             return ExportResult(success=False, output_dir=str(target), validation=report, export_mode=export_mode)
         status, log = "not_requested", ""
         pdf_path = pdf_hash = None
         warnings = list(result.warnings)
+        expected = set(published.values())
+        if len(published) < len(paths):
+            warnings.append(f"Anonymous export omitted {len(paths) - len(published)} non-public files.")
         if compile_tex:
             if state.project.format != "latex":
                 status = "not_applicable"
@@ -587,22 +722,35 @@ def export_files(
                 if entry not in paths.values():
                     raise ValueError("LaTeX entrypoint missing from exported files")
                 pdf_rel = _pdf_path(entry, paths.values())
-                status, log = _compile(tree, entry, out_pdf=tree / pdf_rel)
+                # Filtering a launch script, RC file or previous build state
+                # must not make an unsafe latexmk project eligible to run.
+                options = {}
+                if any(not _latexmk_safe_path(paths[key]) for key in paths.keys() - published.keys()):
+                    options["allow_latexmk"] = False
+                status, log = _compile(tree, entry, out_pdf=tree / pdf_rel, **options)
                 if status == "compiled":
                     pdf_path = str(target / pdf_rel)
                     pdf_hash = sha256(_read(tree / pdf_rel)).hexdigest()
+                    expected.add(pdf_rel)
                 else:
                     warnings.append(f"TeX verification: {status}")
         if finalize:
             finalize_export_tree(tree, export_mode=export_mode, project_dir=state.project.project_dir)
-        elif export_mode == "anonymous":
+            expected.add(Path(EXPORT_MANIFEST))
+        elif not private:
             scan_export_tree(tree, project_dir=state.project.project_dir)
+        if not private:
+            _verify_anonymous_members(tree, expected)
+            if any(_read(tree / path) != merged[key] for key, path in published.items()):
+                raise ValueError("Anonymous export differs from the accepted patch snapshot")
         _publish(tree, target)
     return ExportResult(
-        success=True, output_dir=str(target), diff_path=str(target / _DIFF), export_mode=export_mode,
-        analysis_binding=bind_tree({file.path: merged[file.id] for file in files}),
-        reverse_path=str(target / _REVERSE), validation=report, compiler_status=status,
-        compiler_log=log, files=[f.path for f in files], warnings=warnings,
+        success=True, output_dir=str(target), export_mode=export_mode,
+        diff_path=str(target / _DIFF) if private else None,
+        reverse_path=str(target / _REVERSE) if private else None,
+        analysis_binding=bind_tree({path.as_posix(): merged[key] for key, path in published.items()}),
+        validation=report, compiler_status=status, compiler_log=log if private else "",
+        files=[path.as_posix() for path in published.values()], warnings=warnings,
         compiled_pdf_path=pdf_path, compiled_pdf_sha256=pdf_hash,
         changed_file_count=changed_files, effective_edit_count=effective_edits,
     )

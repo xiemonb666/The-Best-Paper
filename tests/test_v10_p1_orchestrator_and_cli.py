@@ -75,6 +75,8 @@ def ledger_for(pid, revision, digest, node_id):
         edit_id="E1", transaction_id="T1", candidate_hash=digest, category="scientific_clarification",
         original_excerpt=BEFORE, revised_excerpt=AFTER, source_node_ids=[node_id],
         rationale=StructuredEditorialRationale(
+            source_evidence=[{"ref_kind": "source_node", "ref_id": node_id, "quote": BEFORE}],
+            likely_misinterpretation="Readers may take the comparison as unconditional.",
             observed_problem="The long purpose clause delays the premise.",
             intervention="Shorten the purpose clause to a single infinitive.",
             mechanism_of_improvement="Readers reach the premise two words earlier.",
@@ -394,7 +396,12 @@ def test_cli_assess_certify_and_honest_exports(project, tmp_path):
     assert "VERIFIED RELEASE" in message and accepted["candidate_hash"] in message
     assert read(cert_path)["candidate_hash"] == accepted["candidate_hash"]
     assert "VERIFIED RELEASE" in cli("export", pdir, target, "--export-kind", "verified")
-    assert read(target / "release_manifest.json")["certificate"] == read(cert_path)
+    public_manifest = read(target / "release_manifest.json")
+    assert "certificate" not in public_manifest
+    assert public_manifest["candidate_hash"] == read(cert_path)["candidate_hash"]
+    private = tmp_path / "private_verified"
+    cli("export", pdir, private, "--export-kind", "verified", "--export-mode", "private_audit")
+    assert read(private / "release_manifest.json")["certificate"] == read(cert_path)
     assert not (target / "UNVERIFIED_DRAFT_WARNING.txt").exists()
     assert "UNVERIFIED DRAFT" in cli("export", pdir, tmp_path / "explicit", "--export-kind", "draft")
     write(cert_path, {"candidate_hash": accepted["candidate_hash"]})

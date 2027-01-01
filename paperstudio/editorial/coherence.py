@@ -9,7 +9,7 @@ v7.1 upgrades:
 - Fixes `build_coherence_charter` to read real `PaperEpistemicModel` fields (`core_question`,
   `central_claim`, `competing_hypotheses`, `baseline_reductions`, `tension_steps`, `figure_roles`,
   `skim_stack`) instead of nonexistent legacy keys.
-- Replaces O(P^2) repetition scan with shared O(P) 4-gram inverted index.
+- Uses a shared 4-gram inverted index for cross-paragraph repetition.
 - Wires previously dead `vague_superlatives` into `adjacent_register_seam` detection (catches
   de-hyped revised paragraphs sitting next to untouched hype neighbors!).
 - Compares sibling figure captions and reuses profiles across the manuscript.
@@ -20,6 +20,7 @@ v7.1 upgrades:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 from paperstudio.editorial.best_paper_audit import (
@@ -149,7 +150,7 @@ def build_coherence_charter(
     ]
     layout_directives = [
         str(mv.get("title_en") or mv.get("title_zh") or "")
-        for mv in (best_paper_audit or {}).get("layout_visual_blueprint", [])[:4]
+        for mv in (best_paper_audit or {}).get("layout_visual_blueprint") or []
         if isinstance(mv, dict)
     ]
 
@@ -159,12 +160,12 @@ def build_coherence_charter(
         str(item.get("symbol") or "")
         for item in (em.get("notation") or [])
         if isinstance(item, dict) and item.get("symbol")
-    ][:12]
+    ]
     figure_roles = [
         {"node_id": str(fr.get("node_id", "")), "role": str(fr.get("epistemic_role", ""))}
         for fr in (em.get("figure_roles") or [])
         if isinstance(fr, dict)
-    ][:10]
+    ]
 
     return {
         "central_question_thread": central_q,
@@ -172,15 +173,15 @@ def build_coherence_charter(
         "minimal_generating_principle": central_claim,
         "signature_mental_anchor": str(nar.get("signature_analogy_or_paradox") or ""),
         "lunch_retell_backbone": list(nar.get("lunch_retell_three_sentences") or []),
-        "section_sequence": sec_titles[:16],
+        "section_sequence": sec_titles,
         "top_heading_level": top_lvl,
         "section_handoff_contracts": handoffs,
         "notation_contracts": notation_terms,
         "figure_role_contracts": figure_roles,
-        "competing_hypotheses": list(em.get("competing_hypotheses") or [])[:6],
-        "baseline_reductions": list(em.get("baseline_reductions") or [])[:4],
-        "dropoff_danger_zones": list(nar.get("dropoff_danger_zones") or [])[:6],
-        "reviewer_objection_radar": list(nar.get("reviewer_objection_radar") or [])[:6],
+        "competing_hypotheses": list(em.get("competing_hypotheses") or []),
+        "baseline_reductions": list(em.get("baseline_reductions") or []),
+        "dropoff_danger_zones": list(nar.get("dropoff_danger_zones") or []),
+        "reviewer_objection_radar": list(nar.get("reviewer_objection_radar") or []),
         "voice_and_anti_defense_rules": [
             "Maintain uniform scholarly voice across adjacent paragraphs and sections: never de-hype one paragraph while leaving its immediate neighbor packed with unsubstantiated superlatives.",
             "NEVER strip epistemic priority qualifiers ('to the best of our knowledge', 'does not necessarily imply') without independent verification.",
@@ -228,7 +229,9 @@ class RunningCoherenceLedger:
             "section": section_title,
             "kind": kind,
             "title": title,
-            "change": what_changed[:220],
+            "change": what_changed,
+            "charm_hook": charm_hook,
+            "takeaway_after": takeaway_after,
         }
         self.proposals_by_thread.setdefault(thread_key, []).append(entry)
 
@@ -236,39 +239,40 @@ class RunningCoherenceLedger:
             self.revised_prose_excerpts.append({
                 "id_hint": id_hint,
                 "section": section_title,
-                "excerpt": revised_excerpt.strip()[:600],
+                "excerpt": revised_excerpt,
             })
         if issue_dimension in ("curiosity_tension", "memory_anchor", "macro_architecture") and (charm_hook or takeaway_after):
             self.active_curiosity_promises.append(
-                f"[{id_hint} @ {section_title or 'Opening'}] {charm_hook or takeaway_after}"[:320]
+                f"[{id_hint} @ {section_title or 'Opening'}] {charm_hook or takeaway_after}"
             )
         if dependency_term or issue_dimension in ("formula_math", "formula_clarity", "memory_anchor"):
             self.terminology_and_framing_shifts.append({
                 "id_hint": id_hint,
                 "section": section_title,
-                "term": dependency_term or title[:80],
-                "summary": what_changed[:260],
+                "term": dependency_term or title,
+                "summary": what_changed,
             })
         if kind in ("delete", "move", "merge") or issue_dimension in ("repetition_bloat", "coherence_flow"):
             self.trimmed_or_relocated.append({
                 "id_hint": id_hint,
                 "section": section_title,
                 "kind": kind,
-                "summary": what_changed[:260],
+                "summary": what_changed,
             })
         if issue_dimension in ("anti_defense", "over_defense"):
-            self.anti_defense_cleanups.append(f"[{id_hint} @ {section_title}] {what_changed[:200]}")
+            self.anti_defense_cleanups.append(f"[{id_hint} @ {section_title}] {what_changed}")
 
     def to_prompt_dict(self) -> dict[str, Any]:
         # v10.0: Preserve FULL global commitments (no 8x360 truncation amnesia on 45-page papers!)
         return {
             "charter": self.charter,
-            "recent_actual_revised_prose": self.revised_prose_excerpts[-24:],
+            "recent_actual_revised_prose": list(self.revised_prose_excerpts),
             "active_curiosity_promises_to_pay_off": list(self.active_curiosity_promises),
             "terminology_and_framing_shifts_to_keep_consistent": list(self.terminology_and_framing_shifts),
             "trimmed_or_relocated_passages_do_not_orphan_backrefs": list(self.trimmed_or_relocated),
             "anti_defense_voice_cleanups_keep_uniform": list(self.anti_defense_cleanups),
             "thread_counts_so_far": {k: len(v) for k, v in self.proposals_by_thread.items()},
+            "proposals_by_thread": {k: list(v) for k, v in self.proposals_by_thread.items()},
         }
 
 
@@ -314,7 +318,7 @@ def _section_stats(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
         if is_top_level_heading(n, top_lvl):
             if cur["node_ids"]:
                 sections.append(cur)
-            t = _heading(n) or n.text.strip()[:60]
+            t = _heading(n) or n.text.strip()
             if REF_SECTION_RE.match(t):
                 cur = {"title": "", "node_ids": [], "words": 0, "hedges": 0, "vague_superlatives": 0, "first_prose": "", "last_prose": "", "has_opening_bridge": False, "has_closing_tension": False}
                 break
@@ -355,8 +359,9 @@ def _section_stats(nodes: list[StructuralNode]) -> list[dict[str, Any]]:
 
 
 def _count_cross_para_repetitions(nodes: list[StructuralNode]) -> int:
-    """Count high-overlap cross-paragraph repetition pairs using shared O(P) inverted index."""
-    return len(find_cross_paragraph_repetitions(nodes, stop_at_refs=True))
+    """Count qualifying pairs, including multiple matches for one later paragraph."""
+    _, pair_count = find_cross_paragraph_repetitions(nodes, stop_at_refs=True, return_pair_count=True)
+    return pair_count
 
 
 def audit_merged_manuscript_coherence(
@@ -370,6 +375,12 @@ def audit_merged_manuscript_coherence(
     after_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Deterministically audit whole-manuscript contextual coherence AFTER merging all proposals."""
+    # Fallback prose for missing blocks keeps the comparison usable, but is
+    # not evidence that the merged version of that unit was evaluated.
+    submitted = [n.id for n in original_nodes]
+    block_counts = Counter(b.node_id for b in merged_view.blocks)
+    evaluated = [uid for uid in submitted if block_counts[uid] == 1]
+    uncovered = [uid for uid in submitted if block_counts[uid] != 1]
     merged_nodes = _reconstruct_nodes_from_merged(original_nodes, merged_view)
 
     before_prof = before_profile if before_profile is not None else measure_manuscript_full_profile(original_nodes, pdf_path=None)
@@ -460,7 +471,6 @@ def audit_merged_manuscript_coherence(
                     "fix_hint_en": "Apply matching restraint to the adjacent paragraph (or keep edits consistent within the subsection).",
                     "fix_hint_zh": "同步收敛紧邻未改段的夸张措辞，消除改与未改段落间的声线割裂。",
                 })
-                break
 
     # 2. Cross-section substantive handoff continuity (Sec k -> Sec k+1)
     cold_transitions = 0
@@ -497,8 +507,7 @@ def audit_merged_manuscript_coherence(
         for n in merged_nodes:
             if n.id in early_node_ids or n.type not in ("paragraph", "proof", "theorem"):
                 continue
-            m = _BACKREF_RE.search(n.text)
-            if m:
+            for m in _BACKREF_RE.finditer(n.text):
                 seams.append({
                     "seam_type": "potential_orphan_backref",
                     "origin": "edit_introduced",
@@ -588,7 +597,6 @@ def audit_merged_manuscript_coherence(
                             "fix_hint_en": "Keep visual encodings and visible conditional takeaway in the caption; move mechanistic explanation to the body.",
                             "fix_hint_zh": "图注聚焦视觉图例与可见对比结论，把原理解释留给正文段落。",
                         })
-                        break
 
     # Detect sibling-figure caption asymmetry (e.g., Fig 4 expanded to 67 words while Figs 5-6 left at 13 words!)
     for sec_title, sec_figs in figs_by_section.items():
@@ -629,24 +637,26 @@ def audit_merged_manuscript_coherence(
             continue  # Never flag anaphora across different top-level sections
         prev_new_l = prev_n.text.lower()
         prev_orig_l = prev_orig.text.lower()
-        for am in _ANAPHORA_RE.finditer(cur_n.text[:220]):
+        current_lower = cur_n.text.lower()
+        for am in _ANAPHORA_RE.finditer(cur_n.text):
             noun = am.group(1).lower()
             if noun in _ANAPHORA_GENERIC:
                 continue
             stem = _safe_singular_stem(noun)
-            if stem not in prev_new_l and stem in prev_orig_l:
+            # The same paragraph may already have supplied a replacement
+            # antecedent by the time the reader reaches this reference.
+            if stem not in prev_new_l and stem in prev_orig_l and current_lower.find(stem, 0, am.start()) == -1:
                 seams.append({
                     "seam_type": "dangling_anaphora",
                     "origin": "edit_introduced",
                     "severity": "high",
                     "section_title": node_sec_map.get(cur_n.id, cur_n.title or "Cross-paragraph handoff"),
                     "node_id": cur_n.id,
-                    "description_en": f"Edited prior paragraph removed referent '{noun}', but this paragraph opens with '{am.group(0)}'.",
-                    "description_zh": f"上段改写删去了先行词 “{noun}”，但本段开头仍保留回指 “{am.group(0)}”，造成明显指代断裂。",
+                    "description_en": f"Edited prior paragraph removed referent '{noun}', but this paragraph still uses '{am.group(0)}'.",
+                    "description_zh": f"上段改写删去了先行词 “{noun}”，但本段仍保留回指 “{am.group(0)}”，造成明显指代断裂。",
                     "fix_hint_en": f"Restore referent '{noun}' in the preceding paragraph's closing sentence or update '{am.group(0)}' here.",
-                    "fix_hint_zh": f"在上段末句保留先行词 “{noun}”，或同步改写本段开头以承接上段新表述。",
+                    "fix_hint_zh": f"在上段末句保留先行词 “{noun}”，或同步改写本段的回指短语。",
                 })
-                break
 
     # 5. Thread coverage across sections
     thread_buckets: dict[str, dict[str, Any]] = {}
@@ -742,6 +752,10 @@ def audit_merged_manuscript_coherence(
 
     return {
         "evidence_source": "computed",
+        "status": "complete" if submitted and not uncovered else "partial",
+        "submitted_units": submitted,
+        "evaluated_units": evaluated,
+        "uncovered_units": uncovered,
         "coherence_verdict": verdict,
         "coherence_score_pct": heuristic_index,
         "seam_counts": {

@@ -233,7 +233,7 @@ def test_bundle_reprofiles_exact_requested_mode_despite_stale_cache(tmp_path, mo
                         lambda *_: {"best_paper_audit": {"revised_profile": None}})
     counts = {}
     for mode in ("accepted", "preview"):
-        with ZipFile(BytesIO(build_review_bundle_bytes(svc, pid, mode)[1])) as archive:
+        with ZipFile(BytesIO(build_review_bundle_bytes(svc, pid, mode, export_mode="private_audit")[1])) as archive:
             raw = archive.read("revised_manuscript/paper.md")
             data = json.loads(archive.read("review_data.json"))
             audit = data["analysis"]["best_paper_audit"]
@@ -257,7 +257,7 @@ def test_pdf_compare_is_an_immutable_separate_reference(tmp_path):
     state = svc.get_state(pid)
     primary = next(n for n in state.nodes if "primary" in n.text)
     svc.add_proposals(pid, [replace(primary, "Our revised explanation.", status="accept")])
-    with ZipFile(BytesIO(build_review_bundle_bytes(svc, pid, "accepted")[1])) as archive:
+    with ZipFile(BytesIO(build_review_bundle_bytes(svc, pid, "accepted", export_mode="private_audit")[1])) as archive:
         assert archive.read("comparison/peer.pdf") == (tmp_path / "peer.pdf").read_bytes()
         assert b"Different comparison" in archive.read("comparison/reconstruction.md")
         assert all("/comparison/" not in name for name in archive.namelist())

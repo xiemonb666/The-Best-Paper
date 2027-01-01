@@ -5,13 +5,13 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from paperstudio.ingest import latex
+from paperstudio.ingest._tex_scope import ScopeResult, analyze_tex
 from paperstudio.ingest.tex_metrics import _Metrics
 from paperstudio.manuscript.binding import bind_state
 from paperstudio.manuscript.regions import _HEADINGS, RegionKind, iter_node_regions
@@ -22,6 +22,9 @@ from paperstudio.storage import VersionConflict
 
 if TYPE_CHECKING:
     from paperstudio.service import PaperStudioService
+
+# Earlier audits could credit unused declarations or unreachable source files.
+_SECTION_EVALUATOR_VERSION = 2
 
 
 class V11AuditRequest(BaseModel):
@@ -118,9 +121,11 @@ class _VenueMetrics(_Metrics):
 
 def _measure_project(
     state: ProjectState, sources: dict[str, bytes], nodes: list[StructuralNode], exempt: set[str],
+    *, scope: ScopeResult | None = None,
 ) -> dict[str, Any]:
     if state.project.format == "latex":
         meter = _VenueMetrics(sources, exempt)
+        meter.scope = scope
         report = meter.analyze(state.project.entrypoint)
         return {
             "abstract_words": meter.abstract_words,
@@ -178,6 +183,7 @@ def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> di
         if (
             not isinstance(snapshot, dict)
             or snapshot.get("schema_version") != "11.0"
+            or snapshot.get("section_evaluator_version") != _SECTION_EVALUATOR_VERSION
             or not isinstance(snapshot.get("measurements"), dict)
             or snapshot.get("project_revision_id") != state.project_revision_id
             or snapshot.get("analysis_binding") != bind_state(state)
@@ -199,66 +205,6 @@ def read_current_venue_audit(svc: PaperStudioService, state: ProjectState) -> di
         return snapshot
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError):
         return None
-
-
-_TEX_INPUT_CMD_RE = re.compile(r"\\(?:input|include)\s*(?:\{([^{}]+)\}|([^\s%{}]+))")
-
-
-def _resolve_tex_input_key(raw_target: str, current_path: str, source_texts: dict[str, str]) -> str | None:
-    target = raw_target.strip().strip('"').strip("'").replace("\\", "/")
-    if not target:
-        return None
-    norm_keys = {k.replace("\\", "/"): k for k in source_texts}
-    lower_keys = {k.casefold(): orig for k, orig in norm_keys.items()}
-    cur_dir = str(Path(current_path.replace("\\", "/")).parent).replace("\\", "/")
-    candidates: list[str] = []
-    for base in (target, f"{target}.tex" if not target.lower().endswith(".tex") else target):
-        candidates.append(base.lstrip("./"))
-        if cur_dir and cur_dir != ".":
-            candidates.append(f"{cur_dir}/{base}".lstrip("./"))
-    for cand in candidates:
-        if cand in norm_keys:
-            return norm_keys[cand]
-        if cand.casefold() in lower_keys:
-            return lower_keys[cand.casefold()]
-    return None
-
-
-def _inline_tex_inputs(entrypoint: str, source_texts: dict[str, str]) -> str:
-    """Expand nested \\input/\\include directives from entrypoint so main/appendix order is exact."""
-    if entrypoint not in source_texts:
-        return "\n\n".join(source_texts.values())
-
-    expanded_files: set[str] = set()
-
-    def expand(path: str, stack: set[str]) -> str:
-        expanded_files.add(path)
-        text = source_texts[path]
-        out_lines: list[str] = []
-        for line in text.splitlines(keepends=True):
-            # Split off unescaped comments before scanning for \input/\include.
-            comment_m = re.search(r"(?<!\\)%", line)
-            active = line[: comment_m.start()] if comment_m else line
-            comment_tail = line[comment_m.start() :] if comment_m else ""
-            if not _TEX_INPUT_CMD_RE.search(active):
-                out_lines.append(line)
-                continue
-
-            def _repl(match: re.Match[str]) -> str:
-                raw_target = (match.group(1) or match.group(2) or "").strip()
-                resolved = _resolve_tex_input_key(raw_target, path, source_texts)
-                if resolved and resolved not in stack:
-                    return "\n" + expand(resolved, stack | {resolved}) + "\n"
-                return match.group(0)
-
-            out_lines.append(_TEX_INPUT_CMD_RE.sub(_repl, active) + comment_tail)
-        return "".join(out_lines)
-
-    merged = expand(entrypoint, {entrypoint})
-    leftovers = [text for path, text in source_texts.items() if path not in expanded_files]
-    if leftovers:
-        merged = merged + "\n\n" + "\n\n".join(leftovers)
-    return merged
 
 
 def audit_project_venue(
@@ -298,16 +244,19 @@ def audit_project_venue(
         source_texts[st.project.entrypoint] = "\n\n".join(
             b.text for b in mv.blocks if b.anchor.source_file_id not in comparison_ids
         )
-    merged_tex = _inline_tex_inputs(st.project.entrypoint, source_texts)
+    # Preview blocks can omit definition-only inputs. Resolve includes from the
+    # sealed accepted tree in execution order, without appending unvisited files.
+    sources = {f.path: revision.merged[f.id] for f in st.files if f.id not in comparison_ids}
+    scope = analyze_tex(st.project.entrypoint, sources) if st.project.format == "latex" else None
+    merged_tex = scope.projection if scope is not None else "\n\n".join(source_texts.values())
     policy = resolve_venue_policy(
         venue, year=year, phase=phase, track=options.submission_track, article_type=options.article_type,
     )
-    # The preview omits files without editable blocks, including inputs reached
-    # only in preamble macros. Measure against the sealed candidate bytes.
     measurements = _measure_project(
-        st, {f.path: revision.merged[f.id] for f in st.files if f.id not in comparison_ids},
+        st, sources,
         [n for n in revision.nodes if n.anchor.source_file_id not in comparison_ids],
         set(policy.exempt_regions) if policy else set(),
+        scope=scope,
     )
 
     # Never infer provenance from a mutable filename left by a prior compilation.
@@ -330,7 +279,7 @@ def audit_project_venue(
     app_guidance = resolve_appendix_budget_ceiling(policy.venue if policy else venue, track=track)
     compliance = audit_venue_compliance(
         policy,
-        merged_tex,
+        scope if scope is not None else merged_tex,
         pdf_path=resolved_pdf,
         has_appendix_in_main_pdf=bool(budget and budget.appendix_pages),
         appendix_pages=len(budget.appendix_pages) if budget else None,
@@ -369,6 +318,7 @@ def audit_project_venue(
 
     snapshot = {
         "schema_version": "11.0",
+        "section_evaluator_version": _SECTION_EVALUATOR_VERSION,
         "project_revision_id": st.project_revision_id,
         "analysis_binding": binding,
         "settings": options.model_dump(mode="json", exclude={"save_snapshot"}, exclude_none=True),

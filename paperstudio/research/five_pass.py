@@ -265,17 +265,17 @@ def audit_five_pass_ledger(
             status, reason, at = "HOLD", "INCOMPLETE", "commitments"
     for chk in ledger.pass4_commitments:
         if not chk.resolved:
-            issues.append(f"Pass 4 unresolved promise ({chk.promise_source}): {chk.promise_text[:80]}")
+            issues.append(f"Pass 4 unresolved promise ({chk.promise_source}): {chk.promise_text}")
             if status == "PASS":
                 status, reason, at = "HOLD", "INCOMPLETE", "commitments"
         if chk.double_deleted_example_detected:
-            issues.append(f"Pass 4 double-deleted example detected near: {chk.promise_text[:60]}")
+            issues.append(f"Pass 4 double-deleted example detected near: {chk.promise_text}")
             status, reason, at = "BLOCK", "REGRESSION", "commitments"
         if chk.half_renamed_symbols:
             issues.append(f"Pass 4 half-renamed symbols: {chk.half_renamed_symbols}")
             status, reason, at = "BLOCK", "SYMBOL_DRIFT", "commitments"
         if chk.stale_caption_detected:
-            issues.append(f"Pass 4 stale caption detected for: {chk.promise_text[:60]}")
+            issues.append(f"Pass 4 stale caption detected for: {chk.promise_text}")
             status, reason, at = "BLOCK", "STALE_CAPTION", "commitments"
 
     # Pass 5: delivered artifact check MUST exist, be inspected, passed, and hash-current

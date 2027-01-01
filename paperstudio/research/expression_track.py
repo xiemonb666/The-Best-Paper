@@ -17,11 +17,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import defaultdict
 from typing import Any
 
 from paperstudio.corpus.knowledge import load_knowledge_tables
 from paperstudio.models import ProjectState, StructuralNode
-from paperstudio.patch.engine import is_comparison
 
 from .models import (
     DecisionReconstruction,
@@ -34,7 +34,7 @@ from .models import (
     ResearchAnalysisBundle,
     WholePaperCoherenceLink,
 )
-from .science_track import _is_non_body_node, reconstruct_scientific_decision
+from .science_track import _is_non_body_node, _manuscript_sha, _root_nodes, reconstruct_scientific_decision
 
 _DEFENSIVE_DISCLAIMER_RE = re.compile(
     r"\b(?:we\s+do\s+not\s+claim|does\s+not\s+prove\s+equivalence|is\s+not\s+intended\s+to|"
@@ -62,25 +62,12 @@ _MATH_SYM_RE = re.compile(r"\b([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))")
 _WORD_RE = re.compile(r"[a-z]{4,}")
 
 
-def _root_nodes(state: ProjectState) -> list[StructuralNode]:
-    comp_ids = {f.id for f in state.files if is_comparison(f.path)}
-    if not comp_ids:
-        return list(state.nodes)
-    return [n for n in state.nodes if n.anchor.source_file_id not in comp_ids]
-
-
-def _manuscript_sha(state: ProjectState) -> str:
-    files = sorted((f.path, f.sha256) for f in state.files if not is_comparison(f.path))
-    return hashlib.sha256(json.dumps(files, ensure_ascii=False).encode("utf-8")).hexdigest()
-
-
 def _choose_narrative_mode(nodes: list[StructuralNode], decision: DecisionReconstruction) -> tuple[NarrativeMode, str]:
-    full = "\n".join(n.text or "" for n in nodes[:25])
     if decision.sufficiency_gate.should_halt_polishing:
         return "no_story_needed", "Scientific sufficiency stop-gate triggered; halt narrative reframing until core evidence gaps are fixed."
-    if _PARADOX_CUE_RE.search(full):
-        return "paradox_or_anomaly", "Opening presents a concrete expectation-violating anomaly/tradeoff grounded in manuscript text."
-    if _CONSTRUCTIVE_CUE_RE.search(full):
+    if any(_PARADOX_CUE_RE.search(n.text) for n in nodes):
+        return "paradox_or_anomaly", "Manuscript presents a concrete expectation-violating anomaly or tradeoff."
+    if any(_CONSTRUCTIVE_CUE_RE.search(n.text) for n in nodes):
         return "construction_or_unification", "Manuscript centers on a constructive mechanism, bottleneck reduction, or unified framework (no forced paradox needed)."
     if decision.information_and_cost_axes:
         return "simplification_or_decision", "Manuscript resolves a concrete practitioner/modeling decision across explicit cost/error axes."
@@ -98,17 +85,20 @@ def _find_redundant_passages(nodes: list[StructuralNode]) -> list[dict[str, Any]
             grams_by_node.append((n, g4))
 
     red: list[dict[str, Any]] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for i in range(len(grams_by_node)):
-        n1, g1 = grams_by_node[i]
-        for j in range(i + 1, len(grams_by_node)):
-            n2, g2 = grams_by_node[j]
+    # Visit only pairs with a common phrase. A long paper can have many
+    # unrelated paragraphs, and every qualifying pair must remain visible.
+    postings: dict[tuple[str, ...], list[int]] = defaultdict(list)
+    for j, (n2, g2) in enumerate(grams_by_node):
+        candidates = {i for gram in g2 for i in postings[gram]}
+        for gram in g2:
+            postings[gram].append(j)
+        for i in sorted(candidates):
+            n1, g1 = grams_by_node[i]
             if n1.parent_id is not None and n1.parent_id == n2.parent_id and abs(i - j) <= 1:
                 continue
             ov = g1 & g2
             ratio = len(ov) / max(1, min(len(g1), len(g2)))
-            if len(ov) >= 3 and ratio >= 0.20 and (n1.id, n2.id) not in seen_pairs:
-                seen_pairs.add((n1.id, n2.id))
+            if len(ov) >= 3 and ratio >= 0.20:
                 red.append({
                     "node_a": n1.id,
                     "page_a": n1.anchor.pdf_page if n1.anchor else None,
@@ -116,10 +106,8 @@ def _find_redundant_passages(nodes: list[StructuralNode]) -> list[dict[str, Any]
                     "page_b": n2.anchor.pdf_page if n2.anchor else None,
                     "overlap_4grams": len(ov),
                     "overlap_ratio": round(ratio, 3),
-                    "sample_phrase": " ".join(sorted(ov)[0]),
+                    "sample_phrase": " ".join(min(ov)),
                 })
-                if len(red) >= 12:
-                    return red
     return red
 
 
@@ -128,36 +116,38 @@ def analyze_expression_and_coherence(
     decision: DecisionReconstruction | None = None,
 ) -> ExpressionTrace:
     """Execute Pass 1 (Forward Lock) + Pass 2 (Backward Payoff) + Whole-Paper Coherence & Interventions."""
-    nodes = [n for n in _root_nodes(state) if not _is_non_body_node(n)]
+    # Import lazily because the editorial pipeline calls both research tracks.
+    from paperstudio.editorial.diagnostics import _ends_body, _heading
+
+    nodes: list[StructuralNode] = []
+    main_cutoff = None
+    for n in _root_nodes(state):
+        # Check structural boundaries before removing TeX control nodes.
+        # A sentence beginning with "Appendix A shows ..." is still prose.
+        if main_cutoff is None and _ends_body(n):
+            main_cutoff = len(nodes)
+        if not _is_non_body_node(n):
+            nodes.append(n)
     dec = decision or reconstruct_scientific_decision(state)
     mode, mode_rationale = _choose_narrative_mode(nodes, dec)
-
-    # Identify main-body boundary BEFORE References / Appendix / \end{document}
-    backmatter_re = re.compile(r"^\s*(?:references|bibliography|appendix|appendices|supplementary\s+material)\b", re.I)
-    main_cutoff = len(nodes)
-    for idx_n, n in enumerate(nodes):
-        if idx_n >= 4 and (
-            n.type in ("bibliography",)
-            or (n.type in ("section", "heading") and backmatter_re.search(n.text or n.title or ""))
-            or backmatter_re.match((n.text or "").strip())
-        ):
-            main_cutoff = idx_n
-            break
     main_nodes = nodes[:main_cutoff]
 
     # Pass 1 — Forward Reader-Order Checkpoints
     title_node = next((n for n in main_nodes if n.type in ("title", "heading", "section")), main_nodes[0] if main_nodes else None)
     abs_node = next((n for n in main_nodes if n.type == "abstract"), None)
     fig_node = next((n for n in main_nodes if n.type == "figure"), None)
-    sec_nodes = [n for n in main_nodes if n.type in ("section", "heading")]
-    intro_end_node = main_nodes[min(len(main_nodes) - 1, 6)] if main_nodes else None
-    if len(sec_nodes) >= 2:
-        sec2_idx = next((i for i, n in enumerate(main_nodes) if n.id == sec_nodes[1].id), None)
-        if sec2_idx and sec2_idx > 1:
-            intro_end_node = main_nodes[sec2_idx - 1]
+    sections = [i for i, n in enumerate(main_nodes) if n.type in ("section", "heading")]
+    intro = next((i for i in sections if re.search(
+        r"\bintro(?:duction)?\b|引言|绪论", _heading(main_nodes[i]), re.I,
+    )), None)
+    intro_end_node = None
+    if intro is not None:
+        stop = next((i for i in sections if i > intro), len(main_nodes))
+        if stop > intro + 1:
+            intro_end_node = main_nodes[stop - 1]
     core_idx = next(
         (i for i, n in enumerate(main_nodes) if n.type in ("theorem", "proposition", "algorithm", "table")),
-        len(main_nodes) // 2 if main_nodes else None,
+        None,
     )
     # Strictly BEFORE the core result node itself (Pass 1 must NEVER peek at core result content or its own symbols!)
     pre_core_node = main_nodes[core_idx - 1] if (core_idx is not None and core_idx > 0 and main_nodes) else None
@@ -176,8 +166,8 @@ def analyze_expression_and_coherence(
                 defined.add(m.group(1))
             for m in re.finditer(r"([A-Za-z]_(?:\{[A-Za-z0-9\\,]+\}|[A-Za-z0-9]+))\s*(?::=|\\coloneqq|=)", ptxt):
                 defined.add(m.group(1))
-        used_here = {m.group(1) for m in _MATH_SYM_RE.finditer(target_node.text or "") if len(m.group(1)) >= 4}
-        return sorted(defined)[:15], sorted(used_here - defined)[:15]
+        used_here = {m.group(1) for m in _MATH_SYM_RE.finditer(target_node.text)}
+        return sorted(defined), sorted(used_here - defined)
 
     def _mk_checkpoint(stage: Any, node: StructuralNode | None, misread: str, question: str) -> ReaderStateCheckpoint:
         if node is None:
@@ -201,7 +191,7 @@ def analyze_expression_and_coherence(
             page=node.anchor.pdf_page if node.anchor else None,
             defined_symbols_so_far=seen_defined,
             forward_undefined_symbols=forward_undef,
-            inferable_now=(node.text or "").strip()[:220],
+            inferable_now=node.text,
             likely_misconception=misread,
             open_question=question,
         )
@@ -217,29 +207,29 @@ def analyze_expression_and_coherence(
 
     # Pass 2 — Backward Payoff Trace & Structural Diagnostics
     payoffs: list[PayoffTraceItem] = []
-    early_bound = max(4, len(nodes) // 3)
-    later_nodes = nodes[early_bound:]
-    for node in nodes[:early_bound]:
+    # A promise can occur at any section opening. Only a subsequent node
+    # can pay it off, including a node in the same section or appendix.
+    words_by_node = [set(_WORD_RE.findall(n.text.lower())) for n in nodes]
+    for index, node in enumerate(nodes):
         if node.type not in ("abstract", "paragraph"):
             continue
         txt = node.text or ""
         if not _PROMISE_CUE_RE.search(txt):
             continue
-        key_terms = [w for w in _WORD_RE.findall(txt.lower()) if len(w) >= 6][:6]
+        key_terms = {w for w in words_by_node[index] if len(w) >= 6}
         best_later = None
         best_hits = 0
-        for ln in later_nodes:
-            ltxt = (ln.text or "").lower()
-            hits = sum(1 for k in key_terms if k in ltxt)
+        for later in range(index + 1, len(nodes)):
+            hits = len(key_terms & words_by_node[later])
             if hits > best_hits:
                 best_hits = hits
-                best_later = ln
+                best_later = nodes[later]
         status: Any = "resolved" if (best_later is not None and best_hits >= max(2, len(key_terms) // 2)) else "unpaid_promise"
         payoffs.append(
             PayoffTraceItem(
                 foreshadow_node_id=node.id,
                 foreshadow_page=node.anchor.pdf_page if node.anchor else None,
-                foreshadow_snippet=txt[:220],
+                foreshadow_snippet=txt,
                 payoff_node_id=best_later.id if best_later else None,
                 payoff_page=(best_later.anchor.pdf_page if (best_later and best_later.anchor) else None),
                 status=status,
@@ -248,8 +238,6 @@ def analyze_expression_and_coherence(
                 ),
             )
         )
-        if len(payoffs) >= 10:
-            break
 
     # Defensive disclaimers & redundant passages & abrupt ending check
     defensive: list[dict[str, Any]] = []
@@ -261,10 +249,10 @@ def analyze_expression_and_coherence(
                 "node_id": n.id,
                 "page": n.anchor.pdf_page if n.anchor else None,
                 "phrase": m.group(0),
-                "snippet": (n.text or "")[max(0, m.start() - 35):min(len(n.text or ""), m.end() + 75)].strip(),
+                "snippet": n.text,
+                "start": m.start(),
+                "end": m.end(),
             })
-            if len(defensive) >= 15:
-                break
 
     redundancies = _find_redundant_passages(nodes)
     # Inspect ending relative to main body (stopping before References / Bibliography / Appendix)
@@ -293,7 +281,7 @@ def analyze_expression_and_coherence(
                 reader_distinction_needed="Manuscript has unresolved core scientific evidence gaps; fix underlying proofs/baselines before narrative rewriting.",
                 most_likely_misunderstanding="Polishing fluent prose over unfinished evidence makes missing results look verified.",
                 falsifiable_reader_test="Verify all TODO/placeholder/missing-baseline items are resolved and independently reproducible before enabling exposition rewrites.",
-                downstream_ripple_node_ids=[n.id for n in nodes[:5]],
+                downstream_ripple_node_ids=[n.id for n in nodes],
                 evidence_source_ids=["sufficiency_gate"],
                 frozen_by_upstream_conflict=True,
                 freeze_reason="; ".join(dec.sufficiency_gate.blocking_gaps),
@@ -301,7 +289,7 @@ def analyze_expression_and_coherence(
         )
     else:
         # 1. Symbol / early-definition clarity interventions
-        for idx, sc in enumerate(dec.symbol_conflicts[:5], 1):
+        for idx, sc in enumerate(dec.symbol_conflicts, 1):
             iid = f"INT-SYM-{idx:02d}"
             ripple = [sc.first_use_node_id] + ([sc.definition_node_id] if sc.definition_node_id else [])
             coherence_links.append(
@@ -311,7 +299,7 @@ def analyze_expression_and_coherence(
                     anchor_page=sc.first_use_page,
                     reader_question=f"What quantity does `{sc.symbol}` control at its first appearance?",
                     prior_judgment="Reader guesses symbol meaning from context or conflates it with another section's notation.",
-                    key_evidence=sc.evidence_snippets[0] if sc.evidence_snippets else sc.symbol,
+                    key_evidence="\n".join(sc.evidence_snippets) or sc.symbol,
                     inference=f"Resolving `{sc.symbol}` ({sc.issue_kind}) restores unambiguous reading order.",
                     next_decision="Define symbol at first use or separate colliding notations across sections.",
                     upstream_definition_nodes=[sc.definition_node_id] if sc.definition_node_id else [],
@@ -336,7 +324,7 @@ def analyze_expression_and_coherence(
             )
 
         # 2. Orphaned advice interventions
-        for idx, orph in enumerate(dec.orphaned_advice[:3], 1):
+        for idx, orph in enumerate(dec.orphaned_advice, 1):
             interventions.append(
                 EditorialInterventionRecord(
                     intervention_id=f"INT-ORPHAN-{idx:02d}",
@@ -354,11 +342,10 @@ def analyze_expression_and_coherence(
             )
 
         # 3. Redundancy / defensive disclaimer consolidation
-        if redundancies:
-            r0 = redundancies[0]
+        for idx, r0 in enumerate(redundancies, 1):
             interventions.append(
                 EditorialInterventionRecord(
-                    intervention_id="INT-REDUND-01",
+                    intervention_id=f"INT-REDUND-{idx:02d}",
                     anchor_node_id=r0["node_a"],
                     anchor_page=r0["page_a"],
                     recommended_strategy="reorder_or_reexample",
@@ -372,11 +359,10 @@ def analyze_expression_and_coherence(
                 )
             )
 
-        if defensive:
-            d0 = defensive[0]
+        for idx, d0 in enumerate(defensive, 1):
             interventions.append(
                 EditorialInterventionRecord(
-                    intervention_id="INT-DEF-01",
+                    intervention_id=f"INT-DEF-{idx:02d}",
                     anchor_node_id=d0["node_id"],
                     anchor_page=d0["page"],
                     recommended_strategy="reorder_or_reexample",
@@ -425,8 +411,14 @@ def analyze_expression_and_coherence(
                 )
             )
 
+    unit_ids = [n.id for n in nodes]
     return ExpressionTrace(
         manuscript_sha256=_manuscript_sha(state),
+        execution_source="offline_rules_only",
+        status="complete" if unit_ids else "partial",
+        submitted_units=unit_ids,
+        evaluated_units=unit_ids,
+        uncovered_units=[],
         narrative_mode=mode,
         narrative_mode_rationale=mode_rationale,
         forward_checkpoints=checkpoints,
@@ -521,8 +513,21 @@ def build_research_bundle(
     ).hexdigest()
     dec = reconstruct_scientific_decision(state, external_conjectures=external_conjectures)
     expr = analyze_expression_and_coherence(state, decision=dec)
+    # The joint result covers a unit only when both tracks evaluated it.
+    submitted = list(dict.fromkeys([*dec.submitted_units, *expr.submitted_units]))
+    covered = set(dec.evaluated_units).intersection(expr.evaluated_units)
+    covered.difference_update(dec.uncovered_units, expr.uncovered_units)
+    uncovered = [uid for uid in submitted if uid not in covered]
+    truncated = dec.truncation_occurred or expr.truncation_occurred
+    complete = bool(submitted) and dec.status == expr.status == "complete" and not uncovered and not truncated
     bundle = ResearchAnalysisBundle(
         manuscript_sha256=dec.manuscript_sha256,
+        execution_source="offline_rules_only",
+        status="complete" if complete else "partial",
+        submitted_units=submitted,
+        evaluated_units=[uid for uid in submitted if uid in covered],
+        uncovered_units=uncovered,
+        truncation_occurred=truncated,
         knowledge_source_version=f"v14.0-tables-{tables.descriptive_style_stats.schema_version}",
         knowledge_source_sha256=kt_sha,
         science_track=dec,

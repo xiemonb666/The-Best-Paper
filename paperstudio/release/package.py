@@ -51,7 +51,7 @@ def verify_export_tree(tree: str | Path, *, project_dir: str | Path | None = Non
     validate_export_mode(export_mode)
     if data != _receipt(_inventory(tree), export_mode):
         raise ValueError("Export file inventory SHA-256 mismatch")
-    if export_mode == "anonymous" and project_dir is not None:
+    if export_mode == "anonymous":
         scan_export_tree(tree, project_dir=project_dir)
     return manifest
 
@@ -63,9 +63,7 @@ def finalize_export_tree(tree: Path, *, export_mode: ExportMode = "anonymous",
 
     validate_export_mode(export_mode)
     _write(tree / EXPORT_MANIFEST, _receipt(_inventory(tree), export_mode))
-    verify_export_tree(tree)
-    if export_mode == "anonymous":
-        scan_export_tree(tree, project_dir=project_dir)
+    verify_export_tree(tree, project_dir=project_dir)
 
 
 def build_export_zip(files: Mapping[str, bytes], *, export_mode: ExportMode = "anonymous",
@@ -92,5 +90,5 @@ def build_export_zip(files: Mapping[str, bytes], *, export_mode: ExportMode = "a
                          compress_type=zipfile.ZIP_DEFLATED)
     payload = buf.getvalue()
     if export_mode == "anonymous":
-        scan_export_bytes(payload, project_dir=project_dir)
+        scan_export_bytes(payload, project_dir=project_dir, publication=True)
     return payload

@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from ._effects import order_conflict, scoped_math_changed, statements
 from ._math_edit import compare_math
+from ._paraphrase import recognized_edit
 from ._trust import is_typographic_only
 
 
@@ -18,34 +20,6 @@ _WRAPPER = re.compile(
     r"it\s+should\s+be\s+noted|(?:we\s+(?:also\s+)?)?(?:note|observe|recall|emphasize))"
     r"\s+that\s+(?=\S)", re.I,
 )
-_BOUNDARY = re.compile(r"(?<!\bi\.i\.d\.)(?<=[.!?;。；])\s+|\n\s*\n", re.I)
-_DEPENDENT = re.compile(
-    r"^(?:then|therefore|thus|hence|consequently|this|these|it|they|otherwise|"
-    r"first|second|third|next|finally|afterwards?|subsequently|before|after)\b",
-    re.I,
-)
-_DECLARATIVE_VERB = re.compile(
-    r"\b(?:is|are|was|were|be|been|has|have|had|can|could|may|might|must|shall|should|will|would|"
-    r"does|do|did|exists?|holds?|converges?|diverges?|remains?|equals?|satisfies?|implies?|"
-    r"overlaps?|requires?|depends?|relies?|exceeds?|beats?|defeats?|outperforms?|surpasses?|"
-    r"wins?|loses?|trails?|underperforms?)\b|[=<>≤≥≠]",
-    re.I,
-)
-_IMPERATIVE_START = re.compile(
-    r"^(?:freeze|score|divide|add|subtract|multiply|randomize|measure|train|test|evaluate|"
-    r"split|normalize|scale|filter|sort|sample|fit|update|draw|compute|apply|initialize|"
-    r"remove|drop|run|set|assign|clip|project|collect|wait|stop|verify|check|encrypt|"
-    r"decrypt|compress|hash|decode|encode|select|shuffle|partition|pad|calibrate|prune|"
-    r"merge|swap|invert|take|pick|choose|solve|fix|let|define|repeat|return|output|"
-    r"write|read|load|save|build|compile|execute|install|start|finish|replace|delete|"
-    r"insert|move|copy|rename|extract|parse|render|strip|mask|trim|crop|clamp|invert)\b",
-    re.I,
-)
-_PASSIVE_ACTION = re.compile(
-    r"\b(?:is|are|was|were|be|been)\s+(?:being\s+)?[a-z]+(?:ed|en|wn)\b",
-    re.I,
-)
-_ASSIGN_LHS = re.compile(r"^\s*([A-Za-z_][\w]*)\s*=(?!=)")
 _ARTICLE_CLAUSE = re.compile(
     r"a (?!(?:is|was|does|has|can|will|must|may)\b)[a-z][\w-]+(?: [\w-]+){0,4} "
     r"(?:[a-z]+s|was|can|will|must|may)\b"
@@ -60,7 +34,7 @@ def strip_wrappers(text: str) -> str:
 
 def _statements(text: str) -> list[str]:
     result = []
-    for raw in _BOUNDARY.split(text):
+    for raw in statements(text):
         clean = strip_wrappers(raw)
         part = " ".join(clean.split()).removesuffix(".").removesuffix(";")
         if part:
@@ -300,22 +274,18 @@ def compare_edit(node_id: str, before: str, after: str, context: str = "") -> di
 
     if before == after or is_typographic_only(before, after):
         return result("PASS", "PRESERVED")
+    if scoped_math_changed(before, after):
+        return result("BLOCK", "MATH_SCOPE")
     left, right = _statements(before), _statements(after)
+    if left != right and order_conflict(left, right, _assertion):
+        return result("HOLD", "UNVERIFIED")
     old, new = _unmatched(left, right), _unmatched(right, left)
     if not old and not new:
-        if left != right and len(left) > 1:
-            assigned_vars = [m.group(1) for s in left if (m := _ASSIGN_LHS.match(s))]
-            if len(assigned_vars) != len(set(assigned_vars)) or any(
-                _DEPENDENT.search(s)
-                or _IMPERATIVE_START.search(s)
-                or _PASSIVE_ACTION.search(s)
-                or not _DECLARATIVE_VERB.search(s)
-                for s in left
-            ):
-                return result("HOLD", "UNVERIFIED")
         return result("PASS", "PRESERVED")
     if reason := _semantic_change(old, new):
         return result("BLOCK", reason)
     if old and new and (reason := compare_math(". ".join(old), ". ".join(new))):
         return result("PASS" if reason == "PRESERVED" else "BLOCK", reason)
+    if recognized_edit(old, new, before, after):
+        return result("PASS", "PRESERVED")
     return result("HOLD", "UNVERIFIED")

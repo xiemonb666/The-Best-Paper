@@ -15,14 +15,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import stat
 from tempfile import TemporaryDirectory
 from typing import Any
 
 from paperstudio.ingest.pdf_locator import render_pdf_pages
-from paperstudio.models import IngestResult, ProjectState, SourceFile
+from paperstudio.models import IngestResult, PdfPageInfo, ProjectState, SourceFile
 from paperstudio.patch.export import _check_links, validated_source_paths
+from . import _publication
 from .store import ProjectStore
 
 
@@ -53,10 +53,15 @@ def _portable_inventory(names: Iterable[str]) -> dict[str, str]:
     """An exportable tree cannot contain two spellings of a file or directory."""
     physical = {}
     for name in names:
-        key = name.casefold()
-        if key in physical and physical[key] != name:
-            raise ValueError(f"BLOCK / AMBIGUOUS_PATH: {physical[key]!r}, {name!r}")
-        physical[key] = name
+        path = PurePosixPath(name)
+        for item in (path, *path.parents):
+            if not item.parts:
+                continue
+            spelling = item.as_posix()
+            key = spelling.casefold()
+            if key in physical and physical[key] != spelling:
+                raise ValueError(f"BLOCK / AMBIGUOUS_PATH: {physical[key]!r}, {spelling!r}")
+            physical[key] = spelling
     return physical
 
 
@@ -116,12 +121,16 @@ def complete_bundle(bundle: IngestResult, source: Path, project_dir: Path) -> li
     """Add non-editable TeX support files to an ingest result, preserving raw bytes."""
     if bundle.format != "latex":
         return _parents(f.path for f in bundle.files)
+    held = set()
     for issue in bundle.metadata.get("tex_path_issues", []):
         message = f"{issue['status']} / {issue['reason']}: {issue['at']!r}"
         if issue["status"] == "BLOCK":
             raise ValueError(message)
         if candidate := issue["facts"].get("unique_candidate"):
             message += f" (on disk: {candidate!r})"
+            if issue["status"] == "HOLD" and issue["reason"] == "CASE_MISMATCH":
+                validated_source_paths([(candidate, candidate)])
+                held.add(candidate)
         if message not in bundle.warnings:
             bundle.warnings.append(message)
     source, project = Path(source).absolute(), Path(project_dir).absolute()
@@ -129,11 +138,16 @@ def complete_bundle(bundle: IngestResult, source: Path, project_dir: Path) -> li
     single = source.is_file()
     root = source.parent if single else source
     known = {f.path: f for f in bundle.files}
-    dependencies = set(known) | set(_parents(known))
+    # The parser correctly declined to interpret these files. Keep the exact
+    # on-disk spelling and bytes without admitting unrelated neighboring files.
+    dependencies = set(known) | held
+    dependencies.update(_parents(dependencies))
     _portable_inventory(sorted(dependencies))
     validated_source_paths((f.id, f.path) for f in bundle.files)
     directories, names = _inventory(root, project=project, single=single, dependencies=dependencies)
     physical = _portable_inventory((*directories, *names))
+    if missing_held := held.difference(names):
+        raise ValueError(f"Source changed during import (CASE_MISMATCH): {sorted(missing_held)!r}")
     missing = known.keys() - set(names)
     if missing:
         # Directory ingest can already have swept read-only assets from a
@@ -188,6 +202,7 @@ def _canonical(value: Any) -> bytes:
 
 def revised_snapshot(state: ProjectState, merged: Mapping[str, bytes]) -> dict[str, Any]:
     """Describe exactly the bytes reviewed, without re-reading the import path."""
+    _portable_inventory([*state.source_directories, *(item.path for item in state.files)])
     data = by_path(state, merged)
     directories = set(state.source_directories) | set(_parents(data))
     directories.update(_parents(directories))
@@ -234,7 +249,10 @@ def capture_original(state: ProjectState, objects: Mapping[str, bytes], *,
             image = root.parent / "artifacts" / "render" / f"{side}_p{page.page:03d}.png"
             _check_links(image)
             if image.is_file():
-                images[image.name] = sha256(image.read_bytes()).hexdigest()
+                digest_png = sha256(image.read_bytes()).hexdigest()
+                if page.render_sha256 and page.render_sha256 != digest_png:
+                    raise ValueError("Rendered page changed during import")
+                images[image.name] = page.render_sha256 = digest_png
         if images:
             layout[side] = {"pdf_sha256": digest, "images": images}
     if layout:
@@ -335,6 +353,31 @@ def layout_digests(state: ProjectState) -> dict[str, str]:
     return digests
 
 
+def _page_hash(store: ProjectStore, state: ProjectState, page: PdfPageInfo, digest: str) -> str:
+    name = f"{page.side}_p{page.page:03d}.png"
+    record = state.ingest_metadata.get("import_layout", {}).get(page.side, {})
+    pinned = record.get("images", {}).get(name, "") if record.get("pdf_sha256") == digest else ""
+    if pinned and page.render_sha256 and pinned != page.render_sha256:
+        raise ValueError("Conflicting rendered page digests")
+    key = digest, name, page.width, page.height
+    return pinned or page.render_sha256 or store._render_hashes.get(key, "")
+
+
+def layout_page_valid(store: ProjectStore, state: ProjectState, image: Path, side: str) -> bool:
+    """Check an alias or staged PNG against an independently established digest."""
+    digest = layout_digests(state).get(side)
+    if not digest:
+        return False
+    page = next((p for p in state.pdf_pages if p.side == side
+                 and image.name == f"{side}_p{p.page:03d}.png"), None)
+    if page is None:
+        return False
+    _check_links(image)
+    expected = _page_hash(store, state, page, digest)
+    return bool(expected and image.is_file() and image.stat().st_size
+                and sha256(image.read_bytes()).hexdigest() == expected)
+
+
 def prewarm_layout(store: ProjectStore, state: ProjectState) -> dict[str, str]:
     """Rebuild missing content-addressed renders outside the database writer lock.
 
@@ -351,15 +394,9 @@ def prewarm_layout(store: ProjectStore, state: ProjectState) -> dict[str, str]:
         for target in (pdf, *images.values()):
             _check_links(target)
         folder.mkdir(parents=True, exist_ok=True)
-        record = state.ingest_metadata.get("import_layout", {}).get(side, {})
-        hashes = record.get("images", {}) if record.get("pdf_sha256") == digest else {}
-
-        def valid(path: Path) -> bool:
-            if not path.is_file() or not path.stat().st_size:
-                return False
-            return path.name not in hashes or sha256(path.read_bytes()).hexdigest() == hashes[path.name]
-
-        missing = [number for number, path in images.items() if not valid(path)]
+        expected = {n: _page_hash(store, state, page, digest) for n, page in numbered.items()}
+        missing = [n for n, path in images.items() if not expected[n] or not path.is_file()
+                   or not path.stat().st_size or sha256(path.read_bytes()).hexdigest() != expected[n]]
         replace_pdf = not pdf.is_file() or sha256(pdf.read_bytes()).hexdigest() != digest
         if not (missing or replace_pdf):
             continue
@@ -369,9 +406,16 @@ def prewarm_layout(store: ProjectStore, state: ProjectState) -> dict[str, str]:
                 rendered = {p.page: p for p in render_pdf_pages(data, stage, side=side)}
                 for number in missing:
                     page, actual = numbered[number], rendered.get(number)
+                    image = stage / images[number].name
                     if (actual is None or (page.width, page.height) != (actual.width, actual.height)
-                            or not valid(stage / images[number].name)):
+                            or not image.is_file() or not image.stat().st_size):
                         raise ValueError(f"Cannot reproduce original {side} layout at page {number}")
+                    actual_hash = sha256(image.read_bytes()).hexdigest()
+                    if expected[number] and actual_hash != expected[number]:
+                        raise ValueError(f"Cannot reproduce original {side} layout at page {number}")
+                    if not expected[number]:
+                        store._render_hashes[digest, image.name, page.width, page.height] = actual_hash
+                        page.render_sha256 = actual_hash
             if replace_pdf:
                 _write(stage / pdf.name, data)
                 (stage / pdf.name).replace(pdf)
@@ -405,44 +449,49 @@ def layout_transition(store: ProjectStore, previous: ProjectState,
                 raise ValueError("Invalid layout page")
             relative.add(Path("render") / f"{page.side}_p{page.page:03d}.png")
 
-    with TemporaryDirectory(dir=store.project_dir) as tmp:
-        backups = Path(tmp) / "aliases"
-        armed = False
+    armed = False
 
-        def protect() -> None:
-            nonlocal armed
-            if armed:
-                return
-            for name in sorted(relative):
-                active, backup = root / name, backups / name
-                _check_links(active)
-                if active.exists():
-                    if not active.is_file():
-                        raise ValueError(f"Expected a regular layout alias: {name}")
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(active, backup)
-            armed = True
+    def protect() -> None:
+        nonlocal armed
+        if armed or not relative:
+            return
+        stage = store._publication_stage()
+        aliases = {}
+        for name in sorted(relative):
+            active, backup = root / name, stage / "aliases" / name
+            _check_links(active)
+            digest = None
+            if active.exists():
+                if not active.is_file():
+                    raise ValueError(f"Expected a regular layout alias: {name}")
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                data = active.read_bytes()
+                _write(backup, data)
+                digest = sha256(data).hexdigest()
+            aliases[name.as_posix()] = digest
+        _publication.arm(stage, kind="layout", aliases=aliases)
+        armed = True
 
-        try:
-            yield protect
-        except BaseException:
-            if not armed:
-                raise
-            errors = []
-            for name in sorted(relative):
-                active, backup = root / name, backups / name
-                try:
-                    _check_links(active)
-                    if backup.is_file():
-                        active.parent.mkdir(parents=True, exist_ok=True)
-                        backup.replace(active)
-                    else:
-                        active.unlink(missing_ok=True)
-                except (ValueError, OSError) as exc:
-                    errors.append(exc)
-            if errors:
-                recovery = store.project_dir / ("layout-recovery-" + Path(tmp).name)
-                if backups.is_dir():
-                    backups.rename(recovery)
-                raise OSError(f"Layout recovery incomplete. Inspect {recovery}") from errors[0]
-            raise
+    yield protect
+
+
+def _rollback_layout(project: Path, stage: Path, record: dict) -> None:
+    """Restore without consuming the backups, so recovery itself is restartable."""
+    aliases = record["aliases"]
+    for name, digest in aliases.items():
+        if not re.fullmatch(r"pdf/(?:original|revised)\.pdf|render/(?:before|after)_p[0-9]{3,}\.png", name):
+            raise ValueError("Invalid layout recovery path")
+        active, backup = project / "artifacts" / name, stage / "aliases" / name
+        _check_links(active)
+        _check_links(backup)
+        if digest is None:
+            active.unlink(missing_ok=True)
+            continue
+        data = backup.read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError("Layout recovery backup digest mismatch")
+        active.parent.mkdir(parents=True, exist_ok=True)
+        restored = stage / "restored"
+        restored.unlink(missing_ok=True)
+        _write(restored, data)
+        restored.replace(active)

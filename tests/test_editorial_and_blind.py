@@ -514,7 +514,7 @@ def test_exhaustive_pipeline_preserves_tail_and_resolves_wave_dependencies(tmp_p
                                               "id_hint": "W1-term", "revised_text": "Early premise clarified."})
     duplicate = a.model_copy(update={"id_hint": "W2-alias"})
     b = a.model_copy(update={"node_id": last.id, "target_quote": "Late premise.", "id_hint": "W2-use",
-                             "revised_text": "Late premise clarified.", "depends_on_id_hints": ["W1-term", "W2-alias"]})
+                             "revised_text": "Late premise clarified.", "depends_on_id_hints": ["W1-term"]})
     digests = []
     calls = []
 

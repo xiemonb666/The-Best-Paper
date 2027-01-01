@@ -28,12 +28,13 @@ REPO = Path(__file__).resolve().parents[1]
 DATA = REPO / "paperstudio/corpus/data"
 CACHE = Path(os.environ.get("PAPERSTUDIO_PDF_CACHE") or (REPO.parent / "_exemplar_cache_scratch"))
 OUT = DATA / "best_paper_empirical_laws.json"
+# Catalog pins cover LF-normalized text. PDF pins always cover raw bytes.
 CATALOGS = {
     "exemplars_batch100_v6": "00d8270db8242b4e36a43c2421e0cbca2e4413170ef26565e3ff1420c3d564ed",
-    "exemplars_v4": "e1c4e4f2bf83789b7fdfa8dea9e7cb14a29fb7c0508d466a09c62aca2e9852ed",
-    "exemplars_codex_v4": "e3759744edd534ab498cca2260777c594585e88ebc2af9c415bf51dae0cf1656",
-    "exemplars_latest_2025_2026": "7ab2ad45a6afdc85b50de21fbabeeb23a0aab7d9ebc3a82ba06abc85ce84aadd",
-    "exemplars_landmarks_v5": "a638700c598560ab6620f4654d0819c8208e61ddaad9c99d467d5d28c378fe98",
+    "exemplars_v4": "f48383f7db6bf148e052bfde9f39e7c8b2529ba65536f42112b2e8f5e313bb4b",
+    "exemplars_codex_v4": "51a142d7b3a43c125b4e60b0f84bdfc434116e1d416e1c31b8ea2688d78d6e91",
+    "exemplars_latest_2025_2026": "5454af9bfb7ada1cd9f06537f755ee4da8039720e2604afe61154aa942b6401d",
+    "exemplars_landmarks_v5": "5c4c47f665a7cec5b8d8cac325fc1940f68234c9e1abd0c7a73455f3bd21eb63",
     "curation_rejections": "7314883812a8e228cc3537eedea986758f6f835e3fe76398d106395814b80292",
     "curation_rejections_2025_2026": "f927570a13fd2a6f3083c2289820825085755380bb6166b534d6874f28ac24c6",
 }
@@ -58,7 +59,7 @@ MEMBERS = {
 
 def verified_batch():
     path = DATA / "exemplars_batch100_v6.json"
-    raw = path.read_bytes()
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
     if hashlib.sha256(raw).hexdigest() != CATALOGS[path.stem]:
         raise ValueError("Unreviewed batch identity or track change")
     return [r for r in json.loads(raw) if r["status"] == "dual_verified"]
@@ -112,7 +113,7 @@ def digest(b):
 def catalogs():
     records = {}
     for name, pin in CATALOGS.items():
-        b = (DATA / (name + ".json")).read_bytes()
+        b = (DATA / (name + ".json")).read_bytes().replace(b"\r\n", b"\n")
         if digest(b) != pin:
             raise ValueError(f"Unreviewed catalog change: {name}")
         for r in json.loads(b):

@@ -25,8 +25,8 @@ from paperstudio.service import PaperStudioService, select_safe_pass_proposals
 from paperstudio.venue.registry import resolve_venue_policy
 
 
-def test_version_is_v16() -> None:
-    assert __version__.startswith("16.")
+def test_version_is_v17() -> None:
+    assert __version__ == "17.0.0"
 
 
 def test_shipped_v13_four_knowledge_tables_validate_strictly() -> None:
@@ -158,7 +158,7 @@ def test_forbid_simulated_human_interventions_and_bare_transfer_counts() -> None
 
 def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp_path: Path) -> None:
     src = tmp_path / "paper.md"
-    src.write_text("# Intro\n\nWe test a clean hypothesis here.\n", encoding="utf-8")
+    src.write_text("# Intro\n\nWe use a trial in order to test a hypothesis.\n", encoding="utf-8")
     svc = PaperStudioService()
     proj = svc.open_project(src, project_dir=tmp_path / "proj.paperproject")
     st = svc.get_state(proj.id)
@@ -177,14 +177,14 @@ def test_gate3_rejects_arbitrary_positive_numbers_and_unbound_aggregate_pass(tmp
                 why_hard_to_read="Brief",
                 how_revised="Sharper",
                 source_anchors=[anc],
-                suggested_ops=[PatchOp(op="replace", anchor=anc, new_text="We test a sharp hypothesis here.")],
+                suggested_ops=[PatchOp(op="replace", anchor=anc, new_text="We use a trial to test a hypothesis.")],
             )
         ],
     )
     from hashlib import sha256 as _sha256
 
     m_sha = _sha256(json.dumps(sorted((f.path, f.sha256) for f in st.files), ensure_ascii=False).encode()).hexdigest()
-    good_after_sha = _sha256(b"We test a sharp hypothesis here.").hexdigest()
+    good_after_sha = _sha256(b"We use a trial to test a hypothesis.").hexdigest()
     # Arbitrary positive numeric score MUST NOT vote pass.
     assert select_safe_pass_proposals(st, scores={"P1": 0.01})[0] == {}
     assert select_safe_pass_proposals(st, scores={"P1": 10.0})[0] == {}

@@ -49,7 +49,7 @@ _APPENDIX_HEADING = re.compile(
 )
 _SKIP_ARG = set((
     "label ref autoref eqref cref Cref pageref vref nameref cpageref url path href textcolor "
-    "color colorbox includegraphics caption subcaption footnote footnotetext thanks author "
+    "color colorbox includegraphics includepdf caption subcaption footnote footnotetext thanks author "
     "affiliation institute email date title icmltitle runningtitle titlerunning icmltitlerunning "
     "shorttitle abstract keywords bibitem addbibresource bibliographystyle graphicspath "
     "usepackage RequirePackage documentclass hypersetup hspace vspace phantom index "
@@ -262,16 +262,24 @@ class _Metrics(SourceWalker):
             return self._math_token(cmd, literal, text, pos, at, env)
         if env:
             return self._environment(cmd, env, text, pos, at)
+        if cmd == "tikz":
+            return latex._tikz_end(text, pos)
+        if cmd == "pgfplotstableread":
+            # Both the data argument and its destination control sequence
+            # describe a table, even when the read precedes a figure.
+            if arg := latex._argument(text, pos):
+                dest = re.compile(r"\s*\\[A-Za-z@]+").match(text, arg[1])
+                if dest:
+                    return dest.end()
+            self.issue(at, "missing_argument", cmd)
+            return pos
         if cmd == "includegraphics":
             arg = latex._argument(text, pos + int(text.startswith("*", pos)))
             if not arg:
                 self.issue(at, "missing_argument", cmd)
                 return pos
-            name = self.literal_path(arg[0])
-            if "\\" in name or "#" in name:
-                self.issue(at, "dynamic_asset", cmd)
-            elif self.manuscript is not None:
-                latex._asset(self.manuscript, self.root / at["file"], cmd, name)
+            # Resolution and missing-asset diagnostics belong to the execution
+            # trace. Re-resolving here would lose the caller's graphics path.
             return arg[1]
         if cmd == "documentclass":
             self.preamble = True
@@ -356,15 +364,7 @@ def attach_tex_metrics(doc):
         by_source[row["file"], row["occurrence"]].append((row["char_start"], row["region"]))
     for rows in by_source.values():
         rows.sort()
-    paths = {}
-    for file in doc.result.files:
-        uses = analyzer.occurrences[file.path]
-        if uses == len(file.occurrence_ids):
-            paths[file.id] = file.path
-        # An input reached through a macro is still a shared source. Preserve
-        # existing anchor IDs, and avoid guessing which visit mapped to a node.
-        while len(file.occurrence_ids) < uses:
-            doc.record_occurrence(file)
+    paths = {f.id: f.path for f in doc.result.files if f.occurrence_ids}
     for node in doc.result.nodes:
         anchor = node.anchor
         if anchor.source_file_id not in paths:

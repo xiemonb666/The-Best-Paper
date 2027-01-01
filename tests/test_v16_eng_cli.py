@@ -187,10 +187,10 @@ def test_explicit_output_cap_is_forwarded_or_rejected_for_an_older_engine(projec
 
 def test_research_discloses_rule_source_and_audits_the_supplied_ledger(project, tmp_path):
     output = _invoke("research", project).output
-    assert "Paper Studio v16 Research Analysis" in output
-    assert "execution_source=deterministic_offline_rules" in output
+    assert "Paper Studio v17 Research Analysis" in output
+    assert "execution_source=offline_rules_only" in output
     data = json.loads(_invoke("research", project, "--json").stdout)
-    assert data["execution_source"] == "deterministic_offline_rules"
+    assert data["execution_source"] == "offline_rules_only"
     assert not data["five_pass_audit"]["passed"]
     assert data["five_pass_audit"]["reason"] == "MISSING_LEDGER"
     ledger = tmp_path / "ledger.json"
@@ -209,12 +209,12 @@ def test_research_discloses_rule_source_and_audits_the_supplied_ledger(project, 
 
 
 def test_research_renders_source_as_reported_by_service(project, monkeypatch):
-    real = PaperStudioService.research_analysis
+    real = PaperStudioService.run_research
 
     def verified(self, *args, **kwargs):
         return {**real(self, *args, **kwargs), "execution_source": "model_verified"}
 
-    monkeypatch.setattr(PaperStudioService, "research_analysis", verified)
+    monkeypatch.setattr(PaperStudioService, "run_research", verified)
     assert "execution_source=model_verified" in _invoke("research", project).output
 
 

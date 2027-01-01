@@ -183,7 +183,7 @@ def test_inactive_file_and_tail_are_not_opened_by_direct_ingestion(tmp_path):
     assert not bundle.warnings
 
 
-def test_macro_input_counts_as_a_shared_occurrence_without_changing_existing_anchors(tmp_path):
+def test_macro_input_precedes_the_direct_anchor_in_execution_order(tmp_path):
     entry = tmp_path / "main.tex"
     entry.write_bytes(rb"\newcommand{\again}{\input{part}}\again\appendix\input{part}")
     (tmp_path / "part.tex").write_bytes(b"Same words.")
@@ -191,11 +191,12 @@ def test_macro_input_counts_as_a_shared_occurrence_without_changing_existing_anc
     part = next(f for f in bundle.files if f.path == "part.tex")
     assert len(part.occurrence_ids) == 2
     node, = [n for n in bundle.nodes if n.anchor.source_file_id == part.id]
-    assert node.anchor.occurrence_id == part.occurrence_ids[0]
-    assert "tex_region" not in node.metadata
+    assert node.anchor.occurrence_id == part.occurrence_ids[1]
+    assert node.metadata["tex_region"] == "appendix"
     events = bundle.metadata["tex_metrics"]["drilldown"]
-    assert [(e["region"], e["occurrence"]) for e in events if e["kind"] == "prose_words"] == [
-        ("main_body", 1), ("appendix", 2)]
+    words = [(e["region"], e["occurrence"]) for e in events if e["kind"] == "prose_words"
+             for _ in range(e["count"])]
+    assert words == [("main_body", 1)] * 2 + [("appendix", 2)] * 2
 
 
 def test_unfamiliar_abstract_heading_adjacent_inline_and_verbatim_line_origins():

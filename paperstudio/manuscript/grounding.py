@@ -21,6 +21,7 @@ from paperstudio.models import (
 )
 from paperstudio.patch.engine import PatchError, effective_ops, is_annotation, is_comparison, validate_span
 
+from .asset_scope import TexEvidence, asset_blockers
 from .regions import EdgeKind, build_manuscript_graph_from_nodes
 
 
@@ -79,7 +80,10 @@ class _Sources:
         self.sections = []
         self.links = defaultdict(set)
         self.labels = defaultdict(set)
-        graph = build_manuscript_graph_from_nodes(state.nodes)
+        self.tex = TexEvidence(state, originals) if state.project.format == "latex" else None
+        graph = build_manuscript_graph_from_nodes(
+            self.tex.graph_node(n) if self.tex else n for n in state.nodes
+        )
         headings = Counter((n.parent_id, n.text) for n in state.nodes if n.type in _HEADINGS)
         occurrences = Counter()
         for n in state.nodes:
@@ -93,7 +97,8 @@ class _Sources:
                 scope += ((n.text, occurrences[key], headings[key]),)
                 self.sections.append(scope)
             self.scope[n.id] = scope
-            for key in (*graph.nodes[n.id].labels, *re.findall(r"\{#([^}\s]+)", n.text)):
+            inline = re.findall(r"\{#([^}\s]+)", n.text) if self.markdown else ()
+            for key in (*graph.nodes[n.id].labels, *inline):
                 self.labels[key].add(n.id)
         for edge in graph.edges:
             if edge.kind in {EdgeKind.REFERS_TO, EdgeKind.DEPENDS_ON, EdgeKind.ASSUMES}:
@@ -114,74 +119,6 @@ class _Sources:
                     self.bib_paths[key].add(path)
         for kind, key, fields in _parse_sources(bib, self.bib_warnings):
             self.entries[key].append((kind, fields))
-        self.macros: dict[str, tuple[int, str]] = {}
-        if not self.markdown:
-            self._index_latex_macros()
-
-    def _index_latex_macros(self) -> None:
-        """Collect simple 0-arg and 1-arg TeX macro definitions for figure-path expansion."""
-        def _read_braced(src: str, pos: int) -> tuple[str | None, int]:
-            while pos < len(src) and src[pos] in " \t\r\n":
-                pos += 1
-            if pos >= len(src) or src[pos] != "{":
-                return None, pos
-            depth, start = 0, pos + 1
-            i = pos
-            while i < len(src):
-                ch = src[i]
-                if ch == "\\" and i + 1 < len(src):
-                    i += 2
-                    continue
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        return src[start:i], i + 1
-                i += 1
-            return None, pos
-
-        cmd_pat = re.compile(
-            r"\\(?:(?:re)?newcommand|providecommand)\*?\s*\{?\s*\\([A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?(?:\[[^\]]*\])?\s*(?=\{)"
-            r"|\\def\s*\\([A-Za-z@]+)\s*(#1)?\s*(?=\{)"
-        )
-        for f in sorted(self.files.values(), key=lambda x: x.path):
-            if not f.path.lower().endswith((".tex", ".sty", ".cls")) or f.id not in self.originals:
-                continue
-            raw = self.originals[f.id].decode("utf-8-sig", errors="replace")
-            raw = re.sub(r"(?<!\\)%[^\n]*", "", raw)
-            raw = re.sub(r"\\iffalse\b.*?\\fi\b", "", raw, flags=re.S)
-            for m in cmd_pat.finditer(raw):
-                name = m.group(1) or m.group(3)
-                nargs = int(m.group(2)) if m.group(2) else (1 if m.group(4) else 0)
-                if nargs > 1:
-                    continue
-                body, _ = _read_braced(raw, m.end())
-                if body is not None and name not in {"newcommand", "renewcommand", "providecommand", "def"}:
-                    self.macros[name] = (nargs, body)
-
-    def _expand_macros(self, text: str) -> str:
-        if not self.macros:
-            return text
-        out = text
-        for _ in range(5):
-            changed = False
-            for name, (nargs, body) in self.macros.items():
-                token = "\\" + name
-                if token not in out:
-                    continue
-                if nargs == 0:
-                    pat = re.compile(r"\\" + re.escape(name) + r"(?![A-Za-z@])")
-                    nxt = pat.sub(lambda _: body, out)
-                else:
-                    pat = re.compile(r"\\" + re.escape(name) + r"\s*\{([^{}]*)\}")
-                    nxt = pat.sub(lambda m: body.replace("#1", m.group(1)), out)
-                if nxt != out:
-                    out = nxt
-                    changed = True
-            if not changed:
-                break
-        return out
 
     def source(self, fid):
         if fid not in self.maps:
@@ -220,11 +157,8 @@ class _Sources:
             keys += _MD_KEY.findall(text) + re.findall(r"\]\(#([^)]+)\)", text)
         return {nid for group in keys for key in group.split(",") for nid in self.labels.get(key.strip().rstrip("."), ())}
 
-    def _images(self, text, source, links=()):
-        expanded = self._expand_macros(text) if not self.markdown else text
+    def _markdown_images(self, text, source, links=()):
         names = [a or b for a, b in _FIGURE.findall(text)]
-        if expanded != text:
-            names.extend(a or b for a, b in _FIGURE.findall(expanded))
         for link in [*names, *links]:
             name = unquote(link.split("#")[0].split("?")[0]).strip()
             if not name or ":" in name or name.startswith("/"):
@@ -235,7 +169,7 @@ class _Sources:
                     yield name_at_base
                     break
             else:
-                # Extensionless TeX figures and graphicspath directories.
+                # Retain extensionless and relative Markdown image links.
                 for path in self.paths:
                     if path.endswith("/" + name) or posixpath.splitext(path)[0] == name or (
                             posixpath.splitext(path)[0].endswith("/" + name)):
@@ -250,7 +184,8 @@ class _Sources:
         seen = set()
 
         def collect(text, path, links=()):
-            paths.update(self._images(text, path, links))
+            if self.markdown:
+                paths.update(self._markdown_images(text, path, links))
             for _, _, keys in citation_spans(text, latex=not self.markdown):
                 cites.update(keys)
             if self.markdown:
@@ -258,8 +193,13 @@ class _Sources:
             todo.extend(self._references(text))
 
         for op in extra:
-            if op.new_text and op.anchor.source_file_id in self.files:
-                collect(op.new_text, self.files[op.anchor.source_file_id].path)
+            a = (op.target_anchor or op.anchor) if op.op == "insert" else op.anchor
+            if op.new_text and a.source_file_id in self.files:
+                text = op.new_text
+                if self.tex:
+                    text, assets = self.tex.replacement(op, self.owners(a))
+                    paths.update(assets)
+                collect(text, self.files[a.source_file_id].path)
         while todo:
             key = todo.pop()
             if key in seen:
@@ -269,7 +209,11 @@ class _Sources:
             path = self.files[n.anchor.source_file_id].path
             paths.add(path)
             todo.extend(self.links[key])
-            collect(n.text, path, n.metadata.get("links", ()))
+            if self.tex:
+                paths.update(self.tex.assets(n))
+                collect(self.tex.text[key], path)
+            else:
+                collect(n.text, path, n.metadata.get("links", ()))
         # BibTeX/Biber children may inherit values from a separately edited
         # parent or one or more xdata records in another bibliography.
         pending = list(cites)
@@ -323,6 +267,12 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
     computed = {c.id for c in state.claims if is_source_provenance(c)}
     by_node = defaultdict(set)
     valid = set()
+
+    def source_relations(node):
+        evidence, _, _ = src.evidence([node.anchor])
+        return [ClaimRelation(evidence_anchor=src.nodes[k].anchor)
+                for k in sorted(evidence - {node.id})]
+
     for c in state.claims:
         anchors = _claim_anchors(c)
         if c.anchors and all(src.valid(a) for a in anchors):
@@ -330,6 +280,10 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
             for a in c.anchors:
                 for n in src.owners(a):
                     if c.text.strip() == n.text.strip() and a.original_span_sha256 == n.anchor.original_span_sha256:
+                        # A surviving literal quote can now refer to a different
+                        # figure through an earlier macro redefinition.
+                        if src.tex and c.id in computed and n.anchor == a:
+                            c.relations = source_relations(n)
                         by_node[n.id].add(c.id)
     for p in state.proposals:
         ops = effective_ops(p)
@@ -364,10 +318,7 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
                 a = n.anchor
                 signature = f"{a.occurrence_id}:{a.source_file_id}:{a.char_start}:{a.original_span_sha256}"
                 key = _AUTO + sha256(signature.encode()).hexdigest()[:32]
-                evidence, _, _ = src.evidence([a])
-                relations = [ClaimRelation(evidence_anchor=src.nodes[k].anchor)
-                             for k in sorted(evidence - {n.id})]
-                claim = Claim(id=key, text=n.text, anchors=[a], relations=relations, verified=False,
+                claim = Claim(id=key, text=n.text, anchors=[a], relations=source_relations(n), verified=False,
                               scope="source_provenance")
                 if key not in claims:
                     state.claims.append(claim)
@@ -390,7 +341,8 @@ def ground_proposals(state: ProjectState, originals: dict[str, bytes]) -> None:
 
 
 def grounding_blockers(state: ProjectState, originals: dict[str, bytes], rendered_ids: set[str],
-                       audit: BidirectionalClaimAudit) -> list[BlockingReason]:
+                       audit: BidirectionalClaimAudit, *,
+                       candidate_files: dict[str, bytes] | None = None) -> list[BlockingReason]:
     """Verify the persisted graph against the current revision without repairing it on read.
 
     An exact source quote proves location only. A scientific assertion also
@@ -398,8 +350,9 @@ def grounding_blockers(state: ProjectState, originals: dict[str, bytes], rendere
     """
     from paperstudio.v8.materialize import _scientific
 
+    blockers = asset_blockers(state, originals, candidate_files)
     if not rendered_ids:
-        return []
+        return blockers
     src = _Sources(state, originals)
     claims = {c.id: c for c in state.claims if c.anchors and all(src.valid(a) for a in _claim_anchors(c))}
     edges = defaultdict(set)
@@ -459,7 +412,7 @@ def grounding_blockers(state: ProjectState, originals: dict[str, bytes], rendere
                                      "MISSING", "RUNNING"}
                 or not scientific <= resolved or ((flagged or introduced) and not covered.intersection(resolved))):
             unresolved.add(p.id)
-    return [BlockingReason(code=code, message=message, proposal_ids=sorted(ids)) for code, message, ids in (
+    return blockers + [BlockingReason(code=code, message=message, proposal_ids=sorted(ids)) for code, message, ids in (
         ("scientific_grounding_missing", "Rebuild the missing or inconsistent source evidence.", missing),
         ("scientific_edit_unresolved", "Recheck the changed assertion against the current source evidence.", unresolved),
     ) if ids]
@@ -615,7 +568,9 @@ class _Rebase:
         if paths != fresh or cites != keys:
             return True
         if any(p in self.changed and not p.lower().endswith(".bib")
-               and (not old.paths[p].encoding or old.paths[p].read_only) for p in paths):
+               and (not old.paths[p].encoding or old.paths[p].read_only
+                    or (old.tex and p in old.tex.asset_paths) or (new.tex and p in new.tex.asset_paths))
+               for p in paths):
             return True
         if self.bib_changed and cites and (
                 old.bib_warnings or new.bib_warnings or any(old.entries[k] != new.entries[k] for k in cites)):
@@ -627,7 +582,8 @@ class _Rebase:
 
         def context(src, ids):
             return Counter((src.files[n.anchor.source_file_id].path, n.type, n.anchor.original_span_sha256,
-                            src.scope[key], n.metadata.get("zone")) for key in ids if (n := src.nodes[key]))
+                            src.scope[key], n.metadata.get("zone"), src.tex.text[key] if src.tex else None)
+                           for key in ids if (n := src.nodes[key]))
 
         return context(old, origin) != context(new, current)
 

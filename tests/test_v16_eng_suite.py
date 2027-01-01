@@ -171,7 +171,12 @@ def test_scanner_enforces_pdf_readability_before_publication(tmp_path, monkeypat
     result = publish()
     assert result.success and result.compiled_pdf_sha256 == sha256(data).hexdigest()
     assert Path(result.compiled_pdf_path).read_bytes() == data
-    assert export.restore_export(target, tmp_path / "recovered") == originals
+    assert not (target / "reverse.json").exists()
+    assert not (target / "changes.diff").exists()
+    private = tmp_path / "audit"
+    audit = export.export_files(state, originals, patch, private, validation=ValidationReport(),
+                                compile_tex=True, export_mode="private_audit")
+    assert audit.success and export.restore_export(private, tmp_path / "recovered") == originals
 
 
 def test_cross_client_sufficiency_and_ledger(tmp_path):
@@ -186,7 +191,7 @@ TODO: verify the claimed bound before submission.
     service = PaperStudioService()
     project = service.open_project(source)
     report = service.research_analysis(project.id)
-    assert report["execution_source"] == "deterministic_offline_rules"
+    assert report["execution_source"] == "offline_rules_only"
     assert report["five_pass_audit"]["reason"] == "MISSING_LEDGER"
     assert any("Assume independent observations" in a["statement"] for a in report["science_track"]["assumptions"])
     route = f"/api/projects/{project.id}"

@@ -13,7 +13,7 @@ from paperstudio.patch.engine import PatchError, _merge_for_review, effective_op
 from ._checks import attribute, finding, report
 from ._measurements import percentage_basis_checks, plot_changes
 from ._science import (
-    _ALPHA_TOKEN, _compare_science, _edit_finding, citation_binding_changed, negation_binding_changed,
+    _ALPHA_TOKEN, _compare_science, _edit_finding, _fenced_finding, citation_binding_changed, negation_binding_changed,
 )
 from ._semantics import semantic_changes
 from ._syntax import expand_latex_inputs, is_structural_command, scan, visible, without_links
@@ -551,6 +551,11 @@ def validate_merged(state: ProjectState, originals: dict[str, bytes], merged: di
             raw = merged[source.id].decode(source.encoding or "utf-8-sig", errors="replace")
         except (UnicodeError, LookupError):
             continue  # The structural scanner reports invalid source encodings.
+        if source.path.casefold().endswith((".md", ".markdown")):
+            previous = originals.get(source.id, b"").decode(source.encoding or "utf-8-sig", errors="replace")
+            if check := _fenced_finding(previous, raw, source.id):
+                attribute(check, active)
+                checks.append(check)
         for check in untrusted_instructions(raw):
             check.details["source_file_id"] = source.id
             checks.append(check)

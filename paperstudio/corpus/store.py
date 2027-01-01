@@ -21,7 +21,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .primary_deep_reads import (
+    REGISTRY_FILENAME,
+    EditionKey,
+    PrimaryDeepReadRecord,
+    edition_key,
+    load_primary_deep_reads,
+)
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
+VerifiedEditions = dict[EditionKey, PrimaryDeepReadRecord]
 
 
 DeepReadStatus = Literal[
@@ -165,6 +174,7 @@ class ExemplarCorpus:
 
     def __init__(self, data_dir: Path | None = None) -> None:
         self.data_dir = data_dir or DATA_DIR
+        self._primary_path = self.data_dir / REGISTRY_FILENAME
         self._records: dict[str, ExemplarRecord] = {}
         self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -222,67 +232,6 @@ class ExemplarCorpus:
             except Exception:
                 v8_ops_by_id = {}
         v8_dual_ids: set[str] = set(v8_dossiers_by_id)
-
-        # v16 honest provenance: PRIMARY_PAGE_VERIFIED_4TESTS MUST come strictly from
-        # primary_deep_reads_v15.json with exact edition verification (SHA-256 or exact ID + page match).
-        v15_primary_records: list[dict[str, Any]] = []
-        v15_primary_by_sha: dict[str, dict[str, Any]] = {}
-        v15_primary_by_id: dict[str, dict[str, Any]] = {}
-        v15_primary_by_prefix: dict[str, list[dict[str, Any]]] = {}
-        v15_primary_path = self.data_dir / "primary_deep_reads_v15.json"
-        self._primary_4test_registry_present = v15_primary_path.is_file()
-        def _valid_4test_record(rec15: dict[str, Any]) -> bool:
-            return (
-                isinstance(rec15, dict)
-                and bool(rec15.get("paper_id"))
-                and rec15.get("deep_read_status") == "PRIMARY_PAGE_VERIFIED_4TESTS"
-                and isinstance(rec15.get("artifact_ablation"), dict)
-                and isinstance(rec15.get("assumption_perturbation"), dict)
-                and bool(rec15.get("key_object_locators"))
-                and bool(rec15.get("pivotal_evidence"))
-            )
-
-        if v15_primary_path.is_file():
-            try:
-                p15_raw = json.loads(v15_primary_path.read_text(encoding="utf-8"))
-                for rec15 in p15_raw.get("records", []) if isinstance(p15_raw, dict) else []:
-                    if _valid_4test_record(rec15):
-                        v15_primary_records.append(rec15)
-                        pid15 = str(rec15["paper_id"])
-                        v15_primary_by_id[pid15] = rec15
-                        sha15 = str(rec15.get("pdf_sha256") or "").strip().lower()
-                        if sha15:
-                            v15_primary_by_sha[sha15] = rec15
-                        prefix15 = pid15.split("_", 1)[0]
-                        if prefix15 and prefix15.startswith("M"):
-                            v15_primary_by_prefix.setdefault(prefix15, []).append(rec15)
-            except Exception:
-                v15_primary_records = []
-                v15_primary_by_sha = {}
-                v15_primary_by_id = {}
-                v15_primary_by_prefix = {}
-        matched_v15_paper_ids: set[str] = set()
-        self._primary_4test_registry_count = len(v15_primary_records)
-
-        def _match_v15_edition(eid_key: str, item_sha: str, item_pages: int | None) -> dict[str, Any] | None:
-            sha_norm = (item_sha or "").strip().lower()
-            if sha_norm and sha_norm in v15_primary_by_sha:
-                rec15 = v15_primary_by_sha[sha_norm]
-                rec_pages = _parse_int(rec15.get("pdf_pages"))
-                if rec_pages is not None and item_pages is not None and rec_pages != item_pages:
-                    return None
-                return rec15
-            # Exact ID match requires compatible page count and no SHA conflict; never match by prefix without SHA!
-            cand = v15_primary_by_id.get(eid_key)
-            if cand is None:
-                return None
-            rec_sha = str(cand.get("pdf_sha256") or "").strip().lower()
-            if sha_norm and rec_sha and sha_norm != rec_sha:
-                return None
-            rec_pages = _parse_int(cand.get("pdf_pages"))
-            if rec_pages is not None and item_pages is not None and rec_pages != item_pages:
-                return None
-            return cand
 
         for fname in (
             "exemplars_v4.json",
@@ -380,13 +329,9 @@ class ExemplarCorpus:
                 if not v_tags and isinstance(d_first_op, dict):
                     v_tags = list(d_first_op.get("bottleneck_tags") or [])[:5]
 
-                item_pdf_pages = _parse_int(item.get("pdf_pages"))
-                v15_match = _match_v15_edition(eid, str(item.get("pdf_sha256", "")), item_pdf_pages)
-                if v15_match is not None:
-                    matched_v15_paper_ids.add(str(v15_match["paper_id"]))
-                    deep_status: DeepReadStatus = "PRIMARY_PAGE_VERIFIED_4TESTS"
-                elif eid in v8_dual_ids and bool(v_quote and v_open and v_turn and v_fail):
-                    deep_status = "V8_DOSSIER_EXTRACTED"
+                # Keep the base index independent of the replaceable four-test registry.
+                if eid in v8_dual_ids and bool(v_quote and v_open and v_turn and v_fail):
+                    deep_status: DeepReadStatus = "V8_DOSSIER_EXTRACTED"
                 elif status in ("dual_verified", "candidate_primary_verified") and bool(v_quote):
                     deep_status = "PRIMARY_EXCERPT_VERIFIED"
                 elif status == "sha_identity_verified":
@@ -411,8 +356,8 @@ class ExemplarCorpus:
                     domains=mapped_domains,
                     bottleneck_tags=v_tags,
                     source_url=item.get("source_url", ""),
-                    pdf_sha256=item.get("pdf_sha256", ""),
-                    pdf_pages=_parse_int(item.get("pdf_pages")),
+                    pdf_sha256=item["pdf_sha256"] if isinstance(item.get("pdf_sha256"), str) else "",
+                    pdf_pages=item["pdf_pages"] if type(item.get("pdf_pages")) is int else None,
                     version_note=item.get("version_note", ""),
                     verified_quote=v_quote,
                     quote_page=v_qpage,
@@ -424,9 +369,8 @@ class ExemplarCorpus:
                     transferable_move=v_move,
                     when_it_fails=v_fail,
                     details={
-                        **item,
+                        **{k: v for k, v in item.items() if k not in {"deep_read_status", "primary_deep_read_v15"}},
                         **({"peer_review": peer_verdicts[eid]} if eid in peer_verdicts else {}),
-                        **({"primary_deep_read_v15": v15_match} if v15_match is not None else {}),
                     },
                 )
                 self._records[rec.id] = rec
@@ -541,19 +485,42 @@ class ExemplarCorpus:
             )
         self._conn.commit()
 
+    def _primary_editions(self) -> VerifiedEditions:
+        # One snapshot per operation, including on the long-lived default corpus.
+        return load_primary_deep_reads(self._primary_path).verified_editions()
+
+    @staticmethod
+    def _primary_match(record: ExemplarRecord, editions: VerifiedEditions) -> PrimaryDeepReadRecord | None:
+        if record.tier not in ("curated_v4", "curated_v7_batch"):
+            return None
+        key = edition_key(record.pdf_sha256, record.pdf_pages)
+        return editions.get(key) if key is not None else None
+
+    def _public_record(self, record: ExemplarRecord, editions: VerifiedEditions) -> ExemplarRecord:
+        result = record.model_copy(deep=True)
+        if match := self._primary_match(record, editions):
+            result.deep_read_status = "PRIMARY_PAGE_VERIFIED_4TESTS"
+            result.details["primary_deep_read_v15"] = match.model_dump()
+        return result
+
     def get(self, exemplar_id: str) -> ExemplarRecord | None:
-        return self._records.get(exemplar_id)
+        record = self._records.get(exemplar_id)
+        return self._public_record(record, self._primary_editions()) if record is not None else None
 
     def get_many(self, exemplar_ids: list[str]) -> dict[str, ExemplarRecord]:
-        return {eid: rec for eid in exemplar_ids if (rec := self._records.get(eid)) is not None}
+        editions = self._primary_editions()
+        return {
+            eid: self._public_record(rec, editions)
+            for eid in exemplar_ids
+            if (rec := self._records.get(eid)) is not None
+        }
 
     def list_all(self, tier: str | None = None) -> list[ExemplarRecord]:
-        items = list(self._records.values())
-        if tier:
-            items = [x for x in items if x.tier == tier]
-        return items
+        editions = self._primary_editions()
+        return [self._public_record(rec, editions) for rec in self._records.values() if not tier or rec.tier == tier]
 
     def stats(self) -> dict[str, Any]:
+        editions = self._primary_editions()
         by_tier: dict[str, int] = {}
         by_status: dict[str, int] = {}
         by_deep_read_status: dict[str, int] = {}
@@ -562,7 +529,8 @@ class ExemplarCorpus:
         for r in self._records.values():
             by_tier[r.tier] = by_tier.get(r.tier, 0) + 1
             by_status[r.status] = by_status.get(r.status, 0) + 1
-            by_deep_read_status[r.deep_read_status] = by_deep_read_status.get(r.deep_read_status, 0) + 1
+            status = "PRIMARY_PAGE_VERIFIED_4TESTS" if self._primary_match(r, editions) else r.deep_read_status
+            by_deep_read_status[status] = by_deep_read_status.get(status, 0) + 1
             for d in r.domains:
                 by_domain[d] = by_domain.get(d, 0) + 1
             for t in r.paper_types:
@@ -572,10 +540,10 @@ class ExemplarCorpus:
             "by_tier": by_tier,
             "by_status": by_status,
             "by_deep_read_status": by_deep_read_status,
-            "primary_4test_deep_read_count": getattr(self, "_primary_4test_registry_count", 0),
+            "primary_4test_deep_read_count": len(editions),
             "primary_4test_catalog_matched_count": by_deep_read_status.get("PRIMARY_PAGE_VERIFIED_4TESTS", 0),
             "v8_dossier_count": by_deep_read_status.get("V8_DOSSIER_EXTRACTED", 0),
-            "primary_4test_registry_present": getattr(self, "_primary_4test_registry_present", False),
+            "primary_4test_registry_present": self._primary_path.is_file(),
             "by_domain": by_domain,
             "by_paper_type": by_type,
         }
@@ -664,6 +632,10 @@ class ExemplarCorpus:
 
         hits.sort(key=lambda h: (-h.score, 0 if h.exemplar.tier == "curated_v4" else 1, h.exemplar.id))
         top_hits = hits[: query.limit]
+        if top_hits:
+            editions = self._primary_editions()
+            for hit in top_hits:
+                hit.exemplar = self._public_record(hit.exemplar, editions)
         empty_reason = None
         if not top_hits:
             empty_reason = "当前难点与限定条件下未找到高相关精选范例，请直接依据本稿科学事实与清晰度写作，勿强套经典模板。"

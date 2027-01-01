@@ -76,14 +76,18 @@ def test_v15_primary_deep_reads_four_tests_and_deep_read_status_separation() -> 
     """Verify §4 primary-source 4-test records & ExemplarCorpus deep_read_status separation."""
     reg = load_primary_deep_reads()
     summary = summarize_primary_deep_reads()
-    assert summary["total_deep_read_4tests"] == 8
-    assert summary["landmarks_n"] == 4
-    assert summary["confounder_matched_controls_n"] == 4
-    assert {"M03_GAN", "M01_ResNet", "M02_Transformer", "SS2010_JMLR"} <= set(summary["paper_ids"])
+    assert len(reg.records) == 8
+    assert summary["total_deep_read_4tests"] == 3
+    assert summary["landmarks_n"] == 3
+    assert summary["confounder_matched_controls_n"] == 0
+    assert {"M03_GAN", "M01_ResNet", "M02_Transformer"} == set(summary["paper_ids"])
+    assert len(summary["unverified_paper_ids"]) == 5
+    assert "SS2010_JMLR" in summary["unverified_paper_ids"]
     assert "REFUTED_BY_COUNTEREXAMPLE" in summary["perturbation_verdicts"]
     assert "PROOF_BREAKS_CONCLUSION_OPEN" in summary["perturbation_verdicts"]
     for rec in reg.records:
-        assert rec.deep_read_status == "PRIMARY_PAGE_VERIFIED_4TESTS"
+        expected = "PRIMARY_PAGE_VERIFIED_4TESTS" if rec.pdf_sha256 else "COLLECTED_STATS_ONLY"
+        assert rec.deep_read_status == expected
         assert rec.explicitly_stated_limits and rec.derived_by_us_critiques and rec.editorial_transplant_hazards
 
     corpus = ExemplarCorpus()
@@ -270,6 +274,7 @@ def test_v15_three_arm_eval_harness_and_balanced_schedule(tmp_path: Path) -> Non
             ArmEvaluationRecord(
                 arm="arm_a_science_fixed_original",
                 pdf_sha256="aaa",
+                reader_id="reader-aaa",
                 reader_stratum="general_ml",
                 provenance="INTERNAL_SIMULATION_ONLY",
                 behavioral_items=[
@@ -282,6 +287,7 @@ def test_v15_three_arm_eval_harness_and_balanced_schedule(tmp_path: Path) -> Non
             ArmEvaluationRecord(
                 arm="arm_b_skilled_editor_control",
                 pdf_sha256="bbb",
+                reader_id="reader-bbb",
                 reader_stratum="general_ml",
                 provenance="INTERNAL_SIMULATION_ONLY",
                 behavioral_items=[
@@ -294,6 +300,7 @@ def test_v15_three_arm_eval_harness_and_balanced_schedule(tmp_path: Path) -> Non
             ArmEvaluationRecord(
                 arm="arm_c_paper_studio_v15",
                 pdf_sha256="ccc",
+                reader_id="reader-ccc",
                 reader_stratum="general_ml",
                 provenance="INTERNAL_SIMULATION_ONLY",
                 behavioral_items=[

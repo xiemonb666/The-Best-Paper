@@ -1,4 +1,4 @@
-"""Strict schemas for Paper Studio v16's Lossless Science Track, Expression Track & Evidence Propagation."""
+"""Strict schemas for scientific reconstruction, expression and evidence propagation."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ ExecutionSourceTag = Literal[
     "offline_rules_only",
     "live_model_call",
     "cached_response",
+    "mixed_live_and_cache",
+    "partial_incomplete",
     "external_agent_import",
 ]
 
@@ -101,14 +103,32 @@ class ScientificSufficiencyGate(Schema):
     guidance: str = ""
 
 
-class DecisionReconstruction(Schema):
+class ResearchCoverage(Schema):
+    """Coverage of in-scope evidence units. A unit ID denotes a manuscript node offline."""
+
+    schema_version: str = "17.0"
+    execution_source: ExecutionSourceTag = "offline_rules_only"
+    status: Literal["complete", "partial", "incomplete_truncated"] = "complete"
+    submitted_units: list[str] = Field(default_factory=list)
+    evaluated_units: list[str] = Field(default_factory=list)
+    uncovered_units: list[str] = Field(default_factory=list)
+    truncation_occurred: bool = False
+
+    @model_validator(mode="after")
+    def _record_gaps(self) -> "ResearchCoverage":
+        covered = set(self.evaluated_units)
+        missing = (key for key in self.submitted_units if key not in covered)
+        self.uncovered_units = list(dict.fromkeys([*self.uncovered_units, *missing]))
+        if self.status == "complete" and (self.uncovered_units or self.truncation_occurred):
+            self.status = "partial"
+        return self
+
+
+class DecisionReconstruction(ResearchCoverage):
     """Science Track output: lossless reconstruction of decision, baselines, full assumptions & falsification verdicts."""
 
-    schema_version: str = "16.0"
-    execution_source: ExecutionSourceTag = "offline_rules_only"
     manuscript_sha256: str
     total_nodes_scanned: int = 0
-    truncation_occurred: bool = False
     problem_decision: str
     strongest_baseline: str
     information_and_cost_axes: list[str] = Field(default_factory=list)
@@ -116,6 +136,9 @@ class DecisionReconstruction(Schema):
     detected_domains: list[str] = Field(default_factory=list)
     domain_review_guidance: list[dict[str, Any]] = Field(default_factory=list)
     assumptions: list[AssumptionCheck] = Field(default_factory=list)
+    regime_bindings: list[dict[str, str]] = Field(default_factory=list)
+    regime_bindings_sha256: str = ""
+    arithmetic_checks: list[dict[str, str]] = Field(default_factory=list)
     evidence_tables_and_notes: list[dict[str, Any]] = Field(default_factory=list)
     symbol_conflicts: list[SymbolConflictRecord] = Field(default_factory=list)
     orphaned_advice: list[OrphanedAdviceRecord] = Field(default_factory=list)
@@ -190,10 +213,9 @@ class EditorialInterventionRecord(Schema):
         return self
 
 
-class ExpressionTrace(Schema):
+class ExpressionTrace(ResearchCoverage):
     """Expression Track output: Pass 1 forward lock + Pass 2 backward payoff + whole-paper coherence."""
 
-    schema_version: str = "16.0"
     manuscript_sha256: str
     narrative_mode: NarrativeMode
     narrative_mode_rationale: str
@@ -219,11 +241,9 @@ class DownstreamImpactReport(Schema):
     before_after_summary: dict[str, Any] = Field(default_factory=dict)
 
 
-class ResearchAnalysisBundle(Schema):
-    """Unified v16 Science + Expression + Source-Versioned Knowledge bundle."""
+class ResearchAnalysisBundle(ResearchCoverage):
+    """Unified Science, Expression and source-versioned Knowledge bundle."""
 
-    schema_version: str = "16.0"
-    execution_source: ExecutionSourceTag = "offline_rules_only"
     manuscript_sha256: str
     knowledge_source_version: str
     knowledge_source_sha256: str

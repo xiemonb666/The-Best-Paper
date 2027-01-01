@@ -142,6 +142,12 @@ class DescriptiveStyleStats(_Table[DescriptiveStyleStat]):
     generated_utc: Text | None = None
     descriptive_only_guard: Text | None = None
 
+    @model_validator(mode="after")
+    def _unique_statistics(self) -> Self:
+        if len({(row.cohort, row.metric) for row in self.rows}) != len(self.rows):
+            raise ValueError("Duplicate cohort metric in descriptive statistics")
+        return self
+
 
 class MechanismHypotheses(_Table[MechanismHypothesis]):
     table: Literal["mechanism_hypotheses"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Literal, Self, get_args
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, StringConstraints, model_serializer, model_validator
 
 from paperstudio.models import Schema
 
@@ -142,17 +142,22 @@ class CognitiveReaderProfile(Schema):
     ZERO lexical/punctuation/repair-count metrics may enter this profile!
     """
 
-    first_contact_mental_simulation: CognitiveScore = 0.0
-    spontaneous_question_quality: CognitiveScore = 0.0
-    mid_paper_thread_survival: CognitiveScore = 0.0
-    formula_inevitability: CognitiveScore = 0.0
-    figure_ablation_inference: CognitiveScore = 0.0
-    explanation_discrimination: CognitiveScore = 0.0
-    compression_reconstruction: CognitiveScore = 0.0
-    anti_theater_resistance: CognitiveScore = 0.0
-    boundary_retention: CognitiveScore = 0.0
-    unsupported_inference_rate: float = Field(default=0.0, ge=0.0, le=1.0)
-    subgroup_disagreements: list[str] = []
+    first_contact_mental_simulation: CognitiveScore | None = None
+    spontaneous_question_quality: CognitiveScore | None = None
+    mid_paper_thread_survival: CognitiveScore | None = None
+    formula_inevitability: CognitiveScore | None = None
+    figure_ablation_inference: CognitiveScore | None = None
+    explanation_discrimination: CognitiveScore | None = None
+    compression_reconstruction: CognitiveScore | None = None
+    anti_theater_resistance: CognitiveScore | None = None
+    boundary_retention: CognitiveScore | None = None
+    unsupported_inference_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    subgroup_disagreements: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _observed_scores(self, handler: SerializerFunctionWrapHandler):
+        """Keep missing dimensions absent even in nested, persisted candidate records."""
+        return {name: value for name, value in handler(self).items() if value is not None}
 
 
 class V10CandidateRecord(Schema):
@@ -288,10 +293,12 @@ def select_v10_candidate_four_gate(
     gate3_survivors: list[V10CandidateRecord] = []
     for c in admissible:
         if c.candidate_id != original.candidate_id:
-            if c.reader_profile.boundary_retention + max_boundary_regression < original.reader_profile.boundary_retention:
+            vector = profiles[c.candidate_id]
+            if ("boundary_retention" in vector and "boundary_retention" in orig_vec
+                    and vector["boundary_retention"] + max_boundary_regression < orig_vec["boundary_retention"]):
                 eliminated[c.candidate_id] = ["gate3_boundary_retention_regression"]
                 continue
-            if c.reader_profile.anti_theater_resistance < 2.0:
+            if "anti_theater_resistance" in vector and vector["anti_theater_resistance"] < 2.0:
                 eliminated[c.candidate_id] = ["gate3_failed_anti_theater_resistance"]
                 continue
         gate3_survivors.append(c)

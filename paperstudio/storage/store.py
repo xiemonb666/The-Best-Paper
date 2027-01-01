@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sqlite3
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from paperstudio.models import DecisionEvent, ProjectState, SourceFile
 
+from . import _publication
 from ._sqlite import BUSY_TIMEOUT_MS, configure_checkpoints, enable_wal, read_snapshot
 
 
@@ -32,6 +33,7 @@ class _Transactions(local):
 
     def __init__(self) -> None:
         self.active: dict[Path, sqlite3.Connection] = {}
+        self.publications: dict[Path, list[Path]] = {}
 
 
 _transactions = _Transactions()
@@ -147,6 +149,8 @@ class ProjectStore:
         self.project_dir = Path(project_dir).resolve()
         self.db_path = self.project_dir / "project.sqlite3"
         self.objects = self.project_dir / "objects" / "sha256"
+        # Only independently re-rendered legacy pages enter this process-local cache.
+        self._render_hashes: dict[tuple, str] = {}
 
     @contextmanager
     def _transaction(self, *, create: bool = False, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -160,11 +164,22 @@ class ProjectStore:
             # usable even when its caller catches the exception and continues.
             if write:
                 active.execute("SAVEPOINT project_change")
+            jobs = _transactions.publications[self.db_path]
+            checkpoint = len(jobs)
             try:
                 yield active
             except BaseException:
                 if write and active.in_transaction:
                     active.execute("ROLLBACK TO project_change")
+                    if len(jobs) > checkpoint:
+                        try:
+                            _publication.compensate(self.project_dir, jobs[checkpoint:])
+                        except BaseException:
+                            # The outer caller might catch this exception. It must
+                            # not commit or discard an incomplete recovery record.
+                            active.rollback()
+                            raise
+                        del jobs[checkpoint:]
                 raise
             finally:
                 if write and active.in_transaction:
@@ -181,14 +196,48 @@ class ProjectStore:
             db.execute("PRAGMA foreign_keys = ON")
             if create or write:
                 enable_wal(db)
+            recovery = bool(_publication.pending(self.project_dir))
             if create:
                 db.executescript(_SCHEMA)
             else:
                 # Acquire the writer lock before observing and checking the version.
-                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                db.execute("BEGIN IMMEDIATE" if write or recovery else "BEGIN")
+            if write or recovery:
+                _publication.recover(self.project_dir, db)
             if create or write:
                 _migrate(db)
-            yield db
+            if not (create or write):
+                yield db
+                return
+            jobs = []
+            _transactions.active[self.db_path] = db
+            _transactions.publications[self.db_path] = jobs
+            try:
+                yield db
+                if not db.in_transaction:
+                    raise RuntimeError("Project transaction has been rolled back")
+                db.commit()
+            except BaseException:
+                if jobs:
+                    if db.in_transaction:
+                        _publication.compensate(self.project_dir, jobs)
+                    else:
+                        # A failed COMMIT can already have ended the transaction.
+                        # Reacquire the writer lock and consult its durable result.
+                        db.execute("BEGIN IMMEDIATE")
+                        _publication.recover(self.project_dir, db)
+                raise
+            finally:
+                del _transactions.active[self.db_path]
+                del _transactions.publications[self.db_path]
+            for directory in jobs:
+                _publication.cleanup(directory)
+
+    def _publication_stage(self) -> Path:
+        db = _transactions.active.get(self.db_path)
+        if db is None or not db.in_transaction:
+            raise RuntimeError("Artifact publication requires an active project writer")
+        return _publication.stage(self.project_dir, db, _transactions.publications[self.db_path])
 
     @contextmanager
     def atomic(self) -> Iterator[ProjectState]:
@@ -196,21 +245,13 @@ class ProjectStore:
 
         Call save/undo/redo explicitly. Synchronous calls on this thread to
         the same project share one commit, including calls via other handles.
-        Exceptions roll back all database changes in this scope. Filesystem
-        and provider operations are outside this transaction.
+        Exceptions roll back all database changes and registered artifact
+        publications. Other filesystem and provider operations are independent.
         """
         with self._transaction(write=True) as db:
-            active = _transactions.active
-            outermost = self.db_path not in active
-            if outermost:
-                active[self.db_path] = db
-            try:
-                yield self._load(db)
-                if not db.in_transaction:
-                    raise RuntimeError("Project transaction has been rolled back")
-            finally:
-                if outermost:
-                    del active[self.db_path]
+            yield self._load(db)
+            if not db.in_transaction:
+                raise RuntimeError("Project transaction has been rolled back")
 
     def _object_path(self, digest: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
@@ -244,7 +285,8 @@ class ProjectStore:
                 os.fsync(stream.fileno())
             yield Path(stream.name)
         finally:
-            Path(stream.name).unlink(missing_ok=True)
+            with suppress(OSError):
+                Path(stream.name).unlink(missing_ok=True)
 
     def _publish_object(self, digest: str, staged: Path) -> None:
         path = self._object_path(digest)
@@ -371,7 +413,7 @@ class ProjectStore:
         return state
 
     def _read(self, read: Callable[[sqlite3.Connection], _Result]) -> _Result:
-        if self.db_path in _transactions.active:
+        if self.db_path in _transactions.active or _publication.pending(self.project_dir):
             with self._transaction() as db:
                 return read(db)
         return read_snapshot(self.db_path, read)
