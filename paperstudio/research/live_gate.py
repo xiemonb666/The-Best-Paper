@@ -21,28 +21,36 @@ class Finding(Schema):
     quote_sha256: str
 
 
-_NUMBER = r"[+-]?(?:\d+/\d+|\d+(?:\.\d+)?)"
+_NUMBER = r"[+-−–]?(?:\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
 _QUANTITY = rf"({_NUMBER})\s*([A-Za-zµμ%]+(?:/[A-Za-z]+)?)?"
 _EQUATION = re.compile(
-    rf"(?<![\w./+-]){_QUANTITY}\s*([+\-−])\s*{_QUANTITY}\s*=\s*{_QUANTITY}(?![\w/]|\.\d|\s*[-+*/^=])"
+    rf"(?<![\w./+−–-]){_QUANTITY}\s*([+\-−–])\s*{_QUANTITY}\s*=\s*{_QUANTITY}(?![\w/]|\.\d|\s*[-+−–*/^=])"
 )
 _TOKEN_INTERIOR = re.compile(r"(?<=\w)(?=\w)|(?<=\d[./])(?=\d)|(?<=\d)(?=[./]\d)")
 # Only the left edge can drop a leading sign or decimal point. Both Unicode
 # minus variants are interpreted as '-' by the arithmetic checker.
 _CLIPPED_NUMBER_START = re.compile(r"(?<=[\w./+−–-])(?=[\d+−–-]|\.\d)")
+_UNARY_SIGN_BEFORE = re.compile(r"(?:^|[(\[,=:;{\s])[+−–-]\s*$")
+_TIGHT_OP_AFTER = re.compile(r"^\s*[*/^]")
 
 
 def _contains_quote(text: str, quote: str) -> bool:
-    """Accept any exact occurrence that does not cut through a numeric token."""
+    """Accept any exact occurrence that does not cut through a numeric token or compound operand."""
     start = text.find(quote)
     if start < 0 or text == quote or not re.search(r"\d", quote):
         return start >= 0
+    q_stripped = quote.strip()
+    starts_numeric = bool(q_stripped) and (q_stripped[0].isdigit() or q_stripped.startswith("."))
+    ends_numeric = bool(q_stripped) and q_stripped[-1].isdigit()
     while start >= 0:
-        if not (
-            _CLIPPED_NUMBER_START.match(text, start)
-            or _TOKEN_INTERIOR.match(text, start)
-            or _TOKEN_INTERIOR.match(text, start + len(quote))
-        ):
+        end = start + len(quote)
+        left_clipped = bool(_CLIPPED_NUMBER_START.match(text, start)) or (
+            starts_numeric and bool(_UNARY_SIGN_BEFORE.search(text[:start]))
+        )
+        right_clipped = bool(_TOKEN_INTERIOR.match(text, end)) or (
+            ends_numeric and bool(_TIGHT_OP_AFTER.match(text[end:]))
+        )
+        if not (left_clipped or _TOKEN_INTERIOR.match(text, start) or right_clipped):
             return True
         start = text.find(quote, start + 1)
     return False
@@ -59,14 +67,17 @@ def _quantity_checks(text: str) -> Iterator[dict[str, str]]:
     for match in _EQUATION.finditer(text):
         a, ua, op, b, ub, c, uc = match.groups()
         # A word following a unitless result can simply start the next clause.
-        if not (ua or ub) or text[:match.start()].rstrip().endswith(("+", "-", "/", "*", "^")):
+        if not (ua or ub) or text[:match.start()].rstrip().endswith(("+", "-", "−", "–", "/", "*", "^")):
             continue
         if not ua == ub == uc:
             code = "UNIT_MISMATCH"
         else:
             try:
-                result = Fraction(a) + (1 if op == "+" else -1) * Fraction(b)
-                code = "ARITHMETIC_CONSISTENT" if result == Fraction(c) else "ARITHMETIC_CONTRADICTION"
+                norm_a = a.replace("−", "-").replace("–", "-")
+                norm_b = b.replace("−", "-").replace("–", "-")
+                norm_c = c.replace("−", "-").replace("–", "-")
+                result = Fraction(norm_a) + (1 if op == "+" else -1) * Fraction(norm_b)
+                code = "ARITHMETIC_CONSISTENT" if result == Fraction(norm_c) else "ARITHMETIC_CONTRADICTION"
             except (ZeroDivisionError, ValueError):
                 code = "ARITHMETIC_UNVERIFIABLE"
         yield {"code": code, "expression": match[0], "kind": "additive_quantities"}

@@ -41,6 +41,8 @@ _DYNAMIC = set((
 _CONTENT = set((
     "footnote footnotetext emph textbf textit texttt textrm textsc textsf textsl textup "
     "textnormal text underline mbox makebox hbox vbox fbox parbox colorbox textcolor "
+    "centerline leftline rightline llap rlap clap smash phantom vphantom hphantom "
+    "mathclap mathllap mathrlap "
     "resizebox scalebox rotatebox raisebox reflectbox framebox adjustbox subfigure subfloat "
     "caption subcaption captionof section subsection subsubsection chapter part paragraph "
     "subparagraph title twocolumn icmltitle icmltitlerunning author thanks abstract href "

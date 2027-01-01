@@ -1,3 +1,3 @@
 """Paper Studio — Local-first scientific paper writing & reading-experience studio."""
 
-__version__ = "17.0.2"
+__version__ = "17.0.3"

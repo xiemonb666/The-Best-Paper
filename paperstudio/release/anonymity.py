@@ -91,8 +91,25 @@ _TEX_CHAR = re.compile(
 _EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[^\W\d_]{2,}\b")
 _BYLINE_MACROS = (
     r"@?authors?|byline|pdfauthor|authorname|authorrunning|runningauthor|shortauthors?|icmlauthor|"
-    r"icmlcorrespondingauthor|IEEEauthorblock[NA]|email|affil(?:iations?)?|institute|institution|"
-    r"icmlaffiliation|address"
+    r"icmlcorrespondingauthor|IEEEauthorblock[NA]|email|ead|affil(?:iations?)?|institute|institution|"
+    r"icmlaffiliation|address|curraddr|urladdr|corref|cortext"
+)
+_CONTACT_PROSE = re.compile(
+    r"\b(?:corresponding\s+author|correspondence(?:\s+to)?|author\s+contact|contact\s+author|"
+    r"contact(?:\s+at|\s+info(?:rmation)?|\s+details)?|current\s+address|present\s+address|"
+    r"e-?mail(?:\s+address)?|work\s+done\s+(?:while|at)|authored\s+by|written\s+by)\s*[:\-]\s*(?P<value>[^\r\n.;!?]+)",
+    re.I,
+)
+_THANKS_OR_FOOTNOTE = re.compile(r"\\(?:thanks|footnote|footnotetext)\*?\s*(?=[{\[])", re.I)
+_NEUTRAL_FUNDING = re.compile(
+    r"\b(?:grant|funding|funded|supported\s+by|award|fellowship|contract|anonymous)\b", re.I
+)
+_PERSON_OR_ORG_CUE = re.compile(
+    r"\b(?:corresponding|correspondence|contact|author|university|institute|laboratory|lab\b|"
+    r"college|department|dept\.|corp\.|inc\.|research\s+center|street|avenue|road|blvd\.|"
+    r"campus|building|box\s+\d+|orcid|github\.com|linkedin\.com|twitter\.com|x\.com|homepage|"
+    r"http://|https://|www\.)\b",
+    re.I,
 )
 _AUTHOR = re.compile(
     r"\\(?P<command>" + _BYLINE_MACROS + r")\*?\s*(?=[{\[])"
@@ -374,6 +391,14 @@ def _pdf_info_has_byline(body: str) -> bool:
     return False
 
 
+def _has_contact_prose(text: str) -> bool:
+    for match in _CONTACT_PROSE.finditer(text):
+        value = _identity_text(match.group("value")).strip(" \t'\".,;:")
+        if value and not _ANONYMOUS.fullmatch(value) and not re.fullmatch(r"(?:redacted|withheld|omitted|none|n/?a|tbd)", value, re.I):
+            return True
+    return False
+
+
 def _has_byline(text: str) -> bool:
     from paperstudio.ingest.latex import _group
 
@@ -381,6 +406,19 @@ def _has_byline(text: str) -> bool:
     # just as recoverable from the source as the rendered byline.
     normalized = _normalized(text)
     for source in (normalized, _COMMENT_JOIN.sub("", text)) if "%" in text else (normalized,):
+        if _has_contact_prose(source) or _has_contact_prose(_identity_text(source)):
+            return True
+        for note in _THANKS_OR_FOOTNOTE.finditer(source):
+            pos = note.end()
+            if source.startswith("[", pos):
+                opt = _group(source, pos, "[")
+                pos = opt[1] if opt else pos
+            group = _group(source, _ARGUMENT_GAP.match(source, pos).end())
+            if group:
+                plain = _identity_text(group[0]).strip(" \t'\"")
+                if plain and not _ANONYMOUS.fullmatch(plain):
+                    if _has_contact_prose(plain) or (_PERSON_OR_ORG_CUE.search(plain) and not _NEUTRAL_FUNDING.search(plain)):
+                        return True
         for match in _AUTHOR.finditer(source):
             value = match["yaml"]
             pos = match.end()
@@ -573,8 +611,14 @@ class _Scanner:
                 self.at = f"{container}#{label}"
                 if isinstance(value, bytes):
                     self.raw(value)
+                    if self.publication and kind == "text" and _has_contact_prose(_decode_text(value)):
+                        raise ExportLeak("Anonymous export contains identifying contact text in PDF",
+                                         reason="LOCAL_IDENTITY")
                 else:
                     self.text(value)
+                    if self.publication and kind == "text" and _has_contact_prose(value):
+                        raise ExportLeak("Anonymous export contains identifying contact text in PDF",
+                                         reason="LOCAL_IDENTITY")
                 if kind == "metadata" and _private_key(label) and value:
                     raise ExportLeak("Anonymous export blocked by private PDF metadata",
                                      reason="LOCAL_IDENTITY")
