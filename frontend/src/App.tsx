@@ -37,7 +37,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api } from './api';
+import { api, reviewDownloadUrl } from './api';
+import { RollbackDialog, type RollbackRequest } from './components/RollbackDialog';
+import { analysisStatus, analysisWarning } from './utils/analysisStatus';
 import { BestPaperCuriosityLab } from './components/BestPaperCuriosityLab';
 import { V8TournamentPanel } from './components/V8TournamentPanel';
 import { V9SemanticAuditPanel } from './components/V9SemanticAuditPanel';
@@ -78,6 +80,7 @@ import {
   type CanonicalDimension,
 } from './utils/issueTaxonomy';
 import type {
+  AnalysisArtifact,
   CitationAuditReport,
   DiagnosisIssueItem,
   ExemplarRecord,
@@ -200,7 +203,10 @@ export default function App() {
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [payload, setPayload] = useState<FullProjectPayload | null>(null);
+  const [loadedPayload, setPayload] = useState<FullProjectPayload | null>(null);
+  const payload = loadedPayload?.state.project.id === activeId ? loadedPayload : null;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
   const [merged, setMerged] = useState<MergedView | null>(null);
   const [envInfo, setEnvInfo] = useState<Record<string, unknown>>({});
 
@@ -228,6 +234,7 @@ export default function App() {
   const [showIssueList, setShowIssueList] = useState<boolean>(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
+  const [downloadMode, setDownloadMode] = useState<'anonymous' | 'private_audit'>('anonymous');
   const [localToolsOpen, setLocalToolsOpen] = useState<boolean>(false);
   const [copiedWhole, setCopiedWhole] = useState<boolean>(false);
   const [copiedItemPid, setCopiedItemPid] = useState<string | null>(null);
@@ -241,6 +248,7 @@ export default function App() {
 
   // Inline custom editing, regeneration, sign-off, sync & PDF attach
   const [editingPid, setEditingPid] = useState<string | null>(null);
+  const [editBaseVersion, setEditBaseVersion] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<string>('');
   const [regenOpen, setRegenOpen] = useState<boolean>(false);
   const [regenInstruction, setRegenInstruction] = useState<string>('');
@@ -303,6 +311,7 @@ export default function App() {
   const [v15Metrics, setV15Metrics] = useState<V15ProjectMetricsPayload | null>(null);
   const [loadingV15Metrics, setLoadingV15Metrics] = useState<boolean>(false);
   const [rollingBack, setRollingBack] = useState<boolean>(false);
+  const [rollbackRequest, setRollbackRequest] = useState<RollbackRequest | null>(null);
   const [certifyingRelease, setCertifyingRelease] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<Record<string, unknown> | null>(null);
   const [exportPreflight, setExportPreflight] = useState<ExportPreflight | null>(null);
@@ -317,6 +326,7 @@ export default function App() {
   const [corpusStats, setCorpusStats] = useState<Record<string, unknown> | null>(null);
   const [v13KnowledgeTables, setV13KnowledgeTables] = useState<V13KnowledgeTablesPayload | null>(null);
   const [v14ResearchBundle, setV14ResearchBundle] = useState<V14ResearchAnalysisPayload | null>(null);
+  const researchEpoch = useRef(0);
   const [loadingV14Research, setLoadingV14Research] = useState(false);
   const [v14PropagationSummary, setV14PropagationSummary] = useState<{
     trigger_table: string;
@@ -404,13 +414,14 @@ export default function App() {
 
   const refreshActive = useCallback(
     async (id: string, mode: 'preview' | 'accepted' = rightMode) => {
+      if (id !== activeIdRef.current) return null;
       refreshAbortRef.current?.abort();
       const ctrl = new AbortController();
       refreshAbortRef.current = ctrl;
       const epoch = ++refreshEpochRef.current;
 
       const [st, mv] = await Promise.all([api.getState(id, ctrl.signal), api.getMerged(id, mode, ctrl.signal)]);
-      if (epoch !== refreshEpochRef.current || ctrl.signal.aborted) {
+      if (epoch !== refreshEpochRef.current || ctrl.signal.aborted || id !== activeIdRef.current) {
         return null;
       }
       setPayload(st);
@@ -468,6 +479,11 @@ export default function App() {
     setApprovalDraftIssues([]);
     setExportPreflight(null);
     setExportResult(null);
+    setExportMode('anonymous');
+    setExportMenuOpen(false);
+    setRollbackRequest(null);
+    setV14ResearchBundle(null);
+    setV14PropagationSummary(null);
     setSignoffPreflight(null);
     setEditingPid(null);
     setRegenOpen(false);
@@ -514,25 +530,29 @@ export default function App() {
   }, [loadV13KnowledgeTables]);
 
   const loadV14Research = useCallback(async (pid: string) => {
+    if (activeIdRef.current !== pid) return;
+    const epoch = ++researchEpoch.current;
+    const isCurrent = () => activeIdRef.current === pid && researchEpoch.current === epoch;
     setLoadingV14Research(true);
     setV14PropagationSummary(null);
     try {
       const res = await api.getResearchAnalysis(pid);
-      setV14ResearchBundle(res);
+      if (isCurrent()) setV14ResearchBundle(res);
     } catch {
-      setV14ResearchBundle(null);
+      if (isCurrent()) setV14ResearchBundle(null);
     } finally {
-      setLoadingV14Research(false);
+      if (isCurrent()) setLoadingV14Research(false);
     }
   }, []);
 
   useEffect(() => {
-    if (activeId) {
+    if (activeId && payload) {
       loadV14Research(activeId);
     } else {
       setV14ResearchBundle(null);
     }
-  }, [activeId, loadV14Research]);
+    return () => { researchEpoch.current += 1; };
+  }, [activeId, payload?.state.project.version, loadV14Research]);
 
   const loadCorpus = useCallback(async () => {
     try {
@@ -888,6 +908,7 @@ export default function App() {
   // Keyboard shortcuts (Ctrl+F search, Ctrl+Z/Y undo/redo, J/K next/prev visible, A/R on visible active item ONLY!)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (rollbackRequest) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         if (activeId) {
           e.preventDefault();
@@ -970,6 +991,8 @@ export default function App() {
     showAnalyze,
     showExport,
     showApprovalModal,
+    rollbackRequest,
+    payload?.state.project.version,
     payload?.state.can_undo,
     payload?.state.can_redo,
     filteredProposals,
@@ -1016,7 +1039,7 @@ export default function App() {
     extraAccepts: string[] = [],
     revertToSuggested = false,
   ) {
-    if (!activeId) return;
+    if (!activeId || !payload) return;
     if (prop.status === 'custom' && decision === 'accept' && !revertToSuggested) {
       notify(
         L(
@@ -1028,7 +1051,7 @@ export default function App() {
     }
     try {
       const nextDec = !revertToSuggested && prop.status === decision ? 'pending' : decision;
-      await api.decide(activeId, prop.id, nextDec, extraAccepts, revertToSuggested);
+      await api.decide(activeId, prop.id, nextDec, extraAccepts, revertToSuggested, payload.state.project.version);
       await refreshActive(activeId);
       const lbl = STATUS_LABELS[nextDec] ? (isEn ? STATUS_LABELS[nextDec].en : STATUS_LABELS[nextDec].zh) : nextDec;
       notify(`#${proposalIndexMap.get(prop.id)} → ${lbl}`);
@@ -1038,9 +1061,9 @@ export default function App() {
   }
 
   async function handleBatchAcceptPass() {
-    if (!activeId) return;
+    if (!activeId || !payload) return;
     try {
-      const res = await api.batchDecide(activeId, { accept_all_pass: true });
+      const res = await api.batchDecide(activeId, { accept_all_pass: true, expected_version: payload.state.project.version });
       await refreshActive(activeId);
       if (showExport) {
         const pf = await api.exportPreflight(activeId, exportKind);
@@ -1070,9 +1093,9 @@ export default function App() {
   }
 
   async function handleAcceptGroup(proposalIds: string[]) {
-    if (!activeId || proposalIds.length === 0) return;
+    if (!activeId || !payload || proposalIds.length === 0) return;
     try {
-      await api.acceptGroup(activeId, proposalIds, payload?.state.project.version ?? null);
+      await api.acceptGroup(activeId, proposalIds, payload.state.project.version);
       await refreshActive(activeId);
       notify(
         L(
@@ -1085,21 +1108,32 @@ export default function App() {
     }
   }
 
-  async function handleFullTreeRollback() {
-    if (!activeId) return;
+  function previewRollback(scope: 'tree' | 'group') {
+    if (!activeId || !payload || rollingBack) return;
+    const group = scope === 'group'
+      ? proposals.filter((p) => selectedRefineIds.has(p.id)).map(({ id, title }) => ({ id, title }))
+      : undefined;
+    if (group && !group.length) return;
+    setRollbackRequest({ projectId: activeId, version: payload.state.project.version, group });
+  }
+
+  async function confirmRollback() {
+    if (!activeId || !rollbackRequest || rollingBack || rollbackRequest.projectId !== activeId
+      || rollbackRequest.version !== payload?.state.project.version) return;
+    const { group, version } = rollbackRequest;
     setRollingBack(true);
     try {
-      await api.rollbackProject(activeId, payload?.state.project.version ?? null);
-      await refreshActive(activeId);
-      void loadV15Metrics(activeId, compileMode);
-      notify(
-        L(
-          'Atomically rolled back source tree, binary figures, scripts, bibliography, and layout to verified original snapshot.',
-          '已一键原子回退原始源码、二进制配图、脚本、参考文献与版面至核验快照！',
-        ),
-      );
+      if (group) await api.rollbackGroup(activeId, group.map(({ id }) => id), version);
+      else await api.rollbackProject(activeId, version);
+      setRollbackRequest(null);
+      setSelectedRefineIds(new Set());
+      setEditingPid(null);
+      setAckOpen(false);
+      notify(group ? L('Selected edits rolled back.', '已整组回退所选修改。')
+        : L('Restored the original project, including binary figures.', '已恢复原始项目和二进制配图。'));
+      if (await refreshActive(activeId)) void loadV15Metrics(activeId, compileMode);
     } catch (e: unknown) {
-      notify(L(`Full rollback failed: ${(e as Error).message}`, `全树回退失败: ${(e as Error).message}`), true);
+      notify((e as Error).message, true);
     } finally {
       setRollingBack(false);
     }
@@ -1116,7 +1150,7 @@ export default function App() {
   }
 
   async function handleSyncSourceFile(file: File) {
-    if (!activeId) return;
+    if (!activeId || !payload) return;
     const trackedFiles = payload?.state.files ?? [];
     const baseName = file.name;
     const matches = trackedFiles.filter((f) => {
@@ -1153,7 +1187,7 @@ export default function App() {
     }
     setSyncingSource(true);
     try {
-      const res = await api.syncSource(activeId, file, resolvedRelPath);
+      const res = await api.syncSource(activeId, file, resolvedRelPath, payload.state.project.version);
       await refreshActive(activeId);
       void loadV15Metrics(activeId, compileMode);
       notify(
@@ -1207,6 +1241,11 @@ export default function App() {
       const cfg = buildProviderRuntimeConfig();
       const res = await api.scoreEdits(activeId, cfg);
       await refreshActive(activeId);
+      const scoreStatus = analysisStatus(res.per_edit_scores);
+      if (scoreStatus && scoreStatus !== 'complete') {
+        notify(`Gate 3 · ${scoreStatus} · ${analysisWarning(scoreStatus, isEn)}`, true);
+        return;
+      }
       notify(
         L(
           `Gate 3 isolated review complete: ${res.per_edit_scores.total_edits_scored} edits reviewed · ${res.per_edit_scores.factual_fail_count ?? 0} fidelity blocker(s).`,
@@ -1306,9 +1345,10 @@ export default function App() {
   }
 
   async function handleSaveCustomEdit(prop: Proposal) {
-    if (!activeId || !editDraft.trim()) return;
+    if (!activeId || !payload || !editDraft.trim() || editBaseVersion === null || prop.id !== editingPid) return;
     try {
-      await api.editProposal(activeId, prop.id, editDraft);
+      // Keep the version that supplied the parent operation and its claim/rationale IDs.
+      await api.editProposal(activeId, prop.id, editDraft, '', '', editBaseVersion);
       setEditingPid(null);
       await refreshActive(activeId);
       notify(L('Custom edit saved and Scientific Claim Guard recomputed.', '手改已保存，科学守卫已立即重算'));
@@ -1318,9 +1358,9 @@ export default function App() {
   }
 
   async function handleResetSuggestion(prop: Proposal) {
-    if (!activeId) return;
+    if (!activeId || !payload) return;
     try {
-      await api.resetProposal(activeId, prop.id);
+      await api.resetProposal(activeId, prop.id, payload.state.project.version);
       setEditingPid(null);
       await refreshActive(activeId);
       notify(L('Restored original model suggestion.', '已恢复为初始建议'));
@@ -1342,14 +1382,14 @@ export default function App() {
   }
 
   async function handleAcknowledge(prop: Proposal) {
-    if (!activeId) return;
+    if (!activeId || !payload) return;
     if (!ackReason.trim()) {
       notify(L('Provide a brief verification rationale first.', '请填写核实说明（例如确认未改变量词与结论边界）。'), true);
       return;
     }
     try {
       const acceptDeps = signoffPreflight?.missing_dependencies ?? missingPrereqs.map((m) => m.target.id);
-      await api.acknowledgeProposal(activeId, prop.id, ackReason.trim(), undefined, acceptDeps);
+      await api.acknowledgeProposal(activeId, prop.id, ackReason.trim(), undefined, acceptDeps, payload.state.project.version);
       setAckOpen(false);
       setAckReason('');
       setSignoffPreflight(null);
@@ -1470,56 +1510,38 @@ export default function App() {
       msg: L('Starting scientific elevation & guard pipeline…', '正在启动科学诊断与守卫核验流水线…'),
       pct: 6,
     });
-    let streamErrored = false;
+    let terminalStatus: string | undefined;
     try {
       await api.analyzeStream(activeId, cfg, (evt) => {
+        if (activeIdRef.current !== activeId || terminalStatus) return;
         if (evt.event === 'progress') {
           setAnalyzeProgress({
             msg: localizeStageProgress(String(evt.message || ''), langRef.current === 'en'),
             pct: Number(evt.percent || 0),
           });
-        } else if (evt.event === 'halted_stop_gate') {
-          streamErrored = true;
-          notify(
-            String(
-              evt.message ||
-                L(
-                  'STOP_EVIDENCE_GAP: Polishing halted due to missing core scientific evidence.',
-                  'STOP_EVIDENCE_GAP：检测到核心科学证据缺失，已停止润色，请先核验科学主张。',
-                ),
-            ),
-            true,
-          );
-        } else if (evt.event === 'error') {
-          streamErrored = true;
+          return;
+        }
+        if (!['complete', 'partial', 'incomplete_truncated', 'halted_stop_gate', 'error', 'blocked', 'hold'].includes(String(evt.event))) return;
+        terminalStatus = analysisStatus(evt.outcome as AnalysisArtifact | undefined, evt);
+        if (terminalStatus === 'error') {
           notify(String(evt.message || L('Analysis failed', '分析失败')), true);
-        } else if (evt.event === 'complete') {
-          const outcomeStatus = String(
-            (evt as Record<string, unknown>).execution_status ||
-              ((evt as Record<string, unknown>).outcome as Record<string, unknown> | undefined)?.execution_status ||
-              'complete',
+        } else if (terminalStatus === 'halted_stop_gate') {
+          notify(String(evt.message || L('STOP_EVIDENCE_GAP · Missing core scientific evidence.', 'STOP_EVIDENCE_GAP · 缺少核心科学证据，已停止分析。')), true);
+        } else if (terminalStatus !== 'complete') {
+          notify(`${terminalStatus} · ${analysisWarning(terminalStatus || '', langRef.current === 'en')}`, true);
+        } else {
+          notify(
+            cfg.workflow_stage === 'diagnose_only'
+              ? L('Gate 1 Diagnosis Plan ready for approval!', 'Gate 1 诊断清单已就绪，请审阅审批！')
+              : L('Scientific diagnosis, elevation & guard checks complete!', '科学诊断、全稿优化与守卫核验完成！'),
           );
-          if (outcomeStatus !== 'complete') {
-            streamErrored = true;
-            notify(
-              L(
-                `Execution halted (${outcomeStatus}): inspect blocking scientific gaps before editing.`,
-                `分析未进入完成态（${outcomeStatus}）：请先处理阻断性科学证据缺口。`,
-              ),
-              true,
-            );
-          } else {
-            notify(
-              cfg.workflow_stage === 'diagnose_only'
-                ? L('Gate 1 Diagnosis Plan ready for approval!', 'Gate 1 诊断清单已就绪，请审阅审批！')
-                : L('Scientific diagnosis, elevation & guard checks complete!', '科学诊断、全稿优化与守卫核验完成！'),
-            );
-          }
         }
       });
+      if (activeIdRef.current !== activeId) return;
+      if (!terminalStatus) notify(L('Analysis stream ended without a result.', '分析连接已结束，未收到最终结果。'), true);
       const fresh = await refreshActive(activeId);
       await refreshProjects();
-      if (!streamErrored && cfg.workflow_stage === 'diagnose_only' && fresh?.diagnosis_plan?.issues?.length) {
+      if (terminalStatus === 'complete' && cfg.workflow_stage === 'diagnose_only' && fresh?.diagnosis_plan?.issues?.length) {
         setApprovalDraftIssues(fresh.diagnosis_plan.issues);
         setShowApprovalModal(true);
       }
@@ -1765,6 +1787,7 @@ export default function App() {
 
   const metrics = payload?.metrics ?? {};
   const analysis = payload?.analysis ?? null;
+  const status = analysisStatus(analysis);
   const validation = payload?.state.validation ?? null;
   const acceptedCount = proposals.filter((p) => p.status === 'accept' || p.status === 'custom').length;
   const rejectedCount = proposals.filter((p) => p.status === 'reject').length;
@@ -1772,8 +1795,12 @@ export default function App() {
   const hasCompiler =
     Object.keys(((envInfo.environment as Record<string, unknown>)?.tex_compilers as Record<string, string>) || {}).length > 0;
   const revisedPdfStale = Boolean(payload?.state.revised_pdf_stale ?? payload?.revised_pdf_stale);
-  const renderedProposalIds = payload?.state.rendered_proposal_ids ?? payload?.rendered_proposal_ids ?? [];
-  const renderedCompileMode = payload?.state.rendered_compile_mode ?? payload?.rendered_compile_mode ?? null;
+  const renderedProposalIds = payload?.state.rendered_proposal_ids ?? payload?.rendered_proposal_ids;
+  const isComparison = payload?.pdf_digests?.after_role === 'comparison_reference'
+    || (!payload?.pdf_digests?.after_role && payload?.state.project.format === 'pdf_compare');
+  const renderedCompileMode = isComparison
+    ? null
+    : payload?.state.rendered_compile_mode ?? payload?.rendered_compile_mode ?? compileMode;
 
   // Auto-compile right-side 1:1 revised PDF whenever a LaTeX project has no right-side PDF yet
   // or becomes stale after analysis / proposal edits (guarded by revision key so failures never loop).
@@ -2496,6 +2523,7 @@ export default function App() {
                           const ops = getEffectiveOps(activeProposal);
                           const nonDeleteOp = ops.find((o) => o.op !== 'delete' && o.new_text);
                           setEditDraft(nonDeleteOp?.new_text ?? activeSpanTexts.revised ?? activeSpanTexts.original);
+                          setEditBaseVersion(payload?.state.project.version ?? null);
                           setEditingPid(activeProposal.id);
                         }}
                       >
@@ -2630,7 +2658,7 @@ export default function App() {
               <div className="rationale-card-head">
                 <label
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}
-                  title={L('Select multiple to build one cohesive Agent refinement prompt', '勾选多处以生成联合精修指令')}
+                  title={L('Select edits to refine or roll back as a group', '勾选多处以联合精修或整组回退')}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <input
@@ -2816,7 +2844,7 @@ export default function App() {
           <input
             ref={syncSourceInputRef}
             type="file"
-            accept=".tex,.md,.txt"
+            accept=".tex,.md,.txt,.bib,.tikz,.csv,.pdf,.png,.jpg,.jpeg,.eps,.svg,.webp"
             style={{ display: 'none' }}
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -2887,13 +2915,14 @@ export default function App() {
             <RefreshCw size={13} className={analyzing ? 'spin-icon' : ''} /> {analyzing ? L('Running…', '分析中…') : L('Analyze', '分析')}
           </button>
 
-          {activeId && proposals.length > 0 && (
+          {activeId && payload && (
             <>
               <div className="more-menu-wrap" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => {
+                    setDownloadMode('anonymous');
                     setExportMenuOpen((v) => !v);
                     setMoreMenuOpen(false);
                   }}
@@ -2903,6 +2932,16 @@ export default function App() {
                 </button>
                 {exportMenuOpen && (
                   <div className="more-dropdown" style={{ width: 288 }}>
+                    <div className="field" style={{ margin: '6px 10px' }}>
+                      <label htmlFor="bundle-privacy">{L('Download privacy', '下载隐私模式')}</label>
+                      <select id="bundle-privacy" value={downloadMode} onChange={(e) => setDownloadMode(e.target.value === 'private_audit' ? 'private_audit' : 'anonymous')}>
+                        <option value="anonymous">{L('Anonymous', '匿名分享')}</option>
+                        <option value="private_audit">{L('Private audit', '私有审计')}</option>
+                      </select>
+                      {downloadMode === 'private_audit' && (
+                        <div role="alert" className="disclosure-box">{L('Private files may identify authors and reveal deleted text. Keep them local.', '私有文件可能包含作者身份与已删除内容，请仅在本地使用。')}</div>
+                      )}
+                    </div>
                     <div className="more-section-label">{L('Gate 1 · Pre-Edit Diagnosis Approval', 'Gate 1 · 修改前问题清单审批')}</div>
                     <button
                       className="more-item"
@@ -2915,7 +2954,7 @@ export default function App() {
                       <ClipboardCheck size={13} /> {L('Open Gate 1 Approval Checklist', '打开问题审批清单 (Gate 1)')}
                     </button>
                     <a
-                      href={`/api/projects/${activeId}/diagnosis-bundle.zip?export_mode=${encodeURIComponent(exportMode)}&lang=${encodeURIComponent(lang)}`}
+                      href={reviewDownloadUrl(activeId, 'diagnosis-bundle.zip', lang, compileMode, downloadMode)}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2924,18 +2963,18 @@ export default function App() {
                       <Download size={13} /> {L('Diagnosis Approval Bundle (.zip)', '问题审批包 (.zip)')}
                     </a>
                     <div className="more-divider" />
-                    <div className="more-section-label">{L('Gate 2/3 · Review & External Discussion', 'Gate 2/3 · 改后对比包（发给 ChatGPT / 同行）')}</div>
+                    <div className="more-section-label">{L('Gate 2/3 · Review files', 'Gate 2/3 · 审阅文件')}</div>
                     <a
-                      href={`/api/projects/${activeId}/review-bundle.zip?mode=${encodeURIComponent(compileMode)}&export_mode=${encodeURIComponent(exportMode)}&lang=${encodeURIComponent(lang)}`}
+                      href={reviewDownloadUrl(activeId, 'review-bundle.zip', lang, compileMode, downloadMode)}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
                       onClick={() => setExportMenuOpen(false)}
                     >
-                      <Download size={13} /> {L('Full Review Bundle (.zip · Anonymous Default)', '修改前后完整对比包 (.zip · 默认匿名)')}
+                      <Download size={13} /> {downloadMode === 'anonymous' ? L('Anonymous review bundle (.zip)', '匿名审阅包 (.zip)') : L('Private review bundle (.zip)', '私有审阅包 (.zip)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/review-brief.md?mode=${encodeURIComponent(compileMode)}&lang=${encodeURIComponent(lang)}`}
+                      href={reviewDownloadUrl(activeId, 'review-brief.md', lang, compileMode, downloadMode)}
                       download
                       className="more-item"
                       style={{ textDecoration: 'none' }}
@@ -2944,7 +2983,7 @@ export default function App() {
                       <FileText size={13} /> {L('Single-File Markdown Brief (.md)', '单文件 Markdown 审阅稿 (.md)')}
                     </a>
                     <a
-                      href={`/api/projects/${activeId}/report.html?mode=${encodeURIComponent(compileMode)}&lang=${encodeURIComponent(lang)}`}
+                      href={reviewDownloadUrl(activeId, 'report.html', lang, compileMode, downloadMode)}
                       target="_blank"
                       rel="noreferrer"
                       className="more-item"
@@ -2981,6 +3020,14 @@ export default function App() {
                         ? L('Copied Multi', '已复制多选')
                         : L(`Refine ${selectedRefineIds.size}`, `精修已选 ${selectedRefineIds.size} 处`)}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={rollingBack || !payload}
+                    onClick={() => previewRollback('group')}
+                  >
+                    <RotateCcw size={13} /> {L('Roll back group…', '整组回退…')}
                   </button>
                   <button
                     type="button"
@@ -3072,7 +3119,7 @@ export default function App() {
                     syncSourceInputRef.current?.click();
                   }}
                 >
-                  <Upload size={13} /> {syncingSource ? L('Syncing…', '同步中…') : L('Re-Sync Edited .tex/.md File', '同步外部修改后的 .tex/.md 回项目')}
+                  <Upload size={13} /> {syncingSource ? L('Syncing…', '同步中…') : L('Sync source or figure', '同步源码或配图')}
                 </button>
                 <button
                   className="more-item"
@@ -3096,13 +3143,13 @@ export default function App() {
                 </button>
                 <button
                   className="more-item"
-                  disabled={!activeId || rollingBack}
+                  disabled={!payload || rollingBack}
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    void handleFullTreeRollback();
+                    previewRollback('tree');
                   }}
                 >
-                  <RotateCcw size={13} /> {rollingBack ? L('Rolling back…', '全树回退中…') : L('1-Click Full Tree Rollback (Source + Figs + Bib)', '一键全量回退（源码 + 配图 + 书目）')}
+                  <RotateCcw size={13} /> {rollingBack ? L('Rolling back…', '全树回退中…') : L('Preview full rollback and file hashes…', '预览全量回退与文件哈希…')}
                 </button>
                 <div className="more-divider" />
                 <div className="more-section-label">{L('History', '历史记录')}</div>
@@ -3213,6 +3260,18 @@ export default function App() {
           </div>
         )}
 
+        {!analyzing && status && status !== 'complete' && (
+          <div className="progress-strip" role="alert" style={{ color: 'var(--warn)', background: 'var(--warn-bg)', flexWrap: 'wrap' }}>
+            <AlertTriangle size={14} />
+            <strong>{status}</strong>
+            <span>{analysisWarning(status, isEn)}</span>
+            {!!analysis?.truncated_stages?.length && <span>{L('Truncated stages', '截断阶段')} · {analysis.truncated_stages.join(', ')}</span>}
+            {analysis?.uncovered_units && (
+              <span>{L('Submitted', '已提交')} {analysis.submitted_units?.length ?? '—'} · {L('Evaluated', '已评估')} {analysis.evaluated_units?.length ?? '—'} · {L('Uncovered', '未覆盖')} {analysis.uncovered_units.length}</span>
+            )}
+          </div>
+        )}
+
         {/* Empty Hero */}
         {(!activeId || !payload) && tab !== 'corpus' && (
           <div className="empty-hero">
@@ -3249,8 +3308,7 @@ export default function App() {
               }
               beforeSha256={payload.pdf_digests?.before ?? null}
               afterFileRole={
-                payload.pdf_digests?.after_role === 'comparison_reference' ||
-                (!payload.pdf_digests?.after_role && payload.state.project.format === 'pdf_compare')
+                isComparison
                   ? L('Comparison Reference PDF (Read-Only)', '对照参考 PDF（只读·与根编辑隔离）')
                   : payload.pdf_digests?.after_role === 'compiled_accepted'
                     ? L('Compiled Approved PDF', '已采纳编译 PDF')
@@ -3789,7 +3847,7 @@ export default function App() {
               signoffsTop={payload.state.signoffs_top}
               invalidation={payload.state.invalidation ?? null}
               onRefreshMetrics={() => activeId && void loadV15Metrics(activeId, compileMode)}
-              onRollbackAll={() => void handleFullTreeRollback()}
+              onRollbackAll={() => previewRollback('tree')}
               rollingBack={rollingBack}
               onJumpPage={(pg) => {
                 setLayoutMode('dual_pdf');
@@ -3798,6 +3856,9 @@ export default function App() {
               }}
             />
             <V14ResearchAndCoherencePanel
+              projectId={activeId}
+              projectVersion={payload.state.project.version}
+              onProjectChanged={() => { void refreshActive(activeId).catch((e: Error) => notify(e.message, true)); }}
               bundle={v14ResearchBundle}
               loading={loadingV14Research}
               onRefresh={() => activeId && loadV14Research(activeId)}
@@ -3821,6 +3882,7 @@ export default function App() {
                     freeze_on_conflict: !dryRun,
                     dry_run: dryRun,
                   });
+                  if (activeIdRef.current !== activeId) return;
                   setV14ResearchBundle(res.bundle);
                   setV14PropagationSummary(res.impact);
                   notify(
@@ -3836,6 +3898,7 @@ export default function App() {
                 if (!activeId) return;
                 try {
                   await api.clearResearchFreezes(activeId);
+                  if (activeIdRef.current !== activeId) return;
                   await loadV14Research(activeId);
                   setV14PropagationSummary(null);
                   notify(L('Cleared all upstream evidence freezes.', '已解除全部上游证据冻结！'));
@@ -4293,12 +4356,12 @@ export default function App() {
           )}
           <div className="spacer" />
           <a
-            href={activeId ? `/api/projects/${activeId}/report.html` : '#'}
+            href={activeId ? reviewDownloadUrl(activeId, 'report.html', lang, compileMode) : '#'}
             target="_blank"
             rel="noreferrer"
             style={{ pointerEvents: activeId ? 'auto' : 'none', opacity: activeId ? 1 : 0.4 }}
           >
-            {L('Offline HTML Report ↗', '离线 HTML 审阅报告 ↗')}
+            {L('Anonymous HTML report ↗', '匿名 HTML 审阅报告 ↗')}
           </a>
         </footer>
 
@@ -4484,7 +4547,7 @@ export default function App() {
                     value={analyzeCfg.provider === 'offline' ? 'none' : analyzeCfg.peer_provider}
                     onChange={(e) => setAnalyzeCfg({ ...analyzeCfg, peer_provider: e.target.value, consent_granted: false })}
                   >
-                    <option value="none">{L('Single Harness (2 Isolated Sessions)', '单 Harness（独立双会话协作）')}</option>
+                    <option value="none">{L('No second provider', '不调用第二个模型后端')}</option>
                     <option value="codex_cli">Codex CLI</option>
                     <option value="gemini">Google Gemini API</option>
                     <option value="anthropic">Anthropic API</option>
@@ -4540,6 +4603,12 @@ export default function App() {
                 <b>{PROVIDER_DISCLOSURES[analyzeCfg.provider]?.tier}</b>
                 <br />
                 {isEn ? PROVIDER_DISCLOSURES[analyzeCfg.provider]?.en : PROVIDER_DISCLOSURES[analyzeCfg.provider]?.zh}
+                {analyzeCfg.provider !== 'offline' && analyzeCfg.peer_provider !== 'none' && (
+                  <p>
+                    <b>{L('Second provider', '第二个模型后端')} · {analyzeCfg.peer_provider}</b><br />
+                    {isEn ? PROVIDER_DISCLOSURES[analyzeCfg.peer_provider]?.en : PROVIDER_DISCLOSURES[analyzeCfg.peer_provider]?.zh}
+                  </p>
+                )}
                 {analyzeCfg.provider !== 'offline' && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, cursor: 'pointer', fontWeight: 600 }}>
                     <input
@@ -4647,15 +4716,24 @@ export default function App() {
         )}
 
         {/* MODAL: Export (with Preflight 0/N Warning, Gate 3 Blocker Status & One-Click Accept PASS!) */}
+        {rollbackRequest && payload && rollbackRequest.projectId === activeId && (
+          <RollbackDialog
+            request={rollbackRequest}
+            version={payload.state.project.version}
+            busy={rollingBack}
+            onCancel={() => setRollbackRequest(null)}
+            onConfirm={confirmRollback}
+          />
+        )}
         {showExport && (
           <div className="modal-backdrop" onClick={() => setShowExport(false)}>
             <div ref={exportModalRef} tabIndex={-1} className="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title-export" onClick={(e) => e.stopPropagation()}>
               <h2 id="modal-title-export">{L('Lossless Source Export & Final Guard Check', '无损回写导出与整稿科学核验')}</h2>
               <p className="diag-body" style={{ marginBottom: 12 }}>
-                {L(
-                  'Applies ONLY accepted and custom-edited proposals; every untouched byte is preserved verbatim. Generates unified .diff, byte-exact reverse patch, and an offline HTML report.',
-                  '仅应用已采纳和已手改的修改，其余全部字节原样保留。自动生成 unified .diff、可 100% 还原原稿的逆补丁及离线 HTML 报告。',
-                )}
+                {L('Only accepted and custom edits are applied. ', '仅应用已采纳和已手改的修改。')}
+                {exportMode === 'anonymous'
+                  ? L('Anonymous exports exclude reversible patches and private reports.', '匿名导出排除可逆补丁和私有审阅报告。')
+                  : L('Private audit files can reveal deleted text and author identities. Keep them local.', '私有审计文件可还原被删除的文本和作者身份，请仅在本地使用。')}
               </p>
 
               {loadingExportPreflight ? (
@@ -4708,14 +4786,14 @@ export default function App() {
               ) : null}
 
               <div className="field">
-                <label>{L('Export Privacy Mode (v15 Dual Export)', '导出隐私模式（v15 双出口）')}</label>
+                <label>{L('Export privacy', '导出隐私模式')}</label>
                 <div className="seg-control">
                   <button
                     type="button"
                     className={exportMode === 'anonymous' ? 'active' : ''}
                     onClick={() => setExportMode('anonymous')}
                   >
-                    {L('Anonymous Share (0 Local Paths / Usernames)', '严格匿名导出（0 本地路径/用户名泄漏）')}
+                    {L('Anonymous share', '匿名分享')}
                   </button>
                   <button
                     type="button"

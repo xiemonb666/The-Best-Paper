@@ -246,6 +246,16 @@ export interface ProjectInfo {
   updated_at: string;
 }
 
+export interface RollbackPreview {
+  project_version: number;
+  files: Array<{
+    path: string;
+    current_sha256: string | null;
+    original_sha256: string | null;
+    is_binary: boolean;
+  }>;
+}
+
 export interface ProjectState {
   project: ProjectInfo;
   files: Array<{
@@ -343,6 +353,13 @@ export interface PipelineStageTrace {
 }
 
 export interface AnalysisArtifact {
+  execution_status?: string;
+  finish_reason?: string | null;
+  truncated_stages?: string[];
+  submitted_units?: string[];
+  evaluated_units?: string[];
+  uncovered_units?: string[];
+  truncation_occurred?: boolean;
   provider: string;
   model: string;
   provider_tier: string;
@@ -833,6 +850,8 @@ export interface PerEditScoreRecord {
 }
 
 export interface PerEditScoreReport {
+  execution_status?: string;
+  uncovered_units?: string[];
   evidence_channel: string;
   review_harness_mode: 'single_harness_isolated' | 'dual_harness_isolated' | string;
   harness_count: number;

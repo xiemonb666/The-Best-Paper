@@ -235,12 +235,15 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
     onVisiblePageChange?.(clampedPage, rightClampedPage);
   }, [clampedPage, rightClampedPage, onVisiblePageChange]);
 
-  // Preserve an explicit empty Set when renderedCompileMode is 'accepted' OR null (read-only comparison PDF)!
-  const renderedIdSet = useMemo(() => {
-    if (renderedProposalIds === undefined || renderedProposalIds === null) return null;
-    if (renderedProposalIds.length === 0 && renderedCompileMode === 'preview') return null;
-    return new Set(renderedProposalIds);
-  }, [renderedProposalIds, renderedCompileMode]);
+  // An absent manifest is unknown. An empty manifest proves that no edits were rendered.
+  const renderedIdSet = useMemo(
+    () => renderedProposalIds == null ? null : new Set(renderedProposalIds),
+    [renderedProposalIds],
+  );
+  const noEditsApplied = renderedIdSet?.size === 0 && renderedCompileMode !== null;
+  const afterPageLabel = renderedCompileMode === null
+    ? (isEn ? 'Comparison Ref' : '对照参考')
+    : noEditsApplied ? (isEn ? 'Not Applied' : '未应用') : (isEn ? 'Revised' : '改后');
 
   const dimensionCounts = useMemo(() => {
     const counts = new Map<CanonicalDimension, number>();
@@ -590,8 +593,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                       ? `Original has ${beforePages.length} pages · p.${pageNumber} is revised overflow`
                       : `原稿共 ${beforePages.length} 页 · 第 ${pageNumber} 页为改后新增延展页`
                     : isEn
-                      ? `Revised has ${afterPages.length} pages · no matching p.${pageNumber}`
-                      : `改后共 ${afterPages.length} 页 · 第 ${pageNumber} 页无对应页`}
+                      ? `Right PDF has ${afterPages.length} pages · no matching p.${pageNumber}`
+                      : `右侧 PDF 共 ${afterPages.length} 页 · 第 ${pageNumber} 页无对应页`}
                 </p>
               </div>
             )}
@@ -611,7 +614,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
         >
           <img
             src={pg.url}
-            alt={`${side === 'before' ? (isEn ? 'Original' : '原稿') : isEn ? 'Revised' : '改后'} p.${pg.page}`}
+            alt={`${side === 'before' ? (isEn ? 'Original' : '原稿') : afterPageLabel} p.${pg.page}`}
             className="pdf-page-img"
             loading="lazy"
             decoding="async"
@@ -716,7 +719,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                             setPinnedPid((cur) => (cur === p.id ? null : p.id));
                           }
                         }}
-                        aria-label={`#${numStr} ${getDimensionLabel(item.meta, lang)}: ${p.title}`}
+                        aria-label={`#${numStr} ${side === 'before' ? getDimensionLabel(item.meta, lang) : isEn ? item.outcome.badgeTextEn : item.outcome.badgeText}: ${p.title}`}
                       />
                     ))}
                     <button
@@ -918,7 +921,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               className={`quiet-btn ${revisedPdfStale ? 'is-warn' : ''}`}
               disabled={compilingPdf}
               onClick={() => onCompilePdf(compileMode)}
-              title={revisedPdfStale ? t('pdfStaleBadge') : t('btnRefreshPdf')}
+              title={revisedPdfStale ? t('pdfStaleBadge') : isEn ? 'Recompile PDF' : '重新编译 PDF'}
             >
               <RefreshCw size={12} className={compilingPdf ? 'spin-icon' : ''} />
               <span>
@@ -1028,6 +1031,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                   ? 'Compiled Preview PDF'
                   : '候选预览 PDF')}
           </span>
+          {afterPages.length > 0 && noEditsApplied && (
+            <span className="pill" data-testid="pdf-not-applied">{isEn ? 'Not Applied' : '未应用'}</span>
+          )}
           {afterSha256 && (
             <span className="pill bpl-mono" style={{ fontSize: 10.5 }} title={`SHA-256: ${afterSha256}`}>
               sha256:{afterSha256.slice(0, 10)}
@@ -1076,7 +1082,7 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 onChangeCompileMode(next);
                 if (hasCompiler && !compilingPdf) onCompilePdf(next);
               }}
-              title={isEn ? 'Revised PDF scope (recompiles automatically on switch)' : '右侧 PDF 预览范围（切换自动重编）'}
+              title={isEn ? 'PDF scope (recompiles automatically on switch)' : '右侧 PDF 预览范围（切换自动重编）'}
             >
               <option value="preview">{t('pdfPreviewAll')}</option>
               <option value="accepted">{t('pdfAcceptedOnly')}</option>
@@ -1218,8 +1224,8 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
               <div className="hover-shift-banner">
                 <span>
                   {isEn
-                    ? `Pagination shifted: Original p.${srcPg} → Revised p.${hoveredProposal.after_pdf_page}`
-                    : `跨页对齐提示：原稿第 ${srcPg} 页 → 改后移至第 ${hoveredProposal.after_pdf_page} 页`}
+                    ? `Pagination shifted: Original p.${srcPg} → Right PDF p.${hoveredProposal.after_pdf_page}`
+                    : `跨页对齐提示：原稿第 ${srcPg} 页 → 右侧 PDF 第 ${hoveredProposal.after_pdf_page} 页`}
                 </span>
                 <button
                   type="button"
@@ -1375,6 +1381,9 @@ export const DualPdfCompareStudio: React.FC<DualPdfCompareStudioProps> = ({
                 <button
                   type="button"
                   className={`btn btn-sm ${selectedRefineIds?.has(hoveredProposal.id) ? 'btn-ok' : ''}`}
+                  aria-pressed={Boolean(selectedRefineIds?.has(hoveredProposal.id))}
+                  aria-label={isEn ? 'Select for group rollback or refinement' : '选择本条以整组回退或联合精修'}
+                  title={isEn ? 'Select for group rollback or refinement' : '选择本条以整组回退或联合精修'}
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleRefineSelect(hoveredProposal.id);

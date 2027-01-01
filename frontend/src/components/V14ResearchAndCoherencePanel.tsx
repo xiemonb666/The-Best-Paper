@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { APP_NAME_VERSION } from '../version';
+import { V17ResearchPanel } from './V17ResearchPanel';
 
 export interface V14ResearchAnalysisPayload {
   schema_version: string;
@@ -97,6 +98,9 @@ export interface V14ResearchAnalysisPayload {
 }
 
 interface Props {
+  projectId?: string;
+  projectVersion?: number;
+  onProjectChanged?: () => void;
   bundle: V14ResearchAnalysisPayload | null;
   loading?: boolean;
   onRefresh?: () => void;
@@ -112,6 +116,23 @@ interface Props {
 }
 
 export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
+  projectId, projectVersion, onProjectChanged, ...props
+}) => (
+  <>
+    {projectId && (
+      <V17ResearchPanel
+        key={JSON.stringify([projectId, projectVersion])}
+        projectId={projectId}
+        projectVersion={projectVersion}
+        onProjectChanged={onProjectChanged}
+        onJumpNode={props.onJumpNode}
+      />
+    )}
+    <OfflineTracks {...props} />
+  </>
+);
+
+const OfflineTracks: React.FC<Props> = ({
   bundle,
   loading = false,
   onRefresh,
@@ -154,7 +175,8 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
               : `${APP_NAME_VERSION} · 科学决策重建、双遍读者轨迹与全篇证据联动`}
           </div>
           <div className="muted-note" style={{ fontSize: 12, marginTop: 4 }}>
-            {isEn ? 'Live Knowledge Source:' : '实时同源知识库：'}{' '}
+            <span className="pill">offline_rules_only</span>{' '}
+            {isEn ? 'Knowledge source' : '知识库'}{' '}
             <code>{bundle.knowledge_source_version}</code> · SHA-256{' '}
             <code data-testid="v14-knowledge-sha">{bundle.knowledge_source_sha256.slice(0, 12)}</code>
           </div>
@@ -168,7 +190,7 @@ export const V14ResearchAndCoherencePanel: React.FC<Props> = ({
           </span>
           {onRefresh && (
             <button type="button" className="btn btn-sm" onClick={onRefresh}>
-              <RefreshCw size={12} /> {isEn ? 'Re-run' : '重新分析'}
+              <RefreshCw size={12} /> {isEn ? 'Refresh offline tracks' : '刷新离线分析'}
             </button>
           )}
         </div>

@@ -350,18 +350,22 @@ export function getRightSideOutcome(
       headingEn: 'Read-only comparison reference (separate from root edits)',
     };
   }
-  const notAppliedInAcceptedPdf =
-    (renderedProposalIds !== undefined &&
-      renderedProposalIds !== null &&
-      !renderedProposalIds.has(p.id)) ||
-    (renderedCompileMode === 'accepted' && p.status === 'pending');
-  if (notAppliedInAcceptedPdf) {
+  if (renderedCompileMode === 'accepted' && p.status === 'pending') {
     return {
       tone: 'muted',
       badgeText: '尚未采纳',
       badgeTextEn: 'Not Yet Accepted',
       heading: '当前仅展示原稿（采纳后生效）',
       headingEn: 'Pending · not included in accepted-only PDF',
+    };
+  }
+  if (renderedProposalIds != null && !renderedProposalIds.has(p.id)) {
+    return {
+      tone: 'muted',
+      badgeText: '未应用',
+      badgeTextEn: 'Not Applied',
+      heading: '未应用 · 当前 PDF 未包含此修改',
+      headingEn: 'Not Applied · edit absent from this PDF',
     };
   }
   return {

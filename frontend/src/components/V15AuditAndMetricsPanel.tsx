@@ -97,8 +97,8 @@ export const V15AuditAndMetricsPanel: React.FC<Props> = ({
                   ? 'Rolling back…'
                   : '回退中…'
                 : isEn
-                  ? '1-Click Full Tree Rollback'
-                  : '一键全量回退（含配图与书目）'}
+                  ? 'Preview full rollback and file hashes'
+                  : '预览全量回退与文件哈希'}
             </button>
           )}
         </div>

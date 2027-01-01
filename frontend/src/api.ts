@@ -1,5 +1,6 @@
 import type { V13KnowledgeTablesPayload } from './components/V13KnowledgeAndAuditPanel';
 import type { V14ResearchAnalysisPayload } from './components/V14ResearchAndCoherencePanel';
+import type { UiLang } from './i18n';
 import type {
   CitationAuditReport,
   DiagnosisPlan,
@@ -9,11 +10,26 @@ import type {
   PerEditScoreReport,
   ProjectSummary,
   ReadingStatus,
+  RollbackPreview,
   SignoffPreflight,
   V15ProjectMetricsPayload,
   V9AuditResponse,
   ValidationReport,
 } from './types';
+
+export function reviewDownloadUrl(
+  id: string,
+  file: 'diagnosis-bundle.zip' | 'review-bundle.zip' | 'review-brief.md' | 'report.html',
+  language: UiLang,
+  mode: 'accepted' | 'preview',
+  exportMode: 'anonymous' | 'private_audit' = 'anonymous',
+): string {
+  const query = new URLSearchParams();
+  if (file !== 'diagnosis-bundle.zip') query.set('mode', mode);
+  query.set('export_mode', exportMode);
+  query.set('lang', language === 'zh' ? 'zh-CN' : 'en');
+  return `/api/projects/${encodeURIComponent(id)}/${file}?${query}`;
+}
 
 function extractErrorMessage(rawText: string, status: number): string {
   const trimmed = rawText.trim();
@@ -103,12 +119,14 @@ export const api = {
     decision: string,
     acceptDependencies: string[] = [],
     revertToSuggested = false,
+    expectedVersion: number,
   ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/decide`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         decision,
+        expected_version: expectedVersion,
         accept_dependencies: acceptDependencies,
         revert_to_suggested: revertToSuggested,
       }),
@@ -135,11 +153,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ proposal_ids: proposalIds, expected_version: expectedVersion ?? null }),
     }),
-  rollbackProject: (id: string, expectedVersion?: number | null) =>
-    apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/rollback`, {
+  rollbackGroup: (id: string, proposalIds: string[], expectedVersion: number) =>
+    apiFetch<FullProjectPayload['state']>(`/api/projects/${id}/rollback-group`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expected_version: expectedVersion ?? null }),
+      body: JSON.stringify({ proposal_ids: proposalIds, expected_version: expectedVersion }),
+    }),
+  getRollbackPreview: (id: string, signal?: AbortSignal) =>
+    apiFetch<RollbackPreview>(`/api/projects/${id}/rollback-preview`, { signal, cache: 'no-store' }),
+  rollbackProject: (id: string, expectedVersion: number) =>
+    apiFetch<FullProjectPayload['state']>(`/api/projects/${id}/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_version: expectedVersion }),
     }),
   getProjectMetrics: (id: string, mode: 'preview' | 'accepted' = 'preview') =>
     apiFetch<V15ProjectMetricsPayload>(`/api/projects/${id}/metrics?mode=${encodeURIComponent(mode)}`),
@@ -158,19 +184,23 @@ export const api = {
     actualReplacementText: string,
     rationale = '',
     editInstruction = '',
+    expectedVersion: number,
   ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/edit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         actual_replacement_text: actualReplacementText,
+        expected_version: expectedVersion,
         rationale,
         edit_instruction: editInstruction,
       }),
     }),
-  resetProposal: (id: string, pid: string) =>
+  resetProposal: (id: string, pid: string, expectedVersion: number) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/reset`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_version: expectedVersion }),
     }),
   signoffPreflight: (id: string, pid: string) =>
     apiFetch<SignoffPreflight>(`/api/projects/${id}/proposals/${pid}/signoff-preflight`),
@@ -178,14 +208,16 @@ export const api = {
     id: string,
     pid: string,
     reason: string,
-    codes?: string[],
+    codes: string[] | undefined,
     acceptDependencies: string[] = [],
+    expectedVersion: number,
   ) =>
     apiFetch<{ state: FullProjectPayload['state'] }>(`/api/projects/${id}/proposals/${pid}/acknowledge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         reason,
+        expected_version: expectedVersion,
         codes: codes ?? null,
         accept_dependencies: acceptDependencies,
       }),
@@ -259,9 +291,10 @@ export const api = {
       body: JSON.stringify(config),
     }),
   // External Source Re-Sync (after agent edits local .tex)
-  syncSource: (id: string, file: File, relativePath?: string) => {
+  syncSource: (id: string, file: File, relativePath: string | undefined, expectedVersion: number) => {
     const fd = new FormData();
     fd.append('file', file);
+    fd.append('expected_version', String(expectedVersion));
     if (relativePath) fd.append('relative_path', relativePath);
     return apiFetch<{ synced_path: string; state: FullProjectPayload['state'] }>(
       `/api/projects/${id}/sync-source`,
@@ -399,11 +432,13 @@ export const api = {
       if (dataLines.length === 0) return;
       const joined = dataLines.join('\n');
       if (!joined) return;
+      let event: Record<string, unknown>;
       try {
-        onEvent(JSON.parse(joined));
+        event = JSON.parse(joined);
       } catch {
-        // Ignore malformed SSE comment/keepalive frames cleanly
+        return;
       }
+      onEvent(event);
     };
 
     while (true) {
@@ -412,7 +447,7 @@ export const api = {
         buf += decoder.decode();
         break;
       }
-      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
       const chunks = buf.split('\n\n');
       buf = chunks.pop() || '';
       for (const chunk of chunks) emitBlock(chunk);

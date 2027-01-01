@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import path from 'path'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   plugins: [react()],
@@ -15,7 +15,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: path.resolve(__dirname, '../paperstudio/server/static'),
+    outDir: fileURLToPath(new URL('../paperstudio/server/static/', import.meta.url)),
     emptyOutDir: true,
     sourcemap: false,
   },
