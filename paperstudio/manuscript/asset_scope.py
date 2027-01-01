@@ -6,6 +6,7 @@ import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping
+from hashlib import sha256
 from typing import NamedTuple
 
 from paperstudio.ingest._tex_scope import Dependency, Event, analyze_tex
@@ -75,15 +76,23 @@ class TexEvidence:
         self.occurrences = {(f.id, key): i for f in state.files
                             for i, key in enumerate(f.occurrence_ids, 1)}
         self.scope = analyze_tex(self.entrypoint, self.files)
-        self._digests = {f.path: f.sha256 for f in state.files}
+        self._digests: dict[str, str] = {}
         self.bindings = self._bindings(self.scope.assets)
         self.text = self._project(state.nodes)
         self._indices: dict[str, list[int]] = {}
         self._edits: dict[tuple, tuple[str, tuple[AssetBinding, ...]]] = {}
 
     def _bindings(self, uses: list[Dependency]) -> tuple[AssetBinding, ...]:
-        return tuple(AssetBinding(d.file, d.command, d.path, self._digests[d.path] if d.path else None,
-                                  None if d.path else d.name) for d in uses)
+        """Hash the snapshot bytes once per file, retaining every executed use."""
+        bindings = []
+        for d in uses:
+            if d.path is None:
+                bindings.append(AssetBinding(d.file, d.command, None, None, d.name))
+                continue
+            if d.path not in self._digests:
+                self._digests[d.path] = sha256(self.files[d.path]).hexdigest()
+            bindings.append(AssetBinding(d.file, d.command, d.path, self._digests[d.path]))
+        return tuple(bindings)
 
     def _location(self, anchor: Anchor) -> tuple[str, int]:
         fid = anchor.source_file_id
@@ -127,7 +136,10 @@ class TexEvidence:
     def replacement(self, op: PatchOp, owners: list[StructuralNode]) -> tuple[str, tuple[AssetBinding, ...]]:
         """Resolve evidence introduced by an edit in its original execution context."""
         a = (op.target_anchor or op.anchor) if op.op == "insert" else op.anchor
-        if "\\" not in op.new_text and all("\\" not in n.text for n in owners):
+        # A TikZ path can continue through an input whose entire body is an
+        # unescaped plot operation, including edits to just the filename.
+        if ("\\" not in op.new_text and "plot" not in op.new_text
+                and all("\\" not in n.text and "plot" not in n.text for n in owners)):
             return op.new_text, ()
         if (op.op == "replace" and len(owners) == 1 and (node := owners[0]).anchor == a
                 and node.type == "paragraph" and self.text[node.id] == node.text

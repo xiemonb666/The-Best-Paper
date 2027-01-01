@@ -17,17 +17,30 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from importlib.resources import files
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, StringConstraints, ValidationError, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, ValidationError, model_validator
 
 from paperstudio.models import Schema
 
 REGISTRY_FILENAME = "primary_deep_reads_v15.json"
 EditionKey = tuple[str, int]
-EvidenceText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
+
+
+def _require_visible_evidence(text: str) -> str:
+    # Hangul fillers and the braille blank count as letters or symbols in Unicode.
+    blanks = "\u115f\u1160\u3164\uffa0\u2800"
+    if not any(unicodedata.category(ch)[0] in "LNPS" and ch not in blanks for ch in text):
+        raise ValueError("evidence must contain a visible character")
+    return text
+
+
+EvidenceText = Annotated[
+    str, StringConstraints(strict=True, strip_whitespace=True, min_length=1), AfterValidator(_require_visible_evidence)
+]
 EvidenceList = Annotated[list[EvidenceText], Field(strict=True, min_length=1)]
 
 

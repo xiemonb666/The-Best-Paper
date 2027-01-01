@@ -6,7 +6,7 @@ import re
 from collections import Counter
 
 from ._effects import _SCOPE as _MATH_BOUNDARY
-from ._effects import is_assignment, order_conflict, scoped_math_changed, statements
+from ._effects import is_assignment, normalize_scope_headings, order_conflict, scoped_math_changed, statements
 from ._math_edit import compare_math
 from ._paraphrase import recognized_edit
 from ._semantics import _EXISTENTIAL, _UNIVERSAL, _changed_pairs, _positive
@@ -105,8 +105,9 @@ def _unmatched(source: list[str], target: list[str]) -> list[str]:
 
 
 _SECTION_BREAK = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]|\\(?:chapter|(?:sub)*section)\*?\s*\{")
+_ALWAYS = re.compile(r"(?<!almost )(?<![-‐‑])\balways\b(?![-‐‑])", re.I)
 _UNIVERSAL_CASE = re.compile(
-    rf"(?<![-‐‑])(?:{_UNIVERSAL.pattern})(?![-‐‑])|\bfor (?:an? )?arbitrary\b", re.I,
+    rf"(?<![-‐‑])(?:{_UNIVERSAL.pattern})(?![-‐‑])|\bfor (?:an? )?arbitrary\b|{_ALWAYS.pattern}", re.I,
 )
 _SINGLETON_SET = re.compile(
     r"(?:(?:\\in\b|∈|\bin\b)\s*(?:\\left\s*)?\\?|\\)\{"
@@ -162,7 +163,7 @@ def _quantifier_scope_widened(before: str, after: str) -> bool:
                 continue
             if _SINGLETON_SET.search(a) and not _SINGLETON_SET.search(b):
                 return True
-            if ((_EXISTENTIAL.search(a) or _POINT.search(a))
+            if ((_EXISTENTIAL.search(a) or _POINT.search(a) or _positive(_ALWAYS, b))
                     and len(_UNIVERSAL_CASE.findall(b)) > len(_UNIVERSAL_CASE.findall(a))):
                 return True
     return not lost.isdisjoint(gained)
@@ -343,6 +344,7 @@ def compare_edit(node_id: str, before: str, after: str, context: str = "") -> di
 
     if before == after or is_typographic_only(before, after):
         return result("PASS", "PRESERVED")
+    before, after = normalize_scope_headings(before), normalize_scope_headings(after)
     if scoped_math_changed(before, after):
         return result("BLOCK", "MATH_SCOPE")
     if _quantifier_scope_widened(before, after):

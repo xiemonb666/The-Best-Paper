@@ -489,10 +489,8 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
                         pos = label.end()
                 elif cmd == "begin" and name == "appendices":
                     # Treat \begin{appendices} as a transparent zone transition rather than an opaque block.
-                    doc.in_appendix = True
                     info["environment"] = name
                     info["zone_transition"] = "appendix"
-                    info["zone"] = "appendix"
                 elif cmd == "begin" and containers and name in {"center", "flushleft", "flushright"}:
                     # A layout wrapper inside a split float must not hide its caption.
                     info["environment"] = name
@@ -566,10 +564,8 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
         elif cmd in {"endinput", "EndOfMain"}:
             info["command"] = cmd
         elif cmd == "appendix":
-            doc.in_appendix = True
             info["command"] = cmd
             info["zone_transition"] = "appendix"
-            info["zone"] = "appendix"
         elif cmd in {"maketitle", "tableofcontents", "printbibliography",
                      "author", "date", "thanks", "graphicspath", "hypersetup"}:
             if arg := _argument(text, pos):
@@ -591,6 +587,9 @@ def _parse(doc: _LatexProject, path: Path, number: int = 1, container_id: str | 
         else:
             continue
         paragraph(pending, start)
+        # Flush preceding prose in its original zone before emitting the transition.
+        if info.get("zone_transition") == "appendix":
+            doc.in_appendix = True
         node = emit(start, pos, kind, read_only=readonly, title=title, level=level, **info)
         if open_container is not None:
             containers.append((open_container, node.id))

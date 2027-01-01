@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 
 def new_id() -> str:
@@ -628,7 +629,16 @@ class DiagnosisPlanHeader(Schema):
     workflow_stage: str = Field(min_length=1)
 
 
+@dataclass(frozen=True)
+class CandidatePreview:
+    """Local inspection cache, excluded from project equality and serialization."""
+
+    payload: bytes | None = field(default=None, compare=False)
+
+
 class ProjectState(Schema):
+    _candidate_preview: CandidatePreview = PrivateAttr(default_factory=CandidatePreview)
+
     ingest_metadata: dict[str, Any] = Field(default_factory=dict)
     analysis_binding: dict[str, str] = Field(default_factory=dict)
     companion_assessment: dict[str, Any] = Field(default_factory=dict)

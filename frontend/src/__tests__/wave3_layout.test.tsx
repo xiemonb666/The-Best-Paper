@@ -49,16 +49,15 @@ describe('narrow workbench layout', () => {
     expect(styles('.dual-headers-row')['flex-shrink']).toBe('0');
   });
 
-  it('reserves space inside the research mode control for its centered chevron', () => {
+  it('keeps the native research mode arrow and room for the longest provider name', () => {
     const html = renderToStaticMarkup(<V17ResearchPanel projectId="layout" />);
     expect(html).toMatch(/class="v17-inputs".*Research mode<select class="inline-input"/);
-    const select = styles('.v17-inputs select.inline-input', research);
-    expect(select.appearance).toBe('none');
-    expect(select['background-image']).toBeTruthy();
-    expect(select['background-position']).toMatch(/right \d+px center/);
-    expect(parseFloat(select['padding-right'])).toBeGreaterThanOrEqual(24);
+    expect(html).not.toContain('▼');
+    const select = { ...styles('.inline-input'), ...styles('.v17-inputs select.inline-input', research) };
+    expect(select.appearance ?? 'auto').toBe('auto');
+    expect(select['background-image'] ?? 'none').toBe('none');
     const provider = styles('.v17-inputs label:has(select)', research);
-    expect(parseFloat(provider['flex-basis']) - parseFloat(select['padding-right'])).toBeGreaterThanOrEqual(180);
+    expect(parseFloat(provider['flex-basis'])).toBeGreaterThanOrEqual(220);
   });
 
   it('keeps long compile errors and unbroken paths inside the viewport', () => {

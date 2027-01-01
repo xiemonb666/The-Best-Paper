@@ -27,6 +27,9 @@ _EQUATION = re.compile(
     rf"(?<![\w./+-]){_QUANTITY}\s*([+\-−])\s*{_QUANTITY}\s*=\s*{_QUANTITY}(?![\w/]|\.\d|\s*[-+*/^=])"
 )
 _TOKEN_INTERIOR = re.compile(r"(?<=\w)(?=\w)|(?<=\d[./])(?=\d)|(?<=\d)(?=[./]\d)")
+# Only the left edge can drop a leading sign or decimal point. Both Unicode
+# minus variants are interpreted as '-' by the arithmetic checker.
+_CLIPPED_NUMBER_START = re.compile(r"(?<=[\w./+−–-])(?=[\d+−–-]|\.\d)")
 
 
 def _contains_quote(text: str, quote: str) -> bool:
@@ -35,7 +38,11 @@ def _contains_quote(text: str, quote: str) -> bool:
     if start < 0 or text == quote or not re.search(r"\d", quote):
         return start >= 0
     while start >= 0:
-        if not (_TOKEN_INTERIOR.match(text, start) or _TOKEN_INTERIOR.match(text, start + len(quote))):
+        if not (
+            _CLIPPED_NUMBER_START.match(text, start)
+            or _TOKEN_INTERIOR.match(text, start)
+            or _TOKEN_INTERIOR.match(text, start + len(quote))
+        ):
             return True
         start = text.find(quote, start + 1)
     return False

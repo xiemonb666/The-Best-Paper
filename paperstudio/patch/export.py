@@ -6,6 +6,7 @@ import difflib
 import json
 import ntpath
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -26,17 +27,27 @@ from paperstudio.models import ExportResult, PatchOp, ProjectState, ValidationRe
 from .engine import apply_patches, is_comparison
 
 if TYPE_CHECKING:
+    from paperstudio.ingest._tex_scope import ScopeResult
     from paperstudio.patch import PatchResult
 
 
 _DIFF = "changes.diff"
 _REVERSE = "reverse.json"
 _MANUSCRIPT_EXTENSIONS = {".tex", ".ltx", ".md", ".markdown", ".txt"}
-_PUBLIC_EXTENSIONS = _MANUSCRIPT_EXTENSIONS | {
+# TeX can read text helpers and data files with \input regardless of suffix.
+# The publication scanner consumes this same list for byline checks.
+PUBLIC_TEXT_EXTENSIONS = _MANUSCRIPT_EXTENSIONS | {
     ".bib", ".bst", ".bbl", ".bbx", ".cbx", ".lbx", ".sty", ".cls", ".clo", ".def",
-    ".cfg", ".pdf_tex", ".tikz", ".pgf", ".png", ".jpg", ".jpeg", ".tiff", ".tif",
-    ".pdf", ".eps", ".svg", ".gif", ".webp", ".csv", ".tsv", ".dat",
+    ".cfg", ".inc", ".pdf_tex", ".tikz", ".pgf", ".eps", ".svg", ".csv", ".tsv", ".dat",
 }
+_PUBLIC_EXTENSIONS = PUBLIC_TEXT_EXTENSIONS | {
+    ".png", ".jpg", ".jpeg", ".tiff", ".tif", ".pdf", ".gif", ".webp",
+}
+
+
+def anonymous_source_suffix(path: str | Path) -> str:
+    """Classify member names identically during selection and recursive scanning."""
+    return Path(unicodedata.normalize("NFKC", str(path)).casefold()).suffix
 
 
 def anonymous_source_allowed(path: str) -> bool:
@@ -48,7 +59,7 @@ def anonymous_source_allowed(path: str) -> bool:
            or any(c in '<>:"\\|?*' or ord(c) < 32 for c in part) or _reserved(part)
            for part in parts):
         return False
-    return Path(parts[-1]).suffix in _PUBLIC_EXTENSIONS
+    return anonymous_source_suffix(parts[-1]) in _PUBLIC_EXTENSIONS
 
 
 def _check_anonymous_payload(data: bytes) -> None:
@@ -593,6 +604,52 @@ def _combine(first: ValidationReport, second: ValidationReport) -> ValidationRep
     return first.model_copy(update={"status": status, "checks": checks, "change_class": change})
 
 
+_TEX_HELPER = re.compile(r"\\(usepackage|RequirePackage|documentclass|LoadClass)(?:WithOptions)?(?![A-Za-z@])")
+
+
+def _anonymous_tex_scope(entry: str, sources: dict[str, bytes]) -> tuple[ScopeResult, set[str]]:
+    """Follow active inputs in the sealed compilation snapshot, including nonstandard suffixes."""
+    from paperstudio.ingest._tex_scope import analyze_tex
+    from paperstudio.ingest.latex import _group
+
+    folded = {path.casefold(): path for path in sources}
+    entry_dir = posixpath.dirname(entry)
+    consumed = set()
+
+    def lookup(name: str, parent: str) -> tuple[str, bytes] | None:
+        # Resolve only existing snapshot keys. Never consult a host path.
+        bases = dict.fromkeys((entry_dir if parent else "", posixpath.dirname(parent), ""))
+        suffixes = ("",) if posixpath.splitext(name)[1] else (".tex", "", ".ltx")
+        for base in bases:
+            for suffix in suffixes:
+                candidate = posixpath.normpath(posixpath.join(base, name + suffix))
+                if path := folded.get(candidate.casefold()):
+                    consumed.add(path)
+                    return path, sources[path]
+        return None
+
+    scope = analyze_tex(entry, sources, input_lookup=lookup)
+    # Package and class bodies are outside the manuscript projection but
+    # their own active \input calls can contribute to a reviewed rendering.
+    pending = [(entry, scope.projection)]
+    seen = set()
+    while pending:
+        parent, text = pending.pop()
+        for cmd in _TEX_HELPER.finditer(text):
+            option = _group(text, cmd.end(), "[")
+            group = _group(text, option[1] if option else cmd.end())
+            if not group:
+                continue
+            suffix = ".sty" if "package" in cmd[1].lower() else ".cls"
+            for name in group[0].split(","):
+                target = lookup(name.strip() + suffix, parent)
+                if target and target[0] not in seen:
+                    seen.add(target[0])
+                    helper = analyze_tex(target[0], sources, input_lookup=lookup)
+                    pending.append((target[0], helper.projection))
+    return scope, consumed
+
+
 def _anonymous_paths(state: ProjectState, paths: dict[str, Path], *,
                      sources: dict[str, bytes] | None = None) -> dict[str, Path]:
     """Do not release unrelated drafts or notes collected by a directory snapshot."""
@@ -602,16 +659,15 @@ def _anonymous_paths(state: ProjectState, paths: dict[str, Path], *,
     active.update(f.id for f in state.files if f.occurrence_ids)
     entry = state.project.entrypoint
     referenced = {entry}
+    consumed = set()
     # Referenced PDF figures must be distinguished from a previous rendering
     # of the entire manuscript. A single-source tree needs no second TeX walk.
     need_references = any(
-        p.as_posix() != entry and (p.suffix.casefold() == ".pdf" or p.suffix.casefold() in _MANUSCRIPT_EXTENSIONS)
+        p.as_posix() != entry and anonymous_source_suffix(p) in _MANUSCRIPT_EXTENSIONS | {".pdf"}
         for p in paths.values()
     )
-    if sources and need_references and state.project.format == "latex":
-        from paperstudio.ingest._tex_scope import analyze_tex
-
-        scope = analyze_tex(entry, sources)
+    if sources and len(sources) > 1 and state.project.format == "latex":
+        scope, consumed = _anonymous_tex_scope(entry, sources)
         # An accepted edit can remove a previously active include. In that
         # case the old occurrence IDs no longer authorize its publication.
         active.clear()
@@ -632,11 +688,19 @@ def _anonymous_paths(state: ProjectState, paths: dict[str, Path], *,
         key: path for key, path in paths.items()
         if anonymous_source_allowed(path.as_posix())
         and (path.as_posix() in referenced
-             or path.suffix.casefold() != ".pdf"
-             and (path.suffix.casefold() not in _MANUSCRIPT_EXTENSIONS or key in active))
+             or anonymous_source_suffix(path) != ".pdf"
+             and (anonymous_source_suffix(path) not in _MANUSCRIPT_EXTENSIONS or key in active))
     }
     if not any(path.as_posix() == state.project.entrypoint for path in allowed.values()):
         raise ExportLeak("Anonymous export requires a public manuscript entrypoint", reason="UNSAFE_MEMBER")
+    if sources and consumed:
+        from paperstudio.release.anonymity import scan_export_bytes
+
+        # The reviewed PDF may already have been rendered from the full
+        # snapshot. Removing a helper cannot undo its effect on that PDF.
+        staged_text = {p.as_posix() for p in allowed.values() if anonymous_source_suffix(p) in PUBLIC_TEXT_EXTENSIONS}
+        for path in sorted(consumed - staged_text):
+            scan_export_bytes(sources[path], name="input.tex", project_dir=state.project.project_dir, publication=True)
     return allowed
 
 
@@ -742,6 +806,10 @@ def export_files(
                 entry = Path(state.project.entrypoint)
                 if entry not in paths.values():
                     raise ValueError("LaTeX entrypoint missing from exported files")
+                if not private:
+                    # Reject identifying inputs before TeX renders them. The
+                    # final publication scan will also inspect the generated PDF.
+                    scan_export_tree(tree, project_dir=state.project.project_dir)
                 pdf_rel = _pdf_path(entry, paths.values())
                 # Filtering a launch script, RC file or previous build state
                 # must not make an unsafe latexmk project eligible to run.

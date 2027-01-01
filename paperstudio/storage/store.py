@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from paperstudio.models import DecisionEvent, ProjectState, SourceFile
 from paperstudio.patch.export import _check_links
 
-from . import _publication
+from . import _candidate_trees, _publication
 from ._sqlite import BUSY_TIMEOUT_MS, configure_checkpoints, enable_wal, read_snapshot
 
 
@@ -147,7 +147,14 @@ def _validate_pointer(path: str, digest: str) -> None:
 
 class ProjectStore:
     def __init__(self, project_dir: str | Path):
-        self.project_dir = Path(project_dir).resolve()
+        requested = Path(project_dir)
+        self.project_dir = requested.resolve()
+        if (os.name == "nt" and self.project_dir.drive.startswith("\\\\?\\")
+                and not requested.drive.startswith("\\\\?\\")):
+            # A concurrent mkdir can change ERROR_PATH_NOT_FOUND to
+            # ERROR_FILE_NOT_FOUND during realpath's prefix check. Resolve the
+            # original spelling again so SQLite never sees a transient %3F host.
+            self.project_dir = requested.resolve()
         self.db_path = self.project_dir / "project.sqlite3"
         self.objects = self.project_dir / "objects" / "sha256"
         # Only independently re-rendered legacy pages enter this process-local cache.
@@ -207,6 +214,7 @@ class ProjectStore:
                 _publication.recover(self.project_dir, db)
             if create or write:
                 _migrate(db)
+                retry_mirrors = _candidate_trees.install(db, self) or _candidate_trees.pending(db)
             if not (create or write):
                 yield db
                 return
@@ -217,6 +225,7 @@ class ProjectStore:
                 yield db
                 if not db.in_transaction:
                     raise RuntimeError("Project transaction has been rolled back")
+                refresh_trees = retry_mirrors or _candidate_trees.prepare(self.project_dir, db)
                 db.commit()
             except BaseException:
                 if jobs:
@@ -233,6 +242,8 @@ class ProjectStore:
                 del _transactions.publications[self.db_path]
             for directory in jobs:
                 _publication.cleanup(directory)
+            if refresh_trees:
+                _candidate_trees.refresh(self.project_dir, db)
 
     def _publication_stage(self) -> Path:
         db = _transactions.active.get(self.db_path)
@@ -427,6 +438,24 @@ class ProjectStore:
     def load(self) -> ProjectState:
         return self._read(self._load)
 
+    def candidate_snapshot(self) -> tuple[ProjectState, dict | None]:
+        """Read a revision and its alternatives from one SQLite snapshot."""
+        def snapshot(db: sqlite3.Connection):
+            state = self._load(db)
+            return state, _candidate_trees.read(db, state)
+
+        # A transaction owner can see its own changes. Independent readers do
+        # not need a writer lock for recovery of unrelated filesystem aliases.
+        active = _transactions.active.get(self.db_path)
+        return snapshot(active) if active is not None else read_snapshot(self.db_path, snapshot)
+
+    def restore_candidate_mirrors(self) -> None:
+        """Repair interrupted post-commit JSON exports when reopening a project."""
+        if (self.db_path not in _transactions.active
+                and self._read(lambda db: _candidate_trees.needs_recovery(db, self.project_dir))):
+            with self._transaction(write=True):
+                pass  # The outer writer retries dirty mirrors after commit.
+
     def peek(self, *, redo: bool) -> ProjectState | None:
         """Read the adjacent revision and current version in one snapshot.
 
@@ -610,6 +639,7 @@ class ProjectStore:
                 saved = self._load(db)
             else:
                 saved.project_revision_id = target[0]
+            _candidate_trees.advance(db, head["revision_id"], saved, action)
             if before_commit is not None:
                 before_commit(saved)
             return saved

@@ -3,23 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from paperstudio.models import Dependency, ProjectState
+from paperstudio.models import CandidatePreview, Dependency, ProjectState
 from paperstudio.patch.export import _check_links
-from paperstudio.storage import _publication
+from paperstudio.storage import ProjectStore, _candidate_trees
+from paperstudio.storage._candidate_trees import encode as _json, write_bytes as _write_bytes
 
 BRANCHES = {"R0": "keep_original", "R1": "subtraction", "R2": "structural_rewrite"}
-
-
-def _json(value: Any) -> bytes:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def _digest(value: Any) -> str:
@@ -31,29 +26,7 @@ def _source(state: ProjectState) -> str:
 
 
 def _directory(state: ProjectState) -> Path:
-    root = Path(state.project.project_dir).resolve()
-    path = root / "artifacts" / "analysis" / "candidate_tree"
-    if not path.resolve().is_relative_to(root):
-        raise ValueError("Candidate tree path escapes the project")
-    return path
-
-
-def _write(path: Path, payload: dict) -> None:
-    _write_bytes(path, _json(payload))
-
-
-def _write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent)
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    return _candidate_trees.directory(Path(state.project.project_dir).resolve())
 
 
 def _tree(state, rows, stage):
@@ -71,34 +44,18 @@ def _tree(state, rows, stage):
 def _snapshot(state, tree):
     """Commit the unranked alternatives independently of the eventual decision."""
     root = _directory(state)
-    _write(root / (tree["tree_id"] + ".before.json"), tree)
+    _write_bytes(root / (tree["tree_id"] + ".before.json"), _json(tree))
 
 
 def _publish(state, tree):
-    tree["status"] = "selected"
-    root = _directory(state)
-    _write(root / (tree["tree_id"] + ".json"), tree)
-    _write(root / "latest.json", tree)
-
-
-def _protect_tree(store, tree_id: str) -> None:
-    """Journal the archive and active copy under the proposal transaction's writer lock."""
-    stage = store._publication_stage()
-    root = store.project_dir / "artifacts" / "analysis" / "candidate_tree"
-    aliases = {}
-    for name in (tree_id + ".json", "latest.json"):
-        active = root / name
-        _check_links(active)
-        aliases[name] = None
-        if active.exists():
-            data = active.read_bytes()
-            _write_bytes(stage / name, data)
-            aliases[name] = hashlib.sha256(data).hexdigest()
-    _publication.arm(stage, kind="candidate_tree", aliases=aliases)
+    """Attach a ranking inside its proposal transaction, before the outer COMMIT."""
+    store = ProjectStore(state.project.project_dir)
+    with store._transaction(write=True) as db:
+        _candidate_trees.bind(db, state, tree)
 
 
 def _rollback_tree(project: Path, stage: Path, record: dict) -> None:
-    """Restore both copies after a failed or interrupted SQLite commit."""
+    """Recover interrupted publications from projects predating SQLite trees."""
     for name, digest in record["aliases"].items():
         if not re.fullmatch(r"(?:latest|[0-9a-f]{64})\.json", name):
             raise ValueError("Invalid candidate tree recovery path")
@@ -124,20 +81,31 @@ class ProposalBatch:
     def commit(self, service, state: ProjectState, proposals, dependencies=()) -> ProjectState:
         project_id = state.project.id
         store = service._store(project_id)
-        with service._lock, store.atomic():
+        with service._lock, store.atomic() as head:
+            tree = self.tree
+            if tree and tree["stage"] == "stitch":
+                # A revival does not bump the manuscript version. Reconcile
+                # acknowledged children while holding the proposal writer lock.
+                current = _read(head, standalone=False)
+                parents = {r["candidate_id"] for r in tree["candidates"] if r["status"] == "rejected"}
+                known = {r["parent_candidate_id"] for r in tree["candidates"] if r["status"] == "pending"}
+                parents.difference_update(known)
+                extra = [r for r in current["candidates"] if r["status"] == "pending"
+                         and r["parent_candidate_id"] in parents]
+                tree = {**tree, "candidates": [*tree["candidates"], *extra]}
             saved = service.add_proposals(
                 project_id, proposals, dependencies, replace=True, expected_version=state.project.version,
             )
-            tree = self.tree or _diagnostic_tree(state, saved.proposals)
-            _protect_tree(store, tree["tree_id"])
-            tree["version"] = saved.project.version
-            _publish(saved, tree)
+            _publish(saved, tree or _diagnostic_tree(state, saved.proposals))
             return saved
 
 
 def _view(state, tree):
+    if tree is None:
+        tree = {**_tree(state, [], ""), "status": "empty", "tree_id": ""}
     rows = tree["candidates"]
     tree["version"] = state.project.version
+    tree["project_revision_id"] = state.project_revision_id
     if tree["source_sha256"] != _source(state):
         tree["status"] = "stale"
     revived = {r["parent_candidate_id"] for r in rows if r["status"] == "pending"}
@@ -151,13 +119,16 @@ def _view(state, tree):
     return tree
 
 
-def _read(state):
-    path = _directory(state) / "latest.json"
-    if path.is_symlink():
-        raise ValueError("Unsafe candidate tree path")
-    if not path.exists():
+def _read(state, *, standalone=True):
+    head, tree = ProjectStore(state.project.project_dir).candidate_snapshot()
+    if standalone and state._candidate_preview.payload:
+        preview = json.loads(state._candidate_preview.payload)
+        if preview["project_revision_id"] == state.project_revision_id and preview["version"] == state.project.version:
+            tree = preview
+    if (tree is None or head.project_revision_id != state.project_revision_id
+            or head.project.version != state.project.version
+            or [p.id for p in head.proposals] != [p.id for p in state.proposals]):
         return {**_tree(state, [], ""), "status": "empty", "tree_id": ""}
-    tree = json.loads(path.read_bytes())
     if tree.get("project_id") != state.project.id or not re.fullmatch("[0-9a-f]{64}", tree.get("tree_id", "")):
         raise ValueError("Invalid candidate tree binding")
     return tree
@@ -168,11 +139,22 @@ def get_candidate_tree(state: ProjectState) -> dict:
     return _view(state, _read(state))
 
 
+def current_tree(store: ProjectStore) -> dict:
+    """Public readers see only a tree attached to the active proposal batch."""
+    return _view(*store.candidate_snapshot())
+
+
 def revive_as_pending_child(state: ProjectState, candidate_id: str) -> dict:
     """Request fresh review without installing a conflicting patch or reusing consent."""
-    tree = _read(state)
-    if tree["status"] != "selected" or tree["source_sha256"] != _source(state):
-        raise ValueError("No current selected candidate tree")
+    store = ProjectStore(state.project.project_dir)
+    with store._transaction(write=True) as db:
+        tree = _read(state, standalone=False)
+        if tree["status"] != "selected" or tree["source_sha256"] != _source(state):
+            raise ValueError("No current selected candidate tree")
+        return _revive(db, state, tree, candidate_id)
+
+
+def _revive(db, state, tree, candidate_id):
     rows = tree["candidates"]
     parent = next((r for r in rows if r["candidate_id"] == candidate_id), None)
     if not parent:
@@ -188,7 +170,8 @@ def revive_as_pending_child(state: ProjectState, candidate_id: str) -> dict:
             "rejection_reason": "", "revive_as_pending_child": False,
         }
         rows.append(child)
-        _publish(state, tree)
+        parent["revive_as_pending_child"] = False
+        _candidate_trees.revive(db, state, tree)
     return {**_view(state, tree), "revived_candidate": child}
 
 
@@ -427,7 +410,7 @@ def build_proposals(
     rows, submissions = _inventory(state, items, stage)
     prior_rows = []
     if stage == "stitch":
-        prior = _read(state)
+        prior = _read(state, standalone=batch is None)
         if prior["source_sha256"] == _source(state) and prior["status"] == "selected":
             prior_rows = prior["candidates"]
     tree = _tree(state, prior_rows + rows, stage)
@@ -503,7 +486,9 @@ def build_proposals(
         batch.tree = tree if rows else None
     elif rows:
         # Standalone ranking has no proposal submission. Preserve its inspection API.
-        _publish(state, tree)
+        preview = _json({**tree, "project_revision_id": state.project_revision_id, "status": "selected"})
+        state._candidate_preview = CandidatePreview(preview)
+        proposals = _candidate_trees.RankedProposals(proposals, preview)
     elif not prior_rows:
         record_diagnostics(state, proposals)
     return proposals, dependencies, hints
@@ -552,5 +537,6 @@ def _diagnostic_tree(state: ProjectState, proposals=()) -> dict:
 
 def record_diagnostics(state: ProjectState, proposals=()) -> dict:
     tree = _diagnostic_tree(state, proposals)
-    _publish(state, tree)
+    tree.update(status="selected", project_revision_id=state.project_revision_id)
+    state._candidate_preview = CandidatePreview(_json(tree))
     return _view(state, tree)

@@ -87,10 +87,13 @@ const UNIT_EN_MAP: Record<string, string> = {
   '句': ' sents',
 };
 
-function fmtUnit(unit: string | undefined, isEn: boolean): string {
+function fmtUnit(unit: string | undefined, isEn: boolean, count?: number): string {
   if (!unit) return '';
   if (!isEn) return unit;
-  return UNIT_EN_MAP[unit.trim()] ?? unit;
+  const key = unit.trim();
+  if (key === '节') return count === 1 ? ' section' : ' sections';
+  if (key === '个') return count === 1 ? ' display' : ' displays';
+  return UNIT_EN_MAP[key] ?? unit;
 }
 
 const CORE_LAWS_EN_FALLBACK: Record<string, { title: string; mechanism: string; breakLaw: string }> = {
@@ -190,7 +193,7 @@ const BenchmarkRangeBar: React.FC<{ item: BestPaperMetricComparison; isEn: boole
           : 'bpl-dot-muted';
 
   const title = isEn
-    ? `Classics IQR [${item.target_q25}, ${item.target_q75}]${fmtUnit(item.unit, true)} · Median ${item.target_median}${fmtUnit(item.unit, true)}`
+    ? `Classics IQR [${item.target_q25}, ${item.target_q75}]${fmtUnit(item.unit, true)} · Median ${item.target_median}${fmtUnit(item.unit, true, item.target_median)}`
     : `佳作区间 [${item.target_q25}, ${item.target_q75}]${item.unit} · 中位 ${item.target_median}${item.unit}`;
 
   return (
@@ -956,12 +959,12 @@ export const BestPaperCuriosityLab: React.FC<Props> = ({
                     <strong>{isEn ? m.label_en || m.label_zh : m.label_zh}</strong>
                   </td>
                   <td className="bpl-mono num-col">
-                    {m.user_value !== null ? `${fmtNum(m.user_value, 2)}${fmtUnit(m.unit, isEn)}` : '—'}
+                    {m.user_value !== null ? `${fmtNum(m.user_value, 2)}${fmtUnit(m.unit, isEn, m.user_value)}` : '—'}
                     {m.revised_value !== null && m.revised_value !== undefined && m.revised_value !== m.user_value && (
                       <span style={{ color: 'var(--emerald)', fontWeight: 600 }}>
                         {' → '}
                         {fmtNum(m.revised_value, 2)}
-                        {fmtUnit(m.unit, isEn)}
+                        {fmtUnit(m.unit, isEn, m.revised_value)}
                       </span>
                     )}
                   </td>

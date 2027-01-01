@@ -243,7 +243,11 @@ def benchmark_binding() -> dict[str, str]:
     for name in ("descriptive_style_stats.json", "best_paper_empirical_laws.json", "corpus_v13_full_reaudit.json"):
         path = _CORPUS_DIR / name
         digest.update(name.encode())
-        digest.update(hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"missing")
+        if path.is_file():
+            # Git may check out the bundled JSON with CRLF on Windows.
+            digest.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+        else:
+            digest.update(b"missing")
     return {
         "corpus_version": "paperstudio-descriptive-v15-sha256:" + digest.hexdigest(),
         "denominator_definition": "main_body_prose_excluding_abstract_floats_math_references_appendix_v15",
@@ -934,6 +938,13 @@ def _fmt(v: Any, digits: int = 1) -> str:
     return f"{f:.{digits}f}".rstrip("0").rstrip(".")
 
 
+def _measurement_en(value: Any, unit: str) -> str:
+    number = _fmt(value, 2)
+    if number == "1" and unit in {" sections", " displays"}:
+        unit = unit.removesuffix("s")
+    return number + unit
+
+
 def _round_opt(v: Any, digits: int = 2) -> float | None:
     if v is None:
         return None
@@ -1105,13 +1116,13 @@ def audit_against_best_paper_standard(
         action_en = ""
 
         if status == "strong" and uval is not None and med is not None:
-            diag_en = f"Measured {_fmt(uval, 2)}{unit_en}, sharper than track IQR (median {_fmt(med, 2)}{unit_en}); no adjustment needed."
+            diag_en = f"Measured {_measurement_en(uval, unit_en)}, sharper than track IQR (median {_measurement_en(med, unit_en)}); no adjustment needed."
             diag_zh = f"当前 {_fmt(uval, 2)}{unit_zh}，优于同类型佳作核心区间（中位数 {_fmt(med, 2)}{unit_zh}），无需刻意回调。"
         elif status == "in_band" and uval is not None and med is not None:
-            diag_en = f"Measured {_fmt(uval, 2)}{unit_en}, within track IQR [{_fmt(q25, 2)}, {_fmt(q75, 2)}]{unit_en} (median {_fmt(med, 2)}{unit_en})."
+            diag_en = f"Measured {_measurement_en(uval, unit_en)}, within track IQR [{_fmt(q25, 2)}, {_fmt(q75, 2)}]{unit_en} (median {_measurement_en(med, unit_en)})."
             diag_zh = f"当前 {_fmt(uval, 2)}{unit_zh}，落在同类型顶会佳作核心区间 [{_fmt(q25, 2)}, {_fmt(q75, 2)}]{unit_zh}（中位数 {_fmt(med, 2)}{unit_zh}）。"
         elif status == "above_band" and uval is not None and med is not None:
-            diag_en = f"Measured {_fmt(uval, 2)}{unit_en}, above track Q75 {_fmt(q75, 2)}{unit_en} (median {_fmt(med, 2)}{unit_en})."
+            diag_en = f"Measured {_measurement_en(uval, unit_en)}, above track Q75 {_measurement_en(q75, unit_en)} (median {_measurement_en(med, unit_en)})."
             diag_zh = f"当前 {_fmt(uval, 2)}{unit_zh}，高于同类型佳作上四分位 {_fmt(q75, 2)}{unit_zh}（中位数 {_fmt(med, 2)}{unit_zh}）。"
             if key in ("intro_total_words", "intro_share_pct"):
                 action_en = f"Trim redundant setup and inline related work toward {_fmt(q25, 1)}-{_fmt(q75, 1)}{unit_en} so the main idea arrives earlier."
@@ -1134,7 +1145,7 @@ def audit_against_best_paper_standard(
                 action_en = "Check whether the higher value serves real scientific needs; trim only if it creates reading friction."
                 action_zh = "核查偏高是否源于论文真实科学需求；若无必要，可向核心区间微调。"
         elif status == "below_band" and uval is not None and med is not None:
-            diag_en = f"Measured {_fmt(uval, 2)}{unit_en}, below track Q25 {_fmt(q25, 2)}{unit_en} (median {_fmt(med, 2)}{unit_en})."
+            diag_en = f"Measured {_measurement_en(uval, unit_en)}, below track Q25 {_measurement_en(q25, unit_en)} (median {_measurement_en(med, unit_en)})."
             diag_zh = f"当前 {_fmt(uval, 2)}{unit_zh}，低于同类型佳作下四分位 {_fmt(q25, 2)}{unit_zh}（中位数 {_fmt(med, 2)}{unit_zh}）。"
             if key in ("tension_per_1k_words", "section_bridge_rate_pct", "equation_pre_motivation_pct", "caption_words_median"):
                 pass  # No inference about a reader or a need for additional text.

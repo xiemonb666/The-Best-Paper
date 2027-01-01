@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from paperstudio.service import PaperStudioService
 
 # Recompute saved audits when mandatory-section evaluation changes.
-_SECTION_EVALUATOR_VERSION = 3
+_SECTION_EVALUATOR_VERSION = 4
 
 
 class V11AuditRequest(BaseModel):

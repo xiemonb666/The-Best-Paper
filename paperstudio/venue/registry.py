@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 from paperstudio.ingest import latex
 from paperstudio.ingest._tex_scope import ScopeResult, project_tex
-from paperstudio.ingest.markdown import iter_markdown_blocks
+from paperstudio.ingest.markdown import iter_markdown_blocks, markdown_without_comments
 from paperstudio.ingest.tex_metrics import count_tex_prose_words
 
 from .resolution import _canonical, _split_name, resolve_venue_against_registry
@@ -708,8 +708,8 @@ class _SectionMatch(NamedTuple):
 _DIVISION = re.compile(
     r"\\\\|\\(?:(?P<heading>(?:sub)*section|chapter|part)(?![a-zA-Z@])\s*\*?|"
     r"(?P<metadata>author|thanks|title|icmltitle|caption|subcaption|footnote|footnotetext|"
-    r"label|phantom|typeout)(?![a-zA-Z@])\*?|"
-    r"(?:bibliography(?:style)?|printbibliography|appendix)(?![a-zA-Z@])|"
+    r"label|phantom|typeout|bibliographystyle)(?![a-zA-Z@])\*?|"
+    r"(?:bibliography|printbibliography|appendix)(?![a-zA-Z@])|"
     r"begin\s*\{(?:thebibliography|appendices)\}|end\s*\{document\})"
 )
 _FLOAT = re.compile(r"\\begin\s*\{(?:figure|table)\*?\}", re.I)
@@ -717,6 +717,7 @@ _PLAIN_BOUNDARY = re.compile(
     r"^[ \t]*(?:\d+\.?[ \t]+)?(?:References|Bibliography|Appendix|Appendices|Acknowledgements?)[ \t]*:?[ \t]*\r?$",
     re.I | re.M,
 )
+_FENCED_EXAMPLE = re.compile(r"(?ms)^[ \t]*(\x60{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*\r?$|\Z)")
 _HEADING_STYLE = re.compile(
     r"\\(?:text(?:bf|it|sc|sf|rm|tt|sl|up|normal)|emph|protect|bfseries|itshape|scshape)(?![a-zA-Z@])"
 )
@@ -828,7 +829,7 @@ def _extract_section_body(
     start = m.end()
     tail = text[start:]
     next_heading = re.search(
-        r"\n\s*(?:\\(?:sub)*section\*?\s*\{|\\bibliography\b|\\bibliographystyle\b|\\appendix\b|"
+        r"\n\s*(?:\\(?:sub)*section\*?\s*\{|\\bibliography\b|\\appendix\b|"
         r"\\begin\s*\{thebibliography\}|\\end\s*\{document\}|#{1,3}\s+\S|"
         r"(?:\d+\.?\s+)?(?:References|Bibliography|Appendix|Appendices|Acknowledgements?)\b)",
         tail,
@@ -937,15 +938,21 @@ def resolve_appendix_budget_ceiling(
 
 def _section_source(source: str | ScopeResult) -> tuple[str, list[_Section] | None]:
     if isinstance(source, str):
-        if "\\" not in source:
-            return _markdown_sections(source)
+        # Hidden TeX commands and fences must not change the detected document format.
+        markdown = markdown_without_comments(source)
+        if "\\" not in markdown:
+            return _markdown_sections(markdown)
         # Fenced examples cannot define macros or open conditionals in the paper.
-        text = re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*\r?$|\Z)", "\n", source)
+        text = _FENCED_EXAMPLE.sub("\n", markdown)
         if "\\" not in text:
-            return _markdown_sections(source)
+            return _markdown_sections(markdown)
         text = project_tex(text)
         if not (latex._DOCUMENT.search(text) or _DIVISION.search(text)):
             return _markdown_sections(text)
+        if markdown != source:
+            # TeX uses percent comments. A literal HTML opener in a TeX comment
+            # or verbatim example cannot hide subsequent active TeX commands.
+            text = project_tex(_FENCED_EXAMPLE.sub("\n", source))
     else:
         # Project audits already resolved the entrypoint and all active inputs.
         text = source.projection

@@ -50,6 +50,9 @@ _CONTENT = set((
 ).split())
 _GRAPHICS = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg", ".webp", ".gif")
 _DRAWINGS = {".tikz", ".pgf"}
+_TIKZ_PATHS = {
+    "path", "draw", "fill", "filldraw", "pattern", "shade", "shadedraw", "clip", "useasboundingbox",
+}
 _INPUTS = {"", ".tex", ".ltx", ".bbl"} | _DRAWINGS
 _DATA = {".csv", ".dat", ".tsv", ".txt", ".table", ".data"}
 _INLINE_TABLE = object()
@@ -237,6 +240,26 @@ class _Stream:
     def spaces(self):
         while self.peek().isspace():
             self.take()
+
+    def peek_nonspace(self, *, after_options=False):
+        """Keep non-file plot options and any expanded tokens in the live stream."""
+        def lookahead():
+            yield from self.pending
+            for item in self.source:
+                self.pending.append(item)
+                yield item
+
+        probe = _Stream(lookahead())
+        probe.dollar_math = self.dollar_math
+        if after_options:
+            probe.options()
+        probe.spaces()
+        return probe.peek()
+
+    def starts_tikz_path(self):
+        # A URL-package \path{...} or \path|...| must not start a drawing.
+        first = self.peek_nonspace()
+        return not first or first.isalpha() or first.startswith(("[", "(", "+", "-", "<", "\\"))
 
     def accept(self, value):
         if self.peek() == value:
@@ -706,19 +729,24 @@ class _Scope:
 
     def asset(self, cmd, token, frame, stream):
         graphics = cmd in {"includegraphics", "includepdf"}
+        table_input = cmd == "pgfplotstableread"
         prefix = token.value
-        if cmd == "addplot":
-            if stream.accept("3"):
+        if cmd in {"addplot", "plot"}:
+            if cmd == "addplot" and stream.accept("3"):
                 prefix += "3"
             stream.spaces()
-            if stream.accept("+"):
+            if cmd == "addplot" and stream.accept("+"):
                 prefix += "+"
             prefix += stream.options()
             stream.spaces()
-            if not stream.accept("table"):
+            if stream.accept("file"):
+                prefix += " file"
+            elif cmd == "addplot" and stream.accept("table"):
+                prefix += " table"
+                table_input = True
+            else:
                 self.emit(frame, token, stream.end, prefix + " ")
                 return
-            prefix += " table"
         elif stream.accept("*"):
             prefix += "*"
         prefix += stream.options()
@@ -751,11 +779,11 @@ class _Scope:
             defs += extra
         at = frame.span(token, stream.end)
         self.emit(frame, token, stream.end, prefix + "{" + name + "}" + output)
-        table = self.bindings.get(name[1:]) if not graphics and name.startswith("\\") else None
+        table = self.bindings.get(name[1:]) if table_input and name.startswith("\\") else None
         if isinstance(table, Dependency):
             name, path = table.name, table.path
             defs += (*table.definitions, table)
-        elif table is _INLINE_TABLE or (not graphics and ("\n" in name or "\\\\" in name)
+        elif table is _INLINE_TABLE or (table_input and ("\n" in name or "\\\\" in name)
                                        and not name.endswith(tuple(_DATA))):
             if output:
                 self.bind(output[1:], _INLINE_TABLE)
@@ -865,6 +893,14 @@ class _Scope:
                     self.emit(frame, token, stream.end, token.value + "{" + _join(dirs) + "}")
                 elif cmd in {"includegraphics", "includepdf", "addplot", "pgfplotstableread"}:
                     self.asset(cmd, token, frame, stream)
+                elif cmd in _TIKZ_PATHS and stream.starts_tikz_path():
+                    # TikZ's unescaped plot is a path operation. Track its group
+                    # so prose and nested node labels cannot introduce a file.
+                    self.bind(":tikz_path", len(self.scopes))
+                    self.emit(frame, token, stream.end, token.value)
+                elif (token.value == "plot" and self.bindings.get(":tikz_path") == len(self.scopes)
+                      and stream.peek_nonspace(after_options=True) == "file"):
+                    self.asset("plot", token, frame, stream)
                 elif cmd in _RESOURCES:
                     self.resource(cmd, token, frame, stream)
                 elif cmd in {"begin", "end"}:
@@ -907,7 +943,9 @@ class _Scope:
                         value += "{" + body + "}"
                     self.emit(frame, token, stream.end, value)
                 else:
-                    if token.value == "{" or cmd in {"begingroup", "bgroup"}:
+                    if token.value == ";" and self.bindings.get(":tikz_path") == len(self.scopes):
+                        self.bind(":tikz_path", None)
+                    elif token.value == "{" or cmd in {"begingroup", "bgroup"}:
                         self.scopes.append({})
                     elif token.value == "}" or cmd in {"endgroup", "egroup"}:
                         self.pop(at)

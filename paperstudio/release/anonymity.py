@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote
 
+from paperstudio.patch.export import PUBLIC_TEXT_EXTENSIONS, _PUBLIC_EXTENSIONS, anonymous_source_suffix
+
 ExportMode = Literal["anonymous", "private_audit"]
 
 
@@ -40,12 +42,13 @@ def validate_export_mode(export_mode: ExportMode) -> None:
         raise ValueError("Expected anonymous or private_audit export mode")
 
 
+_UNIX_WORD = r"(?:[\w.~@+&#!%'=,;:^*?\-]|\\[&%#$ _{}]|\([^()/\r\n]*\)|\[[^\]/\r\n]*\])+"
 _ABSOLUTE = re.compile(
     r"(?P<drive>(?<![A-Za-z0-9_])[A-Za-z]:[\\/])"
     r"|\\{2,}[?.]\\+(?:UNC\\+)?"
     r"|(?:(?<![\\\w])\\{2,}|(?<![/\w:])//)[\w.$-]+[\\/]+[^\s/\\]"
     r"|\bfile:(?:[/\\]|%2f)"
-    r"|(?P<unix>(?<![\w./\\])/(?:[\w.~@+-]+(?:[ \t]+[\w.~@][\w.~@+-]*)*(?:/[\w.~@+-]+)+|"
+    r"|(?P<unix>(?<![\w./\\])/(?:" + _UNIX_WORD + r"(?:[ \t]+" + _UNIX_WORD + r")*(?:/[\w.~@+-]+)+|"
     r"(?:users|home|tmp|root|private|var|opt|srv|mnt|volumes|etc|usr|media)(?=[/\s'\"\\]|$)))"
     r"|(?:^|[\s'\"=])~[/\\]"
     r"|\.paperproject\b",
@@ -58,7 +61,10 @@ _UNIX_ROOT_DIRS = {
     "mnt", "volumes", "etc", "usr", "media", "bin", "dev", "lib", "proc", "sys",
 }
 _MATH_UNICODE = re.compile(r"[\u0370-\u03ff\u2200-\u22ff\U0001d400-\U0001d7ff]")
-_RATIO = r"/[^\W_]/[^\W_]\.?"
+# Plus and minus are valid filename characters too. Only single variables
+# or numbers joined by operators can qualify for the balanced-math exception.
+_OPERAND = r"(?:[^\W\d_]|\d+(?:\.\d+)?)"
+_RATIO = rf"/{_OPERAND}(?:[ \t]*[+*/=&,;^-][ \t]*{_OPERAND})+[+.-]?"
 _DIVISION = re.compile(r"(?<=[\w)\]}|])\s*(?P<slash>" + _RATIO + r")(?![\w./])")
 _COMMENT_JOIN = re.compile(r"(?<!\\)%[^\r\n]*(?:\r\n?|\n)[ \t]*")
 _DIMENSION = r"[+-]?\s*(?:\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:true\s*)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu)"
@@ -86,21 +92,26 @@ _EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@(?:[\w-]+\.)+[^\W\d_]{2,}\b")
 _BYLINE_MACROS = (
     r"@?authors?|byline|pdfauthor|authorname|authorrunning|runningauthor|shortauthors?|icmlauthor|"
     r"icmlcorrespondingauthor|IEEEauthorblock[NA]|email|affil(?:iations?)?|institute|institution|"
-    r"icmlaffiliation"
+    r"icmlaffiliation|address"
 )
 _AUTHOR = re.compile(
     r"\\(?P<command>" + _BYLINE_MACROS + r")\*?\s*(?=[{\[])"
     # A zero-argument definition may itself store the author or affiliation.
     r"|\\(?:newcommand|renewcommand|providecommand)\*?\s*\{\s*\\(?:" + _BYLINE_MACROS + r")\s*\}\s*"
     r"(?:\[0\]\s*)?(?=\{)"
-    r"|(?P<metadata>\bpdfauthor\s*=\s*)"
+    r"|(?P<metadata>\bpdf(?P<key>author|creator|subject)\s*=\s*)"
+    r"|(?P<pdfinfo>\\pdfinfo\s*)(?=\{)"
     r"|^[ \t]*(?:%+[ \t]*)?(?:authors?|affiliations?|byline|email)[ \t]*:[ \t]*(?P<yaml>[^\r\n]*)", re.I | re.M,
 )
 _ARGUMENT_GAP = re.compile(r"(?:\s|%[^\r\n]*(?:\r\n?|\n))*")
 _PDF_AUTHOR_TOKENS = re.compile(r"\\.|[,{}\]%]")
+_PDF_OPTION = re.compile(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(?=\[)")
+_PDF_INFO = re.compile(r"\\pdfinfo\s*(?=\{)", re.I)
+_PDF_INFO_KEY = re.compile(r"/([A-Za-z]+)(?=[\s(<{/\[]|$)\s*")
+_PDF_LITERAL_TOKEN = re.compile(r"\\.|[()]")
+_TEX_CREATOR = re.compile(r"(?:(?:pdf|xe|lua)?(?:la)?tex)(?: with hyperref)?", re.I)
 _ANONYMOUS = re.compile(r"anonymous(?:\s+(?:authors?|submission|affiliation|institut(?:e|ion)))?", re.I)
 _AFFILIATION_INDICES = re.compile(r"\d+(?:\s*,\s*\d+)*")
-_BYLINE_SOURCES = {".tex", ".ltx", ".sty", ".cls", ".md", ".markdown", ".txt"}
 _MATH_ARGUMENT = re.compile(r"(?:\s*\([^()\\\r\n]*\)|\s*\{[^{}\\\r\n]*\}|\s+[^\W_]\b)")
 _NEXT_CONTROL = re.compile(r"\\([A-Za-z]+|.)")
 _IDENTIFIER = re.compile(
@@ -178,8 +189,16 @@ def _has_local_path(text: str) -> bool:
     if any(_ABSOLUTE.search(m["body"]) for m in _VERB.finditer(text)):
         return True
     math_commands = None
+    info_keys = None
     for match in _ABSOLUTE.finditer(text):
         if match["unix"]:
+            if "(" in match["unix"]:
+                # Adjacent entries such as /Title(Study)/Author(Anonymous)
+                # are PDF syntax. Paths inside their values still count.
+                if info_keys is None:
+                    info_keys = _pdf_info_key_offsets(text)
+                if match.start() in info_keys:
+                    continue
             if _is_math_slash_fraction(match["unix"]):
                 continue
             if not re.fullmatch(_RATIO, match["unix"]):
@@ -278,15 +297,81 @@ def _email(text: str) -> bool:
 
 def _pdf_author_value(source: str, pos: int) -> str | None:
     """Read one hyperref key value without mistaking nested groups for its end."""
+    from paperstudio.ingest.latex import _group
+
     depth = 0
     for token in _PDF_AUTHOR_TOKENS.finditer(source, pos):
         if token[0] == "{":
             depth += 1
         elif token[0] == "}" and depth:
             depth -= 1
-        elif not depth and token[0] in (",", "}", "]", "%"):
+        elif not depth and token[0] in (",", "}", "%"):
             return source[pos:token.start()]
+        elif not depth and token[0] == "]":
+            # In \hypersetup{...} a literal ] is part of the name. Only
+            # the actual closing delimiter of a package option ends it.
+            for option in _PDF_OPTION.finditer(source, 0, pos):
+                group = _group(source, option.end(), "[")
+                if group and group[1] == token.end():
+                    return source[pos:token.start()]
+            return None
     return None if depth else source[pos:]
+
+
+def _identifying_value(value: str, key: str = "") -> bool:
+    name = _identity_text(value).strip(" \t'\"")
+    if key.casefold() == "creator" and _TEX_CREATOR.fullmatch(name):
+        return False
+    return bool(name and not _ANONYMOUS.fullmatch(name))
+
+
+def _pdf_info_fields(body: str):
+    """Read pdfTeX dictionary entries without treating string contents as keys."""
+    pos = 0
+    while key := _PDF_INFO_KEY.search(body, pos):
+        start = key.end()
+        pos = start
+        value = None
+        if body.startswith("(", start):
+            depth = 1
+            for token in _PDF_LITERAL_TOKEN.finditer(body, start + 1):
+                if token[0] == "(":
+                    depth += 1
+                elif token[0] == ")":
+                    depth -= 1
+                    if not depth:
+                        value = body[start + 1:token.start()]
+                        pos = token.end()
+                        break
+        elif body.startswith("<", start):
+            end = body.find(">", start + 1)
+            if end != -1:
+                try:
+                    value = _decode_text(bytes.fromhex(body[start + 1:end]))
+                    pos = end + 1
+                except ValueError:
+                    pass
+        yield key, value
+
+
+def _pdf_info_key_offsets(text: str) -> set[int]:
+    from paperstudio.ingest.latex import _group
+
+    offsets = set()
+    for cmd in _PDF_INFO.finditer(text):
+        if group := _group(text, cmd.end()):
+            offsets.update(cmd.end() + 1 + key.start() for key, value in _pdf_info_fields(group[0])
+                           if value is not None)
+    return offsets
+
+
+def _pdf_info_has_byline(body: str) -> bool:
+    for key, value in _pdf_info_fields(body):
+        if key[1].casefold() in {"author", "creator", "subject"} and (
+            value is None or _identifying_value(value, key[1])
+        ):
+            return True
+    return False
 
 
 def _has_byline(text: str) -> bool:
@@ -306,6 +391,11 @@ def _has_byline(text: str) -> bool:
                 value = _pdf_author_value(source, pos)
                 if value is None:
                     return True
+            elif match["pdfinfo"]:
+                group = _group(source, pos)
+                if not group or _pdf_info_has_byline(group[0]):
+                    return True
+                continue
             else:
                 if source.startswith("[", pos):
                     optional = _group(source, pos, "[")
@@ -323,8 +413,7 @@ def _has_byline(text: str) -> bool:
                     # ICML uses the first argument as a cross-reference label.
                     group = _group(source, _ARGUMENT_GAP.match(source, group[1]).end()) or group
                 value = group[0]
-            name = _identity_text(value).strip(" \t'\"")
-            if name and not _ANONYMOUS.fullmatch(name):
+            if _identifying_value(value, match["key"] or ""):
                 return True
     return False
 
@@ -571,13 +660,21 @@ class _Scanner:
         self.at = f"{parent}!{name}" if parent else name
         if self.members < 0 or self.remaining < 0 or depth > _MAX_DEPTH:
             raise ExportLeak("Anonymous export exceeds recursive inspection limits")
-        suffix = Path(name).suffix.lower()
+        suffix = anonymous_source_suffix(name)
         try:
             if self.publication:
                 leaf = unicodedata.normalize("NFKC", Path(name).name).casefold()
                 if leaf == "reverse.json" or leaf.endswith((".diff", ".patch", ".htm", ".html")):
                     raise ExportLeak("Anonymous export contains a private member", reason="UNSAFE_MEMBER")
-                if suffix in _BYLINE_SOURCES and _has_byline(_decode_text(data)):
+                # A TeX \input may also read plain text named like a figure.
+                # Exempt actual binary media only for the binary suffixes.
+                binary_media = data.startswith((
+                    b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
+                    b"II*\x00", b"MM\x00*",
+                )) or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+                if (suffix in PUBLIC_TEXT_EXTENSIONS or suffix in _PUBLIC_EXTENSIONS and not binary_media) and (
+                    _has_byline(_decode_text(data))
+                ):
                     raise ExportLeak("Anonymous export contains an author byline", reason="LOCAL_IDENTITY")
             if suffix == ".pdf" or (data.startswith(b"%PDF-") and suffix not in _ARCHIVES):
                 self.pdf(data, depth)

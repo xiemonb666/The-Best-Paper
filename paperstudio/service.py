@@ -36,7 +36,7 @@ from .patch.export import _destination, _pdf_path, _publish, _write
 from .patch.export import compile_latex_to_pdf, export_files, restore_export, validated_source_paths
 from .patch.preview import project_merged_view
 from .providers.base import is_truncated
-from .storage import ProjectStore, VersionConflict
+from .storage import ProjectStore, VersionConflict, _candidate_trees
 from .storage.snapshot import (
     by_path, capture_original, complete_bundle, layout_digests, layout_transition, prewarm_layout, read_original_bundle,
 )
@@ -1233,6 +1233,7 @@ class PaperStudioService:
     def load_project(self, project_dir: str | Path, *, restore_layout: bool = True) -> Project:
         store = ProjectStore(project_dir)
         state = store.load()
+        store.restore_candidate_mirrors()
         if restore_layout and layout_digests(state) and not self._current_artifacts(store, state):
             self._restore_artifacts(store, state)
         return self._register(store, state.project)
@@ -1290,9 +1291,9 @@ class PaperStudioService:
         return ResearchService(self).get(project_id, run_id)
 
     def get_candidate_tree(self, project_id: str) -> dict[str, Any]:
-        from .editorial.candidate_tree import get_candidate_tree
+        from .editorial.candidate_tree import current_tree
 
-        return get_candidate_tree(self.get_state(project_id))
+        return current_tree(self._store(project_id))
 
     def revive_candidate(self, project_id: str, candidate_id: str, *,
                          expected_version: int | None = None) -> dict[str, Any]:
@@ -1946,6 +1947,8 @@ class PaperStudioService:
         *, replace: bool = False, expected_version: int | None = None,
     ) -> ProjectState:
         state = self._current(project_id, expected_version)
+        ranking = (proposals.ranking(state) if isinstance(proposals, _candidate_trees.RankedProposals)
+                   and not replace and not state.proposals else None)
         if replace:
             state.proposals.clear()
             state.dependencies.clear()
@@ -1972,6 +1975,11 @@ class PaperStudioService:
             state.proposals.append(p)
         self._locate_proposals(state, state.proposals[first_new:])
         state.dependencies.extend(Dependency.model_validate(d) for d in dependencies or ())
+        if ranking is not None:
+            with self._lock, self._store(project_id)._transaction(write=True) as db:
+                saved = self._commit(state, "add_proposals")
+                _candidate_trees.bind(db, saved, ranking)
+                return saved
         return self._commit(state, "regenerate" if replace else "add_proposals")
 
     def regenerate(

@@ -24,6 +24,71 @@ _LINK = re.compile(r'(!?)\[([^\]\r\n]*)\](?:\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()
 _DEFINITION = re.compile(r' {0,3}\[([^\]^][^\]]*)\]:[ \t]*(?:<([^>]+)>|(\S+))'
                          r'''(?:[ \t]+["'(].*["')])?[ \t]*$''')
 _MATH = re.compile(r" {0,3}(\$\$|\\\[)")
+_COMMENT_OR_LITERAL = re.compile(r"\\.|(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)|<!--")
+
+
+def _fence_end(lines: list[str], first: int, fence: str) -> tuple[int, bool]:
+    depth = _QUOTE.match(lines[first])[0].count(">")
+    close = re.compile(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}[ \t]*$")
+    i = first + 1
+    while i < len(lines):
+        prefix = _QUOTE.match(lines[i])[0] if depth else ""
+        if prefix.count(">") < depth:
+            break
+        if prefix.count(">") == depth and close.fullmatch(lines[i], len(prefix)):
+            return i + 1, True
+        i += 1
+    return i, False
+
+
+def markdown_without_comments(text: str) -> str:
+    """Hide HTML comments before recognizing headings, fences or prose.
+
+    Pad at the end of each line so a leading comment cannot turn a heading
+    into indented code. All original line starts and block spans stay valid.
+    """
+    if "<!--" not in text:
+        return text
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    parts = re.split(r"(\r\n?|\n)", text[len(bom):])
+    lines = parts[::2]
+    i = 0
+    if lines[0].rstrip() == "---":
+        i = next((j + 1 for j in range(1, len(lines)) if lines[j].rstrip() in {"---", "..."}), 0)
+    inside = False
+    continuation = False
+    while i < len(lines):
+        line = lines[i]
+        if not inside:
+            # Indented list and footnote continuations are prose, unlike code samples.
+            continuation = bool(_LIST.match(line) or _FOOTNOTE.match(line) or
+                                (continuation and line.startswith(("  ", "\t")) and line.strip()))
+            if match := _FENCE.match(line):
+                i, _ = _fence_end(lines, i, match[1])
+                continue
+            if "<!--" not in line or (_INDENT.match(line) and not continuation):
+                i += 1
+                continue
+        pos = 0
+        visible = []
+        while True:
+            if not inside:
+                opener = next((m for m in _COMMENT_OR_LITERAL.finditer(line, pos) if m[0] == "<!--"), None)
+                if opener is None:
+                    visible.append(line[pos:])
+                    break
+                visible.append(line[pos:opener.start()])
+                pos = opener.end()
+                inside = True
+            end = line.find("-->", pos)
+            if end < 0:
+                break
+            inside = False
+            pos = end + 3
+        lines[i] = "".join(visible).ljust(len(line))
+        i += 1
+    parts[::2] = lines
+    return bom + "".join(parts)
 
 
 def _image(line: str) -> re.Match | None:
@@ -41,12 +106,12 @@ def _ref_key(label: str) -> str:
     return " ".join(label.casefold().split())
 
 
-def _collect_links(doc: Manuscript, path: Path, definitions: dict[str, str]):
+def _collect_links(doc: Manuscript, path: Path, definitions: dict[str, str], visible: str):
     # References may precede their definitions. Ignore example definitions in code.
     for node in doc.result.nodes:
         if node.type in {"code", "equation", "other"}:
             continue
-        for link in _LINK.finditer(node.text):
+        for link in _LINK.finditer(visible, node.anchor.char_start, node.anchor.char_end):
             url = link[3] or link[4] or definitions.get(_ref_key(link[5] or link[2]))
             if not url:
                 continue
@@ -106,11 +171,18 @@ class MarkdownBlock(NamedTuple):
 
 def iter_markdown_blocks(text: str) -> Iterator[MarkdownBlock]:
     """Scan source spans without opening files, including for accepted-text audits."""
+    yield from _visible_blocks(markdown_without_comments(text))
+
+
+def _visible_blocks(text: str) -> Iterator[MarkdownBlock]:
     # Explicit CR/LF scanning keeps Unicode separators inside their original lines.
     matches = list(re.finditer(r"[^\r\n]*(?:\r\n?|\n|$)", text))
+    matches.pop()  # re.finditer always yields a final empty match.
     lines = [m.group().rstrip("\r\n") for m in matches]
+    if not lines:
+        return
     lines[0] = lines[0].removeprefix("\ufeff")
-    n = len(lines) - 1  # re.finditer always yields a final empty match
+    n = len(lines)
 
     def table(i: int) -> bool:
         return i + 1 < n and "|" in lines[i] and _separator(lines[i + 1])
@@ -145,19 +217,8 @@ def iter_markdown_blocks(text: str) -> Iterator[MarkdownBlock]:
                 i -= 1
         elif match := _FENCE.match(line):
             kind, read_only = "code", True
-            fence = match[1]
-            depth = _QUOTE.match(line)[0].count(">")
             metadata["language"] = match[2].strip().partition(" ")[0]
-            close = re.compile(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}[ \t]*$")
-            closed = False
-            while i < n:
-                prefix = _QUOTE.match(lines[i])[0] if depth else ""
-                if prefix.count(">") < depth:
-                    break
-                closed = prefix.count(">") == depth and close.fullmatch(lines[i], len(prefix))
-                i += 1
-                if closed:
-                    break
+            i, closed = _fence_end(lines, first, match[1])
             if not closed:
                 warning = f"{first + 1}: unclosed code fence"
         elif match := _HEADING.match(line):
@@ -217,16 +278,17 @@ def ingest_markdown(path: str | Path) -> IngestResult:
     doc = Manuscript(path, "markdown")
     file, source, occurrence = doc.occurrence(path)
     definitions = {}
-    for block in iter_markdown_blocks(source.text):
+    visible = markdown_without_comments(source.text)
+    for block in _visible_blocks(visible):
         if block.warning:
             doc.result.warnings.append(f"{file.path}:{block.warning}")
         if block.metadata.get("kind") == "front_matter":
             lines = re.split(r"\r\n?|\n", source.text[block.start:block.end])
             _bibliographies(doc, path, lines[1:-1])
         elif block.metadata.get("kind") == "link_definition":
-            match = _DEFINITION.fullmatch(source.text[block.start:block.end])
+            match = _DEFINITION.fullmatch(visible[block.start:block.end])
             definitions.setdefault(_ref_key(match[1]), match[2] or match[3])
         doc.emit(file, occurrence, block.kind, block.start, block.end, level=block.level,
                  title=block.title, label=block.label, read_only=block.read_only, metadata=block.metadata)
-    _collect_links(doc, path, definitions)
+    _collect_links(doc, path, definitions, visible)
     return doc.result

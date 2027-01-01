@@ -10,7 +10,7 @@ from functools import lru_cache
 from paperstudio.models import Claim, Proposal, ValidationCheck, ValidationReport
 
 from ._checks import finding, report
-from ._effects import fenced_algorithms, reordered_steps
+from ._effects import fenced_algorithms, normalize_scope_headings, reordered_steps
 from ._math_edit import compare_math
 from ._measurements import percentage_changes, plot_changes
 from ._semantics import semantic_changes
@@ -640,6 +640,7 @@ def align_relocations(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 def _reordered_statements(before: str, after: str) -> bool:
+    before, after = normalize_scope_headings(before), normalize_scope_headings(after)
     old, new = _statements(before), _statements(after)
     if len(old) > 1 and old != new and Counter(old) == Counter(new):
         return True

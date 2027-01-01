@@ -313,10 +313,10 @@ class _FrontendScripts(HTMLParser):
                 self.sources.append(attributes["src"] or "")
 
 
-def _offline_frontend_ready() -> bool:
+def _offline_frontend_ready(static_dir: Path | None = None) -> bool:
     """Check actual entry scripts, including Vite's content-hashed filenames."""
     try:
-        root = STATIC_DIR.resolve(strict=True)
+        root = (static_dir or STATIC_DIR).resolve(strict=True)
         index = (root / "index.html").resolve(strict=True)
         if not index.is_relative_to(root) or not index.is_file():
             return False
@@ -336,7 +336,7 @@ def _offline_frontend_ready() -> bool:
         return False
 
 
-def _detect_environment() -> dict[str, Any]:
+def _detect_environment(*, frontend_ready: bool | None = None) -> dict[str, Any]:
     """Report actual local capabilities honestly (compilers, PyMuPDF/fitz, Codex CLI, Ollama)."""
     pymupdf_version = None
     try:
@@ -378,7 +378,7 @@ def _detect_environment() -> dict[str, Any]:
             "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
         },
-        "offline_frontend_ready": _offline_frontend_ready(),
+        "offline_frontend_ready": _offline_frontend_ready() if frontend_ready is None else frontend_ready,
     }
 
 
@@ -1315,11 +1315,20 @@ def create_app(
     # System & Environment
     # ------------------------------------------------------------------
 
+    # Routes are fixed at startup. A later build cannot enable a fallback-only
+    # app, but a mounted bundle can disappear or be restored while it runs.
+    static_root = STATIC_DIR.resolve() if _offline_frontend_ready() else None
+
+    def _frontend_index() -> Path | None:
+        if static_root is not None and _offline_frontend_ready(static_root):
+            return static_root / "index.html"
+        return None
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "environment": _detect_environment(),
+            "environment": _detect_environment(frontend_ready=_frontend_index() is not None),
             "corpus_stats": corpus.stats(),
             "profiles": {
                 "types": {k: v["label"] for k, v in EDITORIAL_PROFILES["types"].items()},
@@ -3042,9 +3051,19 @@ def create_app(
     # Static Bundled Offline Frontend (React + Vite + local KaTeX)
     # ------------------------------------------------------------------
 
-    if _offline_frontend_ready():
-        static_root = STATIC_DIR.resolve()
-        assets_dir = STATIC_DIR / "assets"
+    @app.get("/")
+    def serve_root() -> Response:
+        index = _frontend_index()
+        if index is not None:
+            return FileResponse(index)
+        return JSONResponse({
+            "name": "Paper Studio API",
+            "version": __version__,
+            "note": "Frontend bundle unavailable. Run `npm run build` in `frontend/` and restart the server.",
+        })
+
+    if static_root is not None:
+        assets_dir = static_root / "assets"
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
@@ -3053,16 +3072,8 @@ def create_app(
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="API endpoint not found")
             candidate = (static_root / full_path).resolve()
-            if full_path and candidate.is_relative_to(static_root) and candidate.is_file():
+            if candidate != static_root / "index.html" and candidate.is_relative_to(static_root) and candidate.is_file():
                 return FileResponse(str(candidate))
-            return FileResponse(str(STATIC_DIR / "index.html"))
-    else:
-        @app.get("/")
-        def fallback_root() -> JSONResponse:
-            return JSONResponse({
-                "name": "Paper Studio API",
-                "version": __version__,
-                "note": "Frontend bundle not built yet. Run `npm run build` in `frontend/`.",
-            })
+            return serve_root()
 
     return app

@@ -93,7 +93,11 @@ _EXPLICIT_PROOF_OR_DATA_RE = re.compile(
 _SECTION_NUM_REF_RE = re.compile(r"\b(?:Section|Sec\.?|§)\s*(\d+)\b", re.I)
 _TABLE_NUM_REF_RE = re.compile(r"\b(?:Table|Tab\.?)\s*(\d+)\b", re.I)
 _FIG_NUM_REF_RE = re.compile(r"\b(?:Figure|Fig\.?)\s*(\d+)\b", re.I)
-_APPENDIX_REF_RE = re.compile(r"\bAppendix(?:\s+([A-Z0-9]+))?\b", re.I)
+_APPENDIX_REF_RE = re.compile(r"(?<!\\)\bAppendix\b(?:[ \t~]*(?:\r?\n[ \t~]*)?([A-Z]|\d+)\b)?", re.I)
+_APPENDIX_HEADING_RE = re.compile(r"^Appendix(?:[\s~]+([A-Z]|\d+)\b|(?=\s*(?:$|[:.–—-])))", re.I)
+_APPENDIX_START_RE = re.compile(r"(?<!\\)\\(?:appendix\b|begin\s*\{appendices\})")
+_NUMBERED_SECTION_RE = re.compile(r"(?<!\\)\\(chapter|section)\s*(?:\[[^]]*\]\s*)?\{\s*(?=[^}\s])")
+_TEX_CONTROLS_RE = re.compile(r"\\(?:label\s*\{[^{}]*\}|[A-Za-z@]+\*?)")
 _PREAMBLE_OR_CONTROL_RE = re.compile(
     r"^\s*(?:\\documentclass\b|\\usepackage\b|\\newtheorem\b|\\(?:re)?newcommand\b|"
     r"\\DeclareMathOperator\b|\\begin\{document\}|\\end\{document\}|\\bibliographystyle\b|\\bibliography\b)",
@@ -325,17 +329,44 @@ def _detect_orphaned_advice(nodes: list[StructuralNode]) -> list[OrphanedAdviceR
     return orphans
 
 
-def _scientific_body(nodes: list[StructuralNode]) -> tuple[list[StructuralNode], bool]:
-    """Capture visible appendix transitions before removing standalone TeX controls."""
-    has_appendix = any(
-        n.metadata.get("zone") == "appendix"
-        or re.search(r"(?<!\\)\\(?:appendix\b|begin\s*\{appendices\})", n.text)
-        or (n.type in ("section", "heading") and re.search(r"\bappendix\b", n.text, re.I))
-        or re.search(r"^#{1,3}\s+Appendix\b", n.text, re.I | re.M)
-        or "appendix" in n.anchor.source_file_id.lower()
-        for n in nodes
-    )
-    return [n for n in nodes if not _is_non_body_node(n)], has_appendix
+def _scientific_body(nodes: list[StructuralNode]) -> tuple[list[StructuralNode], set[str]]:
+    """Index visible appendix targets in reading order, before filtering TeX controls."""
+    body = []
+    targets: set[str] = set()
+    # Prefer source order to stale zone metadata in previously parsed projects.
+    use_zones = not any(_APPENDIX_START_RE.search(n.text) for n in nodes if n.type != "code")
+    in_appendix = False
+    numbered_level = None
+    numbered = 0
+    for node in nodes:
+        text = node.text.strip()
+        if node.type != "code" and (start := _APPENDIX_START_RE.search(text)):
+            in_appendix = True
+            text = text[start.end():].strip()
+        elif re.fullmatch(r"\\end\s*\{appendices\}", text):
+            in_appendix = False
+        if _is_non_body_node(node):
+            continue
+        body.append(node)
+        heading = None
+        if node.type in ("section", "heading"):
+            title = node.title or re.sub(r"^#{1,6}\s+", "", text)
+            if heading := _APPENDIX_HEADING_RE.match(title.strip()):
+                targets.add((heading[1] or "").upper())
+        if not in_appendix and not (use_zones and node.metadata.get("zone") == "appendix"):
+            continue
+        # A transition, label, input directive or closing command is not content.
+        # An unnumbered appendix can support a generic reference only.
+        if node.type not in ("other", "code") and node.metadata.get("tex_region") != "main_body":
+            if re.search(r"\w", _TEX_CONTROLS_RE.sub("", text)):
+                targets.add((node.section_number or "").split(".")[0].upper())
+        for section in _NUMBERED_SECTION_RE.finditer(text):
+            numbered_level = numbered_level or section[1]
+            if section[1] == numbered_level:
+                if not heading or not heading[1]:
+                    targets.add(chr(ord("A") + numbered))
+                numbered += 1
+    return body, targets
 
 
 def _count_real_structural_targets(body_nodes: list[StructuralNode]) -> dict[str, int]:
@@ -384,12 +415,12 @@ def _arithmetic_evidence(nodes: list[StructuralNode]) -> list[dict[str, str]]:
 def check_scientific_sufficiency(state: ProjectState, root_nodes: list[StructuralNode] | None = None) -> ScientificSufficiencyGate:
     """Reject ungrounded claims, dangling references and explicit numerical contradictions."""
     nodes = _root_nodes(state) if root_nodes is None else _visible_nodes(root_nodes, state.project.format == "latex")
-    body_nodes, has_appendix = _scientific_body(nodes)
-    return _sufficiency_gate(state, body_nodes, _arithmetic_evidence(body_nodes), has_appendix=has_appendix)
+    body_nodes, appendix_targets = _scientific_body(nodes)
+    return _sufficiency_gate(state, body_nodes, _arithmetic_evidence(body_nodes), appendix_targets=appendix_targets)
 
 
 def _sufficiency_gate(
-    state: ProjectState, body_nodes: list[StructuralNode], arithmetic_checks: list[dict[str, str]], *, has_appendix: bool
+    state: ProjectState, body_nodes: list[StructuralNode], arithmetic_checks: list[dict[str, str]], *, appendix_targets: set[str]
 ) -> ScientificSufficiencyGate:
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
     blocking_gaps: list[str] = []
@@ -433,11 +464,10 @@ def _sufficiency_gate(
         fig_num = int(m.group(1))
         if counts["figures"] < fig_num:
             dangling_refs.append(f"Figure {fig_num}")
-    if _APPENDIX_REF_RE.search(clean_text) and not has_appendix:
-        # Ensure we didn't just match an appendix file itself
-        file_paths = " ".join(f.path.lower() for f in state.files if not is_comparison(f.path))
-        if "appendix" not in file_paths:
-            dangling_refs.append("Appendix")
+    for m in _APPENDIX_REF_RE.finditer(clean_text):
+        label = (m[1] or "").upper()
+        if not appendix_targets or (label and label not in appendix_targets):
+            dangling_refs.append(f"Appendix {label}".rstrip())
     if dangling_refs:
         blocking_gaps.append(f"Dangling or nonexistent evidence reference(s): {', '.join(sorted(set(dangling_refs)))}.")
 
@@ -546,9 +576,15 @@ def _section_bindings(text: str) -> set[tuple[str, str, str, str]]:
             continue
         if subject.lower() in {"mean", "median", "average", "latencies"}:
             continue
-        if match["unit"] or match["metric"] or "=" in match[0]:
-            metric = (match["metric"] or default_metric).lower()
-            bindings.add((subject, metric, match["value"], _unit(match["unit"])))
+        # A bare subject can carry a unitless score ("Alpha 0.91"). Avoid
+        # interpreting "divisible by 2" or structural references as scores.
+        if not (match["unit"] or match["metric"] or "=" in match[0]) and subject.lower() in {
+            "by", "to", "at", "for", "on", "in", "from", "than", "between", "under", "over",
+            "section", "table", "figure", "equation", "theorem", "lemma", "appendix",
+        }:
+            continue
+        metric = (match["metric"] or default_metric).lower()
+        bindings.add((subject, metric, match["value"], _unit(match["unit"])))
     # An explicit local subject takes precedence over a clause-wide condition.
     # For example, "for X (8 ms), Y (3 ms)" does not attribute both values to X.
     direct = {(value, unit) for _, _, value, unit in bindings}
@@ -700,7 +736,8 @@ def check_claim_against_evidence(
                 }
             # A bare list of named measurements has no other proposition to infer.
             if (required and len(required) == len(readings)
-                    and all(not _SUBJECT_READING.sub("", s).strip(" ,;.\n") for s in (claim, sec_text))):
+                    and all(not re.sub(r"\band\b", "", _SUBJECT_READING.sub("", s), flags=re.I).strip(" ,;.\n")
+                            for s in (claim, sec_text))):
                 return {"status": "PASS", "reason": "SUPPORTED", "at": claim_id, "facts": facts}
         claim_lemmas = _content_lemmas(claim)
         sec_lemmas = _content_lemmas(sec_text)
@@ -739,7 +776,7 @@ def reconstruct_scientific_decision(
 ) -> DecisionReconstruction:
     """Lossless Science Track reconstruction: scans ALL nodes without artificial 18/24/280/320 truncation caps."""
     nodes = _root_nodes(state)
-    body_nodes, has_appendix = _scientific_body(nodes)
+    body_nodes, appendix_targets = _scientific_body(nodes)
     full_text = "\n\n".join(n.text or "" for n in body_nodes)
     files_by_id = {f.id: f.path for f in state.files}
 
@@ -820,7 +857,7 @@ def reconstruct_scientific_decision(
     symbol_conflicts = _detect_symbol_conflicts(nodes)
     orphaned_advice = _detect_orphaned_advice(nodes)
     arithmetic_checks = _arithmetic_evidence(body_nodes)
-    sufficiency = _sufficiency_gate(state, body_nodes, arithmetic_checks, has_appendix=has_appendix)
+    sufficiency = _sufficiency_gate(state, body_nodes, arithmetic_checks, appendix_targets=appendix_targets)
     bindings = [binding for node in body_nodes for binding in extract_regime_bindings(node.text, node.id)]
     unit_ids = [node.id for node in body_nodes]
 
